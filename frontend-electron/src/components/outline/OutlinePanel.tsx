@@ -7,10 +7,11 @@ import { confirmDialog, promptDialog } from '@/components/ui/feedback'
 
 interface OutlinePanelProps {
   projectPath: string
-  onClose: () => void
 }
 
-export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
+// 收起按钮由 PanelShell 统一画（开关状态在 rightPanel.store，见那里的说明）——
+// 这里曾经自己带一个 X，于是"6 个面板里只有大纲能就近收起"。不接收 onClose。
+export function OutlinePanel({ projectPath }: OutlinePanelProps) {
   const [outline, setOutline] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [expandedArcs, setExpandedArcs] = useState<Set<string>>(new Set())
@@ -213,15 +214,7 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
 
   if (loading) {
     return (
-      <PanelShell
-        title="大纲"
-        icon={<BookOpen className="w-4 h-4" />}
-        actions={
-          <Button size="sm" variant="ghost" onClick={onClose} className="h-7 w-7 p-0">
-            <X className="w-4 h-4" />
-          </Button>
-        }
-      >
+      <PanelShell title="大纲" icon={<BookOpen className="w-4 h-4" />}>
         <div className="flex items-center justify-center py-12">
           <span className="text-xs text-ink-tertiary">加载中...</span>
         </div>
@@ -236,20 +229,15 @@ export function OutlinePanel({ projectPath, onClose }: OutlinePanelProps) {
       title="大纲"
       icon={<BookOpen className="w-4 h-4" />}
       actions={
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 text-xs gap-1 px-2"
-            onClick={handleCreateArc}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            新建篇章
-          </Button>
-          <Button size="sm" variant="ghost" onClick={onClose} className="h-7 w-7 p-0">
-            <X className="w-4 h-4" />
-          </Button>
-        </>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs gap-1 px-2"
+          onClick={handleCreateArc}
+        >
+          <Plus className="w-3.5 h-3.5" />
+          新建篇章
+        </Button>
       }
     >
       {arcs.length === 0 ? (

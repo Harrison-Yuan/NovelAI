@@ -20,6 +20,11 @@ import { RelationshipGraphDialog } from './components/relationship/RelationshipG
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
+import { FloatPanel } from './components/panel/FloatPanel'
+import { useRightPanelStore } from './stores/rightPanel.store'
+import { panelForm } from './lib/rightPanel'
+import { useEscapeClose } from './hooks/useEscapeClose'
+import { cn } from './lib/utils'
 import { ImportNovelDialog } from './components/dialogs/ImportNovelDialog'
 import { CreateWorkDialog } from './components/dialogs/CreateWorkDialog'
 import { QuickNameDialog } from './components/dialogs/QuickNameDialog'
@@ -161,8 +166,13 @@ function App() {
     return () => window.removeEventListener('focus', onFocus)
   }, [])
 
-  // 右侧工具栏状态
-  const [activeTool, setActiveTool] = useState<string | null>(null)
+  // 右侧工具的开关状态：**唯一真源在 rightPanel.store**（这里曾经是一个 useState）。
+  // 搬走的三个理由（关闭按钮要能就近、切换不能重置面板、开关要能被记住）
+  // 见 stores/rightPanel.store.ts 的文件头。渲染用哪个容器由 lib/rightPanel 的形态判据决定。
+  const activeTool = useRightPanelStore((s) => s.active)
+  const openTool = useRightPanelStore((s) => s.open)
+  const toggleTool = useRightPanelStore((s) => s.toggle)
+  const closeTool = useRightPanelStore((s) => s.close)
   // 🔥 快速取名对话框（右侧工具栏入口，弹窗类不占用面板布局）
   const [quickNameOpen, setQuickNameOpen] = useState(false)
   // 🔥 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起）
@@ -188,17 +198,26 @@ function App() {
   })
 
   // 🔥 面板宽度状态（localStorage 持久化，拖动分割条调整）
-  // 右侧面板指左侧为功能面板的工具（弹窗类 relationship、浮层类 community 不占布局宽度）
-  const PANEL_TOOLS = [
-    'ai-assistant',
-    'characters',
-    'conflicts',
-    'foreshadowing',
-    'worldbuilding',
-    'outline',
-    'templates',
-  ]
-  const isPanelTool = activeTool !== null && PANEL_TOOLS.includes(activeTool)
+  // 右侧内容用哪种容器由 `lib/rightPanel.panelForm` 判：只有"要与正文并读"的那几个
+  // 才推挤布局（dock），查阅/挑选类走覆盖浮层，独立任务走弹窗。那张表就是分类判据，
+  // 别再在这里维护第二份清单 —— 两边各写一份，迟早出现"归了类却没人按它渲染"。
+  const form = panelForm(activeTool)
+  const isDockedTool = form === 'docked'
+
+  // 🔥 驻留面板一旦打开过就**留在树上**（切走只是隐藏），因为它们是分钟级编辑器：
+  // 内部有搜索词、选中的条目、滚动位置这些本地 state，而条件渲染 = 卸载 = 全丢。
+  // "查一眼大纲再切回来"是每天都会发生的动作，不该每次都从头找。
+  // 浮层与弹窗不在此列 —— 它们本来就是用完即走的一次性容器。
+  const [openedDocked, setOpenedDocked] = useState<readonly string[]>([])
+  useEffect(() => {
+    const id = activeTool
+    if (!id || panelForm(id) !== 'docked') return
+    setOpenedDocked((prev) => (prev.includes(id) ? prev : [...prev, id]))
+  }, [activeTool])
+
+  // Esc 收口在**这一处**：驻留面板与浮层共用同一个开关状态，两处各写一个监听
+  // 就变成"两处都在决定谁收这次 Esc"。压着确认框时不让路，判据见 hooks/useEscapeClose。
+  useEscapeClose(closeTool, form !== null)
 
   const [sidebarWidth, setSidebarWidth] = useState(() => readStoredWidth(SIDEBAR))
   const [rightPanelWidth, setRightPanelWidth] = useState(() => readStoredWidth(RIGHT_PANEL))
@@ -240,13 +259,13 @@ function App() {
 
   // 处理工具选择
   const handleToolSelect = (toolId: string) => {
-    // 取名是弹窗类工具，不占用右侧面板
+    // 取名是弹窗类工具，不占用右侧面板（所以它不在 rightPanel 的三档分类里）
     if (toolId === 'quick-name') {
       setQuickNameOpen(true)
       return
     }
-    // 如果点击的是当前激活的工具，则关闭
-    setActiveTool(activeTool === toolId ? null : toolId)
+    // 点的是当前激活的那一个 ⇒ 收起来。这条对三种容器形态一致（见 lib/rightPanel.nextActive）
+    toggleTool(toolId)
   }
 
   // 🔥 取名选中 → 插入编辑器光标处
@@ -271,9 +290,9 @@ function App() {
     await ingestAndOpenWork()
   }
 
-  // 模版中心：作为右侧工具栏面板展开
+  // 模版中心：打开右侧的模版浮层（它是"挑一个就走"的查阅型，不占版面，见 lib/rightPanel）
   const handleTemplates = () => {
-    setActiveTool('templates')
+    openTool('templates')
     setCurrentView('editor')
   }
 
@@ -286,6 +305,29 @@ function App() {
   const inEditor = currentView === 'editor' && currentNovel
   // 右侧工具栏/面板在编辑页与大纲详情页都展示（模版详情保持面板可用）
   const showPanel = inEditor || currentView === 'outline-detail'
+
+  /** 驻留面板的内容。id 到组件的对应关系只此一处，容器形态由 `lib/rightPanel` 决定 */
+  const renderDockedPanel = (id: string) => {
+    switch (id) {
+      case 'ai-assistant':
+        return <ChatPanel />
+      case 'characters':
+        return currentNovel ? <CharacterPanel workId={currentNovel.id} /> : null
+      case 'foreshadowing':
+        return <ForeshadowingPanel projectPath={lastOpenedProjectPath || ''} />
+      case 'worldbuilding':
+        return currentNovel ? <SettingPanel workId={currentNovel.id} /> : null
+      case 'conflicts':
+        return currentNovel ? <ConflictPanel workId={currentNovel.id} /> : null
+      case 'outline':
+        return <OutlinePanel projectPath={lastOpenedProjectPath || ''} />
+      default:
+        // 只有"分到 docked 一档、但这里没登记组件"才会走到 —— 新增工具时两处要一起加。
+        // 报出来而不是静默画一片空白：空白看起来像加载慢，而它其实是漏接线。
+        console.error(`[rightPanel] 没有为驻留面板 ${id} 登记组件`)
+        return null
+    }
+  }
 
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-background">
@@ -364,8 +406,9 @@ function App() {
           )}
         </main>
 
-        {/* 右侧分割条：拖动调整功能面板宽度（编辑页 / 大纲详情页）；右移=变窄 */}
-        {showPanel && isPanelTool && (
+        {/* 右侧分割条：拖动调整驻留面板宽度；右移=变窄。
+            只在真的有驻留面板占着版面时才出现 —— 浮层与弹窗不占布局（见 lib/rightPanel）。 */}
+        {showPanel && isDockedTool && (
           <Resizer
             cssVar="--panel-w"
             targetRef={layoutRef}
@@ -379,43 +422,43 @@ function App() {
           />
         )}
 
-        {/* 右侧功能面板 - 宽度读容器上的 CSS 变量，面板内部 w-full 响应拉伸 */}
-        {showPanel && isPanelTool && (
+        {/* 驻留面板容器 - 宽度读容器上的 CSS 变量，面板内部 w-full 响应拉伸。
+            ⚠️ 容器在**关掉之后也留在树上**（整块 display:none），这是 keep-alive 的一半：
+            另一半是里面那几块面板各自 `hidden`。只留容器不留面板，或反过来，都保不住
+            面板内部的搜索词/选中项/滚动位置 —— 而那正是"切走再切回被重置"的成因。
+            宽度给的是 CSS 变量，所以隐藏时不占位置，编辑区会被完整还回来。 */}
+        {showPanel && openedDocked.length > 0 && (
           <div
             style={{ width: 'var(--panel-w)' }}
-            className="h-full flex-shrink-0 max-w-[55vw] flex overflow-hidden"
+            className={cn(
+              'h-full flex-shrink-0 max-w-[55vw] overflow-hidden',
+              isDockedTool ? 'flex' : 'hidden'
+            )}
           >
-            {activeTool === 'ai-assistant' && <ChatPanel />}
-            {activeTool === 'characters' && currentNovel && (
-              <CharacterPanel workId={currentNovel.id} />
-            )}
-            {activeTool === 'conflicts' && currentNovel && (
-              <ConflictPanel workId={currentNovel.id} />
-            )}
-            {activeTool === 'foreshadowing' && currentNovel && (
-              <ForeshadowingPanel projectPath={lastOpenedProjectPath || ''} />
-            )}
-            {activeTool === 'worldbuilding' && currentNovel && (
-              <SettingPanel workId={currentNovel.id} />
-            )}
-            {activeTool === 'outline' && (
-              <OutlinePanel
-                projectPath={lastOpenedProjectPath || ''}
-                onClose={() => setActiveTool(null)}
-              />
-            )}
-            {activeTool === 'templates' && <OutlineTemplates />}
+            {openedDocked.map((id) => (
+              <div key={id} className={cn('h-full w-full', id !== activeTool && 'hidden')}>
+                {renderDockedPanel(id)}
+              </div>
+            ))}
           </div>
         )}
 
-        {/* 圈子浮层抽屉（非模态，覆盖编辑区，可拖宽） */}
-        {showPanel && activeTool === 'community' && (
-          <CommunityDrawer onClose={() => setActiveTool(null)} />
+        {/* 浮层（非模态，覆盖编辑区，可拖宽）：查阅/挑选型，用完即走，不需要与正文并读 */}
+        {showPanel && activeTool === 'community' && <CommunityDrawer onClose={closeTool} />}
+        {showPanel && activeTool === 'templates' && (
+          <FloatPanel
+            storageKey="novel.templatesWidth"
+            defaultWidth={520}
+            minWidth={400}
+            maxWidth={720}
+          >
+            <OutlineTemplates />
+          </FloatPanel>
         )}
 
-        {/* 关系图谱弹窗 - 点击关系按钮时显示 */}
+        {/* 关系图谱弹窗 - 需要独占空间的独立任务 */}
         {showPanel && activeTool === 'relationship' && currentNovel && (
-          <RelationshipGraphDialog workId={currentNovel.id} onClose={() => setActiveTool(null)} />
+          <RelationshipGraphDialog workId={currentNovel.id} onClose={closeTool} />
         )}
 
         {/* 右侧工具栏 - 固定在最右侧 */}

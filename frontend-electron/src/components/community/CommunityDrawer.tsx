@@ -14,7 +14,6 @@ interface CommunityDrawerProps {
 export function CommunityDrawer({ onClose }: CommunityDrawerProps) {
   return (
     <FloatPanel
-      onClose={onClose}
       storageKey="novel.communityWidth"
       defaultWidth={480}
       minWidth={360}

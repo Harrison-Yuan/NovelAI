@@ -96,15 +96,72 @@ def _char_to_detail(char: Character) -> dict:
     }
 
 
+# ==================== 默认分类（幂等自愈） ====================
+
+# 一本书在还没有任何分类时应当有的默认分类。名字与顺序在这里**只写一份**。
+DEFAULT_CHARACTER_CATEGORIES = (
+    ("主要角色", 1),
+    ("次要角色", 2),
+)
+
+
+def _ensure_default_categories(wb) -> bool:
+    """让角色分类满足不变量：**至少两条默认分类，且不出现同名重复**。
+
+    幂等：跑多少次结果都一样；只有真的改动了数据才返回 True（调用方据此决定要不要落盘）。
+
+    为什么这件事归后端：默认分类是"这本书的数据该长什么样"，属于数据不变量，不是界面的事。
+    它原先由前端在**读数据的副作用**里补种，于是 React StrictMode 的双挂载（以及当时
+    "切走即卸载"的面板重挂载）各补了一对，重复被永久写进 characters.json、再也去不掉。
+    同类的设定分类从不出错，正是因为那边后端每次**读时现算**、从不落盘（见 settings.py）。
+    角色分类是可编辑的真实数据，所以这里用"读时自愈"而不是"纯投影"：
+    补种 + 合并同名，一次跑完就稳定，之后每次都是空操作。
+    """
+    cats = wb.characters.categories
+    changed = False
+
+    # 1) 同名只留最早的一条，把挂在被丢弃 id 上的角色改挂到保留的那条
+    keeper_by_name: dict[str, CharacterCategory] = {}
+    dropped_to_kept: dict[str, str] = {}
+    survivors: List[CharacterCategory] = []
+    for cat in sorted(cats, key=lambda c: (c.order, c.created_at)):
+        keeper = keeper_by_name.get(cat.name)
+        if keeper is None:
+            keeper_by_name[cat.name] = cat
+            survivors.append(cat)
+        else:
+            dropped_to_kept[cat.id] = keeper.id
+
+    if dropped_to_kept:
+        for char in wb.characters.characters:
+            if char.category_id in dropped_to_kept:
+                char.category_id = dropped_to_kept[char.category_id]
+        changed = True
+
+    # 2) 一条都没有才补默认；id 固定，所以重跑不会长第二份
+    if not survivors:
+        survivors = [
+            CharacterCategory(id=f"cat_default_{order}", name=name, order=order)
+            for name, order in DEFAULT_CHARACTER_CATEGORIES
+        ]
+        changed = True
+
+    if changed:
+        wb.characters.categories = survivors
+    return changed
+
+
 # ==================== 分类接口 ====================
 
 @router.get("/categories/list")
 async def list_categories(
     current_user: TokenUser = Depends(get_current_user)
 ):
-    """获取角色分类列表"""
+    """获取角色分类列表（读时自愈：补齐默认分类、合并同名重复）"""
     try:
         wb = _get_wb()
+        if _ensure_default_categories(wb):
+            wb.save_module("characters")
         cats = wb.characters.categories
         return ApiResponse(
             success=True,
@@ -132,10 +189,19 @@ async def create_category(
     order: Optional[int] = Query(None),
     current_user: TokenUser = Depends(get_current_user)
 ):
-    """创建角色分类"""
+    """创建角色分类（同名幂等：已存在则原样返回，不产生第二条）"""
     try:
         wb = _get_wb()
+        if _ensure_default_categories(wb):
+            wb.save_module("characters")
         cats = wb.characters.categories
+        existing = next((c for c in cats if c.name == name), None)
+        if existing is not None:
+            return ApiResponse(
+                success=True,
+                message="该分类已存在",
+                data={"id": existing.id, "name": existing.name, "order": existing.order},
+            )
         new_order = order if order is not None else (len(cats) + 1)
         cat = CharacterCategory(
             id=f"cat_{uuid.uuid4().hex[:8]}",

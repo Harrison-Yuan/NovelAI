@@ -1,21 +1,19 @@
 /**
- * 大纲模板库（右侧工具栏面板）
+ * 大纲模板库
  *
- * 由编辑器右侧工具栏「模版」入口展开；点击模板在主区域打开大纲详情。
+ * 由编辑器右侧工具栏「模版」入口唤起的**覆盖浮层**（见 lib/rightPanel 的形态判据：
+ * "挑一个就走"的查阅型，不与正文并读，所以不占版面）。
+ * 点击模板在主区域打开大纲详情，并**顺手收起自己** —— 选完还留一块浮层盖在
+ * 刚打开的大纲上只会挡路。
  */
 
 import { useState, useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
+import { useRightPanelStore } from '@/stores/rightPanel.store'
 import { OutlineTemplate } from '@/types/outline.types'
 import { novelApi } from '@/api/novel.api'
 import { ImportTemplateDialog } from '@/components/dialogs/ImportTemplateDialog'
-import {
-  Search,
-  TrendingUp,
-  FileText,
-  Sparkles,
-  Download,
-} from 'lucide-react'
+import { Search, TrendingUp, FileText, Sparkles, Download, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 // 大纲分类
@@ -28,6 +26,7 @@ const outlineCategories = [
 
 export function OutlineTemplates() {
   const { setCurrentView } = useNovelStore()
+  const closePanel = useRightPanelStore((s) => s.close)
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [importDialogOpen, setImportDialogOpen] = useState(false)
@@ -55,14 +54,17 @@ export function OutlineTemplates() {
   const allTemplates = templates
 
   // 动态计算分类数量
-  const categoryCounts = allTemplates.reduce((acc, template) => {
-    acc[template.category] = (acc[template.category] || 0) + 1
-    return acc
-  }, {} as Record<string, number>)
+  const categoryCounts = allTemplates.reduce(
+    (acc, template) => {
+      acc[template.category] = (acc[template.category] || 0) + 1
+      return acc
+    },
+    {} as Record<string, number>
+  )
 
   const categoriesWithCount = outlineCategories.map((cat) => ({
     ...cat,
-    count: cat.id === 'all' ? allTemplates.length : (categoryCounts[cat.id] || 0),
+    count: cat.id === 'all' ? allTemplates.length : categoryCounts[cat.id] || 0,
   }))
 
   // 过滤模板
@@ -74,9 +76,10 @@ export function OutlineTemplates() {
     return matchCategory && matchSearch
   })
 
-  // 处理模板点击：主区域打开大纲详情（模板面板保持展开）
+  // 处理模板点击：主区域打开大纲详情，并收起这块浮层（挑完就走）
   const handleTemplateClick = (template: OutlineTemplate) => {
     setCurrentView('outline-detail', template.id)
+    closePanel()
   }
 
   // 处理导入成功
@@ -92,14 +95,27 @@ export function OutlineTemplates() {
           <Sparkles className="w-4 h-4 text-primary flex-shrink-0" />
           <h2 className="text-sm font-semibold truncate">大纲模板库</h2>
         </div>
-        <button
-          onClick={() => setImportDialogOpen(true)}
-          className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-brand-500 hover:bg-brand-300/10 transition-colors flex-shrink-0"
-          title="导入模板"
-        >
-          <Download className="w-3.5 h-3.5" />
-          导入
-        </button>
+        <div className="flex items-center gap-1 flex-shrink-0">
+          <button
+            onClick={() => setImportDialogOpen(true)}
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-brand-500 hover:bg-brand-300/10 transition-colors"
+            title="导入模板"
+          >
+            <Download className="w-3.5 h-3.5" />
+            导入
+          </button>
+          {/* 收起这一块浮层：翻遍整个浮层只有一个入口（右侧工具条）才算"关闭动作远"，
+              而这轮改造要治的正是那个。驻留面板的 X 由 PanelShell 统一画，
+              这里自持头部，就自己画一个（Esc 与再点工具栏图标同样能收）。 */}
+          <button
+            onClick={closePanel}
+            className="flex items-center justify-center w-7 h-7 rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-surface-3 transition-colors"
+            title="收起浮层（Esc）"
+          >
+            <X className="w-4 h-4" />
+            <span className="sr-only">收起浮层</span>
+          </button>
+        </div>
       </div>
 
       {/* 搜索栏 */}
@@ -132,7 +148,12 @@ export function OutlineTemplates() {
             >
               {category.name}
               {category.count !== undefined && (
-                <span className={cn('ml-1 text-[11px]', selectedCategory === category.id ? 'opacity-80' : 'opacity-60')}>
+                <span
+                  className={cn(
+                    'ml-1 text-[11px]',
+                    selectedCategory === category.id ? 'opacity-80' : 'opacity-60'
+                  )}
+                >
                   ({category.count})
                 </span>
               )}

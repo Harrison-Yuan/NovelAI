@@ -12,9 +12,7 @@ import {
   FolderPlus,
   Trash2,
   Pencil,
-  RefreshCw,
   ChevronRight,
-  Lightbulb,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -67,7 +65,6 @@ export function SettingPanel(_props: SettingPanelProps) {
   // 设定列表
   const [settings, setSettings] = useState<Setting[]>([])
   const [loading, setLoading] = useState(true)
-  const [rebuilding, setRebuilding] = useState(false)
   const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set())
 
   // 加载完成后默认折叠所有分类
@@ -209,7 +206,13 @@ export function SettingPanel(_props: SettingPanelProps) {
     }
 
     const category = categories.find((cat) => cat.id === categoryId)
-    if (await confirmDialog({ title: '删除分类', message: `确定要删除分类「${category?.name}」吗？`, danger: true })) {
+    if (
+      await confirmDialog({
+        title: '删除分类',
+        message: `确定要删除分类「${category?.name}」吗？`,
+        danger: true,
+      })
+    ) {
       try {
         const { deleteSettingCategory } = await import('@/api/setting.api')
         await deleteSettingCategory(categoryId)
@@ -253,7 +256,13 @@ export function SettingPanel(_props: SettingPanelProps) {
 
   // 处理删除设定
   const handleDeleteSetting = async (setting: Setting) => {
-    if (await confirmDialog({ title: '删除设定', message: `确定要删除设定「${setting.name}」吗？`, danger: true })) {
+    if (
+      await confirmDialog({
+        title: '删除设定',
+        message: `确定要删除设定「${setting.name}」吗？`,
+        danger: true,
+      })
+    ) {
       try {
         const { deleteSetting } = await import('@/api/setting.api')
         await deleteSetting(setting.id)
@@ -335,7 +344,7 @@ export function SettingPanel(_props: SettingPanelProps) {
           onFieldChange={handleFieldChange}
         />
       ) : (
-      <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+        <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
           {/* 搜索框 + L1 候选 */}
           <div className="flex-none p-3 border-b border-line-1 space-y-2">
             <div className="relative">
@@ -343,7 +352,9 @@ export function SettingPanel(_props: SettingPanelProps) {
               <Input
                 placeholder="搜索设定..."
                 value={searchQuery}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setSearchQuery(e.target.value)
+                }
                 className="pl-9 h-8 text-xs"
               />
             </div>
@@ -409,7 +420,9 @@ export function SettingPanel(_props: SettingPanelProps) {
                           <ChevronRight
                             className={`w-3 h-3 text-ink-tertiary transition-transform ${!collapsedCategories.has(category.id) ? 'rotate-90' : ''}`}
                           />
-                          <h3 className="text-xs font-semibold text-ink-secondary">{category.name}</h3>
+                          <h3 className="text-xs font-semibold text-ink-secondary">
+                            {category.name}
+                          </h3>
                           <span className="text-xs text-ink-tertiary">
                             ({category.settings.length})
                           </span>
@@ -477,100 +490,58 @@ export function SettingPanel(_props: SettingPanelProps) {
               )}
             </div>
           </ScrollArea>
-
-          {/* 底部操作栏 */}
-          <div className="flex-none p-3 border-t border-line-1 bg-surface-2 space-y-2">
-            <Button
-              size="sm"
-              variant="outline"
-              className="w-full h-7 text-xs"
-              onClick={async () => {
-                try {
-                  setRebuilding(true)
-                  // 重新拉取列表。以前这里先调了一次 POST /worldbuilding/rebuild：
-                  // 后端会把 L1 提取出的概念绕过用户直接写进设定库，
-                  // 现在派生数据只能作为候选等用户采纳（面板顶部的候选区）。
-                  const { getSettingCategories, getSettings } = await import('@/api/setting.api')
-                  const cats = await getSettingCategories()
-                  setCategories(cats.map((c: any) => ({ id: c.id, name: c.name, order: c.order })))
-                  const result = await getSettings()
-                  setSettings(
-                    result.items.map((s: any) => ({
-                      id: s.id,
-                      name: s.name,
-                      categoryId: s.category_id,
-                      content: s.content,
-                    }))
-                  )
-                } catch (error) {
-                  console.error('刷新设定失败:', error)
-                  toast.error('刷新失败')
-                } finally {
-                  setRebuilding(false)
-                }
-              }}
-              disabled={rebuilding}
-            >
-              <RefreshCw className={`w-3 h-3 mr-1 ${rebuilding ? 'animate-spin' : ''}`} />
-              {rebuilding ? '刷新中...' : '刷新设定列表'}
-            </Button>
-            <p className="text-xs text-ink-secondary text-center flex items-center justify-center gap-1">
-              <Lightbulb className="h-3 w-3" />
-              右键菜单管理分类和设定
-            </p>
-          </div>
         </div>
       )}
 
       {/* 右键菜单 */}
-        {contextMenu && (
-          <ContextMenu
-            x={contextMenu.x}
-            y={contextMenu.y}
-            items={
-              contextMenu.type === 'category'
-                ? [
-                    {
-                      label: '重命名',
-                      icon: <Pencil className="w-4 h-4" />,
-                      onClick: () => {
-                        const cat = contextMenu.data as SettingCategory
-                        handleEditCategoryName(cat.id, cat.name)
-                      },
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={
+            contextMenu.type === 'category'
+              ? [
+                  {
+                    label: '重命名',
+                    icon: <Pencil className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleEditCategoryName(cat.id, cat.name)
                     },
-                    {
-                      label: '新建设定',
-                      icon: <FilePlus className="w-4 h-4" />,
-                      onClick: () => {
-                        const cat = contextMenu.data as SettingCategory
-                        handleCreateSetting(cat.id)
-                      },
+                  },
+                  {
+                    label: '新建设定',
+                    icon: <FilePlus className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleCreateSetting(cat.id)
                     },
-                    {
-                      label: '删除分类',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      onClick: () => {
-                        const cat = contextMenu.data as SettingCategory
-                        handleDeleteCategory(cat.id)
-                      },
+                  },
+                  {
+                    label: '删除分类',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const cat = contextMenu.data as SettingCategory
+                      handleDeleteCategory(cat.id)
                     },
-                  ]
-                : [
-                    {
-                      label: '删除',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      onClick: () => {
-                        const setting = contextMenu.data as Setting
-                        handleDeleteSetting(setting)
-                      },
+                  },
+                ]
+              : [
+                  {
+                    label: '删除',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const setting = contextMenu.data as Setting
+                      handleDeleteSetting(setting)
                     },
-                  ]
-            }
-            onClose={() => setContextMenu(null)}
-          />
-        )}
+                  },
+                ]
+          }
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </PanelShell>
   )
 }

@@ -4,17 +4,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react'
-import {
-  UserPlus,
-  Search,
-  User,
-  FolderPlus,
-  Edit,
-  Trash2,
-  Pencil,
-  Lightbulb,
-  Users,
-} from 'lucide-react'
+import { UserPlus, Search, User, FolderPlus, Edit, Trash2, Pencil, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -89,23 +79,12 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       try {
         setLoading(true)
 
-        // 1. 加载分类列表
-        const { getCategories, createCategory } = await import('@/api/character.api')
-        let categoriesResult = await getCategories()
-
-        // 如果没有分类，创建默认分类
-        if (categoriesResult.length === 0) {
-          console.log('📝 没有分类，创建默认分类...')
-          const mainCategory = await createCategory({
-            name: '主要角色',
-            order: 1,
-          })
-          const secondaryCategory = await createCategory({
-            name: '次要角色',
-            order: 2,
-          })
-          categoriesResult = [mainCategory, secondaryCategory]
-        }
+        // 1. 加载分类列表。默认分类与"合并同名重复"由后端保证（GET 读时自愈）——
+        //    前端不再自己补种：在**读数据的副作用**里写盘，StrictMode 双挂载就会各写一份，
+        //    重复还会被永久留存。这就是"老是出现重复的主要角色/次要角色"的成因。
+        //    同类判据见 DESIGN_STANDARD.md §10.5 与后端 characters_new._ensure_default_categories。
+        const { getCategories } = await import('@/api/character.api')
+        const categoriesResult = await getCategories()
 
         const loadedCategories: CharacterCategory[] = categoriesResult.map((cat) => ({
           id: cat.id,
@@ -230,7 +209,13 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
     }
 
     const category = categories.find((cat) => cat.id === categoryId)
-    if (await confirmDialog({ title: '删除分类', message: `确定要删除分类「${category?.name}」吗？`, danger: true })) {
+    if (
+      await confirmDialog({
+        title: '删除分类',
+        message: `确定要删除分类「${category?.name}」吗？`,
+        danger: true,
+      })
+    ) {
       try {
         const { deleteCategory } = await import('@/api/character.api')
         await deleteCategory(categoryId)
@@ -294,7 +279,13 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
 
   // 处理删除角色
   const handleDeleteCharacter = async (character: Character) => {
-    if (await confirmDialog({ title: '删除角色', message: `确定要删除角色「${character.name}」吗？`, danger: true })) {
+    if (
+      await confirmDialog({
+        title: '删除角色',
+        message: `确定要删除角色「${character.name}」吗？`,
+        danger: true,
+      })
+    ) {
       try {
         const { deleteCharacter } = await import('@/api/character.api')
         await deleteCharacter(character.id)
@@ -400,12 +391,13 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       actions={
         <Button
           size="sm"
-          variant="ghost"
-          className="h-7 w-7 p-0"
+          variant="outline"
+          className="h-7 text-xs gap-1 px-2"
           onClick={handleCreateCategory}
           title="新建分类"
         >
-          <FolderPlus className="w-4 h-4" />
+          <FolderPlus className="w-3.5 h-3.5" />
+          新建分类
         </Button>
       }
       contentClassName="p-0 space-y-0 h-full"
@@ -421,25 +413,25 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
           onFieldChange={handleFieldChange}
         />
       ) : (
-      <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
-        {/* 搜索框 + L1 候选 */}
-        <div className="flex-none p-3 border-b border-line-1 space-y-2">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
-            <Input
-              placeholder="搜索角色..."
-              value={searchQuery}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                setSearchQuery(e.target.value)
-              }
-              className="pl-9 h-8 text-xs"
-            />
+        <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+          {/* 搜索框 + L1 候选 */}
+          <div className="flex-none p-3 border-b border-line-1 space-y-2">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-tertiary" />
+              <Input
+                placeholder="搜索角色..."
+                value={searchQuery}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  setSearchQuery(e.target.value)
+                }
+                className="pl-9 h-8 text-xs"
+              />
+            </div>
+            <BibleCandidates kind="characters" onAdopted={() => reloadRef.current()} />
           </div>
-          <BibleCandidates kind="characters" onAdopted={() => reloadRef.current()} />
-        </div>
 
-        {/* 角色列表 */}
-        <ScrollArea className="flex-1">
+          {/* 角色列表 */}
+          <ScrollArea className="flex-1">
             <div className="p-2 space-y-3">
               {loading ? (
                 <div className="flex items-center justify-center py-8">
@@ -535,29 +527,9 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                     size="sm"
                     variant="outline"
                     className="h-7 text-xs"
-                    onClick={async () => {
-                      if (categories.length === 0) {
-                        // 没有分组时先创建默认分组
-                        try {
-                          const { createCategory } = await import('@/api/character.api')
-                          const result = await createCategory({
-                            name: '默认分组',
-                            order: 1,
-                          })
-                          const newCategory: CharacterCategory = {
-                            id: result.id,
-                            name: result.name,
-                            order: result.order,
-                          }
-                          setCategories([newCategory])
-                          // 创建角色
-                          handleCreateCharacter(newCategory.id)
-                        } catch (error) {
-                          console.error('创建默认分组失败:', error)
-                        }
-                      } else {
-                        handleCreateCharacter(categories[0].id)
-                      }
+                    onClick={() => {
+                      // 后端保证至少两条默认分类（GET 读时自愈），这里直接挂到第一个分类下
+                      if (categories[0]) handleCreateCharacter(categories[0].id)
                     }}
                   >
                     <UserPlus className="w-3 h-3 mr-1" />
@@ -567,74 +539,66 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
               )}
             </div>
           </ScrollArea>
-
-          {/* 底部提示 */}
-          <div className="flex-none p-3 border-t border-line-1 bg-surface-2">
-            <p className="text-xs text-ink-secondary text-center flex items-center justify-center gap-1">
-              <Lightbulb className="h-3 w-3" />
-              右键菜单管理分类和角色
-            </p>
-          </div>
         </div>
       )}
 
       {/* 右键菜单 */}
-        {contextMenu && (
-          <ContextMenu
-            x={contextMenu.x}
-            y={contextMenu.y}
-            items={
-              contextMenu.type === 'category'
-                ? [
-                    {
-                      label: '重命名',
-                      icon: <Pencil className="w-4 h-4" />,
-                      onClick: () => {
-                        const cat = contextMenu.data as CharacterCategory
-                        handleEditCategoryName(cat.id, cat.name)
-                      },
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={
+            contextMenu.type === 'category'
+              ? [
+                  {
+                    label: '重命名',
+                    icon: <Pencil className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as CharacterCategory
+                      handleEditCategoryName(cat.id, cat.name)
                     },
-                    {
-                      label: '新建角色',
-                      icon: <UserPlus className="w-4 h-4" />,
-                      onClick: () => {
-                        const cat = contextMenu.data as CharacterCategory
-                        handleCreateCharacter(cat.id)
-                      },
+                  },
+                  {
+                    label: '新建角色',
+                    icon: <UserPlus className="w-4 h-4" />,
+                    onClick: () => {
+                      const cat = contextMenu.data as CharacterCategory
+                      handleCreateCharacter(cat.id)
                     },
-                    {
-                      label: '删除分类',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      onClick: () => {
-                        const cat = contextMenu.data as CharacterCategory
-                        handleDeleteCategory(cat.id)
-                      },
+                  },
+                  {
+                    label: '删除分类',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const cat = contextMenu.data as CharacterCategory
+                      handleDeleteCategory(cat.id)
                     },
-                  ]
-                : [
-                    {
-                      label: '编辑',
-                      icon: <Edit className="w-4 h-4" />,
-                      onClick: () => {
-                        const char = contextMenu.data as Character
-                        setSelectedCharacter(char)
-                      },
+                  },
+                ]
+              : [
+                  {
+                    label: '编辑',
+                    icon: <Edit className="w-4 h-4" />,
+                    onClick: () => {
+                      const char = contextMenu.data as Character
+                      setSelectedCharacter(char)
                     },
-                    {
-                      label: '删除',
-                      icon: <Trash2 className="w-4 h-4" />,
-                      danger: true,
-                      onClick: () => {
-                        const char = contextMenu.data as Character
-                        handleDeleteCharacter(char)
-                      },
+                  },
+                  {
+                    label: '删除',
+                    icon: <Trash2 className="w-4 h-4" />,
+                    danger: true,
+                    onClick: () => {
+                      const char = contextMenu.data as Character
+                      handleDeleteCharacter(char)
                     },
-                  ]
-            }
-            onClose={() => setContextMenu(null)}
-          />
-        )}
+                  },
+                ]
+          }
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </PanelShell>
   )
 }

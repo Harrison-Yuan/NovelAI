@@ -106,6 +106,7 @@ novelai/
 
 ## Key Principles
 
+- **UX before visuals** — Every UI/feature change must reduce cognitive load, difficulty, and button count ("did the user have to think/click less?"). Design tokens are secondary. See `DESIGN_STANDARD.md` §1 「极致用户体验」.
 - **Minimize round count, not tool calls** — Each round = one LLM API call = cost. Every tool call is a judgment call for the LLM, not a pre-scripted instruction.
 - **Atomic tools, not agents** — 8 tools are enough. Adding more increases LLM selection cost with diminishing returns.
 - **Data before inference** — L1 structured extraction means the LLM reads a 300-token summary instead of a 3000-token chapter.

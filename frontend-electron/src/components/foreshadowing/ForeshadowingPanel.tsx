@@ -113,9 +113,8 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
       )
       setForeshadowing(response.data.foreshadowing || [])
 
-      if (response.data.foreshadowing.length > 0 && !selectedForeshadowing) {
-        setSelectedForeshadowing(response.data.foreshadowing[0])
-      }
+      // 不自动选中第一条：详情只在作者点选后出现，与角色/设定/矛盾同一个「列表优先」的开法
+      // （见 DESIGN_STANDARD.md §10.5）。原先这里会把首条直接推进详情，四个面板里只有它和矛盾这样。
 
       console.log('✅ 加载了', response.data.foreshadowing.length, '个伏笔')
     } catch (error) {
