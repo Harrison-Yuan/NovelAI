@@ -693,6 +693,13 @@ def schedule_auto_update(project_path: Path, chapter_no: int, content: str) -> N
     key = _pending_key(project_path, chapter_no)
     _pending[key] = content
 
+    # 树对账（L2/Ln）跟着每次写入排一轮：T3 的调度器带去抖与单飞，
+    # 连续保存会合并成一轮，不在这里另造第二套节流。L1 即时刷（下面）与树对账
+    # （这里）是两个时钟：前者快而便宜，每章一次；后者贵半档但增量，等写完再算。
+    from app.services.summary import understanding
+
+    understanding.ensure_understanding(project_path, reason=f"chapter_write:{chapter_no}")
+
     if _pending_task.get(key):
         return
 

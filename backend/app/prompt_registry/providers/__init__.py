@@ -8,6 +8,7 @@ from app.prompt_registry.providers.builtin import (
     chapter_context_section,
     character_state_section,
     plot_phase_section,
+    story_so_far_section,
     recent_summaries_section,
     outline_context_section,
     current_context_section,
@@ -20,6 +21,7 @@ from app.prompt_registry.providers.builtin import (
 # 顺序即为渲染时的注入顺序
 BUILTIN_SECTIONS: list[tuple[str, callable]] = [
     ("chapter_context", chapter_context_section),
+    ("story_so_far", story_so_far_section),
     ("character_state", character_state_section),
     ("plot_phase", plot_phase_section),
     ("recent_summaries", recent_summaries_section),

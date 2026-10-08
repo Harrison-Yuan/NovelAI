@@ -101,18 +101,30 @@ TRUNCATION_RETRY_LIMIT = 2
 def _build_dynamic_context(state: AgentState) -> str:
     """构建动态上下文（每次请求变化的部分，放在 user turn 中）
 
-    只注入最小锚点（用户当前打开的章节 + 作品类型），让 LLM 知道
-    "小说写到哪"。其余信息（L1 摘要/大纲/角色状态/叙事追踪/创作记忆）
-    一律按需读取——对齐 Claude Code/trae：干净上下文 + LLM 用工具
-    按需拉取，避免业务状态淹没对话本身。
+    常驻的是"续写不可缺、模型又不会自己去查"的四样（§6.5 T4，翻案此前
+    "只注入最小锚点"的决定——那条纪律对齐了 coding agent 的干净上下文，
+    但写续写的模型与查代码的模型不一样：它不知道自己没读过第 7 章，
+    于是不会去查，只会编。骨架类信息必须喂到嘴边）：
 
-    例外是 index_coverage：它不是业务状态，而是"能力缺口"提示——模型无法
-    零成本自查（glob/grep 屏蔽 .novelai），漏了就会把「没索引」误判成「没内容」。
-    无缺口时该段返回空串，稳态下不占任何 token。
+    · current_context —— 用户此刻在操作哪一章（定位锚）
+    · story_so_far    —— 全书骨架（顶层 Ln）+ 最近弧摘要（预算固定且小）
+    · recent_summaries—— 最近 3 章的 L1 摘要（衔接段的直接依据）
+    · character_state —— 本章相关角色的当前状态（交集筛选，不是全量档案）
+    · outline_context —— 大纲与当前位置（写偏了模型能看见自己偏了）
+
+    其余（原文、完整账本、伏笔清单、写作规则）一律按需读取；
+    index_coverage 是"能力缺口"提示而非业务状态，无缺口时零 token。
     """
     from app.prompt_registry import build_context_sections
 
-    optional = ["current_context", "index_coverage"]
+    optional = [
+        "current_context",
+        "story_so_far",
+        "recent_summaries",
+        "character_state",
+        "outline_context",
+        "index_coverage",
+    ]
 
     context_text, _section_map, _dropped = build_context_sections(
         state=state,
@@ -143,6 +155,32 @@ def _build_dynamic_context(state: AgentState) -> str:
         pass  # notice 注入失败不影响主流程
 
     return context_text
+
+
+async def _understanding_gate() -> None:
+    """理解覆盖度闸门（§6.5 T5）：有缺口 ⇒ 排一轮对账 + 当着作者的面说一句。
+
+    补排这一轮是第五个触发点：open/import/保存/删章（T3）都是"书变了"触发，
+    而此刻是"作者在等结果"——上一轮构建失败留下的缺口，没有这次就没人补，
+    作者只能干等一份永远不会自己好的理解。排了任务，措辞里的"正在补齐"才是真话。
+
+    尺子是 `understanding.get_coverage`（与 index_coverage 段同一个产地）；
+    算不出来就当没有缺口放行——闸门不许把自己的故障变成续写被卡。
+    """
+    from app.services.summary import understanding
+
+    project = current_project_path()
+    if project is None:
+        return
+    try:
+        cov = await asyncio.to_thread(understanding.get_coverage, project)
+    except Exception as e:  # noqa: BLE001
+        logger.debug(f"理解闸门读数失败（本轮放行）: {e}")
+        return
+    if cov.complete:
+        return
+    understanding.ensure_understanding(project, reason="run_gate", delay_s=0)
+    await push_notice(cov.author_line(), kind="info")
 
 
 def _build_system_prompt(state: AgentState) -> str:
@@ -851,6 +889,15 @@ async def agent_node(state: AgentState, runtime,
 
     if event_log:
         event_log.record_turn_start(user_input, model=model)
+
+    # §6.5 T5 闸门：理解没跟上就当作者的面说一句。
+    # 拦的不是"写"，是"静默"——story_so_far 缺骨架时是整段缺席的，模型不知道自己
+    # 少了什么；作者若没人提醒，会把"这轮没引用第 7 章"当成"AI 忘了第 7 章"。
+    # 一行 notice（车道=事件流，留痕、出流、可回看），不是弹窗、不出选择题：
+    # 提交请求就是选了"现在写"，取消走原有的停止键。委派子运行不重复播——
+    # 父轮已经说过一次，每个子再喊一遍是噪音（§1：不添认知负担）。
+    if not (core.get("context_data") or {}).get("delegated"):
+        await _understanding_gate()
 
     # 构建消息
     static_system = _build_system_prompt(state)

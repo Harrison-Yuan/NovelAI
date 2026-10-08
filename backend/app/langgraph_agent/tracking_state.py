@@ -204,9 +204,20 @@ class TrackingStateService:
         if chapter_count > 10 and setting_count < 3:
             warnings.append(f"正文 {chapter_count} 章但设定文件仅 {setting_count} 个，建议补充角色/世界观设定")
         
-        # 2. 大纲缺失
-        outline_dir = project_path / ".novelai" / "outline"
-        has_outline = outline_dir.exists() and any(outline_dir.iterdir())
+        # 2. 大纲缺失 —— 真实位置是 world_bible/outline.json（§八.1 修掉的那条：
+        #    以前查的是 .novelai/outline/ 目录，全仓零写入方，只要有正文就恒定误报；
+        #    "建议先建大纲"的假警告每轮都在教模型怀疑一本其实有大纲的书）。
+        #    文件在但 volumes 为空 = 确实没有大纲，警告依旧成立。
+        outline_file = world_bible_dir / "outline.json"
+        has_outline = False
+        if outline_file.exists():
+            try:
+                import json as _json
+
+                outline_data = _json.loads(outline_file.read_text(encoding="utf-8"))
+                has_outline = bool(outline_data.get("volumes"))
+            except Exception:  # noqa: BLE001 —— 读不出就按"没有大纲"处理，警告宁多勿漏
+                has_outline = False
         if chapter_count > 0 and not has_outline:
             warnings.append("已有正文但缺少大纲，建议先建立卷纲和细纲")
         

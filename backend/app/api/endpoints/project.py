@@ -287,6 +287,14 @@ async def open_project(
         else:
             logger.info(f"✅ 项目状态已确认：{config.get('work_name')}")
 
+        # 打开即对账一轮理解（§6.5 T3）。选"打开"作为总入口，是为了覆盖"书从别处来"
+        # 的所有路子——入库、迁移、磁盘恢复——不逐一接它们：凡是用这本书，必先打开它。
+        # 稳态的对账是纯读（指纹全符 ⇒ 零 LLM），缺的章才会被喂满；调度器自带单飞，
+        # 重复打开不会叠任务。
+        from app.services.summary import understanding
+
+        understanding.ensure_understanding(request.project_path, reason="open", delay_s=0)
+
         # 绑定本地项目到当前账号（幂等）——未登录跳过绑定，不影响打开
         if current_user:
             try:
@@ -1651,6 +1659,13 @@ async def delete_chapter(chapter_id: str):
         chapter_no = _require_chapter_no(project_path, chapter_id)
         _store(project_path).delete(chapter_no)
         _purge_chapter_derived(project_path, chapter_no)
+
+        # 删章改变成员集合 → 排一轮树对账（去抖）：孤儿单元会被对账清掉，
+        # 受影响的弧与上层链在下轮重建（§6.5 T2/T3）。
+        from app.services.summary import understanding
+
+        understanding.ensure_understanding(project_path, reason="chapter_delete")
+
         return {
             "success": True,
             "message": "章节已删除"
@@ -2232,6 +2247,14 @@ async def import_txt_file(
             project_context.open_project(str(project_path))
             config = project_context.get_config()
 
+            # === 阶段 5.5: 导入即建理解（§6.5 T3，翻案 F1）===
+            # 不阻塞导入返回：调度一轮后台对账（喂满 L1 → 对账 Ln 树），
+            # 进度沿用侧栏"待索引 N"徽标与 /global-index/progress，中断可续——
+            # L1 与树单元都是幂等对账，重启后从缺处继续。
+            from app.services.summary import understanding
+
+            understanding.ensure_understanding(project_path, reason="import", delay_s=0)
+
             # 已登录时绑定导入的项目到当前账号（未登录跳过，不影响导入）
             if user_id:
                 try:
@@ -2249,7 +2272,7 @@ async def import_txt_file(
                 "type": "progress",
                 "phase": "complete",
                 "progress": 100,
-                "message": f"导入完成！共 {total_chapters} 章，{total_words} 字"
+                "message": f"导入完成！共 {total_chapters} 章，{total_words} 字；正在后台建立理解（侧栏可看进度）"
             })
 
             # 发送完成事件

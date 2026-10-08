@@ -187,10 +187,18 @@ def test_info_compressor_reads_chapter_no_key():
 
 
 def test_ln_builder_range_from_metadata_not_unit_id_regex():
-    """Ln 的章节区间从 metadata 汇总，不再正则解 unit_id 字符串"""
-    src = _read("app/services/summary/ln_recursive_builder.py")
-    assert re.search(r"re\.match\(\s*[rR]?['\"]L\\d", src) is None
-    assert "parse_id" in src
+    """Ln 的章节区间从 metadata/parse_id 汇总，绝不正则解 unit_id 字符串。
+
+    T2 后"区间怎么算"搬进了规划器 ln_coverage（构建器不再自己算区间，
+    盘上文件的身份由成员集合派生）——封条跟着规则的产地走。
+    规划器里的 `^L\\d+$` 只认**层目录名**（L2/L3 标签），不是章节身份，不在本规则射程。
+    """
+    planner = _read("app/services/summary/ln_coverage.py")
+    assert re.search(r"re\.match\(\s*[rR]?['\"]L\\d", planner) is None
+    assert "parse_id" in planner
+
+    builder = _read("app/services/summary/ln_recursive_builder.py")
+    assert re.search(r"re\.match\(\s*[rR]?['\"]L\\d", builder) is None
 
 
 def test_bible_candidates_skip_units_without_canonical_id(tmp_path, monkeypatch):

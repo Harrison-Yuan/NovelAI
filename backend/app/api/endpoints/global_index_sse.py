@@ -10,7 +10,8 @@ from typing import AsyncGenerator
 
 from app.core.logging_config import get_logger
 from app.services.project.project_manager import ProjectManager
-from app.api.endpoints.global_index import _build_progress, _validate_project_path
+from app.services.summary import understanding
+from app.api.endpoints.global_index import _validate_project_path
 
 logger = get_logger(__name__)
 
@@ -39,8 +40,8 @@ async def progress_event_generator(project_path: str) -> AsyncGenerator[str, Non
         while True:
             try:
                 # 获取当前进度
-                if work_id in _build_progress:
-                    progress_data = _build_progress[work_id]
+                if work_id in understanding.build_progress:
+                    progress_data = understanding.build_progress[work_id]
                     current_status = progress_data.get("status")
                     current_progress = progress_data.get("progress")
                     

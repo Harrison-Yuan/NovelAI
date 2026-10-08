@@ -1,7 +1,12 @@
 """
 全局索引 API 端点
 
-提供全局索引构建、查询、进度监控等功能
+提供全局索引构建、查询、进度监控等功能。
+
+⚠️ 构建的执行状态（进度/取消/单飞调度）**不在这里**——它在
+`app/services/summary/understanding.py`（T3）：导入、打开、保存、删章都要触发
+"对账一轮理解"，状态若留在端点模块，其他调用方就得反向 import 端点（层序倒置）。
+本模块只是把同一份状态隔着 HTTP 答复出去。
 """
 
 from fastapi import APIRouter, HTTPException, Query
@@ -9,12 +14,11 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel
 from pathlib import Path
 import json
-import asyncio
 
 from app.core.logging_config import get_logger
 from app.services.project.project_manager import ProjectManager
+from app.services.summary import understanding
 from app.services.summary.storage_config import StorageConfig
-from app.services.summary.global_index_builder import GlobalIndexBuilder
 from app.services.summary.l1_index_store import L1IndexStore
 # 🔥 旧存储类已弃用，使用新的LnRecursiveBuilder
 # from app.services.summary.l2_arc_store import L2ArcStore
@@ -23,25 +27,6 @@ from app.services.summary.l1_index_store import L1IndexStore
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/global-index", tags=["global-index"])
-
-
-# 全局进度跟踪
-_build_progress = {}
-
-# 🔥 取消信号：{work_id: asyncio.Event}
-# 用户调用 /cancel 时设置，构建线程在每轮检查
-_cancel_events: Dict[str, asyncio.Event] = {}
-
-
-class _CancelledException(Exception):
-    """索引构建被用户取消"""
-    pass
-
-
-def _is_cancelled(work_id: str) -> bool:
-    """检查是否有取消请求"""
-    event = _cancel_events.get(work_id)
-    return event is not None and event.is_set()
 
 
 class BuildIndexRequest(BaseModel):
@@ -111,46 +96,25 @@ async def build_global_index(
     try:
         # 验证项目路径
         path = _validate_project_path(project_path)
-        work_id = ProjectManager.get_work_id(path)
-        
-        # 检查是否已在构建中
-        if work_id in _build_progress and _build_progress[work_id]["status"] == "building":
-            raise HTTPException(
-                status_code=400,
-                detail=f"索引正在构建中，请稍后再试"
-            )
-        
-        # 初始化取消信号
-        _cancel_events[work_id] = asyncio.Event()
-        
-        # 初始化进度
-        _build_progress[work_id] = {
-            "status": "building",
-            "progress": {
-                "phase": "initializing",
-                "current": 0,
-                "total": 0,
-                "tokens_used": 0
-            },
-            "error": None
-        }
-        
-        # 触发后台任务（真正异步）
-        asyncio.create_task(
-            _build_index_task(
-                project_path=project_path,
-                arc_size=request.arc_size,
-                max_concurrency=request.max_concurrency
-            )
+
+        work_id = understanding.start_build(
+            path,
+            arc_size=request.arc_size,
+            max_concurrency=request.max_concurrency,
         )
-        
+
         logger.info(f"🚀 触发全局索引构建: work_id={work_id}, path={project_path}")
-        
+
         return {
             "message": "索引构建已启动",
             "work_id": work_id,
             "status": "building"
         }
+    except understanding.AlreadyBuilding:
+        raise HTTPException(
+            status_code=400,
+            detail=f"索引正在构建中，请稍后再试"
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -170,21 +134,18 @@ async def cancel_global_index(project_path: str = Query(...)):
     可通过 /build 重新启动，自动跳过已完成的章节。
     """
     path = _validate_project_path(project_path)
-    work_id = ProjectManager.get_work_id(path)
+    result = understanding.cancel_build(path)
+    work_id = result["work_id"]
+    current = result.get("current")
 
-    # 检查是否有进行中的构建
-    if work_id not in _build_progress:
-        return {"message": "没有正在进行的索引构建", "work_id": work_id, "status": "noop"}
-    
-    current = _build_progress[work_id]
-    if current["status"] != "building":
-        return {"message": f"当前状态: {current['status']}，无需取消", "work_id": work_id, "status": "noop"}
-
-    # 设置取消信号（build task 会在下一轮检查时自行停止并更新状态）
-    event = _cancel_events.get(work_id)
-    if event:
-        event.set()
-        logger.info(f"🛑 请求取消索引构建: work_id={work_id}")
+    if result["result"] == "noop":
+        if current is None:
+            return {"message": "没有正在进行的索引构建", "work_id": work_id, "status": "noop"}
+        return {
+            "message": f"当前状态: {current.get('status')}，无需取消",
+            "work_id": work_id,
+            "status": "noop",
+        }
 
     return {
         "message": "索引构建取消请求已发送，已完成的内容已保留",
@@ -202,7 +163,7 @@ async def get_build_progress(project_path: str = Query(..., description="项目�
         path = _validate_project_path(project_path)
         work_id = ProjectManager.get_work_id(path)
         
-        if work_id not in _build_progress:
+        if work_id not in understanding.build_progress:
             # 检查是否已完成
             try:
                 l1_store = L1IndexStore(path)
@@ -221,7 +182,7 @@ async def get_build_progress(project_path: str = Query(..., description="项目�
                 progress=None
             )
         
-        progress_data = _build_progress[work_id]
+        progress_data = understanding.build_progress[work_id]
         
         return IndexProgressResponse(
             work_id=work_id,
@@ -326,6 +287,11 @@ class IndexCoverageResponse(BaseModel):
     indexed: int  # 索引可用（与正文一致）的章节数
     stale: int  # 其中因正文改写而过时的数量（已计入 pending）
     pending: List[Dict] = []  # 缺口清单：[{chapter_id, order, title, reason}]
+    # §6.5 T5（F6）：树这一层的尺子。此前 /coverage 只答"几章没摘要"，
+    # "全书骨架齐不齐"没有 API 可问——作者侧栏与闸门于是各猜各的。
+    tree_expected: int = 0  # 期望的 Ln 单元数
+    tree_fresh: int = 0  # 盘上指纹相符的单元数
+    complete: bool = False  # L1 与树都齐（闸门放行与徽标消隐同一个判据）
 
 
 @router.get("/coverage", response_model=IndexCoverageResponse)
@@ -333,17 +299,20 @@ async def get_index_coverage(
     project_path: str = Query(..., description="项目根目录路径"),
 ):
     """
-    L1 索引覆盖度（侧栏"待索引 N"徽标与缺口清单的数据源）
+    理解覆盖度（侧栏"待索引 N"徽标与缺口清单的数据源）
 
     与 /stats 的分工：/stats 面向构建过程（分层进度、tokens、是否完成），
-    本接口面向"还缺几章"这一个事实。判定口径统一到 l1_coverage，
+    本接口面向"还缺几章 + 骨架齐没齐"这一个事实。判定口径统一到
+    l1_coverage + ln_coverage（合成于 understanding.get_coverage），
     不再各处按"文件存在即已索引"各算一套。
     """
+    from app.services.summary import understanding
     from app.services.summary.l1_coverage import compute_l1_coverage
 
     path = _validate_project_path(project_path)
     try:
         cov = compute_l1_coverage(path)
+        full = understanding.get_coverage(path)
     except Exception as e:
         logger.warning(f"获取索引覆盖度失败: {e}")
         return IndexCoverageResponse(total=0, indexed=0, stale=0, pending=[])
@@ -353,6 +322,9 @@ async def get_index_coverage(
         indexed=cov.indexed,
         stale=cov.stale_count,
         pending=cov.pending,
+        tree_expected=full.tree_expected,
+        tree_fresh=full.tree_fresh,
+        complete=full.complete,
     )
 
 
@@ -409,130 +381,5 @@ def _calculate_layer_progress(project_path: Path, total_chapters: int, l1_indexe
         layer_num += 1
     
     return layers
-
-
-# ==================== 后台任务 ====================
-
-async def _build_index_task(
-    project_path: str,
-    arc_size: int,
-    max_concurrency: int
-):
-    """后台索引构建任务"""
-    
-    work_id = "unknown"  # 初始化，防止 except 块中未定义
-    
-    try:
-        # 使用项目路径而不是 project_context
-        path = Path(project_path)
-        work_id = ProjectManager.get_work_id(path)
-        
-        logger.info(f"📖 开始后台索引构建: work_id={work_id}, path={project_path}")
-        
-        # 更新进度
-        _build_progress[work_id]["progress"] = {
-            "phase": "loading_chapters",
-            "current": 0,
-            "total": 0
-        }
-        
-        # 1. 加载章节：身份与顺序一律走唯一真源（l1_coverage / ChapterIndex），这里只补正文。
-        #    原先这是全仓第四遍重实现"从文件名解析 order/title"，而且把文件名 stem 当身份
-        #    写进 L1 的 metadata.chapter_id —— 于是 L1 文件名跟着标题走，
-        #    改一次标题，已提取的摘要立刻变成"从未提取"。
-        from app.services.summary.l1_coverage import list_chapter_files
-
-        chapters = []
-        for ch in list_chapter_files(path):
-            try:
-                chapters.append(
-                    {
-                        "id": ch["id"],  # 规范章节标识 chapter_00035，不含标题
-                        "title": ch["title"],
-                        "content": ch["path"].read_text(encoding="utf-8"),
-                        "order": ch["order"],
-                    }
-                )
-            except Exception as e:
-                logger.warning(f"读取章节文件失败: {ch['path']}, 错误: {e}")
-                continue
-
-        if not chapters:
-            raise ValueError(f"没有找到章节文件。章节目录: {path / 'chapters'}")
-
-        total_chapters = len(chapters)
-        logger.info(f"📚 加载了 {total_chapters} 个章节")
-        
-        # 更新进度
-        _build_progress[work_id]["progress"] = {
-            "phase": "building_l1",
-            "current": 0,
-            "total": total_chapters
-        }
-        
-        # 2. 构建索引前检查取消
-        if _is_cancelled(work_id):
-            logger.info(f"🛑 索引构建已取消（加载阶段）: work_id={work_id}")
-            _build_progress[work_id] = {
-                "status": "cancelled",
-                "progress": {"phase": "cancelled", "current": 0, "total": total_chapters},
-                "error": None
-            }
-            return
-
-        builder = GlobalIndexBuilder(path, max_concurrency)
-        
-        # 进度回调函数：更新 _build_progress + 检查取消
-        def update_progress(current: int, total: int, phase: str, tokens_used: int = 0):
-            # 🔥 取消检查：每轮回调都检查取消信号
-            if _is_cancelled(work_id):
-                raise _CancelledException(f"用户取消索引构建")
-            current_tokens = _build_progress[work_id].get("progress", {}).get("tokens_used", 0)
-            _build_progress[work_id]["progress"] = {
-                "phase": phase,
-                "current": current,
-                "total": total,
-                "tokens_used": current_tokens + tokens_used
-            }
-        
-        stats = await builder.build_complete_index(
-            chapters=chapters,
-            arc_size=arc_size,
-            progress_callback=update_progress
-        )
-
-        # 🔥 构建完成后再次检查取消
-        if _is_cancelled(work_id):
-            raise _CancelledException(f"用户取消索引构建")
-        
-        # 3. 完成
-        _build_progress[work_id] = {
-            "status": "completed",
-            "progress": {
-                "phase": "completed",
-                "current": total_chapters,
-                "total": total_chapters
-            },
-            "stats": stats,
-            "error": None
-        }
-        
-        logger.info(f"✅ 后台索引构建完成: work_id={work_id}")
-        
-    except _CancelledException:
-        logger.info(f"🛑 索引构建已取消: work_id={work_id}")
-        _build_progress[work_id] = {
-            "status": "cancelled",
-            "progress": _build_progress.get(work_id, {}).get("progress"),
-            "error": None
-        }
-    except Exception as e:
-        logger.error(f"❌ 后台索引构建失败: work_id={work_id}, 错误: {e}", exc_info=True)
-        
-        _build_progress[work_id] = {
-            "status": "failed",
-            "progress": None,
-            "error": str(e)
-        }
 
 

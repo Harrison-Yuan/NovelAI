@@ -54,20 +54,149 @@ def chapter_context_section(state: dict) -> str:
 
 
 def character_state_section(state: dict) -> str:
-    """L2 角色状态：滚动更新的角色档案"""
+    """角色当前状态账本（§6.5 T4）：从"渲染文本截前 2000 字"改为"相关角色"。
+
+    判据是账本投影（单一真源），不再拿 CharacterStateService 渲染出的 md——
+    那是把给作者看的视图再解析回给模型，渲染格式一改注入就悄悄变样（律一同一课）。
+
+    "相关"= 最近 2 章的 L1 图里出现的 Person 节点 ∩ 账本；交集为空（新书/未索引）
+    退回"最近有动作"的 N 个：按 last_seen_chapter 降序，绝不按名字序取前 N——
+    名字序会把早已退场的角色常驻在每一轮的上下文里。
+    """
     try:
-        from app.services.character_state_service import CharacterStateService
+        from app.novel_services.data import story_state
+
         project_path = _run_project_path()
         if not project_path:
             return ""
-        service = CharacterStateService(project_path)
-        state_text = service.get_state()
-        if state_text:
-            truncated = state_text[:2000]
-            return f"## 角色当前状态\n{truncated}\n"
+        characters = (story_state.get_state(project_path) or {}).get("characters") or []
+        if not characters:
+            return ""
+
+        relevant = _recent_person_names(project_path)
+        picked = [
+            c for c in characters
+            if _norm_name(c.get("name")) in relevant or relevant & {
+                _norm_name(a) for a in (c.get("aliases") or [])
+            }
+        ] if relevant else []
+        if not picked:
+            picked = sorted(
+                characters,
+                key=lambda c: int(c.get("last_seen_chapter") or 0),
+                reverse=True,
+            )
+        picked = picked[:CHARACTER_STATE_MAX]
+
+        lines = ["## 角色当前状态"]
+        for c in picked:
+            name = str(c.get("name") or "").strip()
+            if not name:
+                continue
+            status = str(c.get("current_status") or "").strip()
+            aliases = [a for a in (c.get("aliases") or []) if a]
+            shown = name + (f"（别名：{'、'.join(aliases)}）" if aliases else "")
+            tail = f"：{status}" if status else ""
+            chapter = c.get("last_seen_chapter")
+            where = f"〔第{chapter}章〕" if chapter else ""
+            lines.append(f"- {shown}{tail}{where}")
+        if len(lines) == 1:
+            return ""
+        lines.append("- 完整账本用 read_story_state 取；这里只列最近出场的相关角色。")
+        return "\n".join(lines) + "\n"
     except Exception as e:
         logger.debug(f"角色状态获取失败: {e}")
-    return ""
+        return ""
+
+
+def _norm_name(value) -> str:
+    return str(value or "").strip().replace("　", "")
+
+
+def _recent_person_names(project_path, lookback: int = 2) -> set:
+    """最近 lookback 章 L1 图里的 Person 节点名（归一后）。取不到返回空集。"""
+    try:
+        from app.services.summary.l1_coverage import list_chapter_files
+        from app.services.summary.l1_index_store import L1IndexStore
+
+        chapters = list_chapter_files(project_path)
+        if not chapters:
+            return set()
+        store = L1IndexStore(project_path)
+        names: set = set()
+        for ch in chapters[-lookback:]:
+            l1 = store.get_l1(ch["id"])
+            if not l1:
+                continue
+            for node in ((l1.get("graph_data") or {}).get("nodes") or []):
+                if node.get("label") == "Person":
+                    name = str(
+                        (node.get("properties") or {}).get("name")
+                        or node.get("id")
+                        or ""
+                    )
+                    if _norm_name(name):
+                        names.add(_norm_name(name))
+        return names
+    except Exception as e:
+        logger.debug(f"最近出场角色取名失败: {e}")
+        return set()
+
+
+STORY_SO_FAR_TOP_CHARS = 1200
+STORY_SO_FAR_RECENT_CHARS = 800
+STORY_SO_FAR_RECENT_UNITS = 2
+CHARACTER_STATE_MAX = 8
+
+
+def story_so_far_section(state: dict) -> str:
+    """全书骨架（顶层 Ln）+ 最近剧情线（最新 L2 弧）——§6.5 T4，翻案 F2"树建了没人读"。
+
+    为什么这段必须常驻注入、不像其他信息那样按需读：续写需要的"已经发生过什么"
+    恰是模型不知道自己该去查的东西——它不会先读骨架再动笔，会直接编。
+    细节（原文、完整账本、伏笔清单）仍旧走工具按需。预算固定且小：注意力是预算。
+    """
+    try:
+        from app.services.summary.info_compressor import InfoCompressor
+        from app.services.summary.ln_index_store import LnIndexStore
+
+        project_path = _run_project_path()
+        if not project_path:
+            return ""
+        store = LnIndexStore(project_path)
+        top = store.top_unit()
+        if top is None:
+            # 树还没对出来：这里静默是对的——告知缺口是 T5 闸门的职责，
+            # 本段的职责只有"有骨架就给骨架，没骨架不假装"。
+            return ""
+
+        def digest(unit: dict, budget: int) -> str:
+            md = InfoCompressor.compress_ln_list_to_md(
+                ln_list=[unit],
+                source_layer=str(unit.get("layer") or "L2"),
+                target_layer="概览",
+                target_unit_id=str(unit.get("unit_id") or ""),
+            )
+            return md.strip()[:budget]
+
+        lines = [
+            "## 全书骨架（分层摘要·顶层）",
+            digest(top, STORY_SO_FAR_TOP_CHARS),
+        ]
+
+        recents = [
+            u for u in store.latest_units(layer="L2", n=STORY_SO_FAR_RECENT_UNITS)
+            if u.get("unit_id") != top.get("unit_id")  # 短书顶层可能就是 L2，别重复给
+        ]
+        if recents:
+            lines.append("## 最近剧情线（弧级摘要）")
+            for unit in recents:
+                lines.append(digest(unit, STORY_SO_FAR_RECENT_CHARS))
+
+        return "\n".join(lines) + "\n"
+    except Exception as e:
+        logger.debug(f"全书骨架获取失败: {e}")
+        return ""
 
 
 def plot_phase_section(state: dict) -> str:
@@ -313,13 +442,18 @@ def quality_debt_section(state: dict) -> str:
 
 
 def index_coverage_section(state: dict) -> str:
-    """L1 索引缺口：仅在真有缺口时注入（稳态零 token 成本）
+    """索引缺口（L1 + 全书骨架）：仅在真有缺口时注入（稳态零 token 成本）
 
-    判定与 index_status 工具、/api/global-index/coverage 同一真源（l1_coverage）。
+    判定与 index_status 工具、/api/global-index/coverage、T5 闸门同一真源：
+    L1 尺子是 l1_coverage，树尺子是 ln_coverage，合成只经 understanding.get_coverage。
     缺口是"模型能自救"的信息：告诉它缺哪几章 + 先 extract_chapter_l1 再分析，
     而不是等 analyze_structure 静默跳过后把「没索引」当成「没内容」。
+
+    T5（F6）补上 Ln 半边：story_so_far 缺骨架时是整段缺席的，模型分不清
+    "这本书没有骨架"与"骨架没对上这一轮"——把沉默当前情，就会编一段没有的前情。
     """
     try:
+        from app.services.summary import understanding
         from app.services.summary.l1_coverage import compute_l1_coverage
 
         project_path = _run_project_path()
@@ -327,24 +461,41 @@ def index_coverage_section(state: dict) -> str:
             return ""
 
         cov = compute_l1_coverage(project_path)
-        if cov.total == 0 or cov.complete:
+        if cov.total == 0:
+            return ""
+        full = understanding.get_coverage(project_path)
+        if full.complete:
             return ""
 
-        shown = cov.pending[:8]
-        # 缺口必须带 chapter_id 一起给：只说"第3章"，模型会去拼一个 chapter_00003，
-        # 而删过章的书第 3 章编号可能是 00007——那正好是这次改造要消灭的错认。
-        gaps = "、".join(
-            f"第{g['order']}章（{g['chapter_id']}）" for g in shown
-        )
-        if len(cov.pending) > len(shown):
-            gaps += " …"
-
-        return (
-            "## 索引缺口\n"
-            f"- L1 可用 {cov.indexed}/{cov.total}，缺 {len(cov.pending)} 章：{gaps}\n"
-            "- 跨章分析或语义检索前，先按 chapter_id 并行调用 extract_chapter_l1 补齐；"
-            "需要完整缺口清单调 index_status。\n"
-        )
+        parts = []
+        if not cov.complete:
+            shown = cov.pending[:8]
+            # 缺口必须带 chapter_id 一起给：只说"第3章"，模型会去拼一个 chapter_00003，
+            # 而删过章的书第 3 章编号可能是 00007——那正好是这次改造要消灭的错认。
+            gaps = "、".join(
+                f"第{g['order']}章（{g['chapter_id']}）" for g in shown
+            )
+            if len(cov.pending) > len(shown):
+                gaps += " …"
+            parts.append(
+                "## 索引缺口\n"
+                f"- L1 可用 {cov.indexed}/{cov.total}，缺 {len(cov.pending)} 章：{gaps}\n"
+                "- 跨章分析或语义检索前，先按 chapter_id 并行调用 extract_chapter_l1 补齐；"
+                "需要完整缺口清单调 index_status。\n"
+            )
+        if (
+            full.tree_fresh < full.tree_expected
+            and full.chapters_understood == full.chapters_total
+        ):
+            # L1 有缺口时不播这行：骨架未齐是缺章的必然结果，一句"先补 L1"就够了——
+            # 两段并列只会让模型觉得有两个独立的活要干（§1：减少认知负担）。
+            parts.append(
+                "## 全书骨架未齐\n"
+                f"- 分层摘要树还有 {full.tree_expected - full.tree_fresh} 个单元未对账，"
+                "「全书骨架」段这轮缺席或落后于正文——**这不表示这本书没有前情**："
+                "需要更早的剧情就按 chapter_id 逐章读原文，不要凭空缺编。\n"
+            )
+        return "".join(parts)
     except Exception as e:
         logger.debug(f"索引缺口获取失败: {e}")
         return ""
