@@ -287,6 +287,8 @@ def build_unified_extraction_prompt(chapter_text: str, chapter_title: str) -> st
 - 根据本章内容判断写作风格
 - focus可多选，按主次排序
 - 用于后续续写时保持风格一致
+- **判不准的那一项留空（null），不要挑一个"看起来总不会错"的值填上**：下游把这里当
+  测量值算整本书的众数，一个填出来的"第三人称/中节奏"会冒充一次真的观察
 
 ### 7. 情绪引擎（对标 oh-story 情绪模块分析）
 

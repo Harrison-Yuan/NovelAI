@@ -329,6 +329,9 @@ def test_the_paragraph_ruler_is_cut_in_exactly_one_module():
             "services/chapter/chapter_text.py",
             "services/chapter/chapter_proposal.py",
             "tools/atomic/file_tools.py",
+            # 文风基线量段落用的是同一把尺（`split_paragraphs` / `collapse_ws`），
+            # 不是又切一份 —— 允许它进来，正是因为没有第二把。
+            "services/style/baseline.py",
         }, f"{name} 出现了新的触达方：{set(consumers)}"
 
 

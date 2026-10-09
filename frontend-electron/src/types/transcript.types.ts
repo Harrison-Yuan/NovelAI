@@ -29,6 +29,7 @@ export type NoticeKind =
   | "handoff"    // 上下文交接重置
   | "limit"      // 撞到轮次 / 输出预算上限并因此停下
   | "quality"    // 审查与审计发现
+  | "style"      // 文风基线：最近几章偏离了这本书量出来的那条带（只播报，不改稿）
   | "failure"    // 这轮炸了
   | "info"       // 其余状态播报
 

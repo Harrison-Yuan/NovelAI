@@ -54,6 +54,7 @@ const NOTICE_TONE: Record<string, string> = {
   overflow: 'text-gray-500 dark:text-gray-400',
   handoff: 'text-gray-500 dark:text-gray-400',
   quality: 'text-gray-600 dark:text-gray-300 italic',
+  style: 'text-gray-600 dark:text-gray-300 italic',
   info: 'text-gray-500 dark:text-gray-400',
 }
 

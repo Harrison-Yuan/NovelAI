@@ -107,7 +107,7 @@ class NoticeNode:
     node_id: str
     turn: Optional[int]
     step: Optional[int]
-    kind: str                      # budget / overflow / handoff / limit / quality / failure / info
+    kind: str                      # budget / overflow / handoff / limit / quality / style / failure / info
     text: str
 
 

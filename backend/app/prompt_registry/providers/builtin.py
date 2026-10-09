@@ -445,6 +445,27 @@ def quality_debt_section(state: dict) -> str:
         return ""
 
 
+def style_baseline_section(state: dict) -> str:
+    """文风基线：这本书的调子 + 最近几章有没有偏离（按作品现算，不落基线文件）
+
+    治的是 `style_features` 有生产者、**零消费者**那条（S12「这十章的调子变了」今天
+    只靠"读上一章尾部 50 行"这一个 prompt 动作，没有任何代码验证）。
+    它是**投影**：作者改回那几章，漂移自动消失；也不许在这里叫模型或写稿 ——
+    文风是品味判断，误报三次的代价是作者不再相信系统对稿子做过的任何事。
+
+    样本不足（新书前几章）返回空串 ⇒ 零 token；与 quality_debt / index_coverage 同纪律。
+    """
+    try:
+        from app.services.style import baseline_to_prompt, style_snapshot
+
+        project_path = _run_project_path()
+        if not project_path:
+            return ""
+        return baseline_to_prompt(style_snapshot(project_path))
+    except Exception:
+        return ""
+
+
 def index_coverage_section(state: dict) -> str:
     """索引缺口（L1 + 全书骨架）：仅在真有缺口时注入（稳态零 token 成本）
 

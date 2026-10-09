@@ -116,7 +116,11 @@ def _build_dynamic_context(state: AgentState) -> str:
     index_coverage 是"能力缺口"提示而非业务状态，无缺口时零 token；
     quality_debt 同理——它是**按现稿重算的投影**，正文改掉那段就自动消失。
     （这条曾注册在 BUILTIN_SECTIONS 里却没挂进下面这份清单：每章的审计照跑、债照记，
-    模型一个字都没收到。挂上它才是"闭环"，否则只是"闭环"两个字。）
+    模型一个字都没收到。挂上它才是"闭环"，否则只是"闭环"两个字。**注册 ≠ 挂载**——
+    新增一段时必须同时动下面这个列表，测试直接断两件事。）
+    style_baseline 是同一族的第二件事：这本书的"调子"（章长/句子均长/节奏的现量分位带）
+    与最近三章有没有偏离。样本不足时整段缺席 ⇒ 零 token；它**只提示不改稿**（品味判断
+    今天没有误报率数据，见 §6.12）。
     """
     from app.prompt_registry import build_context_sections
 
@@ -128,6 +132,7 @@ def _build_dynamic_context(state: AgentState) -> str:
         "outline_context",
         "index_coverage",
         "quality_debt",
+        "style_baseline",
     ]
 
     context_text, _section_map, _dropped = build_context_sections(
@@ -1302,6 +1307,31 @@ async def agent_node(state: AgentState, runtime,
                                         )
                                 except Exception as e:
                                     logger.debug(f"质量扫描失败: {e}")
+
+                                # 🔥 文风：基线是"最近几章 vs 前面二十章的量出来的带"，
+                                # 判据要求连续三章同侧越界才成立，所以这条天然低频 ——
+                                # 单章起伏（打戏、回忆章、视角切换）不来说话。
+                                # 只说、不改（§6.12）：品味判断今天没有误报率数据，
+                                # 而一次不该发生的改写比一次没发生的检查贵得多。
+                                try:
+                                    from app.services.style import (
+                                        drift_phrase,
+                                        drifts_for_chapter,
+                                        style_snapshot,
+                                    )
+
+                                    hits = drifts_for_chapter(
+                                        style_snapshot(current_project_path()), chapter_no
+                                    )
+                                    if hits:
+                                        await push_notice(
+                                            f"🎨 文风：{drift_phrase(hits[0])}"
+                                            + (f"（另有 {len(hits) - 1} 项）" if len(hits) > 1 else "")
+                                            + "——若是有意换调子，忽略这条。",
+                                            kind="style",
+                                        )
+                                except Exception as e:
+                                    logger.debug(f"文风基线扫描失败: {e}")
 
                     # 🔥 记录工具调用日志（用于 conversation_history 摘要）
                     # 这份是**给模型看的**摘要：入参只留 4 个键、结果只留一行 ——

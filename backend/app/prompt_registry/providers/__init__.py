@@ -13,6 +13,7 @@ from app.prompt_registry.providers.builtin import (
     outline_context_section,
     current_context_section,
     quality_debt_section,
+    style_baseline_section,
     index_coverage_section,
 )
 
@@ -28,6 +29,7 @@ BUILTIN_SECTIONS: list[tuple[str, callable]] = [
     ("outline_context", outline_context_section),
     ("current_context", current_context_section),
     ("quality_debt", quality_debt_section),
+    ("style_baseline", style_baseline_section),
     ("index_coverage", index_coverage_section),
 ]
 

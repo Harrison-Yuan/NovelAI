@@ -204,26 +204,32 @@ class StoryStateExtraction(BaseModel):
 
 
 class StyleFeatures(BaseModel):
-    """文风特征模型（用于续写风格一致性）"""
-    pov: str = Field(
-        default="第三人称", 
-        description="叙事人称：第一人称/第三人称/第二人称"
+    """文风特征模型（用于续写风格一致性）
+
+    **字段没有默认值**：`pov="第三人称"` / `tone="热血"` / `pace="中节奏"` 这类"看起来像
+    答案"的默认值，会让"这一章没提取到文风"被下游读成"这一章是热血中节奏"——而文风基线
+    恰恰要拿它当测量值算众数。没测到就是 `None`，宁可少一个样本也不许伪造一个样本
+    （`docs/creation-scenarios.md` §6.12）。
+    """
+    pov: Optional[str] = Field(
+        default=None,
+        description="叙事人称：第一人称/第三人称/第二人称；判不准留空"
     )
-    perspective: str = Field(
-        default="限知视角", 
-        description="叙事视角：全知/限知/多视角"
+    perspective: Optional[str] = Field(
+        default=None,
+        description="叙事视角：全知/限知/多视角；判不准留空"
     )
-    focus: List[str] = Field(
-        default_factory=list, 
+    focus: Optional[List[str]] = Field(
+        default=None,
         description="描写侧重（可多选）：战斗场景/心理描写/环境描写/对话交锋/日常生活/情感互动/修炼进阶"
     )
-    tone: str = Field(
-        default="热血", 
-        description="情感基调：紧张/轻松/热血/悲伤/幽默/沉重/温馨"
+    tone: Optional[str] = Field(
+        default=None,
+        description="情感基调：紧张/轻松/热血/悲伤/幽默/沉重/温馨；判不准留空"
     )
-    pace: str = Field(
-        default="中节奏", 
-        description="叙事节奏：快节奏/中节奏/慢节奏"
+    pace: Optional[str] = Field(
+        default=None,
+        description="叙事节奏：快节奏/中节奏/慢节奏；判不准留空"
     )
 
 
