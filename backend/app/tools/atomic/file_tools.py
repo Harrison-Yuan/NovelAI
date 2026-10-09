@@ -197,6 +197,17 @@ def _review_gate(
     if old_body == new_body:
         return None
 
+    # 第 6 步·按归属分级的自动落盘：这一章是 AI 建的、作者从没碰过 ⇒ 直落，不进审阅。
+    # 放行判据只有一处（`change_task.auto_landing_eligible`，"作者碰过"的证据就是
+    # 无归属的写正文快照——P0a 的归属层在这里第一次反过来当放行条件用）。
+    # 这里取消的是"逐次点头"这一次确认，不是改动本身的可见性：
+    # 落盘的每一版都带本轮归属，任务改动卡与变更流视图（§6.8）照常摊开改动与撤回。
+    from app.services.chapter.change_task import auto_landing_eligible
+
+    if auto_landing_eligible(project_path, chapter_no):
+        logger.debug(f"⚡ 自动落盘放行（AI 建、作者未碰）: {format_id(chapter_no)}")
+        return None
+
     chapter_id = format_id(chapter_no)
     store = ChapterProposalStore(project_path)
     try:

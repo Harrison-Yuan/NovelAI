@@ -942,6 +942,48 @@ def _compose_note(report: TaskReport, result: RollbackResult) -> str:
     return "；".join(parts)
 
 
+# ==================== 按归属分级放行（第 6 步：自动落盘） ====================
+
+
+def auto_landing_eligible_versions(versions: List[Dict]) -> bool:
+    """这一章的版本史能不能说"只有 AI 写过、作者没碰过"（§6.9 首期范围）。
+
+    两件证据缺一不可，判不准时一律不放行：
+    1. **这一章由 AI 建**——存在 created 快照且带归属。P0a 之前没打标的老章
+       过不去这一条：没有证据就是不放行，这是闸门而不是偏好。
+    2. **全部历史里每一次写正文的快照都有归属**——作者从没在编辑器里亲手保存过。
+       `manual_save`/`user_edit` 天生无归属，出现一条就一票否决；
+       `finalized`/`rename`/`pre_rollback` 留快照但没改正文，不算作者碰过
+       （与 `_after` 同一条 `_NON_BODY_SOURCES` 判据，一处定义两处消费）。
+
+    别的会话的归属（FOREIGN）不拦：这条判据问的是"作者有没有碰过"，不是"是不是我"——
+    AI 建的书由任何一个会话的 AI 续写都可以直落。带归属的提案采纳快照（pre_accept）
+    同理不拦，但要说清首期的实际形状：**AI 自建的章根本不走审阅**（建完即符合这两条），
+    而作者一旦亲手编辑过某章，那条无归属快照会永远留在历史里——**碰过一次，此后每写
+    必确认**。这不是缺陷，是"作者碰过的章他在乎"这条事实的诚实映射；放宽它需要新的
+    判据（比如"最后一次作者编辑之后的历史仍全有归属"），那种分级不在首期范围。
+    """
+    created = next((v for v in versions if v.get("source") == SOURCE_CREATED), None)
+    if created is None or attribution_key(created) is None:
+        return False
+    for v in versions:
+        if v.get("source") in _NON_BODY_SOURCES:
+            continue
+        if attribution_key(v) is None:
+            return False
+    return True
+
+
+def auto_landing_eligible(project_path: Path, chapter_no: int) -> bool:
+    """读盘版的放行判据：只取版本元数据，不读任何快照内容。"""
+    from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+
+    versions = ChapterVersionManager(Path(project_path)).list_versions(
+        format_id(chapter_no)
+    )
+    return auto_landing_eligible_versions(versions)
+
+
 # ==================== 变更流视图（§6.8：第 6 步前提） ====================
 
 
