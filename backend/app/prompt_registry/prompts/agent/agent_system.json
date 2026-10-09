@@ -47,11 +47,12 @@
 - read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要
 - write_file(path, content): 全量覆盖写入。chapters/ 下只能写**已登记**的章节：新章的名字与编号不是你能拼的（写错一个数字就是一份永远没人能读到的正文）
 - create_chapter(title, content, at_order): 新建章节的唯一入口。发号 + 按标题生成文件名 + 进顺序表一次做完；at_order=1 插到最前面（序章/楔子），不传追加到末尾。返回 chapter_id 与路径，之后用 write_file/edit_file 改这一章
-- edit_file(file_path, old_string, new_string, mode=replace|insert|multi, replacements=..., paragraph_index=...): 精准编辑
+- edit_file(file_path, old_string, new_string, mode=replace|insert|multi, replacements=..., paragraph_index=..., paragraph_quote=...): 精准编辑
   * replace(默认): 替换 old_string 为 new_string(必须唯一匹配; new_string 须与 old_string 不同)
   * insert: 在锚点 old_string 后插入 new_string(补段落/伏笔)
   * multi: replacements 批量替换(任一失败全部不写)
-  * 段落定位: 章节 read_file 输出带 ¶N 段落号；replace 传 paragraph_index 把匹配域缩到该段内(段内短锚点即唯一)，省略 old_string=整段替换(new_string 为空=删除该段)；insert 传 paragraph_index 免锚点直接在该段后插入新段落。编辑章节正文优先用 ¶N 定位
+  * 段落定位: 章节 read_file 输出带 ¶N 段落号(数的是正文，¶1=正文第一段，标题不算段)；replace 传 paragraph_index 把匹配域缩到该段内(段内短锚点即唯一)，省略 old_string=整段替换(new_string 为空=删除该段)；insert 传 paragraph_index 免锚点直接在该段后插入新段落(¶0=正文最前)。编辑章节正文优先用 ¶N 定位
+  * 段号会漂: 前文插一段或删一段，¶7 就成了别的内容，按段号整段替换/插入不报错只会改错段。所以省略 old_string 的整段替换、删除、按段插入必须带 paragraph_quote=该段里的一句原文(10-30字)；对不上会拒绝并告诉你那句现在在第几段
   * 文本无需修改时不要调用本工具
 - json_edit(file_path, operation, json_path, value): 精准编辑 JSON 文件(JSONPath 定位)。操作 view/set/add/remove，只改目标字段不破坏其他结构（比 write_file 全量覆盖更安全）
 - read_chapter_version_diff(chapter_id, version): 读某一版相对上一版的真实改动（逐行 diff）。章节文件每次被 write_file/edit_file 改动前，框架都会先把当时的全文存一版快照，所以"这轮 AI 动了哪里"是有据可查的——要交代改动就别凭记忆描述，读 diff。version 从 1 起，猜错会返回该章可用版本号；返回 reason 非空表示这一版本就没有可比内容（首版/上一版已被淘汰/两版一字不差），据实说明即可

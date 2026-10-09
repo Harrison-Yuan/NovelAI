@@ -968,7 +968,10 @@ read_file_tool = Tool(
     name="read_file",
     description=(
         "读取文件内容。章节文件自动提取标题/字数，L1索引文件自动解析JSON。"
-        "目录路径返回文件列表。"
+        "目录路径返回文件列表。\n"
+        "章节正文的每个段落首行带 ¶N 段号（数的是正文，¶1 = 正文第一段，标题不算段），"
+        "它是 edit_file 的 paragraph_index 坐标；改哪一段就顺手从那段抄一句原文当 "
+        "paragraph_quote——段号会漂，引文才证明它还是你要改的那一段。"
     ),
     category=ToolCategory.READ,
     parameters=[
@@ -1033,32 +1036,104 @@ _ANCHOR_HINT = "建议使用包含独特标点的 1-2 句短锚点（如某句�
 
 # ─────────────────────────────────────────────
 # L1 段落坐标系统：¶N 寻址
-# 章节 = 空行分隔的段落块序列。¶N 是 LLM↔工具间的稳定坐标：
-# read_file 输出带 ¶N 前缀，edit_file 用 paragraph_index 把匹配域
-# 从全文缩小到单段落 → 短锚点在段内几乎必然唯一。
+# 章节正文 = 空行分隔的段落块序列。¶N 数的是**正文**（¶1 = 正文第一段，标题块不算段），
+# 与提案层的段级 diff 同一个尺子、同一个 N。
+# read_file 输出带 ¶N 前缀，edit_file 用 paragraph_index 把匹配域缩到单段落；
+# 坐标对自己指的是什么毫无证据（前文插删一段，¶7 就换了内容），所以免检路径
+# 必须另带一句 `paragraph_quote` —— 引文才是判据，坐标只是加速器。
 # ─────────────────────────────────────────────
 
-def _split_paragraphs(content: str) -> list:
-    """切分段落（¶N 坐标的唯一来源就是 chapter_text.split_paragraphs）。
+def _paragraph_frame(content: str) -> tuple:
+    """¶N 寻址的准备三步：剥标题块 → 按正文切段 → （供拼回用的）正文。
 
-    这里只做转发：段号的定义必须与正文内联审阅展示的 diff 单元同源，两套切法会切出
-    两套段号 —— 模型按 ¶7 定位、界面却显示成第 6 段，这种错位比直接报错更难发现。
+    返回 `(head, body, spans)`，spans 即 `chapter_text.addressable_paragraphs` 的
+    `(start, end, text)` 表，**字符区间相对正文** —— 所以改完必须 `head + new_body`
+    拼回。标题因此结构上碰不到：段号寻址只活在正文里，改标题走它自己的 rename 语义。
+
+    尺子只有一把（addressable_paragraphs），且与提案层的段级 diff 同源：两套切法会切出
+    两套段号 —— 模型按 ¶7 定位、审阅界面却认定第 6 段，这种错位比直接报错更难发现。
+    此前 read_file/edit_file 数的是整份文件（¶1 = H1），审阅层数的是正文，恒差一格。
     """
-    from app.services.chapter.chapter_text import split_paragraphs
+    from app.services.chapter.chapter_text import addressable_paragraphs, split_title
 
-    return split_paragraphs(content)
+    head, body = split_title(content)
+    return head, body, addressable_paragraphs(content)
+
+
+def _quote_confirms_paragraph(spans: list, paragraph_index: int, quote: str) -> str:
+    """引文能不能证明 ¶N 就是模型所指的那一段 —— 成立返回空串，否则返回错误文案。
+
+    四种下落必须分开说，因为它们要求模型做的动作不一样：证据成立 / 没给证据 /
+    引文在别段（坐标漂了，直接把新的 N 报回去）/ 引文命中多处（这句话不能同时当两处用）。
+    文案写成自我纠正的形状：能一步改对的事，不该让模型先重读整章再猜。
+    """
+    from app.services.chapter.chapter_text import paragraphs_holding_quote
+
+    texts = [t for _, _, t in spans]
+    para_text = spans[paragraph_index - 1][2]
+    if not quote:
+        return (
+            f"¶{paragraph_index} 的整段操作没有给出证据：省略 old_string 时必须带 "
+            "paragraph_quote（从 read_file 里抄这段的任意一句原文，10-30 字即可）。\n"
+            f"该段当前开头：{para_text[:60]}\n"
+            "段号只说得出第几段，说不出它现在装的还是不是你读到的那段。"
+        )
+    hits = paragraphs_holding_quote(texts, quote)
+    if paragraph_index in hits and len(hits) == 1:
+        return ""
+    if not hits:
+        return (
+            f"引文「{quote[:40]}」在当前正文里找不到，¶{paragraph_index} 无法确认为目标段落。\n"
+            f"该段现在的开头：{para_text[:60]}\n"
+            "请用 read_file 重读这一章后再改。"
+        )
+    if len(hits) > 1:
+        listed = "、".join(f"¶{n}" for n in hits[:5])
+        return (
+            f"引文「{quote[:40]}」出现在 {len(hits)} 段里（{listed}），"
+            "它证明不了 ¶N 是你要的那一段。请换成只在该段出现的一次性短句，"
+            "或带上 old_string 做段内精确匹配。"
+        )
+    return (
+        f"¶{paragraph_index} 已经不是你读到的那一段了：引文「{quote[:40]}」现在在 ¶{hits[0]}"
+        f"（本章正文共 {len(texts)} 段）。请按 ¶{hits[0]} 重新提交，"
+        "或先 read_file 核对最新段号。"
+    )
+
+
+def _paragraph_out_of_range(paragraph_index: int, total: int) -> str:
+    """段号越界的说法：报出正文段数，并把"正文还没有段落"这一种分开说。
+
+    ¶0 只在 insert 模式合法（正文最前），其余模式的合法区间是 ¶1..¶N。
+    """
+    if total == 0:
+        return (
+            "这一章的正文还没有任何段落，没有段号可用。"
+            "要写第一段：write_file(mode=append) 追加，或 insert 传 paragraph_index=0。"
+        )
+    return (
+        f"段落号 ¶{paragraph_index} 越界：本章正文共 {total} 段（¶1 = 正文第一段，"
+        "标题不算段）。请用 read_file 查看章节段落编号。"
+    )
 
 
 def _chapter_line_paragraph_map(content: str) -> dict:
-    """{行号(0-based): 段落号} —— 每个段落块首行的映射，用于 read_file 加 ¶N 前缀"""
+    """{全文行号(0-based): 段落号} —— 每个段落块首行的映射，用于 read_file 加 ¶N 前缀。
+
+    标题行不进这张表：¶1 是正文第一段（与 `compute_hunks` 的段落序同一个 N）。
+    """
+    from app.services.chapter.chapter_text import split_title
+
+    head, body = split_title(content)
+    offset = head.count("\n")
     mapping = {}
     para_no = 0
     in_block = False
-    for i, line in enumerate(content.split("\n")):
+    for i, line in enumerate(body.split("\n")):
         if line.strip():
             if not in_block:
                 para_no += 1
-                mapping[i] = para_no
+                mapping[i + offset] = para_no
                 in_block = True
         else:
             in_block = False
@@ -1194,6 +1269,7 @@ async def _edit_file_fn(
     mode: str = "replace",
     replacements: Optional[list] = None,
     paragraph_index: Optional[int] = None,
+    paragraph_quote: str = "",
 ) -> ToolResult:
     """精准编辑文件（对标 Cursor 的 edit_file / trae-agent edit_tool）
 
@@ -1202,9 +1278,13 @@ async def _edit_file_fn(
     - insert：在唯一锚点 old_string 之后插入 new_string（补段落/伏笔，免整章重写）
     - multi：replacements 批量替换（每对 old_string 必须唯一匹配，任一失败则全部不写）
 
-    段落定位（paragraph_index，read_file 输出的 ¶N）：
+    段落定位（paragraph_index = read_file 输出的 ¶N，数的是正文，¶1 = 正文第一段）：
     - replace：匹配域从全文缩小到 ¶N 段内 → 短锚点在段内几乎必然唯一
-    - insert：无需 old_string，直接在 ¶N 段后插入新段落（自动补空行）
+    - replace 省略 old_string：整段替换（new_string 为空 = 删除该段）
+    - insert：免锚点直接在 ¶N 段后插入新段落；¶0 = 插到正文最前
+    后两条都**不靠段内的文字自证**，必须带 paragraph_quote（该段里的一句原文）：
+    ¶N 只说得出第几段，说不出它现在装的还是不是你读到的那段——前文插删一段，
+    ¶7 就换了内容，而"改错段"这件事不会报错。带引文才能把静默错改变成响亮拒绝。
 
     Args:
         file_path: 相对于项目根目录的文件路径
@@ -1212,7 +1292,8 @@ async def _edit_file_fn(
         new_string: replace=替换文本 / insert=要插入的内容
         mode: 编辑模式 replace / insert / multi
         replacements: multi 模式用，[{"old_string": "...", "new_string": "..."}, ...]
-        paragraph_index: 段落号（¶N，1-based），缩小匹配域/定位插入点
+        paragraph_index: 段落号（¶N，1-based；insert 可用 ¶0 表示正文最前）
+        paragraph_quote: 该段里的一句原文，用来确认这个段号还是你要改的那一段
     """
     project_path = _get_project_path()
     if not project_path:
@@ -1240,16 +1321,28 @@ async def _edit_file_fn(
 
         # ¶N 段落定位：直接在 ¶N 段后插入新段落（免锚点，自动补空行）
         if paragraph_index is not None:
-            paras = _split_paragraphs(content)
-            if not (1 <= paragraph_index <= len(paras)):
+            head, body, spans = _paragraph_frame(content)
+            if paragraph_index == 0:
+                # 正文最前：没有"那一段"可供引证，也不覆盖任何旧内容 —— 免检的那一条
+                block = new_string.strip("\n")
+                new_body = f"{block}\n\n{body}" if body.strip() else block
+                return await _apply_edit(
+                    resolved, content, head + new_body, file_path, project_path,
+                    context_line=f"正文最前 | {block.splitlines()[0][:60]}",
+                )
+            if not (1 <= paragraph_index <= len(spans)):
                 return ToolResult(
                     success=False,
-                    error=f"段落号 ¶{paragraph_index} 越界：全文共 {len(paras)} 段。请用 read_file 查看章节段落编号。",
+                    error=_paragraph_out_of_range(paragraph_index, len(spans)),
                 )
-            p_start, p_end, p_text = paras[paragraph_index - 1]
-            new_content = content[:p_end] + "\n\n" + new_string.strip("\n") + content[p_end:]
+            p_start, p_end, p_text = spans[paragraph_index - 1]
+            # 插在哪一段之后 = 一次没有内容自证的寻址，必须有引文
+            err = _quote_confirms_paragraph(spans, paragraph_index, paragraph_quote)
+            if err:
+                return ToolResult(success=False, error=err)
+            new_body = body[:p_end] + "\n\n" + new_string.strip("\n") + body[p_end:]
             return await _apply_edit(
-                resolved, content, new_content, file_path, project_path,
+                resolved, content, head + new_body, file_path, project_path,
                 context_line=f"¶{paragraph_index} 段后 | {p_text.splitlines()[-1][:60]}",
             )
 
@@ -1304,45 +1397,55 @@ async def _edit_file_fn(
     # ── replace（默认）：精准替换 ──
 
     # ¶N 段落定位：匹配域从全文缩小到单段落（短锚点在段内几乎必然唯一）；
-    # 省略 old_string = 整段替换（new_string 为空 = 删除该段），免精确匹配整段原文。
+    # 省略 old_string = 整段替换（new_string 为空 = 删除该段），此时没有任何段内
+    # 文字自证，必须另给 paragraph_quote —— 段号会漂，漂了不报错，只是改错一段。
     if paragraph_index is not None:
-        paras = _split_paragraphs(content)
-        if not (1 <= paragraph_index <= len(paras)):
+        head, body, spans = _paragraph_frame(content)
+        if not (1 <= paragraph_index <= len(spans)):
             return ToolResult(
                 success=False,
-                error=f"段落号 ¶{paragraph_index} 越界：全文共 {len(paras)} 段。请用 read_file 查看章节段落编号。",
+                error=_paragraph_out_of_range(paragraph_index, len(spans)),
             )
-        p_start, p_end, p_text = paras[paragraph_index - 1]
+        p_start, p_end, p_text = spans[paragraph_index - 1]
 
-        # 整段替换 / 删除
+        # 整段替换 / 删除：唯一一条"坐标免检"的老路，从这里开始必须有证据
         if not old_string:
+            err = _quote_confirms_paragraph(spans, paragraph_index, paragraph_quote)
+            if err:
+                return ToolResult(success=False, error=err)
             block = new_string.strip("\n")
             if block:
-                new_content = content[:p_start] + block + content[p_end:]
+                new_body = body[:p_start] + block + body[p_end:]
                 op = "替换"
             else:
                 # 删除该段：一并清掉段落间的分隔空行，避免残留空行
-                prefix = content[:p_start].rstrip("\n")
-                suffix = content[p_end:].lstrip("\n")
-                new_content = prefix + ("\n\n" + suffix if prefix and suffix else suffix)
+                prefix = body[:p_start].rstrip("\n")
+                suffix = body[p_end:].lstrip("\n")
+                new_body = prefix + ("\n\n" + suffix if prefix and suffix else suffix)
                 op = "删除"
             return await _apply_edit(
-                resolved, content, new_content, file_path, project_path,
+                resolved, content, head + new_body, file_path, project_path,
                 context_line=f"¶{paragraph_index} 段{op} | {p_text.splitlines()[0][:40]}",
             )
+
+        # old_string 本身就是内容证据；此时再给一句引文也一并验（传了就要成立）
+        if paragraph_quote:
+            err = _quote_confirms_paragraph(spans, paragraph_index, paragraph_quote)
+            if err:
+                return ToolResult(success=False, error=err)
 
         status, result = _match_unique(p_text, old_string)
         if status == "ok":
             rel_s, rel_e, orig = result
             abs_s, abs_e = p_start + rel_s, p_start + rel_e
-            new_content = content[:abs_s] + new_string + content[abs_e:]
-            line_start = content.rfind('\n', 0, abs_s) + 1
-            line_end = content.find('\n', abs_e)
+            new_body = body[:abs_s] + new_string + body[abs_e:]
+            line_start = body.rfind('\n', 0, abs_s) + 1
+            line_end = body.find('\n', abs_e)
             if line_end == -1:
-                line_end = len(content)
+                line_end = len(body)
             return await _apply_edit(
-                resolved, content, new_content, file_path, project_path,
-                context_line=f"¶{paragraph_index} | {content[line_start:line_end]}",
+                resolved, content, head + new_body, file_path, project_path,
+                context_line=f"¶{paragraph_index} | {body[line_start:line_end]}",
             )
         if status == "multi":
             return ToolResult(
@@ -1433,9 +1536,12 @@ edit_file_tool = Tool(
         "1. replace（默认）: old_string 唯一匹配后替换为 new_string——适合改称呼/润色一句/修正错误\n"
         "2. insert: 在唯一锚点 old_string 之后插入 new_string——适合中间补段落/插伏笔，免整章重写\n"
         "3. multi: replacements 批量替换多处（每对 old_string 须唯一；任一失败则全部不写）——适合多段润色一次完成\n"
-        "段落定位（编辑章节正文优先用）：read_file 输出章节时带 ¶N 段落号，传 paragraph_index=N 后——\n"
+        "段落定位（编辑章节正文优先用）：read_file 输出章节时带 ¶N 段落号（数的是正文，¶1 = 正文第一段，标题不算段），传 paragraph_index=N 后——\n"
         "replace 的匹配域缩小到该段内（段内短锚点即唯一）；省略 old_string 整段替换该段（new_string 为空则删除该段）；\n"
-        "insert 免锚点直接在该段后插入新段落。\n"
+        "insert 免锚点直接在该段后插入新段落（paragraph_index=0 插到正文最前）。\n"
+        "段号会漂：前文插一段或删一段，¶7 就换成了别的内容，而按段号整段替换/插入不会报错、只会改错段。\n"
+        "所以省略 old_string 的整段替换、删除、按段插入都必须带 paragraph_quote——从 read_file 里抄这句改动所在段落的任意一句原文（10-30 字），"
+        "它证明这个段号现在装的还是你要改的那一段；对不上会直接告诉你它现在在第几段。"
         "old_string 必须唯一匹配；空白字符（空格/空行）与磁盘不完全一致时会自动归一化匹配，"
         "但 old_string 越长越容易多处匹配，建议用含独特标点（句号/逗号/引号）的 1-2 句短锚点。"
         "new_string 必须与 old_string 不同；若文本无需修改，请不要调用本工具。比 write_file 更高效、更安全。"
@@ -1456,7 +1562,10 @@ edit_file_tool = Tool(
                       description="multi 模式用：替换对列表 [{'old_string':'...','new_string':'...'}, ...]",
                       required=False, items={"type": "object"}),
         ToolParameter(name="paragraph_index", type=ParameterType.INTEGER,
-                      description="段落号 ¶N（read_file 章节输出中标注）。replace=匹配域缩小到该段内；insert=免锚点在该段后插入新段落",
+                      description="段落号 ¶N（read_file 章节输出中标注，数的是正文，¶1 = 正文第一段）。replace=匹配域缩小到该段内；insert=免锚点在该段后插入新段落，0=插到正文最前",
+                      required=False),
+        ToolParameter(name="paragraph_quote", type=ParameterType.STRING,
+                      description="该段里的一句原文（从 read_file 抄，10-30 字）。省略 old_string 的整段替换/删除、以及按段插入必需：段号会漂，引文才证明这个段号还是你要改的那一段",
                       required=False),
     ],
     function=_edit_file_fn,

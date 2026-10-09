@@ -49,7 +49,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 import tempfile
 import time
@@ -61,7 +60,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import format_id, parse_id
-from app.services.chapter.chapter_text import body_of, split_paragraphs
+from app.services.chapter.chapter_text import body_of, collapse_ws, split_paragraphs
 from app.tools.diff import compute_unified_diff, diff_stats
 
 logger = get_logger(__name__)
@@ -89,16 +88,18 @@ _REJECTED_GLOB = f"{REJECTED_PREFIX}*.json"
 # （判据见 `rejected_review_note`），所以不需要无限留。
 MAX_REJECTED_PER_CHAPTER = 20
 
-_WS = re.compile(r"\s+")
-
 
 def _normalize(text: str) -> str:
-    """段落比对用的归一化：折叠一切空白。
+    """段落比对用的归一化：折叠一切空白（尺子在 `chapter_text.collapse_ws`）。
+
+    与 ¶N 的引文判据共用同一把尺子：两处各写一份"怎么算同一句话"，迟早会在
+    同一章上判出两个不同的答案 —— 而这两处本来就在同一条链上（模型按 ¶N 改 →
+    闸门算 hunk → 采纳时再定位一遍）。
 
     与 file_tools._fuzzy_spans 同一动机 —— 模型给的文本里空格/全角空格/换行
-    与磁盘上不一致是常态，严格相等会让大量真实存在的改动被判成"找不到"。
+    与磁盘不一致是常态，严格相等会让大量真实存在的改动被判成"找不到"。
     """
-    return _WS.sub("", text or "")
+    return collapse_ws(text)
 
 
 @dataclass(frozen=True)
