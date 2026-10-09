@@ -62,9 +62,11 @@ class GlobalIndexBuilder:
         logger.info(f"🚀 开始构建全局索引: work_id={self.work_id}, 章节数={len(chapters)}")
         
         try:
-            # 初始化L1提取器
-            await self.extractor.initialize()
-            
+            # 提取器没有需要"初始化"的东西：图谱在 44acadd92 改成 L1 的现算投影之后，
+            # `UnifiedIndexExtractor.initialize()`（KuzuDB 客户端建连）整个方法被删，
+            # 而这一行调用点没跟着删——它一直在这里等着第一次真跑（构建主链此前
+            # 只有桩级覆盖，见 tests/test_understanding_build_path.py）。
+
             # Phase 1: 构建 L1 层（增量提取 + 缺失检测）
             logger.info(f"\n{'='*60}")
             logger.info(f"Phase 1: L1 层提取（增量 + 缺失检测）")
@@ -136,14 +138,11 @@ class GlobalIndexBuilder:
                 # 🔥 通知进度已完成（所有章节都已索引）
                 if progress_callback:
                     progress_callback(len(chapters), len(chapters), "building_l1")
-                # 🔥 从存储中加载已有的 L1 数据，用于 Ln 聚合
+                # 稳态本轮没有新提取，空表就是它的真话。
+                # 以前这里要把每章 L1 从盘上读一遍"用于 Ln 聚合"——可 Ln 用的是下面
+                # 按章节清单现加载的 all_l1_data，这一遍读完没人接手。2000 章的书
+                # 开着不动也要读两遍 2000 个 JSON，正是 T3 承诺"稳态是纯读"里最贵的那种。
                 l1_data = []
-                for chapter in chapters:
-                    chapter_id = chapter["id"]
-                    l1 = self.l1_store.get_l1(chapter_id)
-                    if l1:
-                        l1_data.append(l1)
-                logger.info(f"  📚 已加载 {len(l1_data)} 个 L1 单元")
             
             # Phase 2: 构建 L2 层（剧情弧）
             logger.info(f"\n{'='*60}")
@@ -218,7 +217,12 @@ class GlobalIndexBuilder:
             stats = {
                 "work_id": self.work_id,
                 "total_chapters": len(chapters),
-                "l1_count": len(l1_data),
+                # 两个数不许共用一个名字：`l1_count` 在这里一度装的是"本轮新提取几章"，
+                # 而端点的 `IndexStatsResponse.l1_count` 声明的是"已索引章节数"
+                # （global_index.py:48）——同一个词两处各说各话，且这个字段零消费者，
+                # 说谎没人会发现。稳态下 l1_extracted 必须是 0，它是这条链"纯读"的凭据。
+                "l1_extracted": len(l1_data),
+                "l1_total": len(all_l1_data),
                 "top_layer": top_layer,
                 "layers": list(all_layers.keys()),
                 "duration_seconds": duration,
@@ -230,7 +234,7 @@ class GlobalIndexBuilder:
             logger.info(f"🎉 全局索引构建完成!")
             logger.info(f"{'='*60}")
             logger.info(f"  总章节数: {stats['total_chapters']}")
-            logger.info(f"  L1 章节: {stats['l1_count']}")
+            logger.info(f"  L1 单元: {stats['l1_total']}（本轮重新提取 {stats['l1_extracted']} 章）")
             logger.info(f"  层级: {' → '.join(stats['layers'])}")
             logger.info(f"  顶层: {top_layer}")
             logger.info(f"  总耗时: {stats['duration_minutes']:.2f} 分钟")
