@@ -268,10 +268,20 @@ DeepSeek V4 的**自动前缀缓存**是整个系统 token 成本控制的基石
 ```
 
 渲染链：`get_prompt_registry().render()` → `TemplateContext`（角色 / 工具描述 / 规则 / 上下文段）→
-`render_jinja_template()`。上下文段由 `providers.BUILTIN_SECTIONS` 提供 7 个注册项
-（`chapter_context` / `character_state` / `plot_phase` / `recent_summaries` / `outline_context` /
-`current_context` / `quality_debt`），但 **agent.system 只声明 `current_context` 为 optional**
-——其余段不再默认注入，改为 LLM 用工具按需读取。
+`render_jinja_template()`。上下文段由 `providers.BUILTIN_SECTIONS` 提供 **9 个注册项**
+（`chapter_context` / `story_so_far` / `character_state` / `plot_phase` / `recent_summaries` /
+`outline_context` / `current_context` / `quality_debt` / `index_coverage`），而真正进不进上下文由
+`agent_node._build_dynamic_context` 那份 `optional` 清单决定（v1.11 现状为 7 项：
+`current_context` / `story_so_far` / `recent_summaries` / `character_state` / `outline_context` /
+`index_coverage` / `quality_debt`）——骨架类必须喂到嘴边（写续写的模型不知道自己没读过第 7 章，
+它不会去查，只会编），其余（原文、完整账本、伏笔清单、写作规则）改为 LLM 用工具按需读取。
+`index_coverage` 与 `quality_debt` 属"能力缺口 / 现稿重算的投影"类，无缺口、无债时是空串 ⇒ 零 token。
+
+> **一处踩过两代的坑**（`docs/creation-scenarios.md` §八.8、㊖）：本节曾写"agent.system 只声明
+> `current_context` 为 optional"，而 `quality_debt` **注册了却没挂进那份清单**——每章的审计照跑、
+> 债照记，模型一个字都没收到。**注册 ≠ 挂载**，判据钉在
+> `tests/test_quality_debt.py::test_the_debt_section_is_mounted_where_the_model_will_see_it`
+> （直接断那份清单里有这个名字）。
 
 **压缩**：System Prompt 是每个请求的开销，压缩它等于压缩所有请求。历史上做过一次 69% 的压缩
 （2961 → 933 字符，当时的测量），手法是：
