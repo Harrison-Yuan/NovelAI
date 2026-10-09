@@ -426,19 +426,23 @@ def current_context_section(state: dict) -> str:
 
 
 def quality_debt_section(state: dict) -> str:
-    """L2 质量债务：待回收的质量问题摘要（按作品取，A 书的债不端给 B 书）"""
+    """质量债：现稿重算还会发现的问题（按作品取，A 书的债不端给 B 书）
+
+    它是**投影**不是账本 —— 作者改掉那段，这条就自动消失，不需要 TTL、不需要谁销账。
+    改造前它住在进程字典里（重启即忘），而这段还注册着却没挂进注入清单：
+    每章记债、每轮白记，模型一个字都没看到。
+
+    无债时返回空串：稳态零 token 是这条注入能常驻的前提（与 index_coverage 同一条纪律）。
+    """
     try:
-        from app.services.quality import get_quality_debt_summary
+        from app.services.quality import compute_quality_debt, debt_to_prompt
 
         project_path = _run_project_path()
         if not project_path:
             return ""
-        debt = get_quality_debt_summary(project_path)
-        if debt:
-            return debt + "\n"
+        return debt_to_prompt(compute_quality_debt(project_path))
     except Exception:
-        pass
-    return ""
+        return ""
 
 
 def index_coverage_section(state: dict) -> str:

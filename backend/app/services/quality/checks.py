@@ -1,15 +1,20 @@
 """
-质量闭环 — 质量检查实现
+质量闭环 — 机械检查（免费、可重算、纯函数）
 
-将 agent_node.py 的 _self_review 函数中的检查逻辑结构化，
-每个检查维度一个纯函数。
+每个维度一个纯函数，再由 `CHECKS` 注册表统一对外：`scan_body` 是质量债唯一的扫描入口。
+注册表与 `QualityDimension` 之间由封条对齐（`test_every_dimension_has_an_implementing_check`）
+—— 这个枚举曾有六个值，其中三个没有任何实现产地，读代码的人以为它们在跑。
+
+不在这里的东西：**任何调用模型的检查**。轮内每次写章都叫一次 LLM 去"评估逻辑一致性"，
+判据是"回答里没有『无问题』『一致』就算有问题"（把模型的沉默当罪证），产物进 prompt
+却没有下家 —— 已删。跨章一致性属于两份来源对账，不是对一份正文的扫描，不住这里。
 """
 
-from typing import List, Optional
+from dataclasses import dataclass
+from typing import Callable, List, Tuple
 
 from app.core.logging_config import get_logger
 from app.services.quality.types import (
-    AuditResult,
     IssueSeverity,
     QualityDimension,
     QualityIssue,
@@ -39,14 +44,21 @@ def check_ai_patterns(text: str) -> List[QualityIssue]:
                 signature=f"ai_pattern:{scan.get('signature', 'general')}",
             ))
             # 各具体问题
+            # ⚠️ 两处字段名的坑，都踩过：
+            # · `_scan_ai_patterns` 产出的是 `type`/`detail`/`severity`，**没有** `description`
+            #   /`location`/`suggestion` —— 早先按那些键取，每条明细都是一句空话；
+            # · signature 必须细到"这一个具体表现"。曾用 `ai_pattern:{kind}`，而"疑似AI味用词"
+            #   这个 kind 下「仿佛」出现 3 次与「似乎」出现 2 次是**两件可分别改的事**，
+            #   粗归并直接把后者吞掉 —— 少报比多报更难发现，因为它看起来一切正常。
             for item in scan.get("issues", []):
+                kind = item.get("type", "unknown")
+                detail = item.get("detail", "")
                 issues.append(QualityIssue(
                     dimension=QualityDimension.AI_PATTERN,
                     severity=IssueSeverity.HIGH if item.get("severity") == "high" else IssueSeverity.LOW,
-                    summary=item.get("description", ""),
-                    location=item.get("location", ""),
+                    summary=f"{kind}：{detail}" if detail else kind,
                     suggestion=item.get("suggestion", ""),
-                    signature=f"ai_pattern:{item.get('type', 'unknown')}",
+                    signature=f"ai_pattern:{kind}:{detail}",
                 ))
     except Exception as e:
         logger.debug(f"AI味自检失败: {e}")
@@ -175,129 +187,33 @@ def check_rhythm(text: str) -> List[QualityIssue]:
 
 
 # ═══════════════════════════════════════════════════════════
-# 维度4: LLM 逻辑一致度检查
+# 注册表：维度与实现的对应只在这一处
 # ═══════════════════════════════════════════════════════════
 
-async def check_logical(text: str, llm_provider=None) -> List[QualityIssue]:
-    """LLM 逻辑一致度检查（核心维度，需一次小 LLM 调用）"""
-    issues: List[QualityIssue] = []
-    if not llm_provider or len(text) < 200:
-        return issues
+@dataclass(frozen=True)
+class Check:
+    """一个维度 = 一个函数。加维度必须在这里注册，否则封条红
+    （`QualityDimension` 与实现两套各说各话，就是本次要收掉的那笔欠账）。"""
 
-    try:
-        review_prompt = (
-            "用1句话评估这段内容的逻辑一致性"
-            "(角色行为/时间线/因果链):\n"
-            f"{text[:1000]}"
-        )
-        response = await llm_provider.chat(
-            messages=[{"role": "user", "content": review_prompt}],
-            max_tokens=100,
-        )
-        result = (
-            response.content
-            if hasattr(response, "content")
-            else str(response)
-        ).strip()
-
-        if result and "无问题" not in result and "一致" not in result:
-            # 判断严重程度
-            severity = IssueSeverity.MEDIUM
-            if any(w in result for w in ["矛盾", "错误", "不一致"]):
-                severity = IssueSeverity.HIGH
-
-            issues.append(QualityIssue(
-                dimension=QualityDimension.LOGICAL,
-                severity=severity,
-                summary=result[:200],
-                suggestion="检查相关章节的角色动机和时间线",
-                signature="logical:inconsistency",
-            ))
-    except Exception as e:
-        logger.debug(f"逻辑检查失败: {e}")
-
-    return issues
+    dimension: QualityDimension
+    run: Callable[[str], List[QualityIssue]]
 
 
-# ═══════════════════════════════════════════════════════════
-# 综合审计入口
-# ═══════════════════════════════════════════════════════════
+CHECKS: Tuple[Check, ...] = (
+    Check(QualityDimension.AI_PATTERN, check_ai_patterns),
+    Check(QualityDimension.STRUCTURAL, check_structural),
+    Check(QualityDimension.RHYTHM, check_rhythm),
+)
 
-async def audit_text(
-    text: str,
-    llm_provider=None,
-    skip_logical: bool = False,
-) -> AuditResult:
-    """对文本执行全面质量审计
 
-    Args:
-        text: 待审计文本
-        llm_provider: LLM 提供商（用于逻辑检查）
-        skip_logical: 是否跳过 LLM 逻辑检查（节省开销）
+def scan_body(body: str) -> List[QualityIssue]:
+    """对一份**正文**跑完全部机械检查。免费、无状态、可重算。
 
-    Returns:
-        AuditResult
+    调用方传 `body_of(text)`（不含 H1）：标题行不是稿件正文，拿它去数对话密度、
+    判章尾总结体都是假信号。各检查函数里仍留着自剥标题的兜底，那是给
+    `deslop_chapter` 这类直接吃整份文件的调用路径用的，不是第二把尺子。
     """
-    all_issues: List[QualityIssue] = []
-    dims_checked: List[QualityDimension] = []
-
-    # 规则维度（免费）
-    ai_issues = check_ai_patterns(text)
-    if ai_issues:
-        all_issues.extend(ai_issues)
-    dims_checked.append(QualityDimension.AI_PATTERN)
-
-    structural_issues = check_structural(text)
-    if structural_issues:
-        all_issues.extend(structural_issues)
-    dims_checked.append(QualityDimension.STRUCTURAL)
-
-    rhythm_issues = check_rhythm(text)
-    if rhythm_issues:
-        all_issues.extend(rhythm_issues)
-    dims_checked.append(QualityDimension.RHYTHM)
-
-    # LLM 维度
-    if not skip_logical:
-        logical_issues = await check_logical(text, llm_provider)
-        if logical_issues:
-            all_issues.extend(logical_issues)
-        dims_checked.append(QualityDimension.LOGICAL)
-
-    # 汇总
-    high_count = len([i for i in all_issues if i.severity in (
-        IssueSeverity.HIGH, IssueSeverity.CRITICAL
-    )])
-    total_count = len(all_issues)
-
-    if total_count == 0:
-        summary = "质量良好，未发现问题"
-    elif high_count == 0:
-        # 🔥 报告带问题摘要（最多前 2 条），避免用户追问"什么问题"
-        _DIM_CN = {
-            "ai_pattern": "AI味",
-            "structural": "结构",
-            "rhythm": "节奏",
-            "logical": "逻辑",
-            "repetition": "重复",
-            "consistency": "一致性",
-        }
-        _detail = "；".join(
-            f"{_DIM_CN.get(i.dimension.value, i.dimension.value)}"
-            f"{('[' + i.location + ']') if i.location else ''}: {i.summary[:24]}"
-            for i in all_issues[:2] if i.summary.strip()
-        )
-        summary = f"发现 {total_count} 个低级问题（{_detail}），可忽略或选择性修复"
-    else:
-        summary = f"发现 {high_count} 个高风险问题（共 {total_count} 个）"
-
-    score = max(0.0, 1.0 - (high_count * 0.2 + (total_count - high_count) * 0.05))
-    passed = high_count == 0
-
-    return AuditResult(
-        dimensions_checked=dims_checked,
-        issues=all_issues,
-        passed=passed,
-        summary=summary,
-        score=score,
-    )
+    found: List[QualityIssue] = []
+    for check in CHECKS:
+        found.extend(check.run(body))
+    return found

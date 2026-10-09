@@ -1,143 +1,61 @@
 """
 质量闭环 — 类型定义
 
-审计维度 + 修复策略 + 质量债务 的统一类型。
+只留**有产地的**类型：`QualityDimension` 的每一个值都必须被 `checks.CHECKS` 注册，
+这条对齐由封条（`test_every_dimension_has_an_implementing_check`）而不是由记忆维持。
+
+删掉的两组东西，各自记一句为什么，免得下一个人再把它们补回来：
+
+· `LOGICAL` / `REPETITION` / `CONSISTENCY` 三个枚举值**没有任何检查函数产出**
+  （§八.6 登记过：读代码的人会以为一致性检查存在，而它从未存在）。跨章一致性是两份
+  来源对账，不是对一份正文的扫描，它该在自己的模块里带着实现出生，而不是住在枚举里占位。
+· `AuditResult` / `RepairAction` / `RepairStrategy` / `QualityDebtLedger`：分别是
+  "评错了对象的收尾审计"、"零生产调用方的修复阶梯"、"进程内的那本债账"的形状。
+  它们不是被"暂时停用"，是**没有下家**——留着就是让代码读起来像有一条闭合的环。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional
 
 
 # ═══════════════════════════════════════════════════════════
-# 质量检查维度
+# 质量检查维度（与 checks.CHECKS 一一对应）
 # ═══════════════════════════════════════════════════════════
 
 class QualityDimension(str, Enum):
-    """质量检查维度"""
-    AI_PATTERN = "ai_pattern"              # AI 味自检（改稿提示）
-    STRUCTURAL = "structural"              # 结构完整性（开头钩子/章尾总结/对话密度）
-    RHYTHM = "rhythm"                      # 节奏（长句/无对话段落）
-    LOGICAL = "logical"                    # 逻辑一致度（角色行为/时间线/因果链）
-    REPETITION = "repetition"              # 重复控制
-    CONSISTENCY = "consistency"            # 前后一致性（角色/设定/世界观）
+    """能用一次免费扫描判定的维度。加一个值就必须注册一个检查函数。"""
+
+    AI_PATTERN = "ai_pattern"      # AI 味用词/句式（改稿提示，不是 AI 来源判定）
+    STRUCTURAL = "structural"      # 结构（章尾总结体、对话密度失衡）
+    RHYTHM = "rhythm"              # 节奏（连排长句、长时间无对话/动作）
 
 
 class IssueSeverity(str, Enum):
-    """问题严重级别"""
-    LOW = "low"           # 可忽略，仅记录
-    MEDIUM = "medium"     # 建议修复，不影响可读性
-    HIGH = "high"         # 必须修复，影响阅读体验
-    CRITICAL = "critical" # 致命问题，需整章重写
+    """三档，每档都有产地：LOW 只报不进债，MEDIUM/HIGH 进债。"""
+
+    LOW = "low"          # 可忽略：提一句，不占债的额度
+    MEDIUM = "medium"    # 建议修
+    HIGH = "high"        # 该修
 
 
 # ═══════════════════════════════════════════════════════════
-# 质量检查结果
+# 单次发现
 # ═══════════════════════════════════════════════════════════
 
-@dataclass
+@dataclass(frozen=True)
 class QualityIssue:
-    """单个质量问题"""
+    """一个检查对一份正文的一次发现。
+
+    frozen 不是装饰：它会被投影拿去按 `signature` 归并、按 severity 过滤，
+    可变的话"同一件事"就可能在一次计算里变成两件事。
+    """
+
     dimension: QualityDimension
     severity: IssueSeverity
-    summary: str                          # 问题概述（一句话）
-    detail: str = ""                      # 详细描述
-    location: str = ""                    # 问题位置（如"第3段"、"章尾"）
-    suggestion: str = ""                  # 修复建议
-    signature: str = ""                   # 问题签名（用于归并同类问题）
-
-
-@dataclass
-class AuditResult:
-    """单次审计结果"""
-    dimensions_checked: List[QualityDimension]
-    issues: List[QualityIssue]            # 发现的全部问题
-    passed: bool                          # True = 无 high/critical 问题
-    summary: str = ""                     # 总体评价（一句话）
-    score: float = 1.0                    # 质量评分 0.0-1.0
-
-    @property
-    def high_issues(self) -> List[QualityIssue]:
-        return [i for i in self.issues if i.severity in (IssueSeverity.HIGH, IssueSeverity.CRITICAL)]
-
-    @property
-    def fixable(self) -> bool:
-        """是否可自动修复"""
-        return len(self.high_issues) <= 3  # 超出 3 个高风险问题需人工介入
-
-
-# ═══════════════════════════════════════════════════════════
-# 修复策略
-# ═══════════════════════════════════════════════════════════
-
-class RepairStrategy(str, Enum):
-    """修复策略阶梯"""
-    PATCH = "patch"                    # 局部补丁（edit_file）
-    HEAVY_REPAIR = "heavy_repair"      # 整章重写（write_file + extract）
-    REPLAN = "replan"                  # 重新规划（影响后续章节）
-    DEFER = "defer"                    # 暂存为质量债务
-
-
-@dataclass
-class RepairAction:
-    """一次修复操作"""
-    strategy: RepairStrategy
-    target_chapter_no: int             # 目标章节身份（chapter_no，不是第几章）
-    issues: List[QualityIssue]         # 要修复的问题
-    patch_content: str = ""            # patch 的内容（仅 PATCH 策略）
-    patch_instructions: str = ""       # 修复指令（给 LLM 参考）
-    expected_rounds: int = 1           # 预计工具调用轮次
-
-
-# ═══════════════════════════════════════════════════════════
-# 质量债务
-# ═══════════════════════════════════════════════════════════
-
-@dataclass
-class QualityDebtItem:
-    """单条质量债务"""
-    chapter_no: int                    # 不可变章节身份
-    timestamp: str
-    issue_signature: str               # 问题签名
-    summary: str                       # 问题描述
-    severity: IssueSeverity
-    attempt_count: int = 0             # 已尝试修复次数
-    repair_strategies_tried: List[RepairStrategy] = field(default_factory=list)
-
-
-@dataclass
-class QualityDebtLedger:
-    """质量债务账本"""
-    debts: Dict[str, QualityDebtItem] = field(default_factory=dict)
-    """key = f'{chapter_no}:{issue_signature}'"""
-
-    def add(self, item: QualityDebtItem) -> None:
-        key = f"{item.chapter_no}:{item.issue_signature}"
-        if key in self.debts:
-            self.debts[key].attempt_count += 1
-        else:
-            self.debts[key] = item
-
-    def get_pending(self) -> List[QualityDebtItem]:
-        return [d for d in self.debts.values() if d.attempt_count < 3]
-
-    def summary(self) -> str:
-        """待回收债务（注入 system prompt）。
-
-        条目里给的是 chapter_no 的规范形态，不是"第几章"：这段文字会被模型
-        当作下一步动作的依据，而"第 N 章"在删过章的书里指不到它原本那一章。
-        """
-        from app.services.chapter.chapter_identity import format_id
-
-        pending = self.get_pending()
-        if not pending:
-            return ""
-        lines = ["## 质量待回收"]
-        for d in pending:
-            lines.append(
-                f"- {format_id(d.chapter_no)}: {d.summary} "
-                f"({d.severity.value}, 已尝试{d.attempt_count}次)"
-            )
-        return "\n".join(lines)
+    summary: str                 # 问题概述（一句话）
+    detail: str = ""             # 详细描述
+    location: str = ""           # 问题位置（如"章尾"）
+    suggestion: str = ""         # 修复建议
+    signature: str = ""          # "同一件事"的判据（归并同类用它，不是计数）

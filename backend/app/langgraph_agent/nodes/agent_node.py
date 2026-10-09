@@ -113,7 +113,10 @@ def _build_dynamic_context(state: AgentState) -> str:
     · outline_context —— 大纲与当前位置（写偏了模型能看见自己偏了）
 
     其余（原文、完整账本、伏笔清单、写作规则）一律按需读取；
-    index_coverage 是"能力缺口"提示而非业务状态，无缺口时零 token。
+    index_coverage 是"能力缺口"提示而非业务状态，无缺口时零 token；
+    quality_debt 同理——它是**按现稿重算的投影**，正文改掉那段就自动消失。
+    （这条曾注册在 BUILTIN_SECTIONS 里却没挂进下面这份清单：每章的审计照跑、债照记，
+    模型一个字都没收到。挂上它才是"闭环"，否则只是"闭环"两个字。）
     """
     from app.prompt_registry import build_context_sections
 
@@ -124,6 +127,7 @@ def _build_dynamic_context(state: AgentState) -> str:
         "character_state",
         "outline_context",
         "index_coverage",
+        "quality_debt",
     ]
 
     context_text, _section_map, _dropped = build_context_sections(
@@ -642,124 +646,6 @@ def _is_substantive(text: str) -> bool:
     return True
 
 
-async def _self_review(llm, final_output: str, user_input: str) -> None:
-    """🔥 多视角审查：规则覆盖4个维度（对标 oh-story 审查系统）
-
-    维度1: AI 味自检 (规则，免费)
-    维度2: 逻辑一致度 (LLM，100 tokens)
-    维度3: 结构完整性 (规则，免费)  ← P8新增
-    维度4: 节奏检测 (规则，免费)    ← P8新增
-    """
-    if len(final_output) < 200:
-        return
-
-    issues_found = []
-    try:
-        # ─── 维度1: AI 味自检 (已有) ───
-        from app.tools.knowledge.deslop_tool import _scan_ai_patterns
-        scan = _scan_ai_patterns(final_output)
-        if scan["total_issues"] > 0:
-            high = scan["severity_counts"]["high"]
-            if high > 0:
-                issues_found.append(f"AI味: {scan['summary']}")
-
-        # ─── 维度3: 结构完整性 (规则, 免费) ───
-        body = final_output.strip()
-        # 去掉标题行
-        if body.startswith('#'):
-            nl = body.find('\n\n')
-            if nl > 0:
-                body = body[nl+2:]
-
-        # 3a. 检查开头有钩子（非天气/风景/日常开头）
-        first_100 = body[:100].strip()
-        boring_openings = ["天", "阳光", "风", "雨", "清晨", "傍晚", "街", "房", "窗", "在"]
-        has_boring_open = any(first_100.startswith(w) for w in boring_openings)
-        if has_boring_open and "一" not in first_100[:3]:  # "一声枪响" = 不是无聊开头
-            pass  # 仅记录，不阻断
-
-        # 3b. 检查章尾不是总结式结尾
-        last_100 = body[-150:].strip()
-        summary_endings = ["终于明白", "终于理解", "一切尽在", "人生就是", "注定", "命运",
-                          "这一夜", "这一刻", "从今以后", "他不知道", "更大的风暴"]
-        for pattern in summary_endings:
-            if pattern in last_100:
-                issues_found.append(f"结构: 章尾疑似总结体「{pattern}...」")
-                break
-
-        # 3c. 检查对话密度
-        total_lines = body.count('\n') + 1
-        dialog_lines = sum(1 for line in body.split('\n') if line.strip().startswith(('"', '"', '「', '「')))
-        dialog_ratio = (dialog_lines / max(total_lines, 1)) * 100
-        if dialog_ratio < 30 and total_lines > 20:
-            pass  # 仅记录
-        if dialog_ratio > 75 and total_lines > 20:
-            issues_found.append(f"结构: 对话密度 {dialog_ratio:.0f}%（>75%可能碎片化）")
-
-        # ─── 维度4: 节奏检测 (规则, 免费) ───
-        # 4a. 连续长句检测
-        sentences = [s.strip() for s in body.replace('！', '。').replace('？', '。').split('。') if s.strip()]
-        long_seq = 0
-        max_long_seq = 0
-        for s in sentences:
-            if len(s) > 25:
-                long_seq += 1
-                max_long_seq = max(max_long_seq, long_seq)
-            else:
-                long_seq = 0
-        if max_long_seq > 5:
-            issues_found.append(f"节奏: 连续 {max_long_seq} 句长句(>25字)，建议插入短句/对话换气")
-
-        # 4b. 连续无对话段落
-        lines = body.split('\n')
-        no_dialog_seq = 0
-        max_no_dialog = 0
-        for line in lines:
-            stripped = line.strip()
-            if stripped and not stripped.startswith(('"', '"', '「', '「')) and '说' not in stripped and '问' not in stripped:
-                no_dialog_seq += 1
-                max_no_dialog = max(max_no_dialog, no_dialog_seq)
-            else:
-                no_dialog_seq = 0
-        if max_no_dialog > 8:
-            issues_found.append(f"节奏: 连续 {max_no_dialog} 行无对话/动作")
-
-        # ─── 汇总规则结果 ───
-        if issues_found:
-            await push_notice(
-                f"🔍 结构/节奏审查: {'; '.join(issues_found[:3])}", kind="quality",
-            )
-
-        # ─── 维度2: LLM 兜底 (核心一致度) ───
-        review_prompt = (
-            "用1句话评估这段内容的逻辑一致性(角色行为/时间线/因果链):\n"
-            f"{final_output[:1000]}"
-        )
-        try:
-            response = await llm.chat(
-                messages=[{"role": "user", "content": review_prompt}],
-                # 🔥 关思考：一句话判定属抽取型任务，不需要推理链。V4 默认 thinking=enabled，
-                # 而思考与正文共享 max_tokens——100 的预算会被 reasoning_content 吃满，
-                # 返回 finish_reason=length + content 空，这条审查静默失效（外层 pass 吞掉了原因）。
-                # 与本仓既有约定同源（unified_index_extractor / ln_recursive_builder 的
-                # "JSON 提取必须关思考模式"）。
-                # temperature 必须显式给：思考模式下它被 API 忽略，关掉后 0.7 的默认值会突然生效
-                # 造成行为漂移，这里对齐仓内抽取类任务的 0.3。
-                temperature=0.3,
-                thinking={"type": "disabled"},
-                max_tokens=200,
-            )
-            result = (response.content if hasattr(response, 'content') else str(response)).strip()
-            if result and "无问题" not in result and "一致" not in result:
-                await push_notice(f"🔍 逻辑审查: {result}", kind="quality")
-        except Exception as e:
-            # 只降级不阻断主流程，但必须留痕：外层静默 pass 会把"预算不足导致空返回"
-            # 伪装成"模型认为没问题"，是本仓反复踩过的排查黑洞。
-            logger.info(f"逻辑审查跳过（不影响主流程）: {e}")
-    except Exception:
-        pass
-
-
 # ═══════════════════════════════════════════════════════════
 # conversation_history 构建
 # ═══════════════════════════════════════════════════════════
@@ -948,7 +834,6 @@ async def agent_node(state: AgentState, runtime,
     # 每个"正文轮尘埃落定"的地方都要赋值，最后写进去的那条就是答案。
     answer_text = ""
     tool_calls_made = 0
-    _wrote_chapter = False  # 🔥 自审反思：标记是否写入过章节
     budget_exhausted = False  # 🔥 成本触顶标志（触顶指令只注入一次，之后不再判成本）
     cost_warned = False       # 🔥 接近上限的软提醒标志（80% 处一次，不影响是否继续跑）
     overflow_recoveries = 0   # 🔥 本轮上下文的溢出恢复次数（成功响应即清零）
@@ -1381,10 +1266,6 @@ async def agent_node(state: AgentState, runtime,
                         else:
                             chapter_no = _chapter_write_effect(tool_name, effect)
                             if chapter_no is not None:
-                                # 整章级写入（覆盖全章 / 新建带正文）才算"本回合产出了正文"，
-                                # 它管着回合末的最终审计要不要跑（edit_file 只改片段，不算）
-                                if tool_name in ("write_file", "create_chapter"):
-                                    _wrote_chapter = True
                                 await _on_chapter_written(chapter_no)
 
                                 written = _read_written_body(tool_args)
@@ -1399,30 +1280,28 @@ async def agent_node(state: AgentState, runtime,
                                         ),
                                     })
 
-                                # 🔥 质量闭环：自动审计已写入的章节正文
+                                # 🔥 质量：写完一章就地把可机械检出的那几件事播一句。
+                                # 三处刻意的取舍，都是这一轮改出来的：
+                                # · 读**盘上那一章**而不是工具入参 —— 被闸门的稿子还没落地，
+                                #   评入参等于警告模型"你写的内容有 AI 味"（它写的内容没进去）；
+                                # · 不调模型 —— 轮内那次"逻辑一致性评估"判据是把模型的沉默
+                                #   当罪证，一次空返回就产出一条假问题，而它每章都在付钱；
+                                # · 不记账 —— 债是按现稿重算的投影，下一轮的 quality_debt 段
+                                #   自然带着它，这里再抄一份进内存字典就是第二处事实。
                                 try:
-                                    from app.services.quality import audit_text, record_debt
+                                    from app.services.quality import debt_for_chapter
 
-                                    audit = await audit_text(
-                                        written,
-                                        llm_provider=llm,
-                                        skip_logical=(tool_calls_made % 3 != 0),  # 每3次工具调用做1次LLM逻辑检查
+                                    debts = debt_for_chapter(
+                                        current_project_path(), chapter_no
                                     )
-                                    if not audit.passed and audit.high_issues:
-                                        # 有高风险问题 → 推送警告 + 记录债务
+                                    if debts:
                                         await push_notice(
-                                            f"🔍 质量审计: {audit.summary}", kind="quality",
+                                            f"🔍 本章质量：{debts[0].summary}"
+                                            + (f"（另有 {len(debts) - 1} 处）" if len(debts) > 1 else ""),
+                                            kind="quality",
                                         )
-                                        debt_project = current_project_path()
-                                        for issue in audit.high_issues[:3]:
-                                            await push_notice(
-                                                f"⚠️ [{issue.dimension.value}] {issue.summary}",
-                                                kind="quality",
-                                            )
-                                            if debt_project:
-                                                record_debt(debt_project, chapter_no, issue)
                                 except Exception as e:
-                                    logger.debug(f"质量审计失败: {e}")
+                                    logger.debug(f"质量扫描失败: {e}")
 
                     # 🔥 记录工具调用日志（用于 conversation_history 摘要）
                     # 这份是**给模型看的**摘要：入参只留 4 个键、结果只留一行 ——
@@ -1622,41 +1501,15 @@ async def agent_node(state: AgentState, runtime,
         f"✅ Agent 收尾: {len(final_output)} 字, {tool_calls_made} 次工具调用, 状态={turn_status}"
     )
 
-    # 🔥 质量闭环：最终输出审计（代替旧的 _self_review）
-    if _wrote_chapter and final_output:
-        try:
-            from app.services.quality import audit_text
-            final_audit = await audit_text(
-                final_output,
-                llm_provider=llm,
-                skip_logical=False,
-            )
-            if not final_audit.passed:
-                audit_line = f"🔍 最终审计: {final_audit.summary}"
-                await push_notice(audit_line, kind="quality")
-                # 🔥 审计结果进入消息链 → 下一轮 LLM 可关联（用户"修复这两个低级问题"
-                # 等指代）。只推给前端不 append 的话，锚点提取不到 → 答非所问。
-                store.append({"role": "assistant", "content": audit_line})
-                for issue in final_audit.high_issues[:2]:
-                    issue_line = f"⚠️ [{issue.dimension.value}] {issue.summary}"
-                    await push_notice(issue_line, kind="quality")
-                    store.append({"role": "assistant", "content": issue_line})
-            elif final_audit.issues:
-                audit_line = f"✅ 质量检查: {final_audit.summary}"
-                await push_notice(audit_line, kind="quality")
-                # 🔥 同上：审计摘要进历史（含问题数量与维度），供用户指代时绑定
-                store.append({"role": "assistant", "content": audit_line})
-        except Exception as e:
-            logger.debug(f"最终审计失败: {e}")
-
     # 🔥 轮次收尾：答案落事件流，再落 turn/end —— 顺序有意义。
-    # 1) 审计必须排在前面：它自己是一次 LLM 调用，那笔 token 属于本轮真实花费。
-    #    写在它后面会让面板上显示的成本低于作者实际掏的钱，而"账对不对"是这块
-    #    面板唯一的价值来源。
-    # 2) assistant/message 排在 turn/end 前面：投影里 `turn/end` 是闭合事件，
+    # 1) assistant/message 排在 turn/end 前面：投影里 `turn/end` 是闭合事件，
     #    闭合之后再冒出一条本轮的消息，时间线上就是"轮次结束了 agent 又说话了"。
-    # 3) `_owns_ctx` 的清理也移到这里：以前它排在审计之前，独立调用（子运行 /
-    #    测试直调）的审计 notice 因此无处可去 —— 提示只出流不落盘，正是 P12。
+    # 2) `_owns_ctx` 的清理也放在这里：以前它排在收尾动作之前，独立调用（子运行 /
+    #    测试直调）的 notice 因此无处可去 —— 提示只出流不落盘，正是 P12。
+    #    （这里曾还有一步"最终输出审计"：一次 LLM 调用 + 把结论 append 进消息链。
+    #    它评的是 `final_output`（说给人看的那段话，含过渡语），不是稿件；一次空返回
+    #    就产出一条假问题，而那条问题会进跨轮记忆被模型当成自己说过的话。已删，
+    #    质量改由 debt_for_chapter 免费重算、由 quality_debt 段注入。）
     _record_assistant_answer(event_log, session_id, answer_text, model)
     if event_log:
         event_log.record_turn_end(status=turn_status, final_output=final_output)
