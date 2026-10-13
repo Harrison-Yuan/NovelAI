@@ -55,7 +55,7 @@ UI 确认，那是另一件事。
 | 存储 | `{project_path}/.novelai/agent/events/{session_id}.jsonl`，一行一事件，只追加 |
 | 核心约束 | 「模型可见即已记录」：任何进入上下文的内容都能从事件流重建；**不维护任何平行的中间产物** |
 
-### 事件域（`EventType`，L51-73）
+### 事件域（`EventType`，L57-94）
 
 ```
 session/created  session/end-seed  session/title
@@ -63,15 +63,18 @@ turn/start       turn/end          turn/voided
 user/message     assistant/message     assistant/attempt
 llm/request      llm/response
 tool/call        tool/result           subagent/spawn
-goal/change      notice
+goal/change      notice              nonchapter/write
 ```
 
 （`assistant/attempt` / `notice` / `subagent/spawn` 是投影重构三步里新增的，
 形状与理由见 `transcript-projection.md` §6.3。`turn/voided` 是其后为「撤回的第三层」
 新增的第四个：它**不记录任何新内容**，只声明"哪一轮不再进入模型的上下文" ——
-事件流仍然 append-only，被撤的那一轮在作者眼前一字未少。）
+事件流仍然 append-only，被撤的那一轮在作者眼前一字未少。
+`nonchapter/write`（v1.13）是**第一个刻意沉默的业务事件**：登记在 `_SILENT_EVENTS` 里，
+投影一格都不画，今天的唯一读者是 `services/analytics/decisions.py`（先记不拦的账，
+理由见 creation-scenarios §6.13）。）
 
-### 唯一写入方（4 类）
+### 唯一写入方（5 类）
 
 | 写入方 | 方法 |
 |--------|------|
@@ -79,6 +82,7 @@ goal/change      notice
 | agent 生命周期 | `record_turn_start` / `record_turn_end` / `record_notice` / `record_attempt` / `record_goal_change` |
 | LLM 客户端层 | `record_llm_request` / `record_llm_response` |
 | 工具注册表 / 子运行 | `registry.execute()` 内统一埋点（派发时刻）；`run_subagent_once` 写 `subagent/spawn` |
+| 工具内部的**业务事实** | `file_tools` 两条写盘流程（`write_file` / `edit_file`，各在 `os.replace` 成功之后调 `_note_nonchapter_change`）与 `json_edit` 的 `_save_json`，三者都只经由唯一入口 `event_log.note_nonchapter_write()`（归属由事件流自持盖章，调用方不传；失败只 debug；没有当前流就什么都不做）。封条断它**一个定义、两个调用文件** |
 
 ~~`record_step` 与 `step/*` 两个常量~~ —— 已随历史会话一起删除（步 9）。
 它们此前的理由是"老会话 jsonl 里有这些事件，拿掉常量投影会满屏假告警"，
@@ -575,7 +579,10 @@ N1-N21 的处置状态见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)。
 
 ---
 
-**最后更新**: 2026-09-06（harness 侧证据在 `d347e70390` 重测：`packages/subagent/` 由 11 包
+**最后更新**: 2026-10-09（随创作主线 v1.13 一并同步：事件域新增 `nonchapter/write`（第一个
+刻意沉默的业务事件），「唯一写入方」由 4 类改 5 类——工具内部的业务事实经唯一入口
+`note_nonchapter_write` 落进同一条流，归属仍由事件流自持盖章。上一版：2026-09-06，
+harness 侧证据在 `d347e70390` 重测：`packages/subagent/` 由 11 包
 变 10 包（`tool-subagent-report` 已删除），三档实现行数改写，continuable fork 的"主动禁用"
 已被上游推翻。本项目侧随 `refactor/agent-concurrency-foundation` 同步：N8 按 audit-only 收口、
 事件表与完成度总览相应改写。首建于 2026-08-29，随 `dev@f6d278ae4` 之后的工作区逐条

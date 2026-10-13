@@ -880,7 +880,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | `llm/prompt_cache_utils.py` | 缓存前缀友好的消息装配（`build_messages_for_deepseek`） |
 | `prompt_registry/registry.py` | System Prompt 装配（取代旧 `context_assembler.py`） |
 | `prompt_registry/prompts/agent/agent_system.json` | Agent 系统提示词资产（JSON 头 + Jinja 正文） |
-| `prompt_registry/providers/__init__.py` | `BUILTIN_SECTIONS` 7 段动态上下文 |
+| `prompt_registry/providers/__init__.py` | `BUILTIN_SECTIONS` 动态上下文段注册表（现为 **10 个注册项**，其中 8 项真被 `_build_dynamic_context` 请求——**注册 ≠ 挂载**，见 §3.2 注解） |
 | `tools/loader.py` | 唯一工具注册路径：扫目录 → 标注 skill → register |
 | `tools/skills.py` | 能力包定义与启用状态（E3 Definition + Provider） |
 | `tools/registry.py` | 工具注册表 + 前/后执行钩子 |
@@ -894,6 +894,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | `langgraph_agent/notices.py` | 环境变化通知 + 消费游标（R2） |
 | `novel_services/data/chapter_version_manager.py` | 章节版本库与 `read_diff`（R3）；**`source` 取值的注册表**（`SOURCE_CREATED` / `SOURCE_PRE_ROLLBACK` 定义在这里） |
 | `services/chapter/change_task.py` | 把散在版本元数据与提案文件里的**归属**聚成"一次 AI 任务"，算出可整体撤回的计划（纯读投影，无新存储）。落点规则与它唯一的分支判据（`created` → 删章，否则 → 恢复）都在这个文件的头部 |
+| `services/analytics/decisions.py` | 作者决策统计：把采纳（`pre_accept` 快照）/ 拒绝（`rej_*.json` 台账）/ 整体撤回（`turn/voided`）/ 播报（`notice`）/ 非章节写入（`nonchapter/write`）读成一份**可重算的投影**——不新增存储、不落盘、只读（读事件流走本地解析，不走会做崩溃修复的 `open_session_event_log`）。分类判据唯一在 `bucket_of`；读不出的那块申报进 `unreadable` 而不是静默补 0。读数下家在 `backend/scripts/report_author_decisions.py` |
 | `llm/base.py` | provider 基类：响应统一后处理（净化 + 记账 + `llm/request`·`llm/response` 埋点） |
 | `llm/deepseek.py` | LLM 流式调用、虚构 tool_call 恢复、前缀缓存 |
 | `llm/response_cleaner.py` | 响应净化 + `extract_fake_tool_calls` |

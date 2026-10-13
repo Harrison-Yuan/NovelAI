@@ -397,7 +397,7 @@ assistant/attempt  {turn, step, text?, reasoning?, reasoning_ref?, text_truncate
 notice        {turn, step, kind, text}    ← ✅ 已实现。系统提示一等事件，取代 15 处
                                           roundless push_content（P2/P3 解：不再被塞进 round 容器）
                                           kind ∈ budget | overflow | handoff | limit
-                                               | quality | failure | info
+                                               | quality | style | failure | info
                                           text 上限 500 字符（超了就不是提示而是正文，不该走这条道）
 subagent/spawn  {turn, step, call_id, child_session_id, delegation_depth}
                                           ← ✅ 步 6。"这次工具调用派生了一条子会话"。
@@ -412,6 +412,14 @@ turn/voided     {turn, reason}            ← ✅ v1.6（R7 第三层）。作�
                                           一个字不藏），`context_messages()` 据它按 seq
                                           区间剔除。指向不存在轮号时不造空轮，
                                           报 `void_without_a_turn` 诊断。
+nonchapter/write {turn, step, path, tool, operation}
+                                          ← ✅ v1.13。AI 改了一个**非章节的记账文件**
+                                          （设定 / 大纲 / 账本 / 追踪；章节正文不走这条道）。
+                                          **刻意登记在 `_SILENT_EVENTS`**：投影不画节点，
+                                          作者界面一格都不显示——要不要播报属于"非章节护栏"
+                                          那次决策，不该由投影顺手加一层。
+                                          字段里没有分类："这是人设还是索引"是派生量，
+                                          判据唯一在 `services/analytics/decisions.py::bucket_of`。
 ```
 
 **kind 记"这件事是什么"，不记"听起来多严重"**（写实现时把设计初稿的
@@ -1349,8 +1357,11 @@ M6 缺凭据不喊、M7 猜配旁路回来、M8 前端重新自己造号。
 
 ---
 
-**文档版本**：v1.1 / 2026-09-06。v1.0 立规格；v1.1 依实测（§1.0）补四车道模型（§4.2）、
+**文档版本**：v1.2 / 2026-10-09。v1.0 立规格；v1.1 依实测（§1.0）补四车道模型（§4.2）、
 领域语言映射（§4.3）、否决多候选答复（§4.4）、进度来源定案（§4.5）、goal 车道接通方案
 （§6.5）、【阶段结论】链路删除清单（§6.4），并将 §11 两项未决定案。
+v1.2 只补两处"代码早已在用、事件表没跟上"的登记：`notice` 的主题清单漏了 `style`
+（v1.12 起在播报），以及新增的 `nonchapter/write`——它是**第一个刻意沉默的业务事件**，
+投影不画节点，理由与读者见 creation-scenarios §6.13。
 §1 现象、§1.0 实测与 §2.2 字段核对均基于 `refactor/agent-concurrency-foundation@709c02a54`；
 harness 侧证据基于 `d347e70390`。

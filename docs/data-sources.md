@@ -192,6 +192,7 @@ append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog
 | `subagent/spawn` | `run_subagent_once`（派发那一刻就有，不等子跑完） |
 | `goal/change` | goal 工具 |
 | `notice` | `push_notice` / `push_error`（给作者看的系统话术） |
+| `nonchapter/write` | `write_file` / `edit_file` 两条写盘流程各在 `os.replace` **成功之后**调 `_note_nonchapter_change`（判据："非章节 + 内容真的变了"），`json_edit` 同在其 `_save_json` 之后；三者都只经由唯一入口 `event_log.note_nonchapter_write()`。存的是原始事实（相对路径 + 工具 + 操作 + 自持盖章的 turn/step），**不存分类**。⚠️ 刻意的**沉默事件**：投影不画节点，作者界面上看不见，今天唯一读者是 `services/analytics/decisions.py`（先记不拦，护栏等这份流量，见 creation-scenarios §6.13） |
 
 （`step/start` / `step/end` 与写入方 `record_step` 已整条删除：新写入方早已不存在，
 而唯一读它们的历史会话也已清空 ⇒ 零读者。见 `transcript-projection.md` §10.6 改判 / §10.17。）
