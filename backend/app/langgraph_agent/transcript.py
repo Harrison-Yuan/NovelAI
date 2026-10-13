@@ -662,6 +662,9 @@ _SILENT_EVENTS = frozenset({
     # 归到 unknown —— 未知事件类型必须报警，已知的沉默事件不该天天报警。
     EventType.SESSION_CREATED, EventType.SESSION_END_SEED, EventType.SESSION_TITLE,
     EventType.LLM_REQUEST, EventType.LLM_RESPONSE,
+    # 先记不拦（R5 的第一份数据）：今天它只被统计投影读，界面上一格都不画。
+    # 真要播报，那是"护栏"那次决策（§6.6 非章节写侧护栏），不是这里顺手加个节点。
+    EventType.NONCHAPTER_WRITE,
 })
 
 

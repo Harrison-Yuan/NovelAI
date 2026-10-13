@@ -87,23 +87,26 @@ class StorageConfig:
         return tasks_dir
     
     @staticmethod
-    def get_world_bible_dir(project_path: Path) -> Path:
-        """获取 World Bible 目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+    def get_world_bible_dir(project_path: Path, create: bool = True) -> Path:
+        """获取 World Bible 目录。create=False 只问路径不建目录（纯读方用它）"""
+        storage_dir = StorageConfig.get_project_storage_dir(project_path, create=create)
         wb_dir = storage_dir / "world_bible"
-        wb_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            wb_dir.mkdir(parents=True, exist_ok=True)
         return wb_dir
 
     @staticmethod
-    def get_creation_dir(project_path: Path) -> Path:
+    def get_creation_dir(project_path: Path, create: bool = True) -> Path:
         """创作规划容器目录（用户手动维护，非提取派生）
         
         路径：{project_path}/.novelai/creation/
         包含 outline.json（创作大纲）和未来的 characters.json（角色卡）
+        create=False 只答路径：只想拿目录名做分类的读方不该把目录建出来。
         """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        storage_dir = StorageConfig.get_project_storage_dir(project_path, create=create)
         d = storage_dir / "creation"
-        d.mkdir(parents=True, exist_ok=True)
+        if create:
+            d.mkdir(parents=True, exist_ok=True)
         return d
     
     @staticmethod
@@ -227,14 +230,16 @@ class StorageConfig:
         return StorageConfig.get_l1_index_dir(project_path) / f"{chapter_id}.json"
 
     @staticmethod
-    def get_chapter_versions_dir(project_path: Path) -> Path:
+    def get_chapter_versions_dir(project_path: Path, create: bool = True) -> Path:
         """获取章节版本历史存储目录
         
         路径：{project_path}/.novelai/chapter_versions/
+        create=False 只答路径：还没存过一版作品的目录，不该因为"有人来查历史"而被建出来。
         """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        storage_dir = StorageConfig.get_project_storage_dir(project_path, create=create)
         versions_dir = storage_dir / "chapter_versions"
-        versions_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            versions_dir.mkdir(parents=True, exist_ok=True)
         return versions_dir
 
     @staticmethod

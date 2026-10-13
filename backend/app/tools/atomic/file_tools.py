@@ -150,6 +150,34 @@ def _register_chapter(project_path: Path, resolved: Path, chapter_no: int) -> No
         logger.warning(f"⚠️ 章节登记失败（正文已写入）: {resolved.name}, {e}")
 
 
+def _note_nonchapter_change(
+    project_path: Path,
+    target: Path,
+    chapter_no: Optional[int],
+    existed: bool,
+    old_content: str,
+    new_content: str,
+    source_tool: str,
+) -> None:
+    """**落盘成功之后**记一笔「AI 改了非章节的记账文件」（护栏的前置数据，§6.6 R5）。
+
+    判据与审阅闸门同源，所以两条都写在这里而不是散在两个写盘流程里：
+    - 章节正文不记 —— 它走闸门，那是"作品"不是"账本"；
+    - 已有文件却一字未改的重写不记 —— 那不是"AI 动了设定"，是空转，会把统计灌满。
+
+    为什么不在闸门里记：闸门只在写盘**之前**跑一次，而落没落盘要到 `os.replace` 成功
+    才知道。一次失败的写入留下一条"AI 改过设定"，比什么都不记更糟 —— 护栏将来会依据
+    一条根本没发生的变化去拦人（`json_edit` 的 `_save_json` 同理，埋点也在写盘之后）。
+    """
+    if chapter_no is not None:
+        return
+    if existed and old_content == new_content:
+        return
+    from app.langgraph_agent.event_log import note_nonchapter_write
+
+    note_nonchapter_write(project_path, target, source_tool)
+
+
 # ==================== 审阅闸门 ====================
 
 
@@ -177,7 +205,12 @@ def _review_gate(
     返回的 message 必须把"没有生效"说清楚：模型若以为改动已落盘，会基于不存在的
     结果继续往下走（读回原文、重复提交同一处改动），那比拦下来更糟。
     """
-    if chapter_no is None or not existed:
+    if chapter_no is None:
+        # 非章节的记账文件：不拦（那是 Agent 的账本，不是作品）。
+        # **不在这里记账** —— 闸门只在写盘之前跑一次，而"落没落盘"要到写完之后才知道。
+        # 埋点与判据都在 `_note_nonchapter_change`（写盘成功之后调用，见 §6.13）。
+        return None
+    if not existed:
         return None
 
     from app.services.chapter.chapter_proposal import (
@@ -885,6 +918,11 @@ async def _write_file_fn(
                 os.unlink(tmp_path)
             raise
 
+        # 落盘成功之后才记账（判据与审阅闸门同源，收在 `_note_nonchapter_change`）
+        _note_nonchapter_change(
+            project_path, resolved, chapter_no, existed, old_content, content, "write_file"
+        )
+
         if chapter_no is not None:
             _register_chapter(project_path, resolved, chapter_no)
 
@@ -1227,6 +1265,11 @@ async def _apply_edit(
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
+
+    # 落盘成功之后才记账（这里改的都是已存在的文件，内容没变就不算一次改动）
+    _note_nonchapter_change(
+        project_path, resolved, chapter_no, True, original_content, new_content, "edit_file"
+    )
 
     if chapter_no is not None:
         _register_chapter(project_path, resolved, chapter_no)

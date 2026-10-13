@@ -85,6 +85,13 @@ class EventType:
     # 才谈得上"过程有唯一权威表示"。
     ASSISTANT_ATTEMPT = "assistant/attempt"
     SUBAGENT_SPAWN = "subagent/spawn"   # 这次调用派生了哪条子会话（派发时刻就有）
+    # AI 改了**非章节的记账文件**：设定 / 大纲 / 账本 / 索引 / 追踪。
+    # 这一类写入不进取章正文的审阅闸门（那是"作品"，这些是"账本"），既不拦也不播报 ——
+    # 于是它是全项目唯一"AI 动了地基而作者无从回看"的写入面（§八 R5、S14）。
+    # 本事件是**先记不拦**的第一份数据：要判断该不该上护栏、护栏该圈哪几个目录，
+    # 依据只能是真实流量，不是读码时的想象（§6.1 末自陈：排序判据至今全是代码事实）。
+    # 刻意做成"沉默事件"（投影不画它）：今天它只被统计投影读，不进作者界面。
+    NONCHAPTER_WRITE = "nonchapter/write"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -565,6 +572,31 @@ class SessionEventLog:
             "total_reasoning_chars": len(think),
         })
 
+    def record_nonchapter_write(
+        self,
+        *,
+        path: str,
+        tool: str,
+        operation: str = "",
+        turn: Optional[int] = None,
+        step: Optional[int] = None,
+    ) -> int:
+        """AI 改了一个**非章节的记账文件**（设定 / 大纲 / 账本 / 追踪…）。
+
+        存的是原始事实（相对路径 + 哪个工具 + 哪种操作），**不存分类**：
+        "这是人设还是索引"是派生量，算它的那一处（`services/analytics/decisions.py`）
+        才是唯一判据；把标签写进事件里，日后改目录口径就得回头改历史。
+
+        没有"是否被采纳"这种字段：这一类写入今天根本不进闸门，改就是改了。
+        """
+        return self.append(EventType.NONCHAPTER_WRITE, {
+            "path": path,
+            "tool": tool,
+            "operation": operation,
+            "turn": self._turn if turn is None else turn,
+            "step": self._round if step is None else step,
+        })
+
     def record_notice(
         self,
         kind: str,
@@ -577,7 +609,7 @@ class SessionEventLog:
         kind 是**这件事是什么**，不是**它听起来多严重**：
         budget（成本熔断）/ overflow（上下文溢出压缩）/ handoff（上下文交接重置）/
         limit（撞到轮次或输出预算上限并因此停下）/ quality（审查与审计发现）/
-        failure（这轮炸了）/ info（其余状态播报）。
+        style（文风基线漂移）/ failure（这轮炸了）/ info（其余状态播报）。
         语气从主题派生很容易，反过来不行 —— 存 `warn` 就永远不知道它 warn 的是什么，
         前端也就没法给"成本熔断"配已花费金额、给"撞到上限"配「继续」按钮。
 
@@ -1164,6 +1196,31 @@ def set_current_event_log(event_log: Optional[SessionEventLog]) -> None:
 def get_current_event_log() -> Optional[SessionEventLog]:
     """获取当前会话的事件流"""
     return _current_event_log.get()
+
+
+def note_nonchapter_write(
+    project_path: Path, target: Path, tool: str, operation: str = ""
+) -> Optional[int]:
+    """记一笔「AI 改了非章节的记账文件」。不在任何轮次之内（没有当前事件流）就什么都不做。
+
+    埋点有三条不许越过的线，收在这里而不是让每个调用方自己记得：
+    · **不许把主链弄炸** —— 写失败只 debug。一次埋点失败的代价不该是一章稿子没写进去；
+    · **不许伪造归属** —— 只写当前运行的那一条流。绝不为了"总得有个 session_id"
+      去新开一条会话流，也不在端点里现读轮次（`current_attribution()` 的明令同理）；
+    · **不许存派生标签** —— 落的是相对路径这个原始事实，"这是人设还是索引"由统计侧现算。
+    """
+    try:
+        log = get_current_event_log()
+        if log is None:
+            return None
+        root = Path(project_path).resolve()
+        relative = Path(target).resolve().relative_to(root).as_posix()
+        return log.record_nonchapter_write(
+            path=relative, tool=tool, operation=operation
+        )
+    except Exception as e:
+        logger.debug(f"非章节写入埋点失败（不影响这次写入）: {e}")
+        return None
 
 
 #: 委派指针：一次工具调用如果派生了一个子会话，父侧那一格就带上指向它的坐标。

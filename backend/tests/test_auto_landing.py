@@ -173,6 +173,8 @@ def test_gate_still_never_touches_new_chapters_or_non_chapter_files(book):
     """放行改动没有触碰原有边界：新建章不拦（没有基线），非章文件不拦（那是账本）。
     这条测试钉的是"改闸门别把别的分支一起改了"。"""
     assert _gate(book, 99, "", NEW, tool="create_chapter", existed=False) is None
+    # 非章节文件：放行判据不许顺手把它变成"拦"（它今天只是多记一笔 nonchapter/write 事实，
+    # 由 test_author_decisions 逐条锁；这里只管闸门仍返回 None）。
     assert _review_gate(book, None, False, "x", "y", "write_file") is None
 
 

@@ -91,12 +91,25 @@ def _load_json(resolved):
         raise ValueError(f"JSON 解析失败: {e}") from e
 
 
-def _save_json(resolved, data, pretty_print: bool) -> None:
-    """写回 JSON 文件"""
+def _save_json(resolved, data, pretty_print: bool, operation: str = "") -> None:
+    """写回 JSON 文件，并记一笔「AI 改了非章节的记账文件」。
+
+    这个工具能写的只有 `.json`（章节正文是 `.md`），而派生索引、`chapters.json`、
+    后端 refs/rules 都已被 `_protected_write_reason` 挡在写盘之前 —— 所以走到这里的
+    每一次落盘**天然就是**一次非章节写入（设定 / 大纲 / 账本 / 候选…）。
+    先记不拦（§6.6 R5）：护栏该不该上、圈住哪几个目录，依据得是这份流量。
+
+    埋点在写盘**之后**：一次失败的写入不该留下一条"AI 改过设定"的假事实。
+    """
     resolved.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) if pretty_print
         else json.dumps(data, ensure_ascii=False),
         encoding="utf-8",
+    )
+    from app.langgraph_agent.event_log import note_nonchapter_write
+
+    note_nonchapter_write(
+        _get_project_path(), resolved, "json_edit", operation=operation
     )
 
 
@@ -181,7 +194,7 @@ async def _json_edit_fn(
             if not matches:
                 return fail(f"JSONPath 无匹配: {json_path}", ErrorCode.NOT_FOUND)
             updated = expr.update(data, parsed_value)
-            _save_json(resolved, updated, pretty_print)
+            _save_json(resolved, updated, pretty_print, operation=operation)
             return ok(
                 data={"updated": len(matches)},
                 message=f"已更新 {len(matches)} 处: {json_path} = {json.dumps(parsed_value, ensure_ascii=False)[:500]}",
@@ -210,7 +223,7 @@ async def _json_edit_fn(
                         f"不支持的 add 路径类型（须以 key 或数组索引结尾）: {json_path}",
                         ErrorCode.INVALID_INPUT,
                     )
-            _save_json(resolved, data, pretty_print)
+            _save_json(resolved, data, pretty_print, operation=operation)
             return ok(data={}, message=f"已添加值到 JSONPath '{json_path}'")
 
         if operation == "remove":
@@ -233,7 +246,7 @@ async def _json_edit_fn(
                                 parent_obj.pop(idx)
                     except (KeyError, IndexError):
                         continue
-            _save_json(resolved, data, pretty_print)
+            _save_json(resolved, data, pretty_print, operation=operation)
             return ok(data={"removed": count}, message=f"已删除 {count} 处: {json_path}")
 
         return fail(f"未知操作: {operation}（支持 view/set/add/remove）", ErrorCode.INVALID_INPUT)
