@@ -10,6 +10,12 @@
 > 会话过程的呈现重构规格见 [docs/transcript-projection.md](./docs/transcript-projection.md)。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
 > [docs/harness-alignment.md](./docs/harness-alignment.md)。
+> v2.4：关键代码索引补 `services/analytics/decisions.py`，并改掉过期两代的"`BUILTIN_SECTIONS` 7 段"
+> （现 10 个注册项 / 8 项挂载）；**新增一份与本文并列的执行清单**——
+> [docs/launch-checklist.md](./docs/launch-checklist.md)（上线运营待办，含 2026-10-13 钉住的
+> 三个前提：平台出 key、本地作品 + 云端推理网关、桌面单机形态）。
+> ⚠️ 本文 §8.2 的 N1–N23 是**架构自检**，不覆盖账号、计费、鉴权、部署这四层——
+> 那四层的缺口清点在 launch-checklist 里，别把"23 条已解决 16 条"当成上线完成度。
 
 ---
 
@@ -910,4 +916,8 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 
 ---
 
-**最后更新**: 2026-08-29（v2.0 全量校订 + 同日完成 N1/N2/N11 处置：死端点清理、会话端点实装、`story_state_tools` 错误码签名修复；`backend/memory-bank/**` 已并入 `docs/**`，见 §8.2）
+**最后更新**: 2026-10-13（v2.4：关键代码索引补 `services/analytics/decisions.py`、改掉过期两代的
+"`BUILTIN_SECTIONS` 7 段"口径、指向新增的 [docs/launch-checklist.md](./docs/launch-checklist.md)；
+此前行号一直停在 v2.0/2026-08-29，而 §8.2 的 N21/N22/N23 处置实际发生在 2026-09 至 2026-10——
+**这一行本身就是一个"派生数据不与事实源对账"的样本**，故在此注明：日期以本行为准，
+逐条处置时间以 §8.2 与 [docs/creation-scenarios.md](./docs/creation-scenarios.md) 文末修订记录为准）
