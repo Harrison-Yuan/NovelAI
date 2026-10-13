@@ -135,8 +135,30 @@
 
 按**可完成顺序**排（图标最便宜，先做能立刻看到产物变化）。
 
-- [ ] 应用图标：`frontend-electron/build/` 目录不存在，全目录 glob `**/*.{icns,ico}` **零命中**，
-  而 `package.json` 的 build 段引用 `build/icon.icns` / `build/icon.ico` ⇒ 现在出的是默认 Electron 图标
+#### 2026-10-13 进展：图标管线已就位，缺真实品牌图
+
+- ✅ **撞出一个真 bug 并绕开**：图标原本指向 `build/icon.icns`，而 `git check-ignore` 实测证明
+  `build/` 被**两层** .gitignore 忽略（`frontend-electron/.gitignore:36` 的 `build` +
+  根 `.gitignore:16,207`）⇒ **就算补了图标也永远进不了版本库**。这正是本清单 L0-5 里
+  "忽略规则吃掉今后新增文件"的同一形状，这次吃掉的是图标。
+  处置：源资产搬到 `frontend-electron/resources/`（已验证不被忽略），`package.json` 的
+  mac/win `icon` 改指 `resources/icon.{icns,ico}`。
+- ✅ 新增 `scripts/make_icons.py`：一条命令重出全套尺寸（1024 画布 → `iconset` → `iconutil` 出 icns，
+  Pillow 出含 7 个尺寸的 ico）。**为什么是脚本而不是一次性手工导出**：图标迟早会换，
+  手工导出的结果是一份"来源不明的二进制"，下次没人知道它怎么来的，也就没人敢改。
+  依赖只用 Pillow + macOS 自带 `iconutil`（仓里没有 rsvg/imagemagick，所以形状用代码画）。
+  进版本库的只有两个交付物 `resources/icon.icns` / `icon.ico`；预览图落 `resources/previews/`
+  并加进 `frontend-electron/.gitignore`——**可再生成的东西不该占版本库的位置**。
+- ☐ **真实品牌图待提供**：把透明底、边长 ≥ 1024 的 logo 放成
+  `frontend-electron/resources/logo-source.png` 再跑一次脚本即可（脚本会优先用它，
+  白底源图也会自动把近白像素压成透明——白底 logo 直接铺进画布会在深色 Dock 上留一块白方）。
+  当前产出的是**代码画的占位 V**：照参考图手调折线顶点，左臂顶端往右拐的钩做对了，
+  右臂那处不准——参考图是向内凹的书签口，占位图画成了向上伸的短旗。
+  脚本在缺源文件时会向 stderr 打一条"不可用于发布"的警告——**占位图标最坏的地方是
+  它不会报错**，装到用户机器上就是一个不像本产品的图标，而界面上一切看起来正常。
+
+#### 剩余项
+
 - [ ] 代码签名 / 公证：`package.json` mac 段无 `notarize`、win 段无 `signtoolOptions`；
   `build_backend.spec:64` `codesign_identity=None` ⇒ macOS Gatekeeper 直接拒跑
   （`scripts/README.md:45` 自己写着"需要开发者证书才能签名（可选）"——这一步从未做过，且**不可能是可选的**）
@@ -149,6 +171,8 @@
 - [ ] 依赖可复现：`uv.lock` 在磁盘上但被 [.gitignore:231](../.gitignore) 排除且未跟踪
   （`git ls-files` = 0），`pyproject.toml:7-74` 几乎全是 `>=` 开区间 ⇒ 镜像与桌面包不可复现，
   故障无法回溯到"哪天的依赖"（`Dockerfile:23` 注释还写着"项目未固化 uv.lock，首次自动生成"）
+- [ ] 顺手修 `.gitignore`：`build/` 这条全局忽略规则今天吃掉了图标目录，明天会吃掉别的源资产
+  （同类：`alembic/versions/*.py` 会吃掉今后新写的迁移）
 
 **验收**：一条 CI 跑 `pytest` + `ruff` + `tsc --noEmit` + 出签名产物；任何人 clone 能复现同一依赖树。
 

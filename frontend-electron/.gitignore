@@ -35,6 +35,9 @@ out
 release
 build
 
+# 图标预览（`scripts/make_icons.py` 每次重生成；交付物只有 resources/icon.icns 与 icon.ico）
+resources/previews/
+
 # OS files
 Thumbs.db
 

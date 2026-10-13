@@ -104,14 +104,14 @@
         "dmg",
         "zip"
       ],
-      "icon": "build/icon.icns"
+      "icon": "resources/icon.icns"
     },
     "win": {
       "target": [
         "nsis",
         "portable"
       ],
-      "icon": "build/icon.ico"
+      "icon": "resources/icon.ico"
     }
   },
   "packageManager": "pnpm@9.7.0+sha1.8f12c476122faede7aed9a2126ef551c0dc65d7e"
