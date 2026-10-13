@@ -150,6 +150,23 @@ if ENV == "dev":
     ENV = "development"
 DEBUG = settings.get("AINOVEL_DEBUG", ENV == "development", bool)
 
+# 运行角色（上线清单决策④：网关与桌面端共用本库、共用事实源，但**路由面与凭据面必须互斥**）
+#
+# 为什么这是个开关而不是一份配置：网关进程持有平台的模型 key，而本库的路由历来是
+# "默认全挂"——L0-1 实测到发布进程挂着 116 条路径、`/docs` 全开。
+# 角色决定挂哪一组路由（白名单在 `app/api/router.py:GATEWAY_ROUTERS`）。
+#
+# 未知值一律抛，绝不静默退回 desktop：`AINOVEL_ROLE=gatewau` 拼错如果当成桌面端跑，
+# 部署出来的"网关"就是一个能读写作品目录的单机后端，而且没人会注意到——
+# 这正是本项目反复清理的"看起来在跑，其实跑错了东西"的形状。
+ROLE = (settings.get("AINOVEL_ROLE", "desktop", str) or "desktop").strip()
+VALID_ROLES = ("desktop", "gateway")
+if ROLE not in VALID_ROLES:
+    raise ValueError(
+        f"AINOVEL_ROLE 只能是 {VALID_ROLES} 之一，收到 {ROLE!r}"
+        f"（留空或不设 = desktop）"
+    )
+
 # 项目基本信息
 PROJECT_NAME = settings.get("AINOVEL_PROJECT_NAME", "Novel Creation Assistant", str)
 VERSION = settings.get("AINOVEL_VERSION", "1.0.0", str)

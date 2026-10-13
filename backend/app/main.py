@@ -1,16 +1,17 @@
-from typing import List
-from fastapi import FastAPI, Request, Response
+from typing import List, Optional
+from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 import json
 
-from app.api.router import api_router
+from app.api.router import api_router, build_gateway_router
+from app.api.endpoints.auth import page_router as auth_page_router
 # 从新的设置模块导入配置
 from app.core.settings import (
     PROJECT_NAME, DESCRIPTION, VERSION, API_V1_STR, 
     CORS_ORIGINS, CORS_ALLOW_METHODS, CORS_ALLOW_HEADERS, 
     CORS_ALLOW_CREDENTIALS, CORS_EXPOSE_HEADERS,
-    DEBUG, ENV, SERVER_PORT
+    DEBUG, ENV, ROLE, SERVER_PORT
 )
 
 # 导入数据库模型以确保在启动时加载
@@ -141,6 +142,29 @@ class RequestBodyMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         return response
 
+def routers_for_role(role: str) -> tuple[tuple[APIRouter, Optional[str]], ...]:
+    """角色 → 该挂的路由（前缀为 None 表示不带 `/api` 前缀）。
+
+    判断下沉成纯函数的理由：两种角色的路由面是**一次拼出来的**，写在这里就能直接对拍，
+    不需要真起进程。网关角色拿到的是白名单（`router.py:GATEWAY_ROUTERS`），
+    不是"全集减去几条"——少挂只是功能缺失，多挂是平台持有 key 的那个进程被人碰到。
+
+    设备授权网页（`/device`）跟着桌面端：它是本机后端拉起浏览器用的，不属于网关。
+    """
+    if role == "gateway":
+        return ((build_gateway_router(), API_V1_STR),)
+    return ((api_router, API_V1_STR), (auth_page_router, None))
+
+
+def should_load_local_tools(role: str) -> bool:
+    """网关一个本地工具都不装。
+
+    互斥不能只裁路由：装上工具就等于"这个进程能读写作品目录"在代码里成了事实，
+    只是暂时没有入口——下一个加路由的人会当它可用。
+    """
+    return role != "gateway"
+
+
 def create_app() -> FastAPI:
     """创建FastAPI应用实例"""
     
@@ -191,12 +215,12 @@ def create_app() -> FastAPI:
         max_age=86400,  # 24小时缓存预检结果
     )
     
-    # 注册API路由
-    app.include_router(api_router, prefix=API_V1_STR)
-    
-    # 设备授权网页（浏览器打开 /device?user_code=XXXX-XXXX，无 /api 前缀）
-    from app.api.endpoints.auth import page_router as auth_page_router
-    app.include_router(auth_page_router)
+    # 注册API路由：**角色决定路由面**（判据见 routers_for_role，白名单见 router.py:GATEWAY_ROUTERS）
+    for router, prefix in routers_for_role(ROLE):
+        if prefix:
+            app.include_router(router, prefix=prefix)
+        else:
+            app.include_router(router)
     
     @app.get("/")
     async def root():
@@ -249,12 +273,19 @@ def create_app() -> FastAPI:
         # 🔥 使用统一的工具加载器（兼容旧系统 + 新架构）
         # 不套 try/except：工具一个都没装上时，Agent 依然会正常应答，只是每个落盘动作
         # 都失败——这是最难查的静默降级（2026-10-13 实测：冻结产物里 app/tools 目录
-        # 不存在，扫描抛 FileNotFoundError，被下面这段原来的 try 咽掉，日志只留一句
+        # 不存在，扫描抛 FileNotFoundError，被这段原来的 try 咽掉，日志只留一句
         # "工具加载失败"，然后照样打"应用启动完成"）。
         # auto_load_tools 现在自己抛 RuntimeError，让它把启动打断。
-        from app.tools.loader import auto_load_tools
-        tool_count = auto_load_tools()
-        logger.info(f"✅ 工具系统初始化完成，共加载 {tool_count} 个工具")
+        #
+        # 网关角色**一个本地工具都不装**（判据见 should_load_local_tools）：
+        # 互斥不能只裁路由——装上就等于"这个进程能读写作品目录"在代码里成了事实，
+        # 只是暂时没有入口。
+        if should_load_local_tools(ROLE):
+            from app.tools.loader import auto_load_tools
+            tool_count = auto_load_tools()
+            logger.info(f"✅ 工具系统初始化完成，共加载 {tool_count} 个工具")
+        else:
+            logger.info("gateway 角色：跳过本地工具装配（网关不碰作品目录）")
 
         # 🔥 jobs 业务任务注册（chapter_audit 等 + 完成通知联动）
         try:

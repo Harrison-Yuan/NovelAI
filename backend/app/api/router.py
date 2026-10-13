@@ -57,3 +57,37 @@ api_router.include_router(bible_candidates.router, prefix="/bible", tags=["world
 
 # 📢 圈子（创作者社区）
 api_router.include_router(community.router, prefix="/community", tags=["community"])
+
+
+# ═══════════════════════════════════════════════════════════
+# 网关角色（AINOVEL_ROLE=gateway）的路由面：**白名单，不是黑名单**
+# ═══════════════════════════════════════════════════════════
+# 本库的路由历来是"默认全挂"——加一个 endpoints 模块就往 api_router 上挂一条，
+# 于是桌面进程实测挂着 116 条路径（L0-1）。网关进程不一样：它持有**平台的模型 key**，
+# 多挂一条就是把自己的账户挂在别人的可触达面上。
+#
+# 所以这里是一条白名单：**新能力进网关必须显式认领**，而不是"顺手也挂上"。
+# 认领表与实际挂载的路径集合由 tests/test_app_roles.py 逐条对拍——
+# 表里有而实际没挂（写了没接线）、实际挂了而表里没有（绕过白名单进来），两边都算红。
+#
+# 计划中的认领（L0-2 第 2、3 格 / L0-3）：
+#   inference（推理代理）· auth（签发与验签）· ledger（用量与配额读数）
+GATEWAY_ROUTERS: list[tuple[APIRouter, str, str]] = []
+
+
+def build_gateway_router(
+    claimed: list[tuple[APIRouter, str, str]] | None = None,
+) -> APIRouter:
+    """把认领表展开成网关的路由面。
+
+    `claimed` 缺省时读**当期**的 `GATEWAY_ROUTERS`（每次调用都读模块名，不绑默认值）——
+    这样测试能拿一张合成表走同一条展开路径：认领表今天还是空的，
+    空表只能证明"没多挂"，填了东西之后"少挂 / 前缀写歪"这两个方向也得能当场被照出来。
+    """
+    router = APIRouter()
+    for _gw_router, _gw_prefix, _gw_tag in (GATEWAY_ROUTERS if claimed is None else claimed):
+        if _gw_prefix:
+            router.include_router(_gw_router, prefix=_gw_prefix, tags=[_gw_tag])
+        else:
+            router.include_router(_gw_router, tags=[_gw_tag])
+    return router

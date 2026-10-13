@@ -1,0 +1,213 @@
+"""运行角色（desktop / gateway）的路由面与能力面封条 —— L0-2 第 1 格。
+
+决策④钉的是"网关与桌面端共用一个代码库、共用事实源"。共用代码库换来的**唯一新风险**
+不是网关没做好，而是**网关角色不小心挂上了碰作品目录的那批路由**——
+L0-1 实测到发布进程挂着 116 条路径，而加路由在本库是"默认全挂"的形状。
+
+所以这里的判据全部是**白名单方向**的：
+· 网关的路由集合必须等于认领表展开出来的集合，多一条算红、少一条也算红；
+· 网关不装本地工具（互斥不能只裁路由，能力也得断）；
+· 角色拼错（`gatewau`）必须在 import 期抛，不许静默退回 desktop。
+"""
+
+import ast
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi import APIRouter, FastAPI
+
+from app.api import router as router_module
+from app.api.router import api_router
+from app.core.settings import API_V1_STR
+from app.main import create_app, routers_for_role, should_load_local_tools
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+MAIN_SOURCE = (BACKEND_DIR / "app" / "main.py").read_text(encoding="utf-8")
+
+#: create_app 自己挂的两条 + FastAPI 的文档件——它们与角色无关（文档开关归 ENV，见 L0-3）
+BASE_APP_PATHS = {"/", "/health", "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"}
+
+
+def _business_paths(app: FastAPI) -> set[str]:
+    """这个 app 对外可达的**业务**路径（去掉与角色无关的骨架路径）。"""
+    return {route.path for route in app.routes} - BASE_APP_PATHS
+
+
+def _claimed_paths() -> set[str]:
+    """把认领表独立展开一遍——这是"网关应该挂什么**算**"的另一侧。
+
+    刻意不复用 `build_gateway_router` / `create_app` 的结果，否则封条就在跟自己比：
+    展开时漏了前缀这种错，两边会一起错、一起绿。
+    `API_V1_STR` 这层前缀是 `create_app` 挂路由时加的（认领表里的前缀是 `/api` 之下的那一段），
+    所以另一侧也必须按同一规则加上。
+    """
+    probe = FastAPI()
+    for claimed_router, prefix, tag in router_module.GATEWAY_ROUTERS:
+        probe.include_router(
+            claimed_router, prefix=f"{API_V1_STR}{prefix}", tags=[tag]
+        )
+    return {route.path for route in probe.routes} - BASE_APP_PATHS
+
+
+# ═══════════════════════════════════════════════════════════
+# A · 路由面
+# ═══════════════════════════════════════════════════════════
+
+
+def test_gateway_route_surface_equals_the_claimed_whitelist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """网关实际挂出的业务路径集合 == 认领表展开的集合（两边都算红）。
+
+    多一条：绕过白名单进来了（L0-1 那个 116 条路径的形状重演）；
+    少一条：认领了却没接线（前端调过去就是 404，而没人会去翻路由表）。
+    """
+    monkeypatch.setattr("app.main.ROLE", "gateway")
+
+    assert _business_paths(create_app()) == _claimed_paths()
+
+
+def test_claimed_entries_reach_the_gateway_with_their_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """认领表**非空时**也走一遍——今天的表是空的，空表只能证明"没多挂"。
+
+    用一张合成认领表打同一条展开路径：条目被漏掉、前缀写歪，都会在这里当场对不上。
+    两条断言各守一边：对拍防"两边一起错"，成员断言防"两边一起漏得干干净净"。
+    """
+    probe = APIRouter()
+    probe.add_api_route("/chat", lambda: {}, methods=["POST"])
+    monkeypatch.setattr(router_module, "GATEWAY_ROUTERS", [(probe, "/inference", "inference")])
+    monkeypatch.setattr("app.main.ROLE", "gateway")
+
+    assert f"{API_V1_STR}/inference/chat" in _claimed_paths()
+    assert _business_paths(create_app()) == _claimed_paths()
+
+
+def test_gateway_mounts_no_project_route_and_no_websocket_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """点名两条最不该出现在网关上的面：作品目录路由、Agent 的 WS 通道。"""
+    monkeypatch.setattr("app.main.ROLE", "gateway")
+    paths = _business_paths(create_app())
+
+    assert not [p for p in paths if p.startswith(f"{API_V1_STR}/project")], paths
+    assert not [p for p in paths if "/ws-agent" in p], paths
+    # 设备授权网页是给本机后端拉起浏览器用的，不属于网关
+    assert "/device" not in paths
+
+
+def test_desktop_still_mounts_the_full_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    """反方向也要封：默认角色不能因为加了开关而少挂东西。"""
+    monkeypatch.setattr("app.main.ROLE", "desktop")
+    paths = _business_paths(create_app())
+
+    assert f"{API_V1_STR}/project/open" in paths
+    assert "/device" in paths
+    assert len(paths) > 50  # 桌面端是"默认全挂"的那一侧
+
+
+def test_routers_for_role_picks_the_whitelist_for_gateway() -> None:
+    """分派表本体：网关只有白名单一条且带 `/api` 前缀，桌面是全集 + 设备页。"""
+    gateway_plan = routers_for_role("gateway")
+
+    assert len(gateway_plan) == 1
+    gateway_router, prefix = gateway_plan[0]
+    assert prefix == API_V1_STR
+    assert gateway_router is not api_router, "网关拿到了全集"
+    assert not any(route.path.startswith(f"{API_V1_STR}/project") for route in gateway_router.routes)
+
+    desktop_plan = routers_for_role("desktop")
+    assert len(desktop_plan) == 2
+    assert desktop_plan[0] == (api_router, API_V1_STR)
+    assert desktop_plan[1][1] is None, "设备授权网页不带 /api 前缀"
+
+
+# ═══════════════════════════════════════════════════════════
+# B · 能力面：网关不装本地工具
+# ═══════════════════════════════════════════════════════════
+
+
+@pytest.mark.parametrize("role, expected", [("desktop", True), ("gateway", False)])
+def test_only_the_desktop_role_loads_local_tools(role: str, expected: bool) -> None:
+    assert should_load_local_tools(role) is expected
+
+
+def test_startup_asks_the_role_before_loading_tools() -> None:
+    """封条：`startup_event` 里加载工具那一步必须走在 `should_load_local_tools` 的分支里。
+
+    封形状而不是封行为，是因为"网关顺手把 27 个本地工具装上"这件事在运行时看不出来——
+    它不会报错，只会让下一个加路由的人以为网关可以读写作品目录。
+    """
+    tree = ast.parse(MAIN_SOURCE)
+    startup = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "startup_event"
+    )
+
+    guards = [
+        node
+        for node in ast.walk(startup)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Call)
+        and getattr(node.test.func, "id", "") == "should_load_local_tools"
+    ]
+    loading = [
+        node
+        for node in ast.walk(startup)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "auto_load_tools"
+    ]
+
+    assert loading, "startup_event 里已经不加载工具了？那这条封条要改成断言'永不加载'"
+    assert guards, "工具加载没有按角色分支：网关会装上整套本地工具"
+    assert any(
+        any(
+            isinstance(inner, ast.Call) and getattr(inner.func, "id", "") == "auto_load_tools"
+            for inner in ast.walk(guard)
+        )
+        for guard in guards
+    ), "auto_load_tools 不在角色分支里"
+
+
+# ═══════════════════════════════════════════════════════════
+# C · 角色值本身：拼错必须响亮
+# ═══════════════════════════════════════════════════════════
+
+
+def _boot_settings(role_value: str) -> subprocess.CompletedProcess:
+    env = {
+        **os.environ,
+        "AINOVEL_ROLE": role_value,
+        "ENV": "dev",
+        "AINOVEL_DATABASE_TYPE": "sqlite",
+    }
+    return subprocess.run(
+        [sys.executable, "-c", "import app.core.settings as s; print(s.ROLE)"],
+        cwd=BACKEND_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_a_typoed_role_is_refused_at_import_not_silently_desktop() -> None:
+    """`AINOVEL_ROLE=gatewau` 静默退回 desktop 的后果：部署出来的"网关"
+    是一个能读写作品目录的单机后端，而且没人会注意到。"""
+    result = _boot_settings("gatewau")
+
+    assert result.returncode != 0, result.stdout
+    assert "AINOVEL_ROLE" in result.stderr
+    assert "desktop" in result.stderr and "gateway" in result.stderr
+
+
+def test_blank_role_is_treated_as_desktop() -> None:
+    """留空 = 不设 = 桌面端（唯一的静默方向，因为它是**默认形态**而不是拼错的形态）。"""
+    result = _boot_settings("")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("desktop")
