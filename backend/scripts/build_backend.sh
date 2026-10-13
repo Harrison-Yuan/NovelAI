@@ -5,10 +5,16 @@ set -e
 
 echo "🔨 开始打包后端..."
 
+# PyInstaller 默认把下载/构建缓存写在 ~/Library/Application Support/pyinstaller（macOS），
+# 那个路径不可写时构建直接 PermissionError 失败（今日实测）。
+# 构建可复现性不该押在"这台机器的家目录恰好能写"上：收进仓库内，仓库内的 .cache/ 已被忽略。
+export PYINSTALLER_CONFIG_DIR="${PYINSTALLER_CONFIG_DIR:-$PWD/.cache/pyinstaller}"
+
 # 检查 PyInstaller（优先使用 uv run）
 if ! command -v pyinstaller &> /dev/null && ! uv run pyinstaller --version &> /dev/null; then
     echo "❌ PyInstaller 未安装"
-    echo "   安装: uv pip install pyinstaller"
+    echo "   它声明在 pyproject.toml 的 dev 依赖组里：跑 uv sync（或 uv sync --group dev）就会装上。"
+    echo "   别用 uv pip install 手工装——下一次 uv sync 会把它剪掉。"
     exit 1
 fi
 

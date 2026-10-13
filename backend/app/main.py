@@ -247,12 +247,14 @@ def create_app() -> FastAPI:
         # 双通道索引会在需要时自动初始化
         
         # 🔥 使用统一的工具加载器（兼容旧系统 + 新架构）
-        try:
-            from app.tools.loader import auto_load_tools
-            tool_count = auto_load_tools()
-            logger.info(f"✅ 工具系统初始化完成，共加载 {tool_count} 个工具")
-        except Exception as e:
-            logger.error(f"❌ 工具加载失败: {e}", exc_info=True)
+        # 不套 try/except：工具一个都没装上时，Agent 依然会正常应答，只是每个落盘动作
+        # 都失败——这是最难查的静默降级（2026-10-13 实测：冻结产物里 app/tools 目录
+        # 不存在，扫描抛 FileNotFoundError，被下面这段原来的 try 咽掉，日志只留一句
+        # "工具加载失败"，然后照样打"应用启动完成"）。
+        # auto_load_tools 现在自己抛 RuntimeError，让它把启动打断。
+        from app.tools.loader import auto_load_tools
+        tool_count = auto_load_tools()
+        logger.info(f"✅ 工具系统初始化完成，共加载 {tool_count} 个工具")
 
         # 🔥 jobs 业务任务注册（chapter_audit 等 + 完成通知联动）
         try:
@@ -287,8 +289,7 @@ if __name__ == "__main__":
     # 解析命令行参数
     host = "127.0.0.1"
     port = SERVER_PORT  # AINOVEL_PORT 控制的默认端口，见 core/settings.py
-    reload = False
-    
+
     # 简单的参数解析
     args = sys.argv[1:]
     i = 0
@@ -299,10 +300,19 @@ if __name__ == "__main__":
         elif args[i] == "--port" and i + 1 < len(args):
             port = int(args[i + 1])
             i += 2
-        elif args[i] == "--reload":
-            reload = True
-            i += 1
         else:
             i += 1
-    
-    uvicorn.run("app.main:app", host=host, port=port, reload=reload)
+
+    # 传**对象**，不传 "app.main:app" 字符串。
+    # 字符串形式在冻结产物里必然起不来：PyInstaller 把入口脚本编成 `__main__`，
+    # 归档里没有 `app.main` 这个模块名（只有它 import 到的那些子模块），
+    # uvicorn 于是打一句 "Error loading ASGI app. Could not import module \"app.main\""
+    # 并把真正的 ImportError 咽掉——22MB 的产物一条 `/health` 都不响应，
+    # 而源码态永远复现不了（源码态 `app/main.py` 就在磁盘上）。
+    # 顺带修掉源码态的重复初始化：`python app/main.py` 原先先在本进程 import 一遍
+    # （建出 app + engine + 一堆模块级单例），再让 uvicorn 按字符串**又** import 一遍，
+    # 真正对外服务的是第二份，第一份白建。
+    # reload 只能配 import 字符串，而它不属于这里：开发态走 start-dev.sh:211 的
+    # `uv run uvicorn app.main:app --reload`，本文件 `__main__` 的唯一消费者是打包后的
+    # 桌面后端（backend-manager.js:51-63 只传 --host/--port）。所以 `--reload` 一并去掉。
+    uvicorn.run(app, host=host, port=port)

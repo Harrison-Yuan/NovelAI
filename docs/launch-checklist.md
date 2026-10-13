@@ -5,8 +5,13 @@
 > **"这台机器能不能作为一门生意开起来"**。两件事的判据不同，完成度也不同——
 > 前者大体完成，后者接近零。**不要用前者的完成度推断后者**（这是本文存在的主要理由）。
 
-**版本**：v1.0 / 2026-10-13。所有结论来自当日的三路只读调研 + 逐条读码复核，附文件与行号。
+**版本**：v1.1 / 2026-10-13。所有结论来自当日的三路只读调研 + 逐条读码复核，附文件与行号。
 标注「推论」的地方是代码读出来但未实测的判断，不当事实用。
+
+**v1.1 的变化**：`L0-1` 已实测并完成（☑）——推论"打包版跑不了模型调用"**证实**，
+但它是最轻的一条：产物原先 100% 起不来，起来后还是个空壳（四条缺陷全部静默或半静默，
+源码态一条照不出，读数见 L0-1 实测记录）。实测顺带炸出一条**主链真缺陷**，另立 `L0-7`；
+并把 `L0-3`（发布面整个是开的：`/docs` + 116 条路径）与 `L0-6`（第二份在库凭据）补了实证。
 
 ---
 
@@ -59,8 +64,9 @@
 顺序有**因果依赖**，不是按主观重要度排的：
 `L0-1` 决定后面所有判断准不准；`L0-2` 与 `L0-3` 是同一个网关的两半；
 `L0-4` 让前三项的成果能到用户手里；`L0-5` / `L0-6` 是"平台出 key"这个决策新增的两块债。
+`L0-7` 不在因果链上——它是 `L0-1` 实测时**顺带炸出来的主链缺陷**，按"静默错误"这条判据进 L0。
 
-### L0-1 ☐ 打包产物端到端真跑一次（先证伪，再动工）
+### L0-1 ☑ 打包产物端到端真跑一次（先证伪，再动工）
 
 **为什么排第一**：项目自己的教训在册——"判据全绿，主链第一次真跑就炸"（§6.5 T3，
 `creation-scenarios.md:1047-1078`）。今天 1330 条测试全绿，**没有一条跑过 `dist/` 里的产物**。
@@ -74,28 +80,83 @@
 用 `__file__` 上溯三级找 `.env`，冻结态那三级落在随包解开的资源目录里。
 ⇒ 打包版跑不了模型调用。
 
-- [ ] 跑 `scripts/build-electron.sh`，装到一台干净机器（无 `.venv`、无 `backend/.env`、无 node）
-- [ ] 记录四件事：能否启动 / 模型调用是否报缺凭据 / `/docs` 与 `/redoc` 是否开着
-  （`main.py:152-153` 在 `ENV=development` 下全开，而桌面态恰好是 development）/
-  `console=True`（`build_backend.spec:60`）是否给用户弹一个终端窗
-- [ ] 实测结论写回本节下方；与推论不符则改本文再改代码
+- [x] 后端产物构建 + 启动 + 端点探测（2026-10-13，见下方实测记录）
+- [x] 记录四件事：能否启动 / 模型调用是否报缺凭据 / `/docs` 与 `/redoc` 是否开着 / `console=True` 是否弹窗
+- [x] 实测结论写回本节；与推论不符的地方（`/docs` 的判据、"打包版跑不了模型调用"的**严重性**）已就地更正
+- [ ] **仍未做**：装到一台干净机器（无 `.venv`、无 `backend/.env`、无 node）跑 Electron 全量包，
+  并走一遍 Agent 主链（WS + 工具落盘）。本次只验到"后端产物 + REST 层的非模型主链"
 
-**验收**：一份"打包产物真实行为"实测记录。不产出代码。
+**验收**：一份"打包产物真实行为"实测记录。✅ 已产出（下方）。
 
-#### 实测记录
+#### 实测记录（2026-10-13，`backend/dist/novelai-backend` 冻结产物真跑）
 
-**2026-10-13（进行中，第一条已坐实）**：构建工具本身无处声明。
+一句话结论：**推论"打包版跑不了模型调用"是对的，但它是最轻的一条。真正的形状是——
+产物原先 100% 起不来，起来之后也曾是个空壳**。四条全是静默或半静默的，源码态一条都照不出。
 
-- `backend/scripts/build_backend.sh:9-11` 检查 PyInstaller，缺则报错并提示"安装: `uv pip install pyinstaller`"——
-  **失败是响亮的，这点做对了**；
-- 但 `grep -c pyinstaller backend/pyproject.toml` = **0**：这个构建工具**不在任何依赖清单里**（既不在主依赖也不在 dev 组）。
-  后果比"要手工装一次"更糟：`start-dev.sh:107` 每次开发都跑 `uv sync`，而 **`uv sync` 会把未声明的包剪掉**——
-  手工装进去的 PyInstaller 会在下一次同步后消失，于是"能打包"变成一种依赖机器记忆的偶发属性；
-- 仓库内既无 `backend/dist/` 也无 `frontend-electron/dist-electron/`（今日实测 `ls` 均不存在）
-  ⇒ **本机从未产出过一份可检验的发布产物**，上面那条"打包版没有模型凭据"因此仍只是推论。
+**① 构建工具无处声明**（已修）
+- `backend/scripts/build_backend.sh:9-11` 检查 PyInstaller，缺则报错——**失败是响亮的，这点做对了**；
+- 但 `pyproject.toml` 里 `pyinstaller` 出现 **0 次**：既不在主依赖也不在 dev 组。
+  后果比"要手工装一次"更糟：`start-dev.sh:107` 每次开发都跑 `uv sync`，而 **`uv sync` 会把未声明的包剪掉**
+  ⇒ "能打包"变成一种依赖机器记忆的偶发属性，而它的失败通常在发布当天才暴露。
+- 处置：声明进 dev 组（`pyinstaller>=6.0.0`），并把脚本里"手工 `uv pip install`"的错误提示改掉。
 
-待办：把 PyInstaller 声明进 dev 依赖组，然后真的跑一次 `scripts/build-electron.sh`
-（图标缺失大概率让 electron-builder 那一步先失败——那也是有价值的结论，记在这里）。
+**② 构建押在用户目录上**（已修）
+- 实测 `PermissionError: ~/Library/Application Support/pyinstaller`——PyInstaller 默认往家目录写缓存，
+  不可写就整个构建失败。等价于"**CI 上不可复现**"，且任何 HOME 只读的机器都打不出包；
+- 处置：`build_backend.sh` 内 `export PYINSTALLER_CONFIG_DIR=${…:-$PWD/.cache/pyinstaller}`，
+  缓存收进仓库（`.cache/` 已被忽略）。此后**不带任何环境变量**也能构建成功。
+
+**③ 冻结产物启动即崩（两处）**（已修）
+- `ModuleNotFoundError: No module named 'passlib.handlers.argon2'`。
+  passlib 的 handler 是按 `schemes=["argon2"]` 这个**字符串**在运行时 `__import__` 的，静态分析看不见；
+  contrib 里的 `hook-passlib.py` 注释写着"collect all handlers"，**实际只列了两项、不含 argon2**。
+  而 `security.py:19` 的 `CryptContext` 在 **import 期**就展开，链路
+  `main.py → api/router → payments → deps → services/auth` 全是模块级 import ⇒ 整个后端一执行就死，
+  连端口都不监听。这不是"登录坏了"，是"产品起不来"。
+- `Error loading ASGI app. Could not import module "app.main"`。
+  `main.py` 的 `__main__` 用 `uvicorn.run("app.main:app")` 的**字符串形式**，而 PyInstaller 把入口脚本编成
+  `__main__`，归档里根本没有 `app.main` 这个模块名。uvicorn 还把真正的 `ImportError` 咽掉，只留一句
+  "Could not import module"——排查成本全在这条错误信息上。改为传**对象**（顺带消掉源码态的重复初始化：
+  原先 `python app/main.py` 会先在本进程建一份 app+engine，再让 uvicorn 按字符串又建一份，服务的是第二份）。
+
+**④ 产物起来了，但里面是空的（两处）**（已修）
+- **工具系统 0 个**：`auto_load_tools` 用 `Path(__file__).parent.iterdir()` 发现工具，而冻结态盘上没有
+  `_internal/app/tools/`（实测 `FileNotFoundError`）；更糟的是 `main.py` 的 `startup_event` 把它
+  `try/except` 成一句 error 日志，然后照样打"应用启动完成"、`/health` 照样 200。
+  **一个没有工具的写作 Agent 会正常聊天、正常应答，只是每个落盘动作都失败**——最难查的那种形状。
+  另有一半问题在包外：`importlib.import_module(动态名)` 静态分析看不见，实测归档里 `app.tools.*` 只有
+  **11 个**（全量 30 个 .py）⇒ 就算枚举修好，三分之二工具也没打进包。
+  处置：枚举按运行态取产地（源码态读目录 / 冻结态读 PyInstaller 的归档模块树 `get_pyz_toc_tree()`），
+  spec 显式收集 `app/tools`，**两支都规定"读不到就抛"**，并删掉 `main.py` 里那个 try/except。
+  两条产地指向同一件事（"这里有哪些模块"），所以没有多出一份需要人对齐的清单。
+- **一方数据完全不随包**：`datas` 只收四个第三方库，产物里没有 `app/prompt_registry/prompts`（一个
+  system prompt 都没有，Prompt Registry 只打一句 warning 就返回 0 个模板继续跑）、没有
+  `assets/bpe/cl100k_base.tiktoken`（token 估算退化成字符数——而按元熔断读的就是这个估算）、
+  `refs/` 与 `rules/` 两个内置知识库目录是空的（`read_file("refs/xxx.md")` 全失败）。
+  处置：spec 加 `FIRST_PARTY_DATA`，按"包内相对路径 == `backend/` 下相对路径"随包（20 个文件）。
+  ⚠️ 踩到一个 PyInstaller 的坑：`datas` 的第二元被当**目录**用，源是文件时写全名会产出
+  `relation_types.json/relation_types.json`——随包了但读不到，且第一版封条没抓住它（封条自己也是被测对象）。
+
+**四件事的读数**（修完之后，同一份产物）
+
+| 探测 | 结果 |
+|---|---|
+| 能否启动 | ✅ `14:35:55` 首行 → `14:35:59.672` 启动完成（约 4.6s）；`/health` → `200 {"status":"ok","version":"1.0.0"}`；工具注册 **27 个**，分 6 类 |
+| 模型调用 | ✅ 推论**证实**且**这条做对了**：`POST /api/name-generator/generate` → `500 生成名字失败: 模型 deepseek-v4-flash 的 API Key 未配置`。包内确无凭据，而失败是响亮的、指名道姓的。⇒ 这条不属于 L0-1 要修的缺陷，它就是 L0-2（网关）存在的理由 |
+| `/docs` `/redoc` | 🔴 **都开着**：`/docs` 200、`/redoc` 200、`/openapi.json` 200 且暴露 **116 条路径**。原因不是配置写错，是 `backend-manager.js:61` 传 `ENV=dev` 而 `settings.py:149-150` 把 `dev` 归一化成 `development`——`main.py:152-153` 的"仅开发环境开文档"在发布包里**恒成立**。CORS 同理走 dev 分支（实测陌生 Origin 的预检未获放行，风险主要在文档与路由面） |
+| `console=True` | ✅ 桌面形态不弹终端窗：产物是**裸可执行文件**（不是 `.app` bundle），由 Electron `spawn` 起来、stdout/stderr 被管道接走（`backend-manager.js:97-114`）。⚠️ 未实测：用户从 Finder 双击它应当会开一个 Terminal 窗口——正常路径碰不到它，但这意味着产物不该被单独交付 |
+
+**主链非模型部分在冻结产物里真跑通**：`POST /api/project/create` → 建作品成功，
+`POST /api/project/chapters/create` → 建章成功，盘上落
+`projects/<work_id>/chapters/chapter_00002_起步.md`、`.novelai/chapters.json`、`README.md`、`.gitignore`、
+`data/novelai.db`、`data/logs/app_*.log`。⇒ 冻结态的存储层与 sqlite 建表链是通的。
+
+**顺带炸出一条主链真缺陷**（与本项无关，另立 L0-7）：创建章节时日志打了
+`⚠️ L1 提取失败 chapter_no=2: UnifiedIndexExtractor.extract_chapter_l1() got an unexpected keyword argument …`。
+
+**这一项的净结论**：L0-1 的价值不在于"验过了"，而在于它**改写了后面几项的性质**——
+`/docs` 那条把 L0-3 从"鉴权宽松"升级成"发布面整个是开的"；打包链的静默形状把"封条必须能测冻结态"
+变成一条长期要求（`tests/test_frozen_build_inputs.py`，14 条 + 13 条变异全杀）。
 
 ### L0-2 ☐ 云端推理网关（平台 key 唯一的家）
 
@@ -118,7 +179,12 @@
   `if ENV == "development": return ensure_local_user(db)`，而桌面端两处硬编码 `ENV: 'dev'`
   （`backend-manager.js:60,80`，注释原话"本地模式（宽松鉴权）"）。
   要的是**一条能验云端签发 token 的真实路径**，而不是靠 `ENV` 字符串猜
-- [ ] 桌面发布态不再传 `dev`（连带关掉 `/docs`、`diagnose=True` 的变量级异常日志、开发版 CORS）
+- [ ] 桌面发布态不再传 `dev`（连带关掉 `/docs`、`diagnose=True` 的变量级异常日志、开发版 CORS）。
+  **L0-1 已实测到后果**：发布包 `/docs` 200、`/redoc` 200、`/openapi.json` 200 且一次性公布
+  **116 条路径**——因为 `settings.py:149-150` 把 `dev` 归一化成 `development`，
+  `main.py:152-153` 那句"仅开发环境启用文档"在发布包里恒真。
+  ⚠️ 只在 127.0.0.1 上监听是目前的减压来源，但**"只监听回环"不等于"只有本机来打"**：
+  同一台机器上的任意进程都能拿到这 116 条路径 + 无鉴权的写入原语（与 L0-6 那三个入口叠加）
 - [ ] 定义本地后端 → 网关的凭据链：谁持有会话凭据、过期与刷新怎么走
 - [ ] 端点只判"有 token"不判"资源归谁"：`characters_new` / `outline` / `worldbuilding` /
   `foreshadowing` / `conflicts_new` / `graph_relationships` / `bible_candidates` / `name_generator`
@@ -226,11 +292,46 @@
 - [ ] **凭据已在版本库里**（当日实测确认）：`backend/app/.env.py:16` 的 `DATABASE_URL`
   含个人用户名与同名口令，`:19` 是默认 JWT 密钥；该文件的唯一用途是导入 `dynaconf`，
   而 `dynaconf` **不在依赖里**（`grep -c dynaconf pyproject.toml` = 0）⇒ 整个文件不可导入、零读者。
-  处置：删文件 + **改掉那个口令**（git 历史里删不干净）+ 若计划开源需单独评估历史清理。
-  放在 L0 不是因为难，是因为**泄露不可逆**
+  **同批实测新增第二份**：`backend/app/.secrets.toml` 同样**已被 git 跟踪**（`git ls-files` 命中），
+  文件自己第一行就写着"这个文件不应该提交到版本控制系统"，内含 `OPENAI_API_KEY` / `SECRET_KEY`；
+  全仓 grep 无任何代码读它 ⇒ 也是零读者的死文件，但口令是真的。
+  处置：删两个文件 + **改掉那两个口令**（git 历史里删不干净）+ 若计划开源需单独评估历史清理。
+  放在 L0 不是因为难，是因为**泄露不可逆**。
+  ✅ 半边已做：`tests/test_frozen_build_inputs.py` 加了一条"随包目录里不许出现点文件"的封条，
+  并验过"顺手把整个 `app/` 随包"这条变异会被它杀掉——**发布包**不会再带上它，
+  但**版本库**里那份仍需要人来处置。
 
 **验收**：一条"超配额即 429 且网关留痕"的测试；上述三个入口在鉴权开启后返回 401/403；
 `grep` 在版本库工作区内不再有凭据字面量。
+
+### L0-7 ☐ 章节写入后 L1 索引永不刷新（L0-1 实测炸出，非打包特有）
+
+**为什么排 L0**：分档判据的第 3 条——**静默错误**。作者写完一章，账本与图谱"看起来在跑"
+（日志里只有一行 warning），而那一章永远进不了索引；下游一切"投影没跟上"的可见性机制
+因此从来没被触发过。它不阻断启动，也不报错，正是本项目判据最反对的那种缺陷。
+
+**证据**（冻结产物实测日志）：`POST /api/project/chapters/create` 之后 ——
+`story_state.py:593` 打 `⚠️ L1 提取失败 chapter_no=2: UnifiedIndexExtractor.extract_chapter_l1()
+got an unexpected keyword argument 'chapter_num'`，随后 `:618` 打 `⚠️ L1 不可用，本章未进入索引`。
+
+**形状**：`story_state.py:586-591` 传的形参是 `chapter_num / chapter_id / chapter_title / content`，
+而 `unified_index_extractor.py:237-243` 的签名是 `chapter_id / chapter_text / chapter_title / chapter_order`
+⇒ **每次调用必然 TypeError**，被 `except Exception` 收成一行 warning。另外两个调用点
+（`l1_tools.py:159`、`global_index_builder.py:272,303`）用的是正确签名 ⇒ 漂移只在这一条边上。
+
+**为什么一直没人知道**：`tests/test_downstream_chapter_keys.py:100` 直接调 extractor（签名对得上），
+`tests/test_understanding_scheduler.py:132` 把 `refresh_chapter_index` 整个 monkeypatch 掉了
+⇒ **"章节写入 → 索引跟上"这条边从来没有一条测试走过**。
+按本项目自己的判据，没有测试走过的链就等于没有那条链——这里是字面意义上的成立。
+
+- [ ] 修签名（`chapter_text=` / `chapter_order=`），并给这条边补一条**真调 extractor** 的测试
+  （stub 掉 LLM 客户端即可，不许 stub `refresh_chapter_index` 自己）
+- [ ] 把"失败退化成 warning"这一类收口：投影没跟上必须是**看得见**的（`computed_from_chapters`
+  缺章已经是正确机制），所以这里要么让它可见，要么别声称自己在刷新
+- [ ] 排查同形问题：其余 `except Exception` + warning 的调用点里，还有没有"必然抛"的边
+  （L0-1 的教训是：**必然抛**和**偶尔抛**在日志里长得一模一样）
+
+**验收**：写一章之后该章的 L1 真的存在；把 extractor 的签名改错会让测试变红。
 
 ---
 
@@ -273,11 +374,13 @@
 ## 五、"算完成了吗"
 
 **按"可以交给真实作者日常写作并收费"**：**没有**。创作主链确实完成了，且工程纪律罕见地诚实，
-但它下面缺整整一层——L0 六项全开、L1 十项挂着。
+但它下面缺整整一层——L0 七项里只关掉了一项（L0-1），且那一项关掉的代价是**新登记了一项**。
 
-**按"可以开始攒上线所需的数据"**：**接近，但差 L0-1 一次实测**。在打包产物真跑过之前，
-"能不能跑"这个问题只有代码推论、没有事实。按本项目自己的规矩：
-**没有测试走过的链，就等于没有那条链**（§6.5 T3 的原文教训），而打包产物一条测试都没走过。
+**按"可以开始攒上线所需的数据"**：**L0-1 已实测完**（2026-10-13）。它的读数值得单独抄一遍：
+产物原先**一执行就崩**（passlib handler 没进包）、修到能起来之后**是个空壳**（0 个工具、0 个 prompt、
+没有词表），四条缺陷在 1330 条全绿测试下**一条都照不出来**。
+这正是把 L0-1 排第一的理由，也是"没有测试走过的链，就等于没有那条链"（§6.5 T3）的字面兑现——
+而 L0-7 是同一把尺子量出来的第二条：**实测跑了一次建章，才发现索引那条边必然抛**。
 
 还有一条必须写在明面上：**这套东西至今只被一个人用过**。全部可考的真实运行痕迹是作者本人的
 4 条会话、24 个 turn（`transcript-projection.md:49-50`），且那 4 条样本已按要求删除。
@@ -293,7 +396,8 @@ L0 要补的是"这家店开不开得起来"。两件事不能互相冒充完成
 
 | 类别 | 范围 | 备注 |
 |---|---|---|
-| **已逐条读码复核**（可直接据此动工） | 第〇节三条事实、L0 各项引用的行号，以及：零调用方 / 零 importer / 无图标文件 / 无 `electron-updater` / 无限流 / `request.state.user` 无赋值点 / `.env.py` 凭据在库 / `uv.lock` 未跟踪 / 8 个迁移已跟踪 / `DEEPSEEK_API_KEY` 唯一来源 | 当日实测 |
-| **代码推论，未实测** | "打包产物没有模型凭据"（L0-1 的任务就是证伪它） | 标为推论，不当事实用 |
+| **已跑过冻结产物实测**（本文最硬的一档，2026-10-13） | L0-1 实测记录里的每一条读数：启动耗时与 `/health`、27 个工具注册、`/docs` `/redoc` `/openapi.json` 全 200 与 116 条路径、`deepseek-v4-flash 的 API Key 未配置` 这条 500、建作品/建章后盘上落的文件、`story_state` 那两行 warning（⇒ L0-7），以及四条打包链缺陷的原始异常文本 | 直接 `backend/dist/novelai-backend/novelai-backend` 起进程 + curl，非推演 |
+| **已逐条读码复核**（可直接据此动工） | 第〇节三条事实、L0 各项引用的行号，以及：零调用方 / 零 importer / 无图标文件 / 无 `electron-updater` / 无限流 / `request.state.user` 无赋值点 / `.env.py` 凭据在库 / `.secrets.toml` 凭据在库（L0-1 当日新增）/ `uv.lock` 未跟踪 / 8 个迁移已跟踪 / `DEEPSEEK_API_KEY` 唯一来源 | 读码 + grep + `git ls-files` 实测 |
+| **代码推论，未实测** | ① 从 Finder 双击裸产物会开一个 Terminal 窗口（`console=True` 的后果；正常交付路径碰不到）；② 装到一台**干净机器**上的表现（本机有 `.venv`、有 `backend/.env`，二者都可能兜住本会暴露的问题）；③ Electron 全量包（`scripts/build-electron.sh`）与 Agent WS 主链——L0-1 只验到后端产物 + REST 层 | 保持"推论"身份，不当事实用 |
 | **三路调研给出、我未逐条复核** | 端点鉴权覆盖面计数（135 端点中 46 个业务端点裸奔、8 个文件里 `current_user` 是死变量）、支付 provider 横跨两套 SDK 的方法形状、`WeChatPay` 默认兜底成 `WeChatPayMock`、`is_admin` 无任何置位路径（⇒ 系统产生不出管理员）、`audit` 三处死锁中的正则失配那条、社区与内容上云通道的排查结论 | **动工到相关项时先复核再改** |
-| **已更正的事实错误** | 上一轮口头汇报说"迁移文件与 `build_backend.spec` 不在版本库里"——**错了**，两者均已跟踪（先于忽略规则入库）；真实风险是忽略规则会吃掉**今后**新增的迁移。另一处："审计已挂中间件"的表述掩盖了它零产出 | 两处同形：**引用了一个看起来存在的机制，而没有去读它的消费者**——正是 §6.11 起反复清理的那一类 |
+| **已更正的事实错误** | ① 上一轮口头汇报说"迁移文件与 `build_backend.spec` 不在版本库里"——**错了**，两者均已跟踪（先于忽略规则入库）；真实风险是忽略规则会吃掉**今后**新增的迁移。② "审计已挂中间件"的表述掩盖了它零产出。③ 本文 v1.0 把 L0-1 的验收写成"不产出代码"——实测第一天就改了四处代码；正确的形状是"**L0-1 是唯一能给 L0-2～L0-7 定性的项，所以它有权要求动代码**"，已按实测改写 | ①② 同形：**引用了一个看起来存在的机制，而没有去读它的消费者**（§6.11 起反复清理的那一类）；③ 是**预判不足**：把"测量"写成了不产代码的项，而测量本身就是为了动工 |

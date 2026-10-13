@@ -88,6 +88,11 @@ dev = [
     "pytest-cov>=4.1.0",
     "black>=23.7.0",
     "ruff>=0.0.285",
+    # 桌面后端的打包工具（scripts/build_backend.sh 直接调它）。必须声明在这里：
+    # 手工 `uv pip install pyinstaller` 装进去的包会被下一次 `uv sync` 剪掉
+    # （start-dev.sh 每次开发都跑 sync），于是"这台机器能打包"变成一种依赖机器记忆的
+    # 偶发属性——而打包链路的失败通常在发布当天才暴露。
+    "pyinstaller>=6.0.0",
 ]
 
 [tool.ruff]
