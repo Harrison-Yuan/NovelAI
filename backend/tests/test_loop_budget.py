@@ -13,6 +13,8 @@
 
 import asyncio
 
+import pytest
+
 from app.core.llm_config import llm_config
 from app.langgraph_agent import message_compactor as mc
 from app.langgraph_agent.message_compactor import (
@@ -106,11 +108,23 @@ class TestCostIsMeasuredInMoney:
         """没有定价信息的模型换算出 0：成本闸形同不存在，此时只剩轮次安全网。
 
         这不是漏洞被掩盖，是**已知边界**：不能拿一个估不准的价格去熔断用户的任务。
+        用的是表里真存在但没配价的 `gpt-3.5-turbo`——"没价"和"这个名字不存在"是两件事，
+        后者见下一条。
         """
         stats = SessionTokenStats()
         stats.add(prompt_tokens=9_000_000, completion_tokens=1_000, cache_miss=9_000_000)
-        assert stats.cost_rmb("no-such-model") == 0.0
+        assert stats.cost_rmb("gpt-3.5-turbo") == 0.0
         assert MAX_TOOL_ROUNDS > 0, "轮次安全网是唯一的兜底，不能一起摘掉"
+
+    def test_an_unknown_model_name_does_not_switch_the_cost_gate_off(self):
+        """表里没有的名字过去换算出 0 —— 一个拼错的别名会把成本闸**静默关掉**。
+
+        钱的事不许"估不准就当免费"：这里连"在给谁记账"都不知道。
+        """
+        stats = SessionTokenStats()
+        stats.add(prompt_tokens=9_000_000, completion_tokens=1_000, cache_miss=9_000_000)
+        with pytest.raises(ValueError, match="不支持的模型"):
+            stats.cost_rmb("no-such-model")
 
 
 class TestRoundCapIsOnlyASafetyNet:

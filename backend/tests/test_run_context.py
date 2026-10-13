@@ -15,6 +15,7 @@ import sys
 import asyncio
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, '.')
 
@@ -39,6 +40,27 @@ def _assert_all_released():
     assert get_current_guard() is None
     assert get_sse_queue() is None
     assert get_current_session() is None
+
+
+class _NoNetworkLLM:
+    """主角是 RunContext 的生命周期，不是模型输出——所以这里绝不真发请求。
+
+    过去没 stub：它靠开发机 `.env` 里的厂商 key 真的往厂商接口发了一次请求（测试随机器变绿）。
+    桌面端只剩网关这一个出口之后，同一条测试改成在构造 Provider 时抛"缺 AINOVEL_GATEWAY_URL"。
+    两种形态是同一个病：**测试把开发机的配置当成自己的前提**。
+    """
+
+    def __init__(self):
+        # 属性声明与真 Provider 一致，agent_node 读它们时不必为这个桩开后门
+        self.supports_tools = False
+        self.supports_streaming = True
+
+    async def stream_chat_with_tools(self, messages=None, tools=None, **kwargs):
+        raise RuntimeError("stub：这条测试不许真发模型请求")
+        yield  # pragma: no cover —— 使本函数成为 async generator
+
+    async def chat(self, *args, **kwargs):
+        return SimpleNamespace(content="")
 
 
 def test_enter_binds_all_exit_releases_all():
@@ -109,12 +131,17 @@ def test_event_log_recorded_via_context():
     asyncio.run(run_once())
 
 
-def test_agent_node_uses_runtime_context():
+def test_agent_node_uses_runtime_context(monkeypatch):
     """agent_node 在 RunContext 内复用（不自建、不重复清理）"""
     import tempfile
-    from app.langgraph_agent.nodes.agent_node import agent_node
+    import importlib
     from app.langgraph_agent.state import create_initial_state
     from app.langgraph_agent.state import NovelContext
+
+    # nodes/__init__ 里 `from .agent_node import agent_node` 把包属性重绑成了函数，
+    # 拿不到模块就没法 stub 掉 `get_llm_provider`（走 sys.modules 才能拿到模块本身）
+    an = importlib.import_module("app.langgraph_agent.nodes.agent_node")
+    monkeypatch.setattr(an, "get_llm_provider", lambda model: _NoNetworkLLM())
 
     tmp = Path(tempfile.mkdtemp())
     # 模拟 runtime 路径：外部已建 RunContext，agent_node 内复用
@@ -124,7 +151,7 @@ def test_agent_node_uses_runtime_context():
                 user_input="hi", user_id="u", session_id="sess_an",
                 context=NovelContext(user_id="u"),
             )
-            result = await agent_node(state, None)
+            result = await an.agent_node(state, None)
             assert result is not None
             # agent_node 结束后 contextvar 仍被 RunContext 持有（未提前清理）
             assert get_run_context() is ctx

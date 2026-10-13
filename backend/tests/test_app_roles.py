@@ -7,7 +7,8 @@ L0-1 实测到发布进程挂着 116 条路径，而加路由在本库是"默认
 所以这里的判据全部是**白名单方向**的：
 · 网关的路由集合必须等于认领表展开出来的集合，多一条算红、少一条也算红；
 · 网关不装本地工具（互斥不能只裁路由，能力也得断）；
-· 角色拼错（`gatewau`）必须在 import 期抛，不许静默退回 desktop。
+· 角色拼错（`gatewau`）必须在 import 期抛，不许静默退回 desktop；
+· 断根之后（第 4 格）：厂商凭据只被两个模块看见，原始 `.env` 只有一个读者。
 """
 
 import ast
@@ -249,3 +250,99 @@ def test_blank_role_is_treated_as_desktop() -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().endswith("desktop")
+
+
+# ═══════════════════════════════════════════════════════════
+# D · 断根：厂商凭据与 .env 都只有一个产地（L0-2 第 4 格）
+# ═══════════════════════════════════════════════════════════
+
+APP_DIR = BACKEND_DIR / "app"
+
+#: 厂商凭据常量允许被读取的模块（相对 `app/`）。
+#: `settings.py` 是**定义处**（它按名字取环境变量，不 import 自己），
+#: `llm_config.py` 是把它们装进模型表的唯一一处——按角色解析就在那里的 `resolve_wire_config`。
+_CREDENTIAL_READERS = {"core/settings.py", "core/llm_config.py"}
+
+#: 平台侧凭据的名字：出现在这两个文件之外，就意味着多了一条能绕过网关打厂商的路
+_CREDENTIAL_NAMES = (
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_API_BASE",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+)
+
+#: 原始配置文件只许在 `settings` 的 import 期被读一次
+_DOTENV_OWNERS = {"core/settings.py"}
+
+#: dotenv 的 API（读文件的动作本身）
+_DOTENV_MARKERS = ("dotenv_values", "load_dotenv", "find_dotenv")
+
+
+def _source_files() -> list[Path]:
+    return sorted(APP_DIR.rglob("*.py"))
+
+
+def _code_only(text: str) -> str:
+    """去掉整行注释——`#:` 里提到某个配置名是文档，不是读取它。"""
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+
+def _dotenv_uses(path: Path) -> list[str]:
+    """这个文件里**真的在动手读 `.env`** 的地方。
+
+    按 AST 认（调用名 + 恰好等于 `.env` 的字符串字面量），不按文本认：
+    解释"为什么这条回退被删掉"的 docstring 里必然要点名 `dotenv_values`，
+    文本扫描会把讲道理的那一句当成作案现场——而一处误报会让整条封条被无视。
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else getattr(node.func, "attr", "")
+            )
+            if called in _DOTENV_MARKERS:
+                hits.append(called)
+        elif isinstance(node, ast.Constant) and node.value == ".env":
+            hits.append('".env" 字面量')
+    return hits
+
+
+def test_only_the_role_resolver_ever_touches_vendor_credentials() -> None:
+    """断根之后，**能看见厂商 key 的一方模块只剩两个**。
+
+    多一个读者就多一个"绕过网关直接打厂商"的入口。它不会以功能的形式出现，
+    只会以"我加了个 helper，顺手读了一下配置"的形式出现——而双线开发就是这么开始的。
+    """
+    readers = set()
+    for path in _source_files():
+        rel = str(path.relative_to(APP_DIR))
+        if any(name in _code_only(path.read_text(encoding="utf-8")) for name in _CREDENTIAL_NAMES):
+            readers.add(rel)
+
+    assert readers == _CREDENTIAL_READERS, f"厂商凭据多出读者：{sorted(readers - _CREDENTIAL_READERS)}"
+
+
+def test_the_raw_env_file_has_exactly_one_reader() -> None:
+    """.env 只在 `settings` import 时读一次；别处不许再自己去开这个文件。
+
+    `app/tools/web/providers.py` 原来有一条"环境变量没有就现场 `dotenv_values` 读文件"的回退
+    （名义是免重启热加载）。危险不在它读到了什么，在于**配置从此有两个产地**：
+    改完 .env 有的地方生效、有的地方不生效，"我改了配置为什么没生效"就没有唯一答案。
+    而发布包里根本没有 `backend/.env`——那条 `parents[3]` 在冻结态指向包内目录，
+    等于给"分发包不许碰原始配置文件"留了一个随时能走通的例外。
+    """
+    offenders = []
+    for path in _source_files():
+        rel = str(path.relative_to(APP_DIR))
+        if rel in _DOTENV_OWNERS:
+            continue
+        hit = _dotenv_uses(path)
+        if hit:
+            offenders.append((rel, hit))
+
+    assert offenders == []

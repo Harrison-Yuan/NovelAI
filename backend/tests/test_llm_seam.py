@@ -133,12 +133,24 @@ def test_provider_capability_declarations():
     assert oa.supports_reasoning is False
 
 
-def test_get_llm_provider_uses_registry():
-    """Consumer：get_llm_provider 按注册表创建实例（deepseek 配置可用时）"""
+def test_get_llm_provider_uses_registry(monkeypatch):
+    """Consumer：get_llm_provider 按注册表创建实例，并把**按角色解析后**的配置交给它。
+
+    角色与网关旋钮在这里显式钉死：解析器已经没有任何退路（desktop 没配网关直接抛），
+    这条测试若依赖开发机的 `.env` 里有没有 key，就会随机器变绿变红。
+    """
+    from app.core import llm_config as llm_config_module
+
+    monkeypatch.setattr(llm_config_module, "ROLE", "desktop")
+    monkeypatch.setattr(llm_config_module, "GATEWAY_URL", "https://gw.example.com")
+    monkeypatch.setattr(llm_config_module, "GATEWAY_TOKEN", "user-token")
     factory.reset_llm_providers()
     try:
         provider = factory.get_llm_provider("deepseek-v4-flash")
         assert provider.__class__.__name__ == "DeepSeekProvider"
+        # 工厂不许自己拼出口地址，也不许把本机 key 塞回去：一律用解析结果
+        assert provider.base_url.endswith("/inference")
+        assert provider.api_key == "user-token"
         # 缓存：第二次获取同一实例
         assert factory.get_llm_provider("deepseek-v4-flash") is provider
     finally:

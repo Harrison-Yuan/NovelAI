@@ -6,7 +6,7 @@
 （L0-1 已经把这类"只在两进程之间坏"的形状实测过一遍了）。
 """
 
-from app.core.settings import API_V1_STR, GATEWAY_TOKEN, GATEWAY_URL
+from app.core.settings import API_V1_STR
 
 #: 网关上推理代理那一段路由的前缀（在 `API_V1_STR` 之下）
 INFERENCE_PREFIX = "/inference"
@@ -15,19 +15,14 @@ INFERENCE_PREFIX = "/inference"
 CHAT_COMPLETIONS_PATH = "/chat/completions"
 
 
-def desktop_provider_base_url(gateway_url: str | None = None) -> str:
+def desktop_provider_base_url(gateway_url: str) -> str:
     """desktop 角色下 provider 应该指向的 base_url。
 
     Provider 内部拼的是 `f"{base_url}/chat/completions"`，所以这里给到 `…/inference` 为止，
     **不多不少**：多拼一段就 404，少拼一段会打到网关的根路由上去。
+
+    入参必填、不读全局：`llm_config` 的解析器已经把配置当参数收进来（纯函数），
+    这里再偷偷读一份环境变量就成了第二个来源，测试也会跟着变得不确定。
     """
-    url = (gateway_url if gateway_url is not None else GATEWAY_URL).rstrip("/")
+    url = gateway_url.rstrip("/")
     return f"{url}{API_V1_STR}{INFERENCE_PREFIX}"
-
-
-def gateway_entry_is_configured() -> bool:
-    """桌面端是否拿到了"网关地址 + 我的凭据"两件套。
-
-    判据只写这一处：`llm_config` 的解析、启动自检、测试都用它。
-    """
-    return bool(GATEWAY_URL) and bool(GATEWAY_TOKEN)

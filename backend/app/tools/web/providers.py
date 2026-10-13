@@ -135,21 +135,19 @@ def _attr_href(tag: str) -> str:
 # ═══════════════════════════════════════════════════════════
 
 def _get_tavily_api_key() -> str:
-    """读取 TAVILY_API_KEY：进程环境变量优先；缺失时实时回退读 .env 文件。
+    """读取 TAVILY_API_KEY：**只有 `app.core.settings` 这一个来源**。
 
-    🔥 免重启热加载：服务启动后修改 .env（如刚配好 Tavily），
-    无需重启进程即可生效——dotenv_values 只读文件，不污染 os.environ。
+    这里原来还有一条"环境变量没有就实时去读 `backend/.env` 文件"的回退
+    （`Path(__file__).parents[3]/.env` + `dotenv_values`）。它被去掉不是因为不好用，
+    而是因为它是**第二个配置产地**：`settings` 在 import 时已经把同一个 `.env` 灌进
+    进程环境了，两处读同一个文件却各有各的时机与解析细节，于是"我改完配置为什么没生效"
+    这类问题没有唯一答案。
+    更要紧的是：发布包里没有 `backend/.env`，这条路径在冻结态指向包内目录——
+    留着它，"分发包不许碰原始配置文件"这条规则就有一个随时能走通的例外。
     """
     from app.core.settings import AppSettings
-    key = AppSettings().get("TAVILY_API_KEY") or ""
-    if key:
-        return key
-    from pathlib import Path
-    from dotenv import dotenv_values
-    env_path = Path(__file__).resolve().parents[3] / ".env"  # backend/.env
-    if env_path.exists():
-        key = (dotenv_values(env_path).get("TAVILY_API_KEY") or "").strip()
-    return key
+
+    return (AppSettings().get("TAVILY_API_KEY") or "").strip()
 
 
 def _extract_ddg_url(href: str) -> str:

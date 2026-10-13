@@ -33,26 +33,35 @@ def resolve_wire_config(
 ) -> dict:
     """把"产品侧的模型别名配置"解析成"这一侧真正发请求要的三元组"（key / base_url / model）。
 
-    分支只写在这一处——它是 `get_model_config` 与 `get_available_models` 共用的判据，
-    分成两处就会漂移成"列表说能用、调用说不能用"。
+    一个角色只有一个行为，**没有"看情况退回另一条路"这一支**。分支只写在这里——
+    它是 `get_model_config` 与 `get_available_models` 共用的判据，分成两处就会漂成
+    "列表说能用、调用说不能用"。
 
-    · **gateway 角色** → 上游原样。平台的厂商 key **只在这一侧存在**。
-    · **desktop 角色且"网关地址 + 我的凭据"齐全** → 指向网关，带的是用户凭据，
-      并且**发给网关的是别名**：别名 → 厂商模型 id 的翻译权归网关，
-      桌面端不该知道第二个名字（知道了就会有两个模型 id 产地）。
-    · **desktop 角色但还没配网关** → 沿用上游直连。**这是 L0-2 第 4 格要砍掉的那条腿**，
-      留着只因开发机的 `backend/.env` 里有 key，而砍掉它的时机是网关真上线之后；
-      在那之前它每次被走到都会在 factory 里打一行 warning，不静默。
+    · **gateway** → 上游原样。平台的厂商 key **只在这一侧存在**。
+    · **desktop** → 网关地址 + 用户凭据，且**发给网关的是别名**
+      （别名 → 厂商 id 的翻译权归网关；两边都认识厂商 id 就是两个模型 id 产地）。
+      没配到网关就抛，**绝不退回厂商 key**：退一次，"平台出 key"这条前提就从后门没了——
+      而开发机的 `backend/.env` 里恰好有 key，于是这台机器上永远看不出自己在退。
     """
     if role == "gateway":
         if not config["api_key"]:
             raise ValueError(f"gateway 角色缺模型 {alias} 的上游 API Key（这是平台侧配置）")
         return config
 
-    if not (gateway_url and gateway_token):
-        if not config["api_key"]:
-            raise ValueError(f"模型 {alias} 的 API Key 未配置")
-        return config
+    missing = [
+        name
+        for name, value in (
+            ("AINOVEL_GATEWAY_URL", gateway_url),
+            ("AINOVEL_GATEWAY_TOKEN", gateway_token),
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(
+            f"desktop 角色的模型调用只有网关这一个出口，缺 {' / '.join(missing)}；"
+            f"不会退回厂商 key——那等于让每台客户端自己决定走不走网关。"
+            f"本地要跑通模型调用，请再起一个 AINOVEL_ROLE=gateway 的进程，然后填这两项。"
+        )
 
     return {
         **config,
@@ -143,31 +152,43 @@ class LLMConfig:
         返回的是**按角色解析后**的运行时配置（见 `resolve_wire_config`）：
         同一个别名在网关侧给出上游 key，在桌面侧给出网关地址与用户凭据。
         """
+        alias = model or cls.DEFAULT_MODEL
+        return resolve_wire_config(alias, cls.get_model_static(alias), ROLE, GATEWAY_URL, GATEWAY_TOKEN)
+
+    @classmethod
+    def get_model_static(cls, model: str | None = None) -> dict:
+        """模型的**静态事实**（上下文窗口、最大输出、定价）：不解析角色、不看凭据。
+
+        这些数字属于"模型是什么"，不属于"这一侧能不能把请求发出去"。让它们走
+        `resolve_wire_config` 会造出一个假象：没配网关的桌面端连"窗口有多大"都答不上来，
+        于是崩溃点从"发请求"漂进 `message_compactor` 的预算算术里——
+        该抛的是同一句 `ValueError`，但读代码的人得先懂预算才知道根因在配置。
+        """
         model = model or cls.DEFAULT_MODEL
         if model not in cls.MODEL_MAPPING:
             raise ValueError(f"不支持的模型: {model}，支持的模型: {list(cls.MODEL_MAPPING.keys())}")
-        return resolve_wire_config(model, cls.MODEL_MAPPING[model], ROLE, GATEWAY_URL, GATEWAY_TOKEN)
+        return cls.MODEL_MAPPING[model]
 
     @classmethod
     def get_context_length(cls, model: str | None = None) -> int:
         """获取模型上下文窗口大小"""
-        return cls.get_model_config(model)["context_length"]
+        return cls.get_model_static(model)["context_length"]
 
     @classmethod
     def get_max_output_tokens(cls, model: str | None = None) -> int:
         """获取模型最大输出 token 数"""
-        return cls.get_model_config(model)["max_output_tokens"]
+        return cls.get_model_static(model)["max_output_tokens"]
 
     @classmethod
     def get_pricing(cls, model: str | None = None) -> dict:
         """获取模型定价（元/百万 tokens）: {cache_hit_input, input, output}
 
         缺省时返回默认模型的定价；未配置定价的模型返回 0（成本显示为 0）。
+
+        ⚠️ 这张表在 desktop 角色下**仍然是本机的**：定价权威回服务端是 L0-2 第 5 格，
+        不在这一格解决。
         """
-        try:
-            return cls.get_model_config(model).get("pricing", {})
-        except Exception:
-            return {}
+        return cls.get_model_static(model).get("pricing", {})
 
     @classmethod
     def estimate_cost_rmb(

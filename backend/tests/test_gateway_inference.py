@@ -1,4 +1,7 @@
-"""推理网关第 2 格：角色解析（谁拿厂商 key）+ OpenAI 兼容的逐帧透传。
+"""推理网关：角色解析（谁拿厂商 key）+ OpenAI 兼容的逐帧透传 + 本地侧断根。
+
+第 4 格之后这里还钉着一件事：**桌面端只有一个出口**。没配网关就抛，
+不退回厂商 key、不"先用本机的顶一下"——退一次，"平台出 key"这条前提就从后门没了。
 
 这层最要紧的性质只有一句：**网关不改协议**。
 `ContextOverflowError` 的判据活在"上游状态码 + 错误正文"里，`usage` 的判据活在
@@ -87,44 +90,71 @@ def test_desktop_with_gateway_never_touches_the_vendor_key(fake_mapping: None) -
     assert resolved["model"] == "test-flash"
 
 
-def test_desktop_without_gateway_still_takes_the_transitional_direct_leg(
-    fake_mapping: None,
-) -> None:
-    """还没配网关的桌面端 = 直连厂商。**这是 L0-2 第 4 格要砍掉的过渡腿**（factory 里会打 warning）。
-
-    今天留着它，是因为开发机的 .env 里有 key 而网关还没上线；
-    砍掉它的时机由第 4 格定，不是"以后再说"。
-    """
-    resolved = resolve_wire_config("test-flash", _FAKE_MAPPING["test-flash"], "desktop")
-
-    assert resolved is _FAKE_MAPPING["test-flash"]
-
-
 def test_gateway_role_without_the_vendor_key_says_so(fake_mapping: None) -> None:
     """网关角色缺上游 key：这是**运营方**的配置缺失，文案必须点名 gateway 角色。"""
     with pytest.raises(ValueError, match="gateway 角色缺模型"):
         resolve_wire_config("no-key-model", _FAKE_MAPPING["no-key-model"], "gateway")
 
 
-def test_desktop_on_the_direct_leg_without_any_key_says_so(fake_mapping: None) -> None:
-    """桌面端还没接网关、本机又没有厂商 key：报的是"API Key 未配置"。
+@pytest.mark.parametrize(
+    ("gateway_url", "gateway_token", "named", "unnamed"),
+    [
+        ("", "", ("AINOVEL_GATEWAY_URL", "AINOVEL_GATEWAY_TOKEN"), ()),
+        ("", GATEWAY_KEY, ("AINOVEL_GATEWAY_URL",), ("AINOVEL_GATEWAY_TOKEN",)),
+        (GATEWAY_URL, "", ("AINOVEL_GATEWAY_TOKEN",), ("AINOVEL_GATEWAY_URL",)),
+    ],
+)
+def test_desktop_without_the_gateway_raises_and_names_the_knob(
+    fake_mapping: None, gateway_url: str, gateway_token: str, named: tuple, unnamed: tuple
+) -> None:
+    """桌面端**只有一个出口**：没配网关就抛，绝不退回厂商 key（第 4 格断根）。
 
-    这正是 L0-1 在发布包里实测到的那一句（`500 生成名字失败: 模型 … 的 API Key 未配置`）。
+    留着退路就等于让每台客户端自己决定走不走网关，而开发机的 `.env` 里恰好有 key
+    ——于是这台机器上永远看不出自己在退。
+    缺哪个旋钮点哪个：一句"配置有误"会让人去查错的那个。
     """
-    with pytest.raises(ValueError, match="API Key 未配置"):
+    with pytest.raises(ValueError) as exc:
+        resolve_wire_config(
+            "test-flash",
+            _FAKE_MAPPING["test-flash"],
+            "desktop",
+            gateway_url=gateway_url,
+            gateway_token=gateway_token,
+        )
+
+    message = str(exc.value)
+    for knob in named:
+        assert knob in message, f"缺 {knob} 却没点名它：{message}"
+    for knob in unnamed:
+        assert knob not in message, f"{knob} 已经配了，不该被一起报出来：{message}"
+    assert VENDOR_KEY not in message
+
+
+def test_desktop_never_blames_the_local_machine_for_a_missing_vendor_key(
+    fake_mapping: None,
+) -> None:
+    """桌面端的失败**永远不以"本机没 key"的形态出现**。
+
+    L0-1 在发布包里实测到的正是那句 `500 … 的 API Key 未配置`：它把"平台没出 key"
+    说成"你这台机器没配 key"，而用户手里没有任何能纠正它的东西。
+    """
+    with pytest.raises(ValueError) as exc:
         resolve_wire_config("no-key-model", _FAKE_MAPPING["no-key-model"], "desktop")
+
+    assert "API Key" not in str(exc.value)
+    assert "AINOVEL_GATEWAY_URL" in str(exc.value)
 
 
 def test_availability_uses_the_same_resolver_as_the_call(fake_mapping: None) -> None:
     """可用性与真调用必须同一判据，否则会漂成"列表说能用、调用说不能用"。"""
     monkey = pytest.MonkeyPatch()
     try:
-        # 过渡腿（没配网关）：可用性仍取决于本机有没有厂商 key
+        # 桌面端没配网关 = 一个模型都用不了（没有第二条路可退）
         monkey.setattr(llm_config_module, "ROLE", "desktop")
         monkey.setattr(llm_config_module, "GATEWAY_URL", "")
         monkey.setattr(llm_config_module, "GATEWAY_TOKEN", "")
-        assert LLMConfig.is_model_available("test-flash") is True
-        assert LLMConfig.is_model_available("no-key-model") is False
+        assert LLMConfig.is_model_available("test-flash") is False
+        assert LLMConfig.get_available_models() == []
 
         # 网关角色：平台没配 key 的模型不可用
         monkey.setattr(llm_config_module, "ROLE", "gateway")
@@ -137,6 +167,30 @@ def test_availability_uses_the_same_resolver_as_the_call(fake_mapping: None) -> 
         assert LLMConfig.is_model_available("test-flash") is True
         assert LLMConfig.is_model_available("不存在的别名") is False
         assert LLMConfig.get_available_models() == ["test-flash", "no-key-model"]
+    finally:
+        monkey.undo()
+
+
+def test_static_facts_do_not_depend_on_the_outlet(fake_mapping: None) -> None:
+    """"模型是什么"与"这一侧能不能把请求发出去"是两件事，不许混进同一个解析。
+
+    让 `get_context_length` 也走角色解析的后果：没配网关的桌面端连窗口大小都答不出来，
+    于是崩溃点从"发请求"漂进 `message_compactor` 的预算算术里——同一句 `ValueError`，
+    但读栈的人得先懂预算才知道根因在配置。
+    """
+    monkey = pytest.MonkeyPatch()
+    try:
+        monkey.setattr(llm_config_module, "ROLE", "desktop")
+        monkey.setattr(llm_config_module, "GATEWAY_URL", "")
+        monkey.setattr(llm_config_module, "GATEWAY_TOKEN", "")
+
+        assert LLMConfig.get_context_length("test-flash") == 100_000
+        assert LLMConfig.get_max_output_tokens("test-flash") == 8_000
+        assert LLMConfig.get_pricing("test-flash")["input"] == 1.0
+
+        # 该响的地方没有变哑：真调用的解析照样因为没出口而抛
+        with pytest.raises(ValueError, match="AINOVEL_GATEWAY_URL"):
+            LLMConfig.get_model_config("test-flash")
     finally:
         monkey.undo()
 
