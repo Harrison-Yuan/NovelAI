@@ -4,12 +4,14 @@ from app.api.endpoints import (
     payments, ws_agent, ws_agent_sessions,
     auth,  # 🔐 自建标准 JWT 认证（登录/刷新/登出）
     wechat_login,  # 💬 微信扫码登录
+    inference,  # 🔀 推理网关：OpenAI 兼容的转发（gateway 角色白名单里唯一认领的一条）
     name_generator, settings, graph_relationships, global_index, global_index_sse, project, jobs,
     # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
     bible_candidates,  # 📚 L1 → 圣经候选（采纳/忽略）
     community,  # 📢 圈子（创作者社区：交流/反馈/建议）
 )
+from app.core.gateway import INFERENCE_PREFIX
 
 
 # 创建API路由器
@@ -70,9 +72,14 @@ api_router.include_router(community.router, prefix="/community", tags=["communit
 # 认领表与实际挂载的路径集合由 tests/test_app_roles.py 逐条对拍——
 # 表里有而实际没挂（写了没接线）、实际挂了而表里没有（绕过白名单进来），两边都算红。
 #
-# 计划中的认领（L0-2 第 2、3 格 / L0-3）：
-#   inference（推理代理）· auth（签发与验签）· ledger（用量与配额读数）
-GATEWAY_ROUTERS: list[tuple[APIRouter, str, str]] = []
+# 计划中的认领（L0-2 第 3 格 / L0-3）：auth（签发与验签）· ledger（用量与配额读数）
+#
+# `INFERENCE_PREFIX` 不在这里写字面量：桌面端拼 base_url 用的是同一个串
+# （`app/core/gateway.py`），两处各写一遍的错法是"桌面端调网关必 404"，
+# 而那只在真连上网关那一刻才暴露。
+GATEWAY_ROUTERS: list[tuple[APIRouter, str, str]] = [
+    (inference.router, INFERENCE_PREFIX, "inference"),
+]
 
 
 def build_gateway_router(

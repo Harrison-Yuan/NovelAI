@@ -165,9 +165,31 @@ def should_load_local_tools(role: str) -> bool:
     return role != "gateway"
 
 
+def gateway_needs_real_auth(role: str, env: str) -> bool:
+    """这个组合必须拒绝启动：网关角色 + 开发态鉴权短路。
+
+    `ENV=development` 下 `_verify_token` 是"Bearer 后面有东西就算登录"
+    （`deps.py:112-113`，映射到本地镜像用户）。桌面端这么跑是本机单用户的既定形态，
+    但**同一个进程持有平台的厂商 key** 时，它意味着：任何能连到这个端口的人——
+    或任何在本机起起来的其它进程——都能白拿额度，而账单落在运营方头上。
+    L0-3 会给出真正的验签路径；在那之前，网关就是不许以开发态起来。
+    """
+    return role == "gateway" and env == "development"
+
+
 def create_app() -> FastAPI:
     """创建FastAPI应用实例"""
-    
+
+    # 网关角色 + 开发态鉴权短路 = 任何 Bearer 都能刷平台账户 ⇒ 拒绝起来，而不是打个 warning。
+    # 这一条是 L0-3（真实验签）落地之前的临时闸门：它把"忘了配 ENV"变成"起不来"，
+    # 而另一种选择是让一个能白拿额度的端口安静地跑着。
+    if gateway_needs_real_auth(ROLE, ENV):
+        raise RuntimeError(
+            "gateway 角色不许在 ENV=development 下启动：该环境下任何 Bearer 都会被"
+            "当成已登录（deps.py 的存在即信任短路），而这个进程持有平台的厂商 key。"
+            "请以 ENV=production 启动，或先实现 L0-3 的真实验签路径。"
+        )
+
     # 初始化FastAPI应用
     app = FastAPI(
         title=PROJECT_NAME,

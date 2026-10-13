@@ -14,8 +14,10 @@ LLM 提供商工厂（Seam Consumer 层）
 from typing import Optional, Type
 
 from app.llm.base import LLMProvider
+from app.core.gateway import gateway_entry_is_configured
 from app.core.llm_config import llm_config
 from app.core.logging_config import get_logger
+from app.core.settings import ROLE
 
 logger = get_logger(__name__)
 
@@ -83,6 +85,16 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
     model_name = config["model"]
     api_key = config["api_key"]
     base_url = config.get("base_url")
+
+    # 桌面端还没配网关 ⇒ 这一条腿直连厂商（key 从本机 .env 来）。
+    # 它是 L0-2 第 4 格要砍掉的过渡腿，所以每次真构造都留一行 warning：
+    # "平台出 key"这条前提在开发机上看起来永远成立，就是因为没人把这种过渡态标出来。
+    if ROLE == "desktop" and not gateway_entry_is_configured():
+        logger.warning(
+            "⚠️ 模型调用走**厂商直连**（%s）：未配置 AINOVEL_GATEWAY_URL / "
+            "AINOVEL_GATEWAY_TOKEN。发布包里没有 .env，这一条在生产形态下不存在；"
+            "开发期可用，但别把它当成「网关已接通」。" % provider_name
+        )
 
     # 按注册表创建提供商实例（Seam：新增 Provider 只需注册，不改本文件）
     try:

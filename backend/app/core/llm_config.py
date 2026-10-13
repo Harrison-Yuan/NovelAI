@@ -6,17 +6,60 @@ LLM 配置管理（2026 年 V4 模型矩阵）
 """
 
 from typing import Literal
+
+from app.core.gateway import desktop_provider_base_url
 from app.core.settings import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_V4_FLASH_MODEL,
     DEEPSEEK_V4_PRO_MODEL,
     DEEPSEEK_API_BASE,
+    GATEWAY_TOKEN,
+    GATEWAY_URL,
     OPENAI_API_KEY,
     OPENAI_BASE_URL,
+    ROLE,
 )
 
 # 支持的模型类型
 LLMModel = Literal["deepseek-v4-flash", "deepseek-v4-pro", "gpt-4o", "gpt-4", "gpt-3.5-turbo"]
+
+
+def resolve_wire_config(
+    alias: str,
+    config: dict,
+    role: str,
+    gateway_url: str = "",
+    gateway_token: str = "",
+) -> dict:
+    """把"产品侧的模型别名配置"解析成"这一侧真正发请求要的三元组"（key / base_url / model）。
+
+    分支只写在这一处——它是 `get_model_config` 与 `get_available_models` 共用的判据，
+    分成两处就会漂移成"列表说能用、调用说不能用"。
+
+    · **gateway 角色** → 上游原样。平台的厂商 key **只在这一侧存在**。
+    · **desktop 角色且"网关地址 + 我的凭据"齐全** → 指向网关，带的是用户凭据，
+      并且**发给网关的是别名**：别名 → 厂商模型 id 的翻译权归网关，
+      桌面端不该知道第二个名字（知道了就会有两个模型 id 产地）。
+    · **desktop 角色但还没配网关** → 沿用上游直连。**这是 L0-2 第 4 格要砍掉的那条腿**，
+      留着只因开发机的 `backend/.env` 里有 key，而砍掉它的时机是网关真上线之后；
+      在那之前它每次被走到都会在 factory 里打一行 warning，不静默。
+    """
+    if role == "gateway":
+        if not config["api_key"]:
+            raise ValueError(f"gateway 角色缺模型 {alias} 的上游 API Key（这是平台侧配置）")
+        return config
+
+    if not (gateway_url and gateway_token):
+        if not config["api_key"]:
+            raise ValueError(f"模型 {alias} 的 API Key 未配置")
+        return config
+
+    return {
+        **config,
+        "api_key": gateway_token,
+        "base_url": desktop_provider_base_url(gateway_url),
+        "model": alias,
+    }
 
 
 class LLMConfig:
@@ -96,14 +139,14 @@ class LLMConfig:
     def get_model_config(cls, model: str | None = None) -> dict:
         """
         获取模型配置，入参为 None 时返回默认模型配置
+
+        返回的是**按角色解析后**的运行时配置（见 `resolve_wire_config`）：
+        同一个别名在网关侧给出上游 key，在桌面侧给出网关地址与用户凭据。
         """
         model = model or cls.DEFAULT_MODEL
         if model not in cls.MODEL_MAPPING:
             raise ValueError(f"不支持的模型: {model}，支持的模型: {list(cls.MODEL_MAPPING.keys())}")
-        config = cls.MODEL_MAPPING[model]
-        if not config["api_key"]:
-            raise ValueError(f"模型 {model} 的 API Key 未配置")
-        return config
+        return resolve_wire_config(model, cls.MODEL_MAPPING[model], ROLE, GATEWAY_URL, GATEWAY_TOKEN)
 
     @classmethod
     def get_context_length(cls, model: str | None = None) -> int:
@@ -160,9 +203,20 @@ class LLMConfig:
 
     @classmethod
     def is_model_available(cls, model: str) -> bool:
-        if model not in cls.MODEL_MAPPING:
+        """这个模型**在当前角色下**能不能发请求。
+
+        判据必须走 `resolve_wire_config`，不能自己去看 `MODEL_MAPPING[..]["api_key"]`——
+        否则接上网关之后会出现"列表说能用、调用说不能用"（或者反过来）：
+        桌面端的可用性从来不取决于本机有没有厂商 key。
+        """
+        config = cls.MODEL_MAPPING.get(model)
+        if config is None:
             return False
-        return bool(cls.MODEL_MAPPING[model]["api_key"])
+        try:
+            resolve_wire_config(model, config, ROLE, GATEWAY_URL, GATEWAY_TOKEN)
+        except ValueError:
+            return False
+        return True
 
     @classmethod
     def get_available_models(cls) -> list[str]:

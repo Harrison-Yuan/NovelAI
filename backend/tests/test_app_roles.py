@@ -52,6 +52,16 @@ def _claimed_paths() -> set[str]:
     return {route.path for route in probe.routes} - BASE_APP_PATHS
 
 
+def _as_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    """把进程切到网关角色。
+
+    `ENV` 必须一起切成 production：网关 + 开发态是 `create_app` 直接拒绝启动的组合
+    （开发态的"Bearer 存在即信任"会把这个持有平台 key 的进程变成任何人可白拿额度的端口）。
+    """
+    monkeypatch.setattr("app.main.ROLE", "gateway")
+    monkeypatch.setattr("app.main.ENV", "production")
+
+
 # ═══════════════════════════════════════════════════════════
 # A · 路由面
 # ═══════════════════════════════════════════════════════════
@@ -65,7 +75,7 @@ def test_gateway_route_surface_equals_the_claimed_whitelist(
     多一条：绕过白名单进来了（L0-1 那个 116 条路径的形状重演）；
     少一条：认领了却没接线（前端调过去就是 404，而没人会去翻路由表）。
     """
-    monkeypatch.setattr("app.main.ROLE", "gateway")
+    _as_gateway(monkeypatch)
 
     assert _business_paths(create_app()) == _claimed_paths()
 
@@ -81,7 +91,7 @@ def test_claimed_entries_reach_the_gateway_with_their_prefix(
     probe = APIRouter()
     probe.add_api_route("/chat", lambda: {}, methods=["POST"])
     monkeypatch.setattr(router_module, "GATEWAY_ROUTERS", [(probe, "/inference", "inference")])
-    monkeypatch.setattr("app.main.ROLE", "gateway")
+    _as_gateway(monkeypatch)
 
     assert f"{API_V1_STR}/inference/chat" in _claimed_paths()
     assert _business_paths(create_app()) == _claimed_paths()
@@ -91,7 +101,7 @@ def test_gateway_mounts_no_project_route_and_no_websocket_agent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """点名两条最不该出现在网关上的面：作品目录路由、Agent 的 WS 通道。"""
-    monkeypatch.setattr("app.main.ROLE", "gateway")
+    _as_gateway(monkeypatch)
     paths = _business_paths(create_app())
 
     assert not [p for p in paths if p.startswith(f"{API_V1_STR}/project")], paths
@@ -108,6 +118,34 @@ def test_desktop_still_mounts_the_full_api(monkeypatch: pytest.MonkeyPatch) -> N
     assert f"{API_V1_STR}/project/open" in paths
     assert "/device" in paths
     assert len(paths) > 50  # 桌面端是"默认全挂"的那一侧
+
+
+@pytest.mark.parametrize(
+    "role, env, refused",
+    [
+        ("gateway", "development", True),   # 任何 Bearer 都能刷平台账户
+        ("gateway", "production", False),
+        ("desktop", "development", False),  # 本机单用户的既定形态
+        ("desktop", "production", False),
+    ],
+)
+def test_gateway_refuses_to_boot_with_the_development_auth_shortcut(
+    role: str, env: str, refused: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """网关 + `ENV=development` 必须**起不来**，而不是打一行 warning。
+
+    `deps.py:112-113` 在开发态是"Bearer 后面有东西就算登录"。桌面端这样跑是本机单用户
+    的既定形态；同一个进程持有平台厂商 key 时，它就变成"任何连得上这个端口的人都能白拿额度，
+    账单落在运营方头上"。L0-3 给出真验签之前，这个组合不许存在。
+    """
+    monkeypatch.setattr("app.main.ROLE", role)
+    monkeypatch.setattr("app.main.ENV", env)
+
+    if refused:
+        with pytest.raises(RuntimeError, match="gateway 角色不许在 ENV=development"):
+            create_app()
+    else:
+        create_app()
 
 
 def test_routers_for_role_picks_the_whitelist_for_gateway() -> None:

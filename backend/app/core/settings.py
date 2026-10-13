@@ -341,6 +341,15 @@ DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)
 OPENAI_API_KEY = settings.get("OPENAI_API_KEY", "", str)
 OPENAI_BASE_URL = settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1", str)
 
+# 推理网关（desktop 角色唯一的模型出口；平台 key 只存在于 gateway 角色那一侧）
+#
+# 这两件就是决策①"平台出 key + 本地作品 + 云端推理网关"落到配置上的形态：
+# 桌面端只认识"网关地址 + 我的凭据"，绝不认识任何厂商 key。
+# 缺了会怎样由 `llm_config` 的解析函数决定——**报错，不回退到厂商 key**：
+# 一次静默回退就等于把"平台出 key"这条前提从后门拆掉。
+GATEWAY_URL = settings.get("AINOVEL_GATEWAY_URL", "", str).strip().rstrip("/")
+GATEWAY_TOKEN = settings.get("AINOVEL_GATEWAY_TOKEN", "", str).strip()
+
 # Embedding 相关配置（OPENAI_EMBEDDING_* / EMBEDDING_PROVIDER / DEEPSEEK_EMBEDDING_MODEL）
 # 已随 L1 实体向量库一起删除：那套库一条数据都没写进过，配置也就没人读。
 # 要恢复语义检索，先有一个"确实写得进、验证读得出"的索引，再回来加配置。

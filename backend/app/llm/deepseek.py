@@ -54,9 +54,25 @@ class DeepSeekProvider(LLMProvider):
     supports_reasoning: bool = True
     supports_prefix_cache: bool = True
 
-    def __init__(self, api_key: str, model: str = "deepseek-v4-flash", **kwargs):
+    #: 厂商默认入口。**只有没传 base_url 时**才用它。
+    #:
+    #: 这一行原来写的是 `self.base_url = "https://api.deepseek.com/v1"`——把工厂传进来的
+    #: `config["base_url"]` 直接吃掉塞进 kwargs。后果有两层：
+    #: `DEEPSEEK_API_BASE` 这个配置项对 DeepSeek 侧**从来没有效过**（零消费者的旋钮，
+    #: 与本轮清理掉的"挂着名字的未实现能力"同形）；而接上推理网关时，
+    #: 桌面端会被静默地指向厂商直连——**带着网关凭据去敲 DeepSeek 的门**，
+    #: 401 之后没人看得出根因是这一行。
+    DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "deepseek-v4-flash",
+        base_url: str | None = None,
+        **kwargs,
+    ):
         super().__init__(api_key, model, **kwargs)
-        self.base_url = "https://api.deepseek.com/v1"
+        self.base_url = (base_url or self.DEFAULT_BASE_URL).rstrip("/")
 
     @staticmethod
     def _serialize_messages(
