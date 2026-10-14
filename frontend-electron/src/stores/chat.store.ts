@@ -20,15 +20,19 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
 
-export type ModelChoice = 'deepseek' | 'gpt-4o'
-
 interface ChatState {
   /** 当前会话 id（服务端会话文件的键）；null = 还没有会话（新对话，第一条消息之后才有号） */
   currentSessionId: string | null
   /** 输入框内容 */
   currentInput: string
-  /** 本轮请求使用的模型 */
-  selectedModel: ModelChoice
+  /**
+   * 本轮请求使用的模型：**平台清单里的别名**，null = 还没选。
+   *
+   * 这里原本写死 `'deepseek' | 'gpt-4o'`——那是第三个产地（后端 6 个别名、网关真正配了 key
+   * 的那几个、前端这两项，三者没有任何同步机制）。3b 换边之后，"哪个模型能用"的事实源在网关，
+   * 清单由 `ChatPanel` 向后端取（`api/model-catalog.api.ts`），这里只存"作者选了哪一个"。
+   */
+  selectedModel: string | null
 
   /** 开一条新会话：只是"没有会话"，号由后端发（见 `event_log.new_session_id`） */
   startNewSession: () => void
@@ -36,7 +40,7 @@ interface ChatState {
   adoptSession: (sessionId: string) => void
   setCurrentSession: (sessionId: string) => void
   setCurrentInput: (input: string) => void
-  setSelectedModel: (model: ModelChoice) => void
+  setSelectedModel: (alias: string) => void
 }
 
 export const useChatStore = create<ChatState>()(
@@ -44,14 +48,14 @@ export const useChatStore = create<ChatState>()(
     (set) => ({
       currentSessionId: null,
       currentInput: '',
-      selectedModel: 'deepseek',
+      selectedModel: null,
 
       startNewSession: () => set({ currentSessionId: null }),
       adoptSession: (sessionId) => set({ currentSessionId: sessionId }),
 
       setCurrentSession: (sessionId) => set({ currentSessionId: sessionId }),
       setCurrentInput: (input) => set({ currentInput: input }),
-      setSelectedModel: (model) => set({ selectedModel: model }),
+      setSelectedModel: (alias) => set({ selectedModel: alias }),
     }),
     { name: 'ChatStore' }
   )

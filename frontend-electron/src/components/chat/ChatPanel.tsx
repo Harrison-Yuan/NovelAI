@@ -8,6 +8,8 @@ import { TaskChangeCard } from './TaskChangeCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { JobsStrip } from './JobsStrip'
 import { getChatSessions, chatApi } from '@/api/chat.api'
+import { modelCatalogApi } from '@/api/model-catalog.api'
+import { pickerFor, type InventoryAnswer } from '@/lib/modelCatalog'
 import {
   Send,
   Plus,
@@ -51,6 +53,23 @@ export function ChatPanel() {
   // 这一次失败已经以"没送出去 + 原文已退回"的形式喊过了：onUnsent 先于 onError 触发，
   // 用它把随后那条原始 error.message 压掉，一次失败只说一次。
   const unsentNoticeRef = useRef(false)
+
+  // 平台模型清单（3b）：可选项、默认选中、"这份答案还能不能信"全部来自后端那一份答复。
+  // 前端这里**不列表也不判新旧**——那两个产地都已经在网关侧（3a）与后端分级（3b）里了。
+  const [inventory, setInventory] = useState<InventoryAnswer | null>(null)
+  const loadInventory = useCallback(async () => {
+    try {
+      setInventory(await modelCatalogApi.getInventory())
+    } catch (error) {
+      // 本机后端没答上（还在启动，或这条路没挂）。**留着上一份答案**：一次抖动不该把
+      // 已经确认过的东西抹成"不知道"。第一次就失败时 `inventory` 还是 null，那一行说实话。
+      console.warn('⚠️ 模型清单没问到:', error instanceof Error ? error.message : error)
+    }
+  }, [])
+  useEffect(() => {
+    void loadInventory()
+  }, [loadInventory])
+  const modelPicker = pickerFor(inventory, selectedModel)
 
   // 消息列表 = 会话过程投影。历史与实时是同一份形状：切会话时 `open()` 读全量投影，
   // 跑起来之后 SSE 推的补丁往同一份状态上并（见 hooks/useChatStream）。
@@ -209,6 +228,18 @@ export function ChatPanel() {
       return
     }
 
+    // 没有可用模型就不发这一轮。以前这里会把写死的 `'deepseek'` 递出去，而平台可能根本没给它
+    // 配 key（3b 之前没人知道）；现在缺的是"我们不知道能不能用"，那就把那一行话顶出来一次，
+    // 而不是发一个必然 500 的请求让作者对着"AI 没反应"猜。
+    const model = modelPicker.selected
+    if (!modelPicker.canSend || model === null) {
+      toast({
+        title: '模型暂不可用',
+        description: modelPicker.notice || '请先在下方选一个可用的模型。',
+      })
+      return
+    }
+
     const userMessage = currentInput
     setCurrentInput('')
 
@@ -218,7 +249,7 @@ export function ChatPanel() {
       session_id: currentSessionId, // 传递当前会话ID
       work_id: currentNovel.id,
       current_chapter: currentChapter?.id,
-      model: selectedModel,
+      model,
     })
   }
 
@@ -528,18 +559,39 @@ export function ChatPanel() {
             </Button>
           )}
         </div>
+        {/* 3b + 第 6 格：清单不可用时，那一行话必须出现在界面上——
+            "模型全灰而没人解释"就是这一格存在的理由。措辞由 `pickerFor` 组装，
+            这里不再自己判"多旧算旧、什么算不可用"。 */}
+        {modelPicker.notice && (
+          <div className="mt-1 text-[10px] leading-snug text-warning">{modelPicker.notice}</div>
+        )}
         <div className="mt-2 flex items-center justify-between text-[10px] text-ink-tertiary">
           <span>⇧⏎ for new line</span>
           <div className="flex items-center gap-2">
             <span className="text-[10px]">Model:</span>
+            {/* 点开就重新问一次：这是作者"自己去看能不能用"的动作，
+                而后端那 60 秒的节流保证它不会变成反复出网。 */}
             <select
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value as 'deepseek' | 'gpt-4o')}
-              className="text-[10px] bg-surface-1 border border-line-1 rounded px-2 py-0.5 cursor-pointer hover:bg-surface-2 transition-colors"
+              value={modelPicker.selected ?? ''}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              onClick={() => void loadInventory()}
+              className="text-[10px] bg-surface-1 border border-line-1 rounded px-2 py-0.5 cursor-pointer hover:bg-surface-2 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+              // 只有一轮在跑时才禁用。清单不可用时**不许**连着禁用一起上：那正好把
+              // "点一下重新问一次"这个动作在最需要它的时候关掉（灰着也没法点）。
               disabled={isStreaming}
             >
-              <option value="deepseek">DeepSeek</option>
-              <option value="gpt-4o">GPT-4o</option>
+              {modelPicker.options.length === 0 ? (
+                <option value="">（无可用模型）</option>
+              ) : (
+                <>
+                  {modelPicker.selected === null && <option value="">请选择模型</option>}
+                  {modelPicker.options.map((model) => (
+                    <option key={model.alias} value={model.alias}>
+                      {model.alias}
+                    </option>
+                  ))}
+                </>
+              )}
             </select>
           </div>
         </div>
