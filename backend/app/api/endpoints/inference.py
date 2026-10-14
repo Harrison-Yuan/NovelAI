@@ -112,19 +112,31 @@ async def chat_completions(
     return await _forward_buffered(url, headers, body, current_user.id, alias)
 
 
+def _inventory_entry(alias: str) -> dict[str, Any]:
+    """清单里的一项：**别名 + 实现名 + 静态事实**，多一个字都不给。
+
+    · `provider` 是"该用哪个协议适配类"的名字——桌面端拿它去工厂注册表取类。
+      给这个字段是为了让清单**能兑现**：不给，桌面端就只能回头查本机 `MODEL_MAPPING`
+      那张表（3b 要退役的第二个产地），给了但名字没注册，就是清单答了一个自己兑现不了的事实。
+    · 刻意不给**能力布尔**（`supports_tools` 等）：它们唯一产地是 Provider 类的属性
+      （`llm/base.py`），复制到清单里就有第二份声明，一漂移 agent 会以为能发 tools。
+    · 刻意不给厂商模型 id（翻译权独占）、key/base_url（清单不是凭据）、定价（第 5 格）。
+    """
+    static = llm_config.get_model_static(alias)
+    return {
+        "alias": alias,
+        "provider": static["provider"],
+        "context_length": static["context_length"],
+        "max_output_tokens": static["max_output_tokens"],
+    }
+
+
 def model_inventory() -> dict[str, Any]:
     """平台侧真正能服务的模型清单（3a：可用性这件事的事实源在网关）。
 
     判据**不复述**，直接用 `llm_config.get_available_models()`——它与真调用共用
     `resolve_wire_config`，另写一遍"有没有 key"就会漂成"列表说能用、调用说不能用"。
-    `get_context_length` / `get_max_output_tokens` 取的是静态事实（不随角色变，见 `get_model_static`），
-    桌面端拿它们算压缩预算，不必为此证明自己"能不能发请求"。
-
-    三件刻意**不给**的东西：
-    · 厂商模型 id——别名 → 厂商 id 的翻译权在网关，两边都认识厂商 id 就是第二个 id 产地；
-    · key / base_url——这是清单，不是凭据；
-    · 定价——定价权威还没换边（第 5 格）。在这里给出去等于把它默认成"网关的副产品"，
-      而第 5 格要的是"金额不接受客户端提交"那套服务端账。
+    静态事实走 `get_model_static`（不随角色变，见该方法注释）。
 
     `default` 只在该别名**也在清单里**时才给；不在就是 `None`，不许从清单里挑一个顶替——
     顶替会造出第二个"默认模型"产地，而且界面会把平台没配 key 的那个当默认项，第一次调用就撞 500。
@@ -133,14 +145,7 @@ def model_inventory() -> dict[str, Any]:
     default = llm_config.get_default_model()
     return {
         "default": default if default in available else None,
-        "models": [
-            {
-                "alias": alias,
-                "context_length": llm_config.get_context_length(alias),
-                "max_output_tokens": llm_config.get_max_output_tokens(alias),
-            }
-            for alias in available
-        ],
+        "models": [_inventory_entry(alias) for alias in available],
     }
 
 

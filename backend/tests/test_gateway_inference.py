@@ -26,6 +26,7 @@ from app.core import llm_config as llm_config_module
 from app.core.gateway import CHAT_COMPLETIONS_PATH, INFERENCE_PREFIX, desktop_provider_base_url
 from app.core.llm_config import LLMConfig, resolve_wire_config
 from app.core.settings import API_V1_STR
+from app.llm import factory
 from app.main import create_app
 
 VENDOR_KEY = "vendor-secret-key"
@@ -484,8 +485,34 @@ def test_the_inventory_leaks_neither_the_vendor_id_nor_a_credential(
     """
     text = gateway_client.get(MODELS_PATH).text
 
-    for banned in (VENDOR_KEY, "vendor-model-id", "api.vendor.test", "pricing", "base_url"):
+    for banned in (
+        VENDOR_KEY,
+        "vendor-model-id",
+        "api.vendor.test",
+        "pricing",
+        "base_url",
+        "api_key",
+        "supports_tools",
+    ):
         assert banned not in text, f"清单里出现了 {banned}"
+
+
+def test_every_offered_alias_names_a_provider_the_desktop_can_construct(
+    gateway_client: TestClient,
+) -> None:
+    """清单说"能服务"，就必须同时给出桌面端**据此建出 Provider** 的实现名。
+
+    少这个字段，3b 就没法把本机 `MODEL_MAPPING` 退役——桌面端只能回查本机那张表，
+    而"模型事实"就有了第二个产地；给错名字，清单就答了一个自己兑现不了的事实，
+    而它要等到第一次真调用才暴露（那已经是用户面前了）。
+    反过来，能力布尔（`supports_tools` 等）**不在这里**：它们唯一产地是 Provider 类的属性，
+    复制进清单就有第二份声明，一漂移是"agent 以为能发 tools"。
+    """
+    items = gateway_client.get(MODELS_PATH).json()["models"]
+
+    assert [item["provider"] for item in items] == ["deepseek"]
+    for item in items:
+        assert isinstance(factory.get_provider_class(item["provider"]), type)
 
 
 @pytest.mark.parametrize(
