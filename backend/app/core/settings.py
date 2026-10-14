@@ -352,6 +352,14 @@ OPENAI_BASE_URL = settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1", s
 # 一次静默回退就等于把"平台出 key"这条前提从后门拆掉。
 GATEWAY_URL = settings.get("AINOVEL_GATEWAY_URL", "", str).strip().rstrip("/")
 
+# 桌面侧那份平台模型清单**还能信多久**（3b：按"上次成功拉取的时间"分级）。
+# 窗口内继续用缓存里那份并明说它旧；超窗就是全灰 + 界面说清原因与补救动作。
+# 24 小时的取向：定价、下架、配额这类事实，旧一天就不该再被当成真的——
+# 而"今天没联网拉过就直接不能用"对作者的写作节奏又太苛刻。
+# 它是**唯一一个**旋钮：另有一个"隔多久重新问一次"的值不属于配置（没人会调它，
+# 它只是别每次都白跑一趟网络），住在 `services/model_inventory.py` 里当常量。
+GATEWAY_INVENTORY_STALE_HOURS = settings.get("AINOVEL_GATEWAY_INVENTORY_STALE_HOURS", 24, int)
+
 # Embedding 相关配置（OPENAI_EMBEDDING_* / EMBEDDING_PROVIDER / DEEPSEEK_EMBEDDING_MODEL）
 # 已随 L1 实体向量库一起删除：那套库一条数据都没写进过，配置也就没人读。
 # 要恢复语义检索，先有一个"确实写得进、验证读得出"的索引，再回来加配置。

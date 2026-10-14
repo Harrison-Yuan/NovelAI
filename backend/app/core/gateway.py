@@ -23,6 +23,9 @@ INFERENCE_PREFIX = "/inference"
 #: OpenAI 兼容的对话补全路径（Provider 会往 base_url 后面拼这一段）
 CHAT_COMPLETIONS_PATH = "/chat/completions"
 
+#: 平台侧模型清单的路径（桌面端问"哪些模型真能服务"就打这一段，见 3b）
+INVENTORY_PATH = "/models"
+
 #: `Authorization` 方案名（大小写不敏感地剥掉它）
 BEARER_PREFIX = "bearer "
 
@@ -95,3 +98,14 @@ def desktop_provider_base_url(gateway_url: str) -> str:
     """
     url = gateway_url.rstrip("/")
     return f"{url}{API_V1_STR}{INFERENCE_PREFIX}"
+
+
+def desktop_inventory_url(gateway_url: str) -> str:
+    """桌面端问"平台现在能服务哪些模型"的完整 URL。
+
+    它必须由这里拼，不能由调用点写一遍 `f"{GATEWAY_URL}/api/inference/models"`：
+    网关那侧挂这条路由用的是**同一个** `API_V1_STR + INFERENCE_PREFIX + INVENTORY_PATH`
+    （`api/router.py:GATEWAY_ROUTERS`），两处各写一遍的错法依旧是"必 404"，
+    而它只在真连上网关那一刻才暴露。封条拿网关实际挂载的路径集合对拍这一段。
+    """
+    return f"{desktop_provider_base_url(gateway_url)}{INVENTORY_PATH}"
