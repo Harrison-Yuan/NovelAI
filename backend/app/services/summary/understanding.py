@@ -14,10 +14,11 @@
 · **单飞 + 脏标**：有一轮在跑时只标 dirty，跑完自动补一轮——运行期间的写入不许被
   "正在构建"吞掉。人工入口（/build 按钮）语义不同：已在构建就直接拒，人要明确答案。
 · **没有事件循环就不调度**：脚本/回放环境用显式命令重建，桌面服务永远有循环。
-· **凭据跟着"排"而不是跟着"跑"**：推理网关需要当次运行的用户凭据，而这一轮真正起跑时
-  早已离开排它的那次请求（防抖 20 秒、脏标补跑）。所以入队时把凭据快照按 work_id 记下，
-  起跑时重绑进新执行段；快照为空就让它空着失败，**不**留进程级兜底凭据。
-  快照只在内存里——`build_progress` 会被端点原样发给前端，不进它。
+
+原来这里还有第四条"**凭据跟着"排"而不是跟着"跑"**"（入队时记下当次运行的用户凭据快照、
+起跑时重绑）。BYOK（清单 v3.0 改判决策①）之后它没有服务对象了：出网要的是本机
+`model_config.json` 里的模型 key，属于"这台机器现在的配置"，不属于"排这次任务的那一次运行"。
+`build_progress` 依旧只放进度与错误——它会被端点原样发给前端。
 """
 
 import asyncio
@@ -25,7 +26,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Set
 
-from app.core.gateway import credential_segment, current_credential
 from app.core.logging_config import get_logger
 from app.services.project.project_manager import ProjectManager
 
@@ -42,9 +42,6 @@ _cancel_events: Dict[str, asyncio.Event] = {}
 _debounce_handles: Dict[str, asyncio.TimerHandle] = {}
 _running: Set[str] = set()
 _dirty: Set[str] = set()
-# {work_id: 排这轮时捕获的凭据快照}。**只在内存里**，不进 `build_progress`（那个会被端点
-# 原样发给前端，也会落进日志）。防抖窗口内后一次调用覆盖前一次——与"取消旧 handle 重排"同语义。
-_credentials: Dict[str, str] = {}
 
 DEFAULT_ARC_SIZE = 10
 DEFAULT_MAX_CONCURRENCY = 50
@@ -190,9 +187,6 @@ def ensure_understanding(
         return
 
     work_id = _resolve_work_id(path)
-    # 入队时捕获凭据：防抖窗口内后一次调用覆盖前一次（旧 handle 被取消、按新一次重排），
-    # 所以"这一轮以谁的身份跑"= 最后一个把活儿排进来的那一次执行段。
-    _credentials[work_id] = current_credential()
     handle = _debounce_handles.pop(work_id, None)
     if handle is not None:
         handle.cancel()
@@ -224,7 +218,6 @@ def start_build(
         "progress": {"phase": "initializing", "current": 0, "total": 0, "tokens_used": 0},
         "error": None,
     }
-    _credentials[work_id] = current_credential()  # 人工入口同样"入队捕获"，与自动调度同一个形状
     _spawn(work_id, path, arc_size, max_concurrency)
     return work_id
 
@@ -328,15 +321,13 @@ def _schedule(work_id: str, path: Path) -> None:
 def _spawn(work_id: str, path: Path, arc_size: int, max_concurrency: int) -> None:
     async def _guarded():
         _running.add(work_id)
-        # 执行时重绑。起这一轮的时刻早就不在当初那次请求里了——它来自 20 秒的防抖定时器，
-        # 或者来自"构建期间又有写入"的脏标补跑。凭据按 work_id 记在 `_credentials`，
-        # 排的时候捕获、跑的时候取，空就空着（由出网点响亮拒绝，这里不兜底）。
-        credential = _credentials.get(work_id, "")
+        # 这一轮起跑的时刻早就不在当初那次请求里了（20 秒的防抖定时器、或"构建期间又有写入"
+        # 的脏标补跑）。以前这里要按 work_id 取回入队时捕获的凭据快照再重绑一次——BYOK 之后
+        # 出网用的是本机 `model_config.json` 里的 key，它属于这台机器，不属于某一次运行。
         try:
-            with credential_segment(credential):
-                await run_build(
-                    path, work_id=work_id, arc_size=arc_size, max_concurrency=max_concurrency
-                )
+            await run_build(
+                path, work_id=work_id, arc_size=arc_size, max_concurrency=max_concurrency
+            )
         finally:
             _running.discard(work_id)
             if work_id in _dirty:

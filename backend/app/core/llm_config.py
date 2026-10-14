@@ -1,19 +1,19 @@
 """
 LLM 配置管理（2026 年 V4 模型矩阵）
 
-统一配置数据源：所有模型名/API Key/Base URL 来自 app.core.settings。
-本模块只做模型映射和工厂入口，不自行读取环境变量。
+模型事实（provider / 厂商 id / base_url / 窗口 / 上限 / 定价）**只在这一处**内置。
+桌面角色的 key 不在这里，也不在 `settings`——它是用户自己配的，产地是 `app.core.model_config`。
+本模块不自行读取环境变量（除了网关角色那一侧的上游配置），也不在任何地方留"两条腿"。
 """
 
-from typing import Literal
+from typing import Literal, Optional
 
-from app.core.gateway import MissingEgressCredential, desktop_provider_base_url
+from app.core import model_config
 from app.core.settings import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_V4_FLASH_MODEL,
     DEEPSEEK_V4_PRO_MODEL,
     DEEPSEEK_API_BASE,
-    GATEWAY_URL,
     OPENAI_API_KEY,
     OPENAI_BASE_URL,
     ROLE,
@@ -27,54 +27,30 @@ def resolve_wire_config(
     alias: str,
     config: dict,
     role: str,
-    gateway_url: str = "",
-    credential: str = "",
+    keys: Optional[dict] = None,
 ) -> dict:
     """把"产品侧的模型别名配置"解析成"这一侧真正发请求要的三元组"（key / base_url / model）。
 
     一个角色只有一个行为，**没有"看情况退回另一条路"这一支**。分支只写在这里——
-    它是 `get_model_config` 与 `served_aliases` 共用的判据，分成两处就会漂成
-    "列表说能用、调用说不能用"。
+    它是 `get_model_config`、`served_aliases` 与桌面清单**共用**的判据，
+    分成两处就会漂成"列表说能用、调用说不能用"。
+    纯函数：不读全局、不读环境变量、不碰盘——`keys` 由调用方在调用时取来传进来。
 
     · **gateway** → 上游原样。平台的厂商 key **只在这一侧存在**。
-    · **desktop** → 网关地址 + **当次运行的用户凭据**，且**发给网关的是别名**
-      （别名 → 厂商 id 的翻译权归网关；两边都认识厂商 id 就是两个模型 id 产地）。
-      缺任何一件就抛，**绝不退回厂商 key**：退一次，"平台出 key"这条前提就从后门没了——
-      而开发机的 `backend/.env` 里恰好有 key，于是这台机器上永远看不出自己在退。
+    · **desktop** → `base_url` 与厂商模型 id 用上面那张内置表里的值，
+      key 取**用户自己配的那一把**（`model_config`，按 provider 存）。
+      没配就抛 `MissingModelKey`，**绝不回落 `backend/.env` 里那个全局 key**：
+      回落一次就有两个产地，而开发机上恰好有那个值 ⇒ 这台机器永远测不出用户走的那条路
+      （清单 v3.0 换尺子的第 2 条——开发机和用户走同一个框）。
     """
     if role == "gateway":
         if not config["api_key"]:
             raise ValueError(f"gateway 角色缺模型 {alias} 的上游 API Key（这是平台侧配置）")
         return config
 
-    if not gateway_url:
-        raise ValueError(
-            "desktop 角色的模型调用只有网关这一个出口，缺 AINOVEL_GATEWAY_URL；"
-            "不会退回厂商 key——那等于让每台客户端自己决定走不走网关。"
-            "本地要跑通模型调用，请再起一个 AINOVEL_ROLE=gateway 的进程，然后配上这个地址。"
-        )
-
-    if not credential:
-        # 与上一条**必须分开报**：缺地址是"这台机器没配出口"（改配置），
-        # 缺凭据是"这次执行段不在任何登录态里"（后台任务、脚本、请求没带 Authorization）。
-        # 合成一句会让人去查错的那个旋钮；而给它留进程级兜底，就等于把刚删掉的
-        # `AINOVEL_GATEWAY_TOKEN` 从后门装回来——没登录的调用也能烧平台的钱。
-        raise MissingEgressCredential(
-            f"desktop 角色没有可递给网关的用户凭据（模型 {alias}）：本次执行段不在任何登录态里。"
-            f"请求由 auth 中间件把 Authorization 绑进执行段（middlewares/auth_middleware.py）；"
-            f"后台任务用的是**排它那一刻**捕获的快照（services/background_tasks.py、"
-            f"novel_services/data/story_state.py、services/summary/understanding.py）——"
-            f"快照为空说明排这次任务时就没有登录态（或进程重启后从盘上恢复），请重新登录后重新触发。"
-            f"本机不判 token 过期：判过期要的就是签发密钥，那正是桌面端不许持有的东西，"
-            f"过期由网关拒绝。"
-        )
-
-    return {
-        **config,
-        "api_key": credential,
-        "base_url": desktop_provider_base_url(gateway_url),
-        "model": alias,
-    }
+    # 桌面侧唯一的 key 产地。`config` 里那条 `api_key` 是给网关用的上游配置，
+    # 在这里读它 = 把刚断掉的回落腿从后门装回来，所以整张表只覆盖那一个字段。
+    return {**config, "api_key": model_config.resolve_key(config["provider"], keys or {})}
 
 
 class LLMConfig:
@@ -151,19 +127,19 @@ class LLMConfig:
         return cls.MODEL_MAPPING[cls.DEFAULT_MODEL]
 
     @classmethod
-    def get_model_config(cls, model: str | None = None, credential: str = "") -> dict:
+    def get_model_config(cls, model: str | None = None) -> dict:
         """
         获取模型配置，入参为 None 时返回默认模型配置
 
         返回的是**按角色解析后**的运行时配置（见 `resolve_wire_config`）：
-        同一个别名在网关侧给出上游 key，在桌面侧给出网关地址与**当次运行的用户凭据**。
-        `credential` 由出网点（`llm/factory.py`）从执行段绑定里取来传进来——
-        配置项里没有它，实例上也不存它，缺了就是硬失败。
+        同一个别名在网关侧给出上游 key，在桌面侧给出内置的 base_url 与**用户自己配的 key**。
+
+        桌面侧的 key 在**调用时**读（`model_config.api_keys()`），不在 import 期固化：
+        作者粘完 key 不该需要重启进程——而 Provider 实例是缓存的，所以缓存键也带上这把 key
+        （见 `llm/factory.py`）。
         """
         alias = model or cls.DEFAULT_MODEL
-        return resolve_wire_config(
-            alias, cls.get_model_static(alias), ROLE, GATEWAY_URL, credential
-        )
+        return resolve_wire_config(alias, cls.get_model_static(alias), ROLE, model_config.api_keys())
 
     @classmethod
     def get_model_static(cls, model: str | None = None) -> dict:
@@ -241,11 +217,12 @@ class LLMConfig:
         角色是**写死的 gateway**，不是读进程 `ROLE`：3a 的清单端点只会挂在网关角色上，
         而这个函数回答的本来就只有"上游那边够不够得着"这一件事。
 
+        BYOK（清单 v3.0 改判）之后桌面端不再连它，但**这份实现要留着**——
+        它就是以后"订阅档"那一档的网关侧实现，删掉等于把那一档重新写一遍。
+
         它**不是**一个可用性谓词。原先这里成对写着 `is_model_available` / `get_available_models`，
-        会按进程角色猜"桌面端能不能用"——而桌面端能不能用**从来不是本机的事实**：
-        取决于网关活不活、这个用户有没有凭据、平台给他剩多少额度，三样都在对面。
-        留着一个会猜的谓词就是留着第二个产地，所以整对删掉（生产代码里本来也零读者）。
-        桌面侧的可用性由网关的清单回答，见 L0-2 第 3 格 3b。
+        会按进程角色猜"桌面端能不能用"——那才是第二个产地。桌面侧的答案在
+        `desktop_aliases()`（本机那份用户配置），两边各自只有一个判据处。
         """
         served = []
         for alias, config in cls.MODEL_MAPPING.items():
@@ -255,6 +232,23 @@ class LLMConfig:
                 continue
             served.append(alias)
         return served
+
+    @classmethod
+    def desktop_aliases(cls, keys: dict) -> list[str]:
+        """**站在桌面立场上**回答：用户配了 key 的 provider 底下，哪些别名现在能发请求。
+
+        与 `served_aliases()` 同一个形状：**判据走解析器，不复述**"这个 provider 有没有 key"。
+        复述一遍的结局是"下拉里能选、点发送必 500"，而这两句话隔着一次网络往返，没人对得上。
+        `keys` 由调用方传进来（清单端点自己现读一次），所以这里也不藏第二个产地。
+        """
+        usable = []
+        for alias, config in cls.MODEL_MAPPING.items():
+            try:
+                resolve_wire_config(alias, config, "desktop", keys)
+            except ValueError:
+                continue
+            usable.append(alias)
+        return usable
 
 
 # 全局配置实例

@@ -1,9 +1,12 @@
-"""推理网关：角色解析（谁拿厂商 key）+ OpenAI 兼容的逐帧透传 + 本地侧断根 + 平台侧模型清单。
+"""推理网关：角色解析（谁拿厂商 key）+ OpenAI 兼容的逐帧透传 + 平台侧模型清单。
 
-第 4 格之后这里还钉着一件事：**桌面端只有一个出口**。没配网关就抛，
-不退回厂商 key、不"先用本机的顶一下"——退一次，"平台出 key"这条前提就从后门没了。
-3a 之后又钉上第二件：**"哪些模型真能服务"由网关回答**，答只由别名 + 静态事实组成，
-厂商 id、key、定价都不在它嘴里（各有各的产地，各有各的格要解决）。
+第 4 格之后这里还钉着一件事：**一个角色只有一条路**。BYOK（清单 v3.0 改判）之后桌面侧那条路
+是"内置的 base_url + 用户自己配的 key"，缺 key 就抛，**绝不回落到 `backend/.env` 里那个全局 key**
+——退一次就有两个产地，而开发机上恰好有那个值，这台机器就永远看不出自己在退。
+3a 之后又钉上第二件：**网关侧那份清单**答的只是"上游够不够得着"，厂商 id、key、定价都不在它嘴里。
+
+桌面侧那条"把登录态递给网关"的通路（中间件绑定 + 后台任务快照 + `desktop_provider_base_url`）
+已随改判整条删除，本文件不再为它保留用例；桌面出网的新判据在 `test_desktop_egress.py`。
 
 这层最要紧的性质只有一句：**网关不改协议**。
 `ContextOverflowError` 的判据活在"上游状态码 + 错误正文"里，`usage` 的判据活在
@@ -30,19 +33,15 @@ from app.core.gateway import (
     CHAT_COMPLETIONS_PATH,
     INFERENCE_PREFIX,
     bearer_from_authorization,
-    bind_credential,
-    current_credential,
-    desktop_provider_base_url,
-    reset_credential,
 )
 from app.core.llm_config import LLMConfig, resolve_wire_config
+from app.core.model_config import MissingModelKey
 from app.core.settings import API_V1_STR
 from app.llm import factory
 from app.main import create_app
 
 VENDOR_KEY = "vendor-secret-key"
-GATEWAY_KEY = "user-session-token"
-GATEWAY_URL = "https://gw.example.com"
+USER_KEY = "sk-user-own-key-0011223344"
 
 #: 一张与本机 .env 无关的模型表：测试不能因为开发机有没有配 key 而变绿变红
 _FAKE_MAPPING = {
@@ -85,25 +84,26 @@ def test_gateway_role_resolves_to_the_vendor(fake_mapping: None) -> None:
     assert resolved["model"] == "vendor-model-id", "网关发给上游的必须是厂商模型 id"
 
 
-def test_desktop_with_gateway_never_touches_the_vendor_key(fake_mapping: None) -> None:
-    """封条 A：桌面端**即便厂商 key 就在同一份配置里**也不许用它，用的必须是当次凭据。
+def test_desktop_uses_the_users_own_key_and_the_builtin_endpoint(fake_mapping: None) -> None:
+    """封条 A（换了主体）：桌面端用的必须是**用户自己配的那把 key**，
+    即便同一份配置里就躺着厂商 key。
 
-    一次静默回退就等于把"平台出 key"这条前提从后门拆掉：
-    看起来跑得好好的，其实是每台客户端都在花自己的 .env 直连厂商。
-    3c-1 之后这个"我的凭据"是**运行态**的（请求带进来的 access token），不再来自配置项。
+    一次静默回落就有两个产地：开发机的 `backend/.env` 里恰好有 `DEEPSEEK_API_KEY`，
+    于是这台机器测的永远不是用户走的那条路（清单 v3.0 换尺子的第 2 条）。
+    `base_url` 与厂商模型 id 用内置值——BYOK 下桌面端**就是**直连厂商，
+    翻译权也从网关搬回本机这唯一的产地。
     """
     resolved = resolve_wire_config(
         "test-flash",
         _FAKE_MAPPING["test-flash"],
         "desktop",
-        gateway_url=GATEWAY_URL,
-        credential=GATEWAY_KEY,
+        {"deepseek": USER_KEY},
     )
 
-    assert resolved["api_key"] == GATEWAY_KEY
-    assert resolved["base_url"] == desktop_provider_base_url(GATEWAY_URL)
-    # 发给网关的是产品别名：别名 → 厂商 id 的翻译权在网关，桌面端不知道第二个名字
-    assert resolved["model"] == "test-flash"
+    assert resolved["api_key"] == USER_KEY
+    assert resolved["base_url"] == "https://api.vendor.test/v1", "出口是内置的那一个，不再拼网关"
+    assert resolved["model"] == "vendor-model-id", "桌面侧自己完成别名 → 厂商 id 的翻译"
+    assert VENDOR_KEY not in str(resolved["api_key"])
 
 
 def test_gateway_role_without_the_vendor_key_says_so(fake_mapping: None) -> None:
@@ -112,55 +112,48 @@ def test_gateway_role_without_the_vendor_key_says_so(fake_mapping: None) -> None
         resolve_wire_config("no-key-model", _FAKE_MAPPING["no-key-model"], "gateway")
 
 
-@pytest.mark.parametrize(
-    ("gateway_url", "credential", "named", "unnamed"),
-    [
-        ("", "", ("AINOVEL_GATEWAY_URL",), ("没有可递给网关的用户凭据",)),
-        ("", GATEWAY_KEY, ("AINOVEL_GATEWAY_URL",), ("没有可递给网关的用户凭据",)),
-        (GATEWAY_URL, "", ("没有可递给网关的用户凭据",), ("AINOVEL_GATEWAY_URL",)),
-    ],
-)
-def test_desktop_names_whichever_half_of_the_outlet_is_missing(
-    fake_mapping: None, gateway_url: str, credential: str, named: tuple, unnamed: tuple
-) -> None:
-    """桌面端**只有一个出口**：缺网关地址或缺当次凭据都抛，绝不退回厂商 key（第 4 格断根）。
+def test_desktop_names_the_provider_and_where_to_fill_it(fake_mapping: None) -> None:
+    """缺 key 必须**点名**：说清是哪个 provider、去哪儿填。
 
-    留着退路就等于让每台客户端自己决定走不走网关，而开发机的 `.env` 里恰好有 key
-    ——于是这台机器上永远看不出自己在退。
-    两半**必须分开报**：缺地址是配置问题（改 `.env`、起一个网关进程），缺凭据是
-    "这次执行段不在登录态里"（后台任务、没带 Authorization 的请求）。合成一句
-    "配置有误"会让人去查错的那个旋钮，而两种答案做的事完全不同。
+    沿用"缺哪个点哪个"那条判据（主体从"缺地址/缺凭据"换成"缺哪一把 key"）：
+    一句笼统的"配置有误"会让人去查错的地方，而作者手里唯一能动的东西就是那个输入框。
     """
-    with pytest.raises(ValueError) as exc:
-        resolve_wire_config(
-            "test-flash",
-            _FAKE_MAPPING["test-flash"],
-            "desktop",
-            gateway_url=gateway_url,
-            credential=credential,
-        )
+    with pytest.raises(MissingModelKey) as exc:
+        resolve_wire_config("test-flash", _FAKE_MAPPING["test-flash"], "desktop", {})
 
     message = str(exc.value)
-    for knob in named:
-        assert knob in message, f"缺 {knob} 却没点名它：{message}"
-    for knob in unnamed:
-        assert knob not in message, f"不该一起报出来：{knob} —— {message}"
-    assert VENDOR_KEY not in message
+    assert "deepseek" in message, f"没点名是哪个 provider 缺 key：{message}"
+    assert "model_config.json" in message, f"没说清去哪儿填：{message}"
+    assert VENDOR_KEY not in message, "错误信息里不许带出任何一把 key 的原文"
 
 
-def test_desktop_never_blames_the_local_machine_for_a_missing_vendor_key(
-    fake_mapping: None,
-) -> None:
-    """桌面端的失败**永远不以"本机没 key"的形态出现**。
+def test_desktop_refusal_is_not_a_network_or_vendor_failure(fake_mapping: None) -> None:
+    """"没配 key"与"网络不通/厂商拒绝"是三件不同的事，类型上就必须分得开。
 
-    L0-1 在发布包里实测到的正是那句 `500 … 的 API Key 未配置`：它把"平台没出 key"
-    说成"你这台机器没配 key"，而用户手里没有任何能纠正它的东西。
+    合成一句"AI 用不了"，作者会去查代理、去充值、去重发——而真正要做的只有粘一次 key。
+    这一格不打算发明新的重试逻辑，只求**调用方认得出这是哪一类**（b2 的错误分档靠它）。
     """
-    with pytest.raises(ValueError) as exc:
-        resolve_wire_config("no-key-model", _FAKE_MAPPING["no-key-model"], "desktop")
+    with pytest.raises(MissingModelKey) as exc:
+        resolve_wire_config("test-flash", _FAKE_MAPPING["test-flash"], "desktop", {"openai": USER_KEY})
 
-    assert "API Key" not in str(exc.value)
-    assert "AINOVEL_GATEWAY_URL" in str(exc.value)
+    assert issubclass(MissingModelKey, ValueError), "原有的 `except ValueError` 一律照旧"
+    message = str(exc.value)
+    for not_this in ("网络", "超时", "余额", "401"):
+        assert not_this not in message, f"把别的失败混进这一句了：{not_this} —— {message}"
+
+
+def test_desktop_never_falls_back_to_the_global_env_key(fake_mapping: None) -> None:
+    """行为条：`MODEL_MAPPING` 里那条 `api_key` 是**网关的上游配置**，桌面侧一个字都不读。
+
+    这条与 `test_the_desktop_branch_never_reads_a_global_credential`（形状条）配成一对：
+    今天两种写法给同一个答案，但解析器每多一条分支（配额、灰度、订阅档）就会分叉。
+    """
+    assert _FAKE_MAPPING["test-flash"]["api_key"] == VENDOR_KEY, "前提：厂商 key 就在同一份配置里"
+
+    with pytest.raises(MissingModelKey):
+        resolve_wire_config("test-flash", _FAKE_MAPPING["test-flash"], "desktop", None)
+    with pytest.raises(MissingModelKey):
+        resolve_wire_config("test-flash", _FAKE_MAPPING["test-flash"], "desktop", {})
 
 
 def test_served_aliases_is_the_gateway_side_answer_and_nothing_else(fake_mapping: None) -> None:
@@ -201,63 +194,61 @@ def test_served_aliases_goes_through_the_resolver() -> None:
 
 
 def test_the_desktop_side_has_no_availability_predicate() -> None:
-    """桌面端**不许再自备**"哪个模型可用"的判断——答案在对面（网关清单 + 用户凭据 + 剩余额度）。
+    """桌面端**不许按角色猜**"哪个模型可用"——原先那对 `is_model_available` /
+    `get_available_models` 会拿进程身份编一个上游事实，整对删除并禁止回来（名字不存在就红）。
 
-    原先这里是 `is_model_available` / `get_available_models` 一对会按角色猜的谓词：
-    生产代码零读者，却每次被调用都在替桌面端编一个上游事实。整对删除，3b 改问网关。
-    封条按"**名字不存在**"钉，比钉"返回什么"更难绕过——把它加回来就红。
+    BYOK 之后桌面侧确实有一份可用性答案，但它**不猜**：`desktop_aliases(keys)` 判的
+    是"这台机器配了哪把 key"，与真调用共用同一个解析器（见
+    `test_the_desktop_list_goes_through_the_resolver`）。会猜的那对没有回来的余地。
     """
     for banned in ("is_model_available", "get_available_models"):
-        assert not hasattr(LLMConfig, banned), f"桌面侧的可用性谓词又回来了：{banned}"
+        assert not hasattr(LLMConfig, banned), f"会按角色猜的谓词又回来了：{banned}"
         assert not hasattr(factory, banned), f"工厂又包了一层壳：{banned}"
 
 
 def test_static_facts_do_not_depend_on_the_outlet(fake_mapping: None) -> None:
     """"模型是什么"与"这一侧能不能把请求发出去"是两件事，不许混进同一个解析。
 
-    让 `get_context_length` 也走角色解析的后果：没配网关的桌面端连窗口大小都答不出来，
+    让 `get_context_length` 也走 key 解析的后果：还没配 key 的桌面端连窗口大小都答不出来，
     于是崩溃点从"发请求"漂进 `message_compactor` 的预算算术里——同一句 `ValueError`，
     但读栈的人得先懂预算才知道根因在配置。
     """
     monkey = pytest.MonkeyPatch()
     try:
         monkey.setattr(llm_config_module, "ROLE", "desktop")
-        monkey.setattr(llm_config_module, "GATEWAY_URL", "")
 
         assert LLMConfig.get_context_length("test-flash") == 100_000
         assert LLMConfig.get_max_output_tokens("test-flash") == 8_000
         assert LLMConfig.get_pricing("test-flash")["input"] == 1.0
 
-        # 该响的地方没有变哑：真调用的解析照样因为没出口而抛
-        with pytest.raises(ValueError, match="AINOVEL_GATEWAY_URL"):
+        # 该响的地方没有变哑：真调用的解析照样因为本机没配 key 而抛
+        with pytest.raises(MissingModelKey):
             LLMConfig.get_model_config("test-flash")
     finally:
         monkey.undo()
 
 
 # ═══════════════════════════════════════════════════════════
-# B · 拼法只有一个产地：桌面端算出的 URL == 网关挂上的路径
+# B · 网关的挂载点仍在前缀之下（桌面侧那条拼法腿已随 BYOK 删除）
 # ═══════════════════════════════════════════════════════════
 
 
 def test_the_desktop_base_url_lands_exactly_on_the_mounted_gateway_route(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """两处各写一遍的错法是"桌面端调网关必 404"，而那只在真连上网关那一刻才暴露。
+    """网关确实把转发口挂在 `API_V1_STR + INFERENCE_PREFIX` 之下。
 
-    所以这条不是风格检查：它把客户端的拼法（`desktop_provider_base_url` + provider 内部
-    拼的 `/chat/completions`）与网关的实际挂载点**对拍**。
+    桌面侧那条"按同一套拼法算出口"的腿随 BYOK 删掉了（现在桌面直连厂商，出口是内置的
+    `DEEPSEEK_API_BASE`），但**拼法仍只有一个产地**：`INFERENCE_PREFIX` 由 `gateway.py` 给出，
+    认领表（`router.GATEWAY_ROUTERS`）与实际挂载点由 `test_app_roles.py` 逐条对拍。
+    这里守的是剩下那一半——前缀写歪一格，将来订阅档接回来时就是"必 404"。
     """
     monkeypatch.setattr("app.main.ROLE", "gateway")
     monkeypatch.setattr("app.main.ENV", "production")
-    app = create_app()
-    mounted = {route.path for route in app.routes}
+    mounted = {route.path for route in create_app().routes}
 
     expected = f"{API_V1_STR}{INFERENCE_PREFIX}{CHAT_COMPLETIONS_PATH}"
-    assert expected in mounted
-    assert desktop_provider_base_url("https://gw.example.com") + CHAT_COMPLETIONS_PATH == (
-        f"https://gw.example.com{expected}"
-    )
+    assert expected in mounted, f"网关没挂上 {expected}：实际是 {sorted(mounted)}"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -568,66 +559,10 @@ def test_the_inventory_and_the_forward_share_one_inbound_gate(
 
 
 # ═══════════════════════════════════════════════════════════
-# E · 3c-1：凭据从请求走到出网点，每一环只有一处
+# E · `Bearer` 的剥法只许有一处（`deps.py` 的鉴权读它）
 # ═══════════════════════════════════════════════════════════
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
-
-
-@pytest.fixture()
-def clean_credential():
-    """每个测试从"没有凭据"的执行段开始，并且把绑定成对归还。
-
-    contextvar 不会随测试结束自动干净（同一条线程共享上下文），
-    于是"上一个测试残留的凭据"会让下一个测试**随运行顺序**变绿变红——
-    那正是本项目最反对的那类不确定性。
-    """
-    token = bind_credential("")
-    try:
-        yield
-    finally:
-        reset_credential(token)
-
-
-def _probe_app():
-    """挂一个只回显"当前执行段拿到的凭据"的路由——用来验通路，不用来验逻辑。"""
-
-    def probe() -> dict[str, str]:
-        return {"credential": current_credential()}
-
-    app = create_app()
-    app.get("/__credential_probe__")(probe)
-    return app
-
-
-@pytest.fixture()
-def desktop_monkey(monkeypatch: pytest.MonkeyPatch, fake_mapping: None) -> None:
-    """桌面角色 + 假模型表 + 配好网关地址（凭据留给各测试自己绑）。"""
-    monkeypatch.setattr("app.main.ROLE", "desktop")
-    monkeypatch.setattr(llm_config_module, "ROLE", "desktop")
-    monkeypatch.setattr(llm_config_module, "GATEWAY_URL", GATEWAY_URL)
-    factory.reset_llm_providers()
-
-
-def test_the_request_bearer_reaches_the_egress_point(
-    desktop_monkey: None, clean_credential: None
-) -> None:
-    """凭据的唯一通路：请求头 → 中间件 → 执行段 → 出网点，整条用真 HTTP 走一遍。
-
-    刻意不单测 `bind_credential`——它对了不代表链通了。这条链此前有过一个真陷阱：
-    `get_current_user` 是**同步依赖**（跑在 worker thread 里），线程内 set 的 contextvar
-    带不回事件循环那个任务，写出来的版本"有时能用、有时读到空"，随调度飘。
-    中间件在请求自己的任务上下文里，往下游（端点、SSE 生成器、子任务）都可见。
-    """
-    client = TestClient(_probe_app())
-
-    got = client.get(
-        "/__credential_probe__", headers={"Authorization": f"Bearer {GATEWAY_KEY}"}
-    ).json()["credential"]
-    assert got == GATEWAY_KEY
-
-    # 不带就什么都没有：不许残留上一个请求的凭据——那是"用别人的身份打网关"的形状
-    assert client.get("/__credential_probe__").json()["credential"] == ""
 
 
 def _bearer_strip_sites(path: Path) -> list[str]:
@@ -673,42 +608,6 @@ def test_the_bearer_prefix_is_stripped_in_exactly_one_place() -> None:
         assert bearer_from_authorization(header) == "tok", header
     for header in ("", "Token tok", "Bear tok", "Bearer"):
         assert bearer_from_authorization(header) == ""
-
-
-def test_a_refreshed_credential_does_not_reuse_the_previous_provider(
-    desktop_monkey: None, clean_credential: None
-) -> None:
-    """Provider 实例按**"模型 + 凭据"**缓存。只按模型名缓存 = 第一个 token 一路用到底。
-
-    症状是"过一阵子突然 401"（token 刷新了而实例还拿着旧的），
-    根因藏在一张进程级 dict 里——而那条链没有任何测试走过时会一直绿。
-    """
-    first_token = bind_credential("token-A")
-    first = factory.get_llm_provider("test-flash")
-    assert factory.get_llm_provider("test-flash") is first, "同凭据内仍该复用实例"
-    reset_credential(first_token)
-
-    second_token = bind_credential("token-B")
-    try:
-        second = factory.get_llm_provider("test-flash")
-    finally:
-        reset_credential(second_token)
-
-    assert second is not first, "换了凭据还复用旧实例：旧 token 会继续被打出去"
-    assert second.api_key == "token-B"
-    factory.reset_llm_providers()
-
-
-def test_no_credential_means_no_request_rather_than_an_anonymous_one(
-    desktop_monkey: None, clean_credential: None
-) -> None:
-    """没有凭据就**不许发出去**：不是"以匿名身份烧平台的钱"。
-
-    这条判据拦的是最容易被"先让它跑通"绕过去的一步——留一个进程级兜底凭据，
-    等于把刚删掉的 `AINOVEL_GATEWAY_TOKEN` 从后门装回来（3c-2 的后台任务尤其要靠它）。
-    """
-    with pytest.raises(ValueError, match="没有可递给网关的用户凭据"):
-        factory.get_llm_provider("test-flash")
 
 
 def test_a_real_user_token_opens_the_forward_path(

@@ -46,40 +46,43 @@ LangGraph 图（2 个节点）:
 - [uv](https://github.com/astral-sh/uv) (Python 包管理器)
 - DeepSeek API key
 
-### 后端（本地跑通模型调用 = 两个进程）
+### 后端（一个进程）
 
-> ⚠️ **这一段描述的是"当前代码"，不是目标的上线形态。** 决策①已于 2026-10-14 改判为
-> **BYOK（用户自己在界面里填 DeepSeek key，桌面直连厂商）**；平台代付那档降级为以后的事。
-> 改判落地之后，下面这套"两个进程 + 本机注册口签 token + 认证口指回本机"的步骤**整段作废**
-> （没有第二个进程要起，也没有登录态要递给谁）。在那之前，代码仍是网关形态，照下面做才跑得通。
-> 判据与施工次序见 [docs/launch-checklist.md](docs/launch-checklist.md) 的 v3.0 与 L0-2 的 b1/b2 两格。
-
-桌面角色的模型调用**只有网关这一个出口**（旧决策①：平台出 key，厂商 key 绝不进分发包）。
-所以本机要真跑起来，得一个网关进程（持厂商 key）+ 一个桌面后端进程（作品目录、鉴权、前端对面）：
+模型调用走 **BYOK**：你自己的 DeepSeek key，桌面后端直连厂商，**不经过任何我们的服务器**。
+所以本地跑起来只有一个进程，也不需要第二个进程、不需要往 `backend/.env` 填任何 key。
 
 ```bash
 cd backend
 uv sync
-cp .env.example .env      # 在这里填 DEEPSEEK_API_KEY
-                          # ⚠️ 它只对 `AINOVEL_ROLE=gateway` 那个进程生效；
-                          # 桌面角色填了也不会用——缺网关地址就是直接报错，不回退厂商 key。
-
-# 终端 1：推理网关
-#   `gateway` + 开发态是**拒绝启动**的组合（开发态鉴权是"Bearer 后面有东西就算登录"，
-#   而这个进程持着平台的 key ⇒ 任何连得上端口的人都能白拿额度），所以本地也按 production 起。
-AINOVEL_ROLE=gateway ENV=production \
-  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18889
-
-# 终端 2：桌面后端（Electron 自己拉的是 18888；手动跑就对齐它）
-AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 \
-  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
+cp .env.example .env      # 里面没有模型 key 这一项了——模型 key 不在这个文件里
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
 ```
 
-两个进程必须共用**同一份 `SECRET_KEY` 与同一个 sqlite 库**（默认都在 `~/.novelai/novelai.db`）：
-网关验的是"本机签发给本机用户"的 token —— 它既要能解签，也要在 `users` 表里查得到那个人。
-（`AINOVEL_DATABASE_URL` 那条 postgres 串在 sqlite 形态下不被读取，别被它误导。）
+模型 key 住在**机器级**的一份配置里（与作品库刻意不同命：导出、备份、分享作品都不会带上它）：
 
-拿一个能用的 token，开发期就一条命令：
+```bash
+# ~/.novelai/model_config.json   （权限 0600；改完不用重启进程）
+{
+  "version": 1,
+  "providers": {
+    "deepseek": { "api_key": "sk-你的key" }
+  }
+}
+```
+
+> ⚠️ 这份文件目前**只能手写**。b2 那一格会把它换成界面上的一个输入框（粘贴 + 立刻验真 +
+> 成本预告）。判据与施工次序见 [docs/launch-checklist.md](docs/launch-checklist.md) 的 v3.0 与 L0-2。
+
+验链路是否接通，看这一条就够了：
+
+```bash
+curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
+# 期望 "availability": "ready" + 有 key 的 provider 下那几个别名。
+# "unconfigured" + reason "no_model_key" = 上面那份文件还没写；
+# reason "config_unreadable" = 写了但读不出来（JSON 坏了），这两句是刻意分开的。
+```
+
+`<access_token>` 从本机注册口拿（`ENV=development` 下桌面后端的鉴权是"存在即信任"，见 L0-3）：
 
 ```bash
 curl -s -X POST http://127.0.0.1:18888/api/auth/register \
@@ -87,38 +90,14 @@ curl -s -X POST http://127.0.0.1:18888/api/auth/register \
   -d '{"email":"dev@local.test","password":"dev-pass-123"}'   # 已注册过就改 /api/auth/login
 ```
 
-把返回里的 `access_token` 塞进 Electron devtools 的 `localStorage.authToken`，`client.ts`
-每次请求都会带上它。验链路是否接通，看这一条就够了：
+> 旧版本这里教的"起一个 `AINOVEL_ROLE=gateway` 的进程 + 把 `VITE_AUTH_API_BASE_URL` 指回本机"
+> 那一整套，随 2026-10-14 的决策①改判（平台出 key → BYOK）**作废**，代码里那条桌面走网关的腿也已删除。
+> 一份 README 需要解释"为什么有两个进程"，本身就是路线错了的症状——这条记在清单 v3.0。
 
-```bash
-curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
-# 期望："availability": "fresh" + 平台真配了 key 的那几个别名（可用性由平台答，不由本机表猜）
-```
-
-**还差最后一步**（不配它，应用里的模型调用会 401）：桌面 app 手里的 token 是**登录那台服务器**签的，
-而本机网关解不开另一把对称密钥签出来的 JWT（`HS256` 验签＝签发，同一个串）。本地开发就把认证也指到本机后端：
-
-```bash
-# frontend-electron/.env
-VITE_API_BASE_URL=http://localhost:18888
-VITE_AUTH_API_BASE_URL=http://localhost:18888   # 认证也走这台后端（它自己就签发本机用户）
-VITE_WEB_BASE_URL=http://localhost:18888        # /device 授权页由这台后端承载
-```
-
-然后在登录窗里选"浏览器授权"，用上面 `register` 建的那个账号在那张页面里登录并确认。
-之后应用带着的就是本机网关认得的 token —— 设备授权那三个口（`/api/auth/device`、
-`/device/authorize`、`/device/token`）本机全都注册着，`GET /device` 实测 200。
-
-⚠️ 这一套只解决**开发形态**。生产分发包的登录口与网关都是云端的，两边共用同一套签发——
-"云端 token 打不进本机网关"不是要修的 bug，是两个形态本来就该分开的证据。
-（真正还欠的是 L0-3：本机后端那句"Bearer 后面有东西就算登录"的开发态短路，桌面发布态不该再有。）
-
-🪞 一条容易搞混的边界（实测）：**桌面后端**因为 Electron 写死了 `ENV: 'dev'`，鉴权是"存在即信任"，
+🪞 一条仍然成立的边界（实测）：**桌面后端**因为 Electron 写死了 `ENV: 'dev'`，鉴权是"存在即信任"，
 任何 token 都落回同一个**镜像用户**（`local@local.dev`）——在这台后端面前，两个人就是一个人。
-但**网关进程**必须按 `production` 起（`gateway + development` 是拒起的组合），它验的是真签名：
-实测 alice 与 bob 两个 token 打过去，网关分别记成 `user=2` 和 `user=3`，乱写的 token 直接 401。
-⇒ 所以"按人记账""按人限流"（清单里的 3d / 3e）住在网关侧，**本地双进程就测得出来**；
-被抹平的只有挂在桌面后端 `current_user.id` 上的那批逻辑。
+BYOK 之后这件事不再挡模型调用（出网要的是本机那份模型 key，与"这次运行是谁"无关），
+但它仍挂在 L0-3 的账上：桌面发布态不该带着这句短路。
 
 ### 前端（桌面端）
 
@@ -126,9 +105,7 @@ VITE_WEB_BASE_URL=http://localhost:18888        # /device 授权页由这台后�
 cd frontend-electron
 npm install
 cp env.example .env
-# Electron 拉起后端时是 `...process.env` 透传的（backend-manager.js:75-81），
-# 所以在这个 shell 里导出网关地址就够了，不用改代码：
-AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 npm run dev   # 启动 Electron + HMR
+npm run dev   # 启动 Electron + HMR（后端由 Electron 自己拉起，不需要再配任何网关地址）
 ```
 
 ---

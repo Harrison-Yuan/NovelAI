@@ -341,24 +341,14 @@ DEEPSEEK_ENABLED = settings.get("DEEPSEEK_ENABLED", True, bool)
 OPENAI_API_KEY = settings.get("OPENAI_API_KEY", "", str)
 OPENAI_BASE_URL = settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1", str)
 
-# 推理网关（desktop 角色唯一的模型出口；平台 key 只存在于 gateway 角色那一侧）
+# 推理网关（**只对 gateway 角色生效**——那是以后订阅档的实现，桌面端不连它）
 #
-# 这里**只有地址**：它是"这台机器该把请求发到哪儿"，属于配置。
-# "以谁的身份发"不属于配置——它是运行态凭据（当前登录用户的 access token），
-# 由 `app/middlewares/auth_middleware.py` 从请求里接住、绑进 `app/core/gateway.py` 的那个
-# contextvar。以前这里还有一条 `AINOVEL_GATEWAY_TOKEN` 静态串：那是"进程级共用一个身份"的形态，
-# 既让记账落不到具体用户头上，又正好给后台任务留了一个"没登录也能烧钱"的兜底 —— 已删（3c-1）。
-# 缺了会怎样由 `llm_config.resolve_wire_config` 决定——**报错，不回退到厂商 key**：
-# 一次静默回退就等于把"平台出 key"这条前提从后门拆掉。
-GATEWAY_URL = settings.get("AINOVEL_GATEWAY_URL", "", str).strip().rstrip("/")
-
-# 桌面侧那份平台模型清单**还能信多久**（3b：按"上次成功拉取的时间"分级）。
-# 窗口内继续用缓存里那份并明说它旧；超窗就是全灰 + 界面说清原因与补救动作。
-# 24 小时的取向：定价、下架、配额这类事实，旧一天就不该再被当成真的——
-# 而"今天没联网拉过就直接不能用"对作者的写作节奏又太苛刻。
-# 它是**唯一一个**旋钮：另有一个"隔多久重新问一次"的值不属于配置（没人会调它，
-# 它只是别每次都白跑一趟网络），住在 `services/model_inventory.py` 里当常量。
-GATEWAY_INVENTORY_STALE_HOURS = settings.get("AINOVEL_GATEWAY_INVENTORY_STALE_HOURS", 24, int)
+# 决策①改判为 BYOK（清单 v3.0 / 2026-10-14）之后，桌面角色的模型 key **不在这里**：
+# 它是用户自己配的，住在 `USER_DATA_DIR/model_config.json`（`app/core/model_config.py`）。
+# 上面那组 `DEEPSEEK_*` / `OPENAI_*` 从此只是**网关角色自己的上游配置**，
+# 桌面角色一律不读它——回落一次就有两个产地，开发机就永远测不出用户走的那条路。
+# 原来这里那两条 `AINOVEL_GATEWAY_URL` / `AINOVEL_GATEWAY_INVENTORY_STALE_HOURS`
+# 随桌面侧那条网关腿一并删除（不留开关、不做兼容）。
 
 # Embedding 相关配置（OPENAI_EMBEDDING_* / EMBEDDING_PROVIDER / DEEPSEEK_EMBEDDING_MODEL）
 # 已随 L1 实体向量库一起删除：那套库一条数据都没写进过，配置也就没人读。

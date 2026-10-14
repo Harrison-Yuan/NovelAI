@@ -46,45 +46,47 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the complete deep dive — context me
 - [uv](https://github.com/astral-sh/uv) (Python package manager)
 - DeepSeek API key (or compatible OpenAI API key)
 
-### Backend (running model calls locally = two processes)
+### Backend (one process)
 
-> ⚠️ **This section describes the current code, not the target shipping shape.** Decision ① was
-> reversed on 2026-10-14 in favour of **BYOK — the user fills in their own DeepSeek key in the app
-> and the desktop talks to the vendor directly**; platform-billed inference is deferred to a later
-> tier. Once that lands, everything below ("two processes + sign a token locally + point auth back at
-> localhost") **goes away** — no second process to start, no login state to hand to anyone. Until
-> then the code is still gateway-shaped and these are the steps that work. Rationale and the new
-> build order (b1/b2) live in [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0, L0-2).
-
-In the `desktop` role the inference gateway is the **only** egress (old decision ①: the platform owns
-the vendor keys, they never ship inside the app). So a local run needs two processes: a gateway
-(holds the vendor key) and the desktop backend (project files, auth, what the frontend talks to).
+Model calls use **BYOK**: your own DeepSeek key, the desktop backend talks to the vendor directly,
+**not through any server of ours**. So a local run is a single process — no second process to start
+and no key to put in `backend/.env`.
 
 ```bash
 cd backend
 uv sync
-cp .env.example .env      # put DEEPSEEK_API_KEY here
-                          # ⚠️ it only takes effect for `AINOVEL_ROLE=gateway`.
-                          # A desktop-role process never falls back to it — a missing gateway URL
-                          # is a hard error, by design.
-
-# terminal 1: the inference gateway
-#   `gateway` + development ENV refuses to start (dev auth is "any Bearer counts", and this
-#   process holds the platform's keys), so run it as production even locally.
-AINOVEL_ROLE=gateway ENV=production \
-  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18889
-
-# terminal 2: the desktop backend (Electron starts it on 18888; match that port)
-AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 \
-  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
+cp .env.example .env      # there is no model-key entry in here any more
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
 ```
 
-Both processes must share the **same `SECRET_KEY` and the same sqlite file** (default:
-`~/.novelai/novelai.db`): the gateway validates a token minted locally for a local user, which
-means it has to verify the signature *and* find that row in `users`. (The postgres string in
-`AINOVEL_DATABASE_URL` is not read in the sqlite mode — don't be misled by it.)
+The model key lives in a **machine-level** config file (deliberately a different thing from the
+work library: exporting, backing up or sharing a novel never carries the key with it):
 
-Get a usable token with one request:
+```bash
+# ~/.novelai/model_config.json   (0600; no process restart needed after editing)
+{
+  "version": 1,
+  "providers": {
+    "deepseek": { "api_key": "sk-your-key" }
+  }
+}
+```
+
+> ⚠️ For now this file must be **written by hand**. Checklist item b2 replaces it with a single
+> input box in the app (paste + verify immediately + a cost preview). Rationale and the build
+> order live in [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0, L0-2).
+
+One request is enough to check the chain:
+
+```bash
+curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
+# expect "availability": "ready" plus the aliases under a provider that has a key.
+# "unconfigured" + reason "no_model_key" = that file does not exist yet;
+# reason "config_unreadable" = it exists but could not be parsed. These are kept apart on purpose.
+```
+
+Get `<access_token>` from the local register endpoint (under `ENV=development` the desktop backend
+trusts any Bearer — see checklist L0-3):
 
 ```bash
 curl -s -X POST http://127.0.0.1:18888/api/auth/register \
@@ -92,47 +94,18 @@ curl -s -X POST http://127.0.0.1:18888/api/auth/register \
   -d '{"email":"dev@local.test","password":"dev-pass-123"}'   # use /api/auth/login if it exists
 ```
 
-Put the returned `access_token` into `localStorage.authToken` in Electron devtools — `client.ts`
-attaches it to every request. To check the chain end to end, this is enough:
+> Everything this section used to teach — "start an `AINOVEL_ROLE=gateway` process, point
+> `VITE_AUTH_API_BASE_URL` back at localhost, run the device flow" — went away with decision ①
+> being reversed on 2026-10-14 (platform key → BYOK); the desktop-side gateway leg has been deleted
+> from the code too. A README that has to explain *why there are two processes* is a symptom of the
+> wrong route; that lesson is recorded in checklist v3.0.
 
-```bash
-curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
-# expect "availability": "fresh" plus the aliases the platform actually configured
-# (availability is answered by the platform, not guessed from the local table)
-```
-
-**One last step** (without it, model calls inside the app get 401): the token the desktop app holds
-was signed by *whichever server it logged in against*, and this local gateway cannot verify a JWT
-signed by a different symmetric key (HS256 — verifying and issuing are the same secret). For local
-development, point auth at the local backend too:
-
-```bash
-# frontend-electron/.env
-VITE_API_BASE_URL=http://localhost:18888
-VITE_AUTH_API_BASE_URL=http://localhost:18888   # auth served by this backend as well
-VITE_WEB_BASE_URL=http://localhost:18888        # it also serves the /device authorize page
-```
-
-Then pick "browser authorization" in the login dialog and approve with the account you registered
-above. The app now carries a token the local gateway recognizes — the device flow endpoints
-(`/api/auth/device`, `/device/authorize`, `/device/token`) are all registered locally, and
-`GET /device` was measured to return 200.
-
-⚠️ This solves the **development shape** only. In production the login endpoint and the gateway are
-both cloud and share one issuance — "a cloud token doesn't open the local gateway" is not a bug to
-fix, it is evidence that the two shapes are correctly separate. What is genuinely still owed is
-L0-3: the local backend's development-mode shortcut ("anything after Bearer counts as logged in")
-must not exist in a shipped desktop build.
-
-🪞 One boundary that is easy to get wrong (measured): the **desktop backend** runs with `ENV: 'dev'`
+🪞 One boundary that still holds (measured): the **desktop backend** runs with `ENV: 'dev'`
 hard-coded by Electron, where auth is "a Bearer header is enough", so every token resolves to the
 same **mirror user** (`local@local.dev`) — in front of that backend two people are one person.
-The **gateway process**, however, must start as `production` (`gateway + development` refuses to
-boot) and verifies signatures for real: measured, tokens for alice and bob are logged there as
-`user=2` and `user=3`, and a garbage token gets 401.
-⇒ "Bill per person" and "quota per person" (checklist 3d / 3e) live on the gateway side and
-**are testable locally**; only the logic hanging off the desktop backend's `current_user.id`
-gets flattened.
+Under BYOK this no longer blocks model calls (the egress needs the locally configured model key,
+not "who is running"), but it stays on the L0-3 bill: a shipped desktop build must not keep
+that shortcut.
 
 ### Frontend (Desktop App)
 
@@ -140,9 +113,7 @@ gets flattened.
 cd frontend-electron
 npm install
 cp env.example .env
-# Electron spawns the backend with `...process.env` (backend-manager.js:75-81), so exporting the
-# gateway URL in this shell is enough — no code change needed:
-AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 npm run dev   # starts Electron with HMR
+npm run dev   # starts Electron with HMR; it spawns the backend itself, no gateway URL to configure
 ```
 
 ---

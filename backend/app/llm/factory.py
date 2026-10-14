@@ -14,7 +14,6 @@ LLM 提供商工厂（Seam Consumer 层）
 from typing import Optional, Type
 
 from app.llm.base import LLMProvider
-from app.core.gateway import current_credential
 from app.core.llm_config import llm_config
 from app.core.logging_config import get_logger
 
@@ -46,16 +45,16 @@ def get_provider_class(provider_name: str) -> Type[LLMProvider]:
 
 # 全局 LLM 提供商实例缓存
 #
-# 键是 `(模型别名, 递给网关的凭据)`：**缓存必须覆盖实例真正依赖的东西**。
-# 凭据现在属于一次运行（登录、刷新、换用户都会变），而实例按模型名缓存——只按模型名做键，
-# 就是"第一个请求的凭据一路用到底"：刷新后的请求仍拿着旧 token，症状是"过一阵子突然 401"，
-# 而根因藏在一张进程级 dict 里。
+# 键是 `(模型别名, 这一把 api_key)`：**缓存必须覆盖实例真正依赖的东西**。
+# key 属于"这台机器现在的配置"（作者随时能在界面里换一把），而实例按模型名缓存——
+# 只按模型名做键，换完 key 仍旧拿到拿着旧 key 的旧实例，症状是"改了配置没反应，得重启"。
+# 这与上一格"刷新后的 token 仍被旧实例使用"是同一个错法，只是产地从请求换成了配置文件。
 _llm_providers: dict[tuple[str, str], LLMProvider] = {}
 
 
 def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
     """
-    获取 LLM 提供商实例（按"模型 + 当次凭据"缓存）
+    获取 LLM 提供商实例（按"模型 + 当前这把 key"缓存）
 
     Args:
         model: 模型名称（deepseek-v4-flash / gpt-4o 等，与 llm_config 对齐）
@@ -65,9 +64,9 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
         LLM 提供商实例
 
     Raises:
-        ValueError: 模型不支持、Provider 未注册，或**当前角色缺它唯一的出口**
-            （gateway 缺上游 key / desktop 没配网关地址或本次执行段没有用户凭据，
-            见 `resolve_wire_config`）
+        ValueError: 模型不支持、Provider 未注册，或**这一侧唯一的 key 来源是空的**
+            （gateway 缺上游配置 / desktop 没配模型 key，见 `resolve_wire_config`。
+            desktop 缺 key 是 `MissingModelKey`——它与"连不上""厂商拒绝"是三件不同的事）
     """
     global _llm_providers
 
@@ -76,17 +75,10 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
         model = llm_config.get_default_model()
         logger.info(f"使用默认模型: {model}")
 
-    # 凭据的唯一产地：当前执行段的绑定（请求由 auth 中间件绑，后台任务由 `credential_segment`
-    # 绑它入队时捕获的快照）。不在这里读配置、也不在实例上留一份——那正是这一格要拆掉的两条后门。
-    credential = current_credential()
-
-    key = (model, credential)
-    if key in _llm_providers:
-        return _llm_providers[key]
-
-    # 获取模型配置
+    # 获取模型配置：key 在这里**现读**（`get_model_config` 调 `model_config.api_keys()`），
+    # 不在实例上留一份快照，也不在这里读环境变量。
     try:
-        config = llm_config.get_model_config(model, credential=credential)
+        config = llm_config.get_model_config(model)
     except ValueError as e:
         logger.error(f"获取模型配置失败: {e}")
         raise
@@ -95,6 +87,10 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
     model_name = config["model"]
     api_key = config["api_key"]
     base_url = config.get("base_url")
+
+    key = (model, api_key)
+    if key in _llm_providers:
+        return _llm_providers[key]
 
     # 按注册表创建提供商实例（Seam：新增 Provider 只需注册，不改本文件）
     try:
@@ -109,9 +105,9 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
         logger.error(f"❌ Provider 未注册或创建失败: {e}")
         raise
 
-    # 同模型只留当前凭据那一份：旧 token 的实例继续躺在缓存里，就是把一份过期凭据驻留在内存中，
-    # 而它一旦被别的调用路径捞到，症状是"用刚登出的身份打网关"。并发时正在用旧实例的调用
-    # 不受影响（它们各自持有引用），只是不再被复用。
+    # 同模型只留当前这把 key 那一份：旧 key 的实例继续躺在缓存里，就是把一份已经撤掉的凭据
+    # 驻留在内存中，而它一旦被别的调用路径捞到，症状是"删掉的 key 还在用"。
+    # 并发时正在用旧实例的调用不受影响（它们各自持有引用），只是不再被复用。
     for stale in [k for k in _llm_providers if k[0] == model and k != key]:
         _llm_providers.pop(stale)
 

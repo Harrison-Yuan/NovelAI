@@ -132,7 +132,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     返回 User ORM 对象：id 为 Integer，与数据库外键/业务代码天然兼容
     """
     authorization = request.headers.get("Authorization", "")
-    # 剥 "Bearer " 的规则只写一处（`app/core/gateway.py`），与凭据绑定中间件共用：
+    # 剥 "Bearer " 的规则只写一处（`app/core/gateway.py`）：
     # 两处各写一遍迟早会漂成"一处认一处不认"（那前缀大小写并不敏感）。
     token = bearer_from_authorization(authorization)
     if not token:

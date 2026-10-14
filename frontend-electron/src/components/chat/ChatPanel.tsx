@@ -54,8 +54,9 @@ export function ChatPanel() {
   // 用它把随后那条原始 error.message 压掉，一次失败只说一次。
   const unsentNoticeRef = useRef(false)
 
-  // 平台模型清单（3b）：可选项、默认选中、"这份答案还能不能信"全部来自后端那一份答复。
-  // 前端这里**不列表也不判新旧**——那两个产地都已经在网关侧（3a）与后端分级（3b）里了。
+  // 模型清单（b1）：可选项、默认选中、"现在能不能发"全部来自后端那一份答复——
+  // 而它读的是本机那份用户配置（用户在界面里填的 key）。
+  // 前端这里**不列表也不判可用性**：那两个产地分别在后端的 `desktop_aliases` 与那份文件里。
   const [inventory, setInventory] = useState<InventoryAnswer | null>(null)
   const loadInventory = useCallback(async () => {
     try {
@@ -228,9 +229,9 @@ export function ChatPanel() {
       return
     }
 
-    // 没有可用模型就不发这一轮。以前这里会把写死的 `'deepseek'` 递出去，而平台可能根本没给它
-    // 配 key（3b 之前没人知道）；现在缺的是"我们不知道能不能用"，那就把那一行话顶出来一次，
-    // 而不是发一个必然 500 的请求让作者对着"AI 没反应"猜。
+    // 没有可用模型就不发这一轮。以前这里会把写死的 `'deepseek'` 递出去，而本机可能根本没配 key
+    // （3b 之前没人知道）；现在缺的是"这台机器还没粘 key"，那就把那一行话顶出来一次，
+    // 而不是发一个必然失败的请求让作者对着"AI 没反应"猜。
     const model = modelPicker.selected
     if (!modelPicker.canSend || model === null) {
       toast({
@@ -559,9 +560,9 @@ export function ChatPanel() {
             </Button>
           )}
         </div>
-        {/* 3b + 第 6 格：清单不可用时，那一行话必须出现在界面上——
+        {/* b1 + 第 6 格：模型不可用时，那一行话必须出现在界面上——
             "模型全灰而没人解释"就是这一格存在的理由。措辞由 `pickerFor` 组装，
-            这里不再自己判"多旧算旧、什么算不可用"。 */}
+            这里不再自己判"能不能用、为什么不能用"。 */}
         {modelPicker.notice && (
           <div className="mt-1 text-[10px] leading-snug text-warning">{modelPicker.notice}</div>
         )}
@@ -569,8 +570,8 @@ export function ChatPanel() {
           <span>⇧⏎ for new line</span>
           <div className="flex items-center gap-2">
             <span className="text-[10px]">Model:</span>
-            {/* 点开就重新问一次：这是作者"自己去看能不能用"的动作，
-                而后端那 60 秒的节流保证它不会变成反复出网。 */}
+            {/* 点开就重新问一次：这是作者"自己去看能不能用"的动作。
+                b1 之后这一问读的是本机那份配置（不花钱、不出网），所以不必再节流。 */}
             <select
               value={modelPicker.selected ?? ''}
               onChange={(e) => setSelectedModel(e.target.value)}
