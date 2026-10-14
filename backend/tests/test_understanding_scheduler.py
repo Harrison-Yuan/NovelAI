@@ -26,6 +26,7 @@ def _clean_state():
         understanding.build_progress.clear()
         understanding._cancel_events.clear()
         understanding._debounce_handles.clear()
+        understanding._credentials.clear()
         understanding._running.clear()
         understanding._dirty.clear()
     _reset()

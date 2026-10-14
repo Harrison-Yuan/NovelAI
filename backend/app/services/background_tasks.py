@@ -21,6 +21,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
+from app.core.gateway import credential_segment, current_credential
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -58,6 +59,11 @@ class BackgroundTask:
         self.persist_dir: Optional[Path] = None
         # 协同取消标志
         self._cancelled = False
+        # 递给推理网关的用户凭据快照：**只在内存里，永不落盘、永不从盘上恢复**。
+        # 与 `user_id` 同源同命——两者都回答"这个 job 以谁的身份跑"，都必须在入队那一刻定下来。
+        # 写进 `to_dict` 就是把用户的登录 token 存进作品目录下的明文 JSON（备份、同步、
+        # 随手发给别人都会带上它），而 `from_dict` 复活出来的又是一个早已过期的凭据。
+        self.credential: str = ""
 
     # ── 取消 ──
 
@@ -72,7 +78,11 @@ class BackgroundTask:
     # ── 序列化 ──
 
     def to_dict(self) -> Dict[str, Any]:
-        """转换为字典（落盘 / 广播 / API 响应）"""
+        """转换为字典（落盘 / 广播 / API 响应）
+
+        这里**没有** `credential`：三个出口里有两个是把这份 JSON 写到作品目录或发给前端的，
+        凭据一旦进这个字典就等于进了那两处。封条见 tests/test_background_credential.py。
+        """
         return {
             "task_id": self.task_id,
             "task_name": self.task_name,
@@ -90,7 +100,11 @@ class BackgroundTask:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "BackgroundTask":
-        """从字典恢复（磁盘反序列化）"""
+        """从字典恢复（磁盘反序列化）
+
+        恢复出来的任务 `credential` 是空串，且**没有**从 `data` 里读它的路径——盘上那份
+        本来就没有。这类任务只用于展示历史；真要重跑必须重新提交，届时由新的执行段带上新凭据。
+        """
         task = cls(
             data.get("task_id", ""),
             data.get("job_type") or data.get("task_name", ""),
@@ -177,6 +191,11 @@ class BackgroundTaskManager:
         if self._semaphore is None:
             self._semaphore = asyncio.Semaphore(self._max_concurrent)
 
+        # 入队时捕获凭据快照（与 `user_id` 同处、同时机）。槽位排到可能已经是几分钟后，
+        # 那时"排它的那次请求"早就不在执行段里了——job 用谁的身份打网关必须是这里定下来的，
+        # 不能是 `create_task` 恰好拷贝了哪一份上下文的副产品。
+        task.credential = current_credential()
+
         asyncio.create_task(self._run_with_slot(task, task_func, *args, **kwargs))
 
         await self._emit_job_event(EVENT_JOB_CREATED, task)
@@ -235,7 +254,10 @@ class BackgroundTaskManager:
         logger.info(f"▶️  开始执行任务: {task.task_name}")
 
         try:
-            result = await task_func(task, *args, **kwargs)
+            # 执行时重绑：handler 跑在一个新执行段里，凭据取自入队那一刻的快照。
+            # 快照为空就绑空——由出网点（`resolve_wire_config`）响亮拒绝，不在队列里兜底。
+            with credential_segment(task.credential):
+                result = await task_func(task, *args, **kwargs)
 
             if task.is_cancelled():
                 task.status = TaskStatus.CANCELLED

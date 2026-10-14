@@ -8,10 +8,12 @@
 凭据也住在这里，理由与拼法同源：它必须只有**一个**产地。绑在 Provider 实例上不行
 （实例是进程级缓存的，凭据属于一次运行而不是一个对象），当参数往七处出网点一路传也不行
 （每一层签名都留一个"谁都可能填错"的口）。contextvar 让"这次运行是谁在打网关"跟着执行段走：
-中间件在请求里绑、子任务创建时自动继承、后台任务在 3c-2 里显式重绑。
+请求由 auth 中间件绑，后台活儿由 `credential_segment` 在**执行那一刻**绑它入队时捕获的快照。
 """
 
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
+from typing import Iterator
 
 from app.core.settings import API_V1_STR
 
@@ -53,6 +55,33 @@ def current_credential() -> str:
 def reset_credential(token: Token[str]) -> None:
     """恢复上一层的绑定（嵌套与并发各跑各的执行段，靠这个互不覆盖）。"""
     _current_credential.reset(token)
+
+
+@contextmanager
+def credential_segment(credential: str) -> Iterator[None]:
+    """开一段**新的执行段**，把它绑到某个凭据快照上（后台任务用）。
+
+    `asyncio.create_task` 会把当下的上下文拷贝给新任务，所以"什么都不写也常常能用上"——
+    那是运气不是设计。拷贝只发生在**排任务那一刻**，而排任务的地点随时可能已经离开登录态：
+    20 秒的防抖定时器、同章节上一轮仍在消费排队的循环、进程重启后从盘上恢复的任务。
+    把"带凭据"写成一条看得见的动作，"这个后台活儿以谁的身份跑"才是**任务的事实**，
+    不是调度时机的副产品。快照为空就绑空——由出网点响亮拒绝，不在这里兜底。
+    """
+    token = bind_credential(credential)
+    try:
+        yield
+    finally:
+        reset_credential(token)
+
+
+class MissingEgressCredential(ValueError):
+    """这一段执行没有可递给网关的用户凭据，因此**不发**这个请求。
+
+    单独一个类型（仍然继承 `ValueError`，原有的 `except ValueError` 一律照旧）只为让调用方
+    分得清"没登录，重试也不会好"与"模型/网络出错，值得重试"。索引刷新那条路原先把所有异常
+    `except Exception` 收成一行 warning，于是作者只看到"后台正在补齐"，而那个后台永远补不齐——
+    响亮失败得有一个可以认领的类型。
+    """
 
 
 def desktop_provider_base_url(gateway_url: str) -> str:

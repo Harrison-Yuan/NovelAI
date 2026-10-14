@@ -76,8 +76,8 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
         model = llm_config.get_default_model()
         logger.info(f"使用默认模型: {model}")
 
-    # 凭据的唯一产地：当前执行段的绑定（请求由 auth 中间件绑，后台任务等 3c-2 重绑）。
-    # 不在这里读配置、也不在实例上留一份——那正是这一格要拆掉的两条后门。
+    # 凭据的唯一产地：当前执行段的绑定（请求由 auth 中间件绑，后台任务由 `credential_segment`
+    # 绑它入队时捕获的快照）。不在这里读配置、也不在实例上留一份——那正是这一格要拆掉的两条后门。
     credential = current_credential()
 
     key = (model, credential)

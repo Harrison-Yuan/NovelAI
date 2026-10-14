@@ -107,11 +107,13 @@ def _clean_state():
     understanding._running.clear()
     understanding._dirty.clear()
     understanding._debounce_handles.clear()
+    understanding._credentials.clear()
     yield
     understanding.build_progress.clear()
     understanding._running.clear()
     understanding._dirty.clear()
     understanding._debounce_handles.clear()
+    understanding._credentials.clear()
 
 
 def _patch_project(monkeypatch, project_path):

@@ -57,6 +57,11 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.core.gateway import (
+    MissingEgressCredential,
+    credential_segment,
+    current_credential,
+)
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import parse_id
 from app.services.summary.storage_config import StorageConfig
@@ -589,6 +594,25 @@ async def _ensure_l1(
             chapter_title=(entry.display_label if entry else format_id(chapter_no)),
             content=chapter_content,
         )
+    except MissingEgressCredential as e:
+        # 这不是"暂时失败"：这一段执行没有凭据，重试也不会好。只留一行 warning 的话，
+        # 界面上那句"后台正在补齐"就成了假承诺——它永远补不齐。notice 是这条链唯一能让
+        # 作者和模型看见的出口（jobs 那条有自己的"终态→notice"联动，这里没有）。
+        # 文案里给的是 chapter_id 而不是"第 N 章"：编号不是显示序号（上面那段注释刚踩过）。
+        logger.error(f"🚫 L1 提取没有可用凭据，chapter_id={chapter_id}: {e}")
+        from app.langgraph_agent.notices import append_notice
+
+        append_notice(
+            project_path,
+            op="index_blocked",
+            relpath="chapters/",
+            summary=(
+                f"{chapter_id} 的索引没能刷新：排这次后台任务的那一段执行没有登录凭据"
+                "（外部编辑器改动、或进程重启后的任务都不带凭据）。"
+                "重新登录并在应用里保存一次这一章，索引就会跟上。"
+            ),
+        )
+        return None
     except Exception as e:  # noqa: BLE001
         logger.warning(f"⚠️ L1 提取失败 chapter_no={chapter_no}: {e}")
         return None
@@ -636,8 +660,8 @@ async def refresh_chapter_index(
 
 import asyncio
 
-# 待刷新内容（key=f"{project}:{chapter_no}" → 最新内容）；任务消费时置 None
-_pending: Dict[str, Optional[str]] = {}
+# 待刷新内容（key=f"{project}:{chapter_no}" → (最新正文, 排这次时捕获的凭据快照)）；消费时置 None
+_pending: Dict[str, Optional[Tuple[str, str]]] = {}
 # 是否已有消费任务在跑
 _pending_task: Dict[str, bool] = {}
 # 上次实际刷新的内容 hash（避免对同一份正文重复提取）
@@ -655,16 +679,28 @@ def _content_hash(content: str) -> str:
 async def _consume_pending(key: str) -> None:
     try:
         while True:
-            content = _pending.get(key)
-            if not content:
+            queued = _pending.get(key)
+            if not queued:
                 break
             _pending[key] = None
+            content, credential = queued
             project_str, chapter_ref = key.rsplit(":", 1)
             digest = _content_hash(content)
             if _recorded_hash.get(key) == digest:
                 continue  # 内容未变化，跳过
-            await refresh_chapter_index(Path(project_str), int(chapter_ref), content)
-            _recorded_hash[key] = digest
+            # 执行时重绑**这一条正文**入队时捕获的凭据。消费循环可能比排它的那次请求活得久，
+            # 也可能整个循环是无凭据的执行段起的（文件监听、重启后的补跑）——逐条带着自己的
+            # 凭据跑，才不会"这一条已经登录了，却因为上一轮没登录而白跑"，也不会反过来
+            # "拿上一轮的凭据烧这一轮的钱"。
+            with credential_segment(credential):
+                landed = await refresh_chapter_index(
+                    Path(project_str), int(chapter_ref), content
+                )
+            # 只把**真的刷上了**的那次记成"这个内容已经处理过"。以前无论成败都记，
+            # 于是没凭据而失败的那一轮会把正文 hash 留下：作者重新登录后再存同一份正文，
+            # 这里判"内容未变化"直接跳过——"重新登录再保存一次就能跟上"那句话就成了假的。
+            if landed:
+                _recorded_hash[key] = digest
     except Exception as e:  # noqa: BLE001
         logger.warning(f"⚠️ 索引刷新消费任务异常: {e}")
     finally:
@@ -691,7 +727,9 @@ def schedule_auto_update(project_path: Path, chapter_no: int, content: str) -> N
         return
 
     key = _pending_key(project_path, chapter_no)
-    _pending[key] = content
+    # 入队时捕获凭据：它和 `user_id` 一样属于"这次提交"的事实，而不是"什么时候轮到它跑"的事实。
+    # 空快照就存空（文件监听排进来的就是空的）——不兜底，由出网点拒绝并落一条 notice。
+    _pending[key] = (content, current_credential())
 
     # 树对账（L2/Ln）跟着每次写入排一轮：T3 的调度器带去抖与单飞，
     # 连续保存会合并成一轮，不在这里另造第二套节流。L1 即时刷（下面）与树对账

@@ -7,7 +7,7 @@ LLM 配置管理（2026 年 V4 模型矩阵）
 
 from typing import Literal
 
-from app.core.gateway import desktop_provider_base_url
+from app.core.gateway import MissingEgressCredential, desktop_provider_base_url
 from app.core.settings import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_V4_FLASH_MODEL,
@@ -59,10 +59,14 @@ def resolve_wire_config(
         # 缺凭据是"这次执行段不在任何登录态里"（后台任务、脚本、请求没带 Authorization）。
         # 合成一句会让人去查错的那个旋钮；而给它留进程级兜底，就等于把刚删掉的
         # `AINOVEL_GATEWAY_TOKEN` 从后门装回来——没登录的调用也能烧平台的钱。
-        raise ValueError(
+        raise MissingEgressCredential(
             f"desktop 角色没有可递给网关的用户凭据（模型 {alias}）：本次执行段不在任何登录态里。"
-            f"凭据来自请求头 Authorization，由 auth 中间件绑进当前执行段（见 middlewares/auth_middleware.py）；"
-            f"后台任务要拿到它属于 3c-2——入队时捕获、执行时重绑，过期就让它失败。"
+            f"请求由 auth 中间件把 Authorization 绑进执行段（middlewares/auth_middleware.py）；"
+            f"后台任务用的是**排它那一刻**捕获的快照（services/background_tasks.py、"
+            f"novel_services/data/story_state.py、services/summary/understanding.py）——"
+            f"快照为空说明排这次任务时就没有登录态（或进程重启后从盘上恢复），请重新登录后重新触发。"
+            f"本机不判 token 过期：判过期要的就是签发密钥，那正是桌面端不许持有的东西，"
+            f"过期由网关拒绝。"
         )
 
     return {
