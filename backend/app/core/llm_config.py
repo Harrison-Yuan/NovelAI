@@ -13,7 +13,6 @@ from app.core.settings import (
     DEEPSEEK_V4_FLASH_MODEL,
     DEEPSEEK_V4_PRO_MODEL,
     DEEPSEEK_API_BASE,
-    GATEWAY_TOKEN,
     GATEWAY_URL,
     OPENAI_API_KEY,
     OPENAI_BASE_URL,
@@ -29,18 +28,18 @@ def resolve_wire_config(
     config: dict,
     role: str,
     gateway_url: str = "",
-    gateway_token: str = "",
+    credential: str = "",
 ) -> dict:
     """把"产品侧的模型别名配置"解析成"这一侧真正发请求要的三元组"（key / base_url / model）。
 
     一个角色只有一个行为，**没有"看情况退回另一条路"这一支**。分支只写在这里——
-    它是 `get_model_config` 与 `get_available_models` 共用的判据，分成两处就会漂成
+    它是 `get_model_config` 与 `served_aliases` 共用的判据，分成两处就会漂成
     "列表说能用、调用说不能用"。
 
     · **gateway** → 上游原样。平台的厂商 key **只在这一侧存在**。
-    · **desktop** → 网关地址 + 用户凭据，且**发给网关的是别名**
+    · **desktop** → 网关地址 + **当次运行的用户凭据**，且**发给网关的是别名**
       （别名 → 厂商 id 的翻译权归网关；两边都认识厂商 id 就是两个模型 id 产地）。
-      没配到网关就抛，**绝不退回厂商 key**：退一次，"平台出 key"这条前提就从后门没了——
+      缺任何一件就抛，**绝不退回厂商 key**：退一次，"平台出 key"这条前提就从后门没了——
       而开发机的 `backend/.env` 里恰好有 key，于是这台机器上永远看不出自己在退。
     """
     if role == "gateway":
@@ -48,24 +47,27 @@ def resolve_wire_config(
             raise ValueError(f"gateway 角色缺模型 {alias} 的上游 API Key（这是平台侧配置）")
         return config
 
-    missing = [
-        name
-        for name, value in (
-            ("AINOVEL_GATEWAY_URL", gateway_url),
-            ("AINOVEL_GATEWAY_TOKEN", gateway_token),
-        )
-        if not value
-    ]
-    if missing:
+    if not gateway_url:
         raise ValueError(
-            f"desktop 角色的模型调用只有网关这一个出口，缺 {' / '.join(missing)}；"
-            f"不会退回厂商 key——那等于让每台客户端自己决定走不走网关。"
-            f"本地要跑通模型调用，请再起一个 AINOVEL_ROLE=gateway 的进程，然后填这两项。"
+            "desktop 角色的模型调用只有网关这一个出口，缺 AINOVEL_GATEWAY_URL；"
+            "不会退回厂商 key——那等于让每台客户端自己决定走不走网关。"
+            "本地要跑通模型调用，请再起一个 AINOVEL_ROLE=gateway 的进程，然后配上这个地址。"
+        )
+
+    if not credential:
+        # 与上一条**必须分开报**：缺地址是"这台机器没配出口"（改配置），
+        # 缺凭据是"这次执行段不在任何登录态里"（后台任务、脚本、请求没带 Authorization）。
+        # 合成一句会让人去查错的那个旋钮；而给它留进程级兜底，就等于把刚删掉的
+        # `AINOVEL_GATEWAY_TOKEN` 从后门装回来——没登录的调用也能烧平台的钱。
+        raise ValueError(
+            f"desktop 角色没有可递给网关的用户凭据（模型 {alias}）：本次执行段不在任何登录态里。"
+            f"凭据来自请求头 Authorization，由 auth 中间件绑进当前执行段（见 middlewares/auth_middleware.py）；"
+            f"后台任务要拿到它属于 3c-2——入队时捕获、执行时重绑，过期就让它失败。"
         )
 
     return {
         **config,
-        "api_key": gateway_token,
+        "api_key": credential,
         "base_url": desktop_provider_base_url(gateway_url),
         "model": alias,
     }
@@ -145,15 +147,19 @@ class LLMConfig:
         return cls.MODEL_MAPPING[cls.DEFAULT_MODEL]
 
     @classmethod
-    def get_model_config(cls, model: str | None = None) -> dict:
+    def get_model_config(cls, model: str | None = None, credential: str = "") -> dict:
         """
         获取模型配置，入参为 None 时返回默认模型配置
 
         返回的是**按角色解析后**的运行时配置（见 `resolve_wire_config`）：
-        同一个别名在网关侧给出上游 key，在桌面侧给出网关地址与用户凭据。
+        同一个别名在网关侧给出上游 key，在桌面侧给出网关地址与**当次运行的用户凭据**。
+        `credential` 由出网点（`llm/factory.py`）从执行段绑定里取来传进来——
+        配置项里没有它，实例上也不存它，缺了就是硬失败。
         """
         alias = model or cls.DEFAULT_MODEL
-        return resolve_wire_config(alias, cls.get_model_static(alias), ROLE, GATEWAY_URL, GATEWAY_TOKEN)
+        return resolve_wire_config(
+            alias, cls.get_model_static(alias), ROLE, GATEWAY_URL, credential
+        )
 
     @classmethod
     def get_model_static(cls, model: str | None = None) -> dict:
@@ -223,25 +229,28 @@ class LLMConfig:
         return round(cost, 4)
 
     @classmethod
-    def is_model_available(cls, model: str) -> bool:
-        """这个模型**在当前角色下**能不能发请求。
+    def served_aliases(cls) -> list[str]:
+        """**站在网关立场上**回答：平台真配了上游 key、因此能服务的别名。
 
-        判据必须走 `resolve_wire_config`，不能自己去看 `MODEL_MAPPING[..]["api_key"]`——
-        否则接上网关之后会出现"列表说能用、调用说不能用"（或者反过来）：
-        桌面端的可用性从来不取决于本机有没有厂商 key。
+        判据走 `resolve_wire_config(..., "gateway")`，不复述"有没有 key"——
+        复述一遍就会漂成"列表说能用、调用说不能用"。
+        角色是**写死的 gateway**，不是读进程 `ROLE`：3a 的清单端点只会挂在网关角色上，
+        而这个函数回答的本来就只有"上游那边够不够得着"这一件事。
+
+        它**不是**一个可用性谓词。原先这里成对写着 `is_model_available` / `get_available_models`，
+        会按进程角色猜"桌面端能不能用"——而桌面端能不能用**从来不是本机的事实**：
+        取决于网关活不活、这个用户有没有凭据、平台给他剩多少额度，三样都在对面。
+        留着一个会猜的谓词就是留着第二个产地，所以整对删掉（生产代码里本来也零读者）。
+        桌面侧的可用性由网关的清单回答，见 L0-2 第 3 格 3b。
         """
-        config = cls.MODEL_MAPPING.get(model)
-        if config is None:
-            return False
-        try:
-            resolve_wire_config(model, config, ROLE, GATEWAY_URL, GATEWAY_TOKEN)
-        except ValueError:
-            return False
-        return True
-
-    @classmethod
-    def get_available_models(cls) -> list[str]:
-        return [m for m in cls.MODEL_MAPPING if cls.is_model_available(m)]
+        served = []
+        for alias, config in cls.MODEL_MAPPING.items():
+            try:
+                resolve_wire_config(alias, config, "gateway")
+            except ValueError:
+                continue
+            served.append(alias)
+        return served
 
 
 # 全局配置实例

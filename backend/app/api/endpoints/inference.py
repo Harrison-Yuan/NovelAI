@@ -134,18 +134,18 @@ def _inventory_entry(alias: str) -> dict[str, Any]:
 def model_inventory() -> dict[str, Any]:
     """平台侧真正能服务的模型清单（3a：可用性这件事的事实源在网关）。
 
-    判据**不复述**，直接用 `llm_config.get_available_models()`——它与真调用共用
+    判据**不复述**，直接用 `llm_config.served_aliases()`——它与真调用共用
     `resolve_wire_config`，另写一遍"有没有 key"就会漂成"列表说能用、调用说不能用"。
     静态事实走 `get_model_static`（不随角色变，见该方法注释）。
 
     `default` 只在该别名**也在清单里**时才给；不在就是 `None`，不许从清单里挑一个顶替——
     顶替会造出第二个"默认模型"产地，而且界面会把平台没配 key 的那个当默认项，第一次调用就撞 500。
     """
-    available = llm_config.get_available_models()
+    served = llm_config.served_aliases()
     default = llm_config.get_default_model()
     return {
-        "default": default if default in available else None,
-        "models": [_inventory_entry(alias) for alias in available],
+        "default": default if default in served else None,
+        "models": [_inventory_entry(alias) for alias in served],
     }
 
 

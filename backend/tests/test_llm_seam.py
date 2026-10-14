@@ -136,14 +136,16 @@ def test_provider_capability_declarations():
 def test_get_llm_provider_uses_registry(monkeypatch):
     """Consumer：get_llm_provider 按注册表创建实例，并把**按角色解析后**的配置交给它。
 
-    角色与网关旋钮在这里显式钉死：解析器已经没有任何退路（desktop 没配网关直接抛），
+    角色与网关地址在这里显式钉死，凭据走它真正的产地（执行段绑定）：
+    解析器已经没有任何退路（desktop 缺地址或缺凭据直接抛），
     这条测试若依赖开发机的 `.env` 里有没有 key，就会随机器变绿变红。
     """
     from app.core import llm_config as llm_config_module
+    from app.core.gateway import bind_credential, reset_credential
 
     monkeypatch.setattr(llm_config_module, "ROLE", "desktop")
     monkeypatch.setattr(llm_config_module, "GATEWAY_URL", "https://gw.example.com")
-    monkeypatch.setattr(llm_config_module, "GATEWAY_TOKEN", "user-token")
+    credential = bind_credential("user-token")
     factory.reset_llm_providers()
     try:
         provider = factory.get_llm_provider("deepseek-v4-flash")
@@ -154,6 +156,7 @@ def test_get_llm_provider_uses_registry(monkeypatch):
         # 缓存：第二次获取同一实例
         assert factory.get_llm_provider("deepseek-v4-flash") is provider
     finally:
+        reset_credential(credential)
         factory.reset_llm_providers()
 
 
@@ -173,13 +176,15 @@ def test_new_provider_registers_and_usable():
 
     factory.register_provider("qwen", QwenProvider)
     instance = QwenProvider(api_key="k", model="qwen-max")
-    # 注册后可从注册表获取
+    # 注册表就是"实现"的产地：注册过的名字必须取得到类
     assert factory.get_provider_class("qwen") is QwenProvider
     # 新 Provider 也能用统一后处理（净化 + 事件流）
     resp = asyncio.run(instance.chat([{"role": "user", "content": "hi"}]))
     assert resp.content == "qwen-回复"
-    # 未配置 API Key 的模型不会出现在可用列表（llm_config 决定）
-    assert "qwen-max" not in factory.get_available_models()
+    # "有哪些模型可用"**不在工厂**：那里从来只有实现名 ↔ 类的映射。
+    # 以前这里还断过一次 `factory.get_available_models()`，而那个薄壳生产代码零读者、
+    # 又在替桌面端编一个上游事实（答案属于网关清单）——整对删掉了，见 test_gateway_inference 的 E 段。
+    assert not hasattr(factory, "get_available_models")
 
 
 # ═══════════════════ 5. 流式结果的隔离粒度 = 一次调用 ═══════════════════

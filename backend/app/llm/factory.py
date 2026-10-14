@@ -14,6 +14,7 @@ LLM 提供商工厂（Seam Consumer 层）
 from typing import Optional, Type
 
 from app.llm.base import LLMProvider
+from app.core.gateway import current_credential
 from app.core.llm_config import llm_config
 from app.core.logging_config import get_logger
 
@@ -44,12 +45,17 @@ def get_provider_class(provider_name: str) -> Type[LLMProvider]:
 
 
 # 全局 LLM 提供商实例缓存
-_llm_providers: dict[str, LLMProvider] = {}
+#
+# 键是 `(模型别名, 递给网关的凭据)`：**缓存必须覆盖实例真正依赖的东西**。
+# 凭据现在属于一次运行（登录、刷新、换用户都会变），而实例按模型名缓存——只按模型名做键，
+# 就是"第一个请求的凭据一路用到底"：刷新后的请求仍拿着旧 token，症状是"过一阵子突然 401"，
+# 而根因藏在一张进程级 dict 里。
+_llm_providers: dict[tuple[str, str], LLMProvider] = {}
 
 
 def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
     """
-    获取 LLM 提供商实例（缓存）
+    获取 LLM 提供商实例（按"模型 + 当次凭据"缓存）
 
     Args:
         model: 模型名称（deepseek-v4-flash / gpt-4o 等，与 llm_config 对齐）
@@ -60,7 +66,8 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
 
     Raises:
         ValueError: 模型不支持、Provider 未注册，或**当前角色缺它唯一的出口**
-            （gateway 缺上游 key / desktop 没配网关，见 `resolve_wire_config`）
+            （gateway 缺上游 key / desktop 没配网关地址或本次执行段没有用户凭据，
+            见 `resolve_wire_config`）
     """
     global _llm_providers
 
@@ -69,13 +76,17 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
         model = llm_config.get_default_model()
         logger.info(f"使用默认模型: {model}")
 
-    # 检查缓存
-    if model in _llm_providers:
-        return _llm_providers[model]
+    # 凭据的唯一产地：当前执行段的绑定（请求由 auth 中间件绑，后台任务等 3c-2 重绑）。
+    # 不在这里读配置、也不在实例上留一份——那正是这一格要拆掉的两条后门。
+    credential = current_credential()
+
+    key = (model, credential)
+    if key in _llm_providers:
+        return _llm_providers[key]
 
     # 获取模型配置
     try:
-        config = llm_config.get_model_config(model)
+        config = llm_config.get_model_config(model, credential=credential)
     except ValueError as e:
         logger.error(f"获取模型配置失败: {e}")
         raise
@@ -98,18 +109,18 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
         logger.error(f"❌ Provider 未注册或创建失败: {e}")
         raise
 
-    # 缓存实例
-    _llm_providers[model] = instance
+    # 同模型只留当前凭据那一份：旧 token 的实例继续躺在缓存里，就是把一份过期凭据驻留在内存中，
+    # 而它一旦被别的调用路径捞到，症状是"用刚登出的身份打网关"。并发时正在用旧实例的调用
+    # 不受影响（它们各自持有引用），只是不再被复用。
+    for stale in [k for k in _llm_providers if k[0] == model and k != key]:
+        _llm_providers.pop(stale)
+
+    _llm_providers[key] = instance
     return instance
 
 
-def get_available_models() -> list[str]:
-    """获取所有可用的模型列表"""
-    return llm_config.get_available_models()
-
-
 def get_default_model() -> str:
-    """获取默认模型"""
+    """默认模型别名（薄壳，供不认识 `llm_config` 的调用方用）"""
     return llm_config.get_default_model()
 
 

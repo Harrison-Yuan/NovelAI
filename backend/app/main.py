@@ -19,6 +19,7 @@ from app.db.session import engine
 from app.models import Base, User, Work  # 从models.py导入Base和模型
 from app.models.task_list import TaskList  # 导入TaskList模型
 from app.middlewares.audit_middleware import AuditMiddleware
+from app.middlewares.auth_middleware import CredentialBindingMiddleware
 from app.middlewares.security_middleware import SecurityMiddleware
 
 # 导入新的异常处理器
@@ -204,6 +205,11 @@ def create_app() -> FastAPI:
     
     # 添加安全防护中间件 - 应该在请求处理的最前面
     app.add_middleware(SecurityMiddleware)
+
+    # 凭据绑定：`add_middleware` 是**后加者在外层**，所以它必须加在 Audit 之后
+    # （Audit 在更外层读不到它就白跑一趟），而它在 Security 之内——安全层拒掉的请求
+    # 不该再往里带任何凭据。这一层只是把 `Authorization` 绑进执行段，不做任何校验。
+    app.add_middleware(CredentialBindingMiddleware)
     
     # 🔥 暂时禁用RequestBodyMiddleware - 会导致 "Unexpected message received: http.request" 错误
     # 这是BaseHTTPMiddleware的已知问题,FastAPI已经可以很好地处理请求体

@@ -12,7 +12,10 @@
 所以这里的测试全部拿一个假上游跑真请求，而不是读源码形状。
 """
 
+import ast
+import inspect
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -23,7 +26,15 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_current_user
 from app.api.endpoints import inference as inference_endpoint
 from app.core import llm_config as llm_config_module
-from app.core.gateway import CHAT_COMPLETIONS_PATH, INFERENCE_PREFIX, desktop_provider_base_url
+from app.core.gateway import (
+    CHAT_COMPLETIONS_PATH,
+    INFERENCE_PREFIX,
+    bearer_from_authorization,
+    bind_credential,
+    current_credential,
+    desktop_provider_base_url,
+    reset_credential,
+)
 from app.core.llm_config import LLMConfig, resolve_wire_config
 from app.core.settings import API_V1_STR
 from app.llm import factory
@@ -75,17 +86,18 @@ def test_gateway_role_resolves_to_the_vendor(fake_mapping: None) -> None:
 
 
 def test_desktop_with_gateway_never_touches_the_vendor_key(fake_mapping: None) -> None:
-    """封条 A：桌面端配上网关之后，**即便厂商 key 就在同一份配置里**也不许用它。
+    """封条 A：桌面端**即便厂商 key 就在同一份配置里**也不许用它，用的必须是当次凭据。
 
     一次静默回退就等于把"平台出 key"这条前提从后门拆掉：
     看起来跑得好好的，其实是每台客户端都在花自己的 .env 直连厂商。
+    3c-1 之后这个"我的凭据"是**运行态**的（请求带进来的 access token），不再来自配置项。
     """
     resolved = resolve_wire_config(
         "test-flash",
         _FAKE_MAPPING["test-flash"],
         "desktop",
         gateway_url=GATEWAY_URL,
-        gateway_token=GATEWAY_KEY,
+        credential=GATEWAY_KEY,
     )
 
     assert resolved["api_key"] == GATEWAY_KEY
@@ -101,21 +113,23 @@ def test_gateway_role_without_the_vendor_key_says_so(fake_mapping: None) -> None
 
 
 @pytest.mark.parametrize(
-    ("gateway_url", "gateway_token", "named", "unnamed"),
+    ("gateway_url", "credential", "named", "unnamed"),
     [
-        ("", "", ("AINOVEL_GATEWAY_URL", "AINOVEL_GATEWAY_TOKEN"), ()),
-        ("", GATEWAY_KEY, ("AINOVEL_GATEWAY_URL",), ("AINOVEL_GATEWAY_TOKEN",)),
-        (GATEWAY_URL, "", ("AINOVEL_GATEWAY_TOKEN",), ("AINOVEL_GATEWAY_URL",)),
+        ("", "", ("AINOVEL_GATEWAY_URL",), ("没有可递给网关的用户凭据",)),
+        ("", GATEWAY_KEY, ("AINOVEL_GATEWAY_URL",), ("没有可递给网关的用户凭据",)),
+        (GATEWAY_URL, "", ("没有可递给网关的用户凭据",), ("AINOVEL_GATEWAY_URL",)),
     ],
 )
-def test_desktop_without_the_gateway_raises_and_names_the_knob(
-    fake_mapping: None, gateway_url: str, gateway_token: str, named: tuple, unnamed: tuple
+def test_desktop_names_whichever_half_of_the_outlet_is_missing(
+    fake_mapping: None, gateway_url: str, credential: str, named: tuple, unnamed: tuple
 ) -> None:
-    """桌面端**只有一个出口**：没配网关就抛，绝不退回厂商 key（第 4 格断根）。
+    """桌面端**只有一个出口**：缺网关地址或缺当次凭据都抛，绝不退回厂商 key（第 4 格断根）。
 
     留着退路就等于让每台客户端自己决定走不走网关，而开发机的 `.env` 里恰好有 key
     ——于是这台机器上永远看不出自己在退。
-    缺哪个旋钮点哪个：一句"配置有误"会让人去查错的那个。
+    两半**必须分开报**：缺地址是配置问题（改 `.env`、起一个网关进程），缺凭据是
+    "这次执行段不在登录态里"（后台任务、没带 Authorization 的请求）。合成一句
+    "配置有误"会让人去查错的那个旋钮，而两种答案做的事完全不同。
     """
     with pytest.raises(ValueError) as exc:
         resolve_wire_config(
@@ -123,14 +137,14 @@ def test_desktop_without_the_gateway_raises_and_names_the_knob(
             _FAKE_MAPPING["test-flash"],
             "desktop",
             gateway_url=gateway_url,
-            gateway_token=gateway_token,
+            credential=credential,
         )
 
     message = str(exc.value)
     for knob in named:
         assert knob in message, f"缺 {knob} 却没点名它：{message}"
     for knob in unnamed:
-        assert knob not in message, f"{knob} 已经配了，不该被一起报出来：{message}"
+        assert knob not in message, f"不该一起报出来：{knob} —— {message}"
     assert VENDOR_KEY not in message
 
 
@@ -149,30 +163,53 @@ def test_desktop_never_blames_the_local_machine_for_a_missing_vendor_key(
     assert "AINOVEL_GATEWAY_URL" in str(exc.value)
 
 
-def test_availability_uses_the_same_resolver_as_the_call(fake_mapping: None) -> None:
-    """可用性与真调用必须同一判据，否则会漂成"列表说能用、调用说不能用"。"""
+def test_served_aliases_is_the_gateway_side_answer_and_nothing_else(fake_mapping: None) -> None:
+    """清单的判据与真调用同源，而且它**只**回答"上游够不够得着"。
+
+    这里刻意把进程 `ROLE` 设成 desktop：`served_aliases()` 写死站在网关立场，
+    不因进程身份换答案——"同一个函数在不同角色下给出两种可用性"正是
+    "列表说能用、调用说不能用"的成因，也是原来那对 `is_model_available` 会踩的地方。
+    """
     monkey = pytest.MonkeyPatch()
     try:
-        # 桌面端没配网关 = 一个模型都用不了（没有第二条路可退）
         monkey.setattr(llm_config_module, "ROLE", "desktop")
-        monkey.setattr(llm_config_module, "GATEWAY_URL", "")
-        monkey.setattr(llm_config_module, "GATEWAY_TOKEN", "")
-        assert LLMConfig.is_model_available("test-flash") is False
-        assert LLMConfig.get_available_models() == []
-
-        # 网关角色：平台没配 key 的模型不可用
-        monkey.setattr(llm_config_module, "ROLE", "gateway")
-        assert LLMConfig.is_model_available("no-key-model") is False
-
-        # 桌面端接上网关：能不能用**不再取决于本机有没有厂商 key**
-        monkey.setattr(llm_config_module, "ROLE", "desktop")
-        monkey.setattr(llm_config_module, "GATEWAY_URL", GATEWAY_URL)
-        monkey.setattr(llm_config_module, "GATEWAY_TOKEN", GATEWAY_KEY)
-        assert LLMConfig.is_model_available("test-flash") is True
-        assert LLMConfig.is_model_available("不存在的别名") is False
-        assert LLMConfig.get_available_models() == ["test-flash", "no-key-model"]
+        assert LLMConfig.served_aliases() == ["test-flash"], "平台没配 key 的模型不该进清单"
     finally:
         monkey.undo()
+
+
+def test_served_aliases_goes_through_the_resolver() -> None:
+    """清单的判据必须是那个解析器，不许复述成"自己看一眼 api_key"。
+
+    这条只能用**形状**钉，靠行为杀不掉：今天两种写法给出同一个答案（网关能不能服务就一条条件），
+    所以复述是个**等价变异**。但解析器每多一条条件（配额、下架、灰度），两者立刻分叉，
+    而那时的症状是"列表说能用、调用说不能用"——本仓那条老判据就是为它写的。
+    """
+    module = ast.parse(inspect.getsource(llm_config_module))
+    function = next(
+        node
+        for node in ast.walk(module)
+        if isinstance(node, ast.FunctionDef) and node.name == "served_aliases"
+    )
+    called = {
+        node.func.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+
+    assert "resolve_wire_config" in called, f"判据被复述了，函数体里只调用过：{sorted(called)}"
+
+
+def test_the_desktop_side_has_no_availability_predicate() -> None:
+    """桌面端**不许再自备**"哪个模型可用"的判断——答案在对面（网关清单 + 用户凭据 + 剩余额度）。
+
+    原先这里是 `is_model_available` / `get_available_models` 一对会按角色猜的谓词：
+    生产代码零读者，却每次被调用都在替桌面端编一个上游事实。整对删除，3b 改问网关。
+    封条按"**名字不存在**"钉，比钉"返回什么"更难绕过——把它加回来就红。
+    """
+    for banned in ("is_model_available", "get_available_models"):
+        assert not hasattr(LLMConfig, banned), f"桌面侧的可用性谓词又回来了：{banned}"
+        assert not hasattr(factory, banned), f"工厂又包了一层壳：{banned}"
 
 
 def test_static_facts_do_not_depend_on_the_outlet(fake_mapping: None) -> None:
@@ -186,7 +223,6 @@ def test_static_facts_do_not_depend_on_the_outlet(fake_mapping: None) -> None:
     try:
         monkey.setattr(llm_config_module, "ROLE", "desktop")
         monkey.setattr(llm_config_module, "GATEWAY_URL", "")
-        monkey.setattr(llm_config_module, "GATEWAY_TOKEN", "")
 
         assert LLMConfig.get_context_length("test-flash") == 100_000
         assert LLMConfig.get_max_output_tokens("test-flash") == 8_000
@@ -197,25 +233,6 @@ def test_static_facts_do_not_depend_on_the_outlet(fake_mapping: None) -> None:
             LLMConfig.get_model_config("test-flash")
     finally:
         monkey.undo()
-
-
-def test_the_desktop_model_list_is_no_longer_the_truth_about_pricing(
-    fake_mapping: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """接上网关后，桌面端**看不见**平台侧到底给哪个模型配了 key。
-
-    `get_available_models()` 在桌面角色下会同时列出 `no-key-model`——本机没有厂商 key
-    这件事不再参与判断，而这只是"桌面端不再持有上游事实"的第一处体现：
-    配额、定价、可用模型清单都必须改由网关回答（L0-2 第 3 格）。
-    这条测试钉的是"已经变成这样"，不是"应该这样"。
-    """
-    monkeypatch.setattr(llm_config_module, "ROLE", "desktop")
-    monkeypatch.setattr(llm_config_module, "GATEWAY_URL", GATEWAY_URL)
-    monkeypatch.setattr(llm_config_module, "GATEWAY_TOKEN", GATEWAY_KEY)
-
-    assert "no-key-model" in LLMConfig.get_available_models()
-    # 但真调用会在网关那边撞上"gateway 角色缺模型 …"——桌面端无从预知
-    assert LLMConfig.is_model_available("no-key-model") is True
 
 
 # ═══════════════════════════════════════════════════════════
@@ -548,3 +565,194 @@ def test_the_inventory_and_the_forward_share_one_inbound_gate(
     assert _route_gates(app, f"{API_V1_STR}{INFERENCE_PREFIX}{CHAT_COMPLETIONS_PATH}") == {
         "get_current_user"
     }
+
+
+# ═══════════════════════════════════════════════════════════
+# E · 3c-1：凭据从请求走到出网点，每一环只有一处
+# ═══════════════════════════════════════════════════════════
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+
+
+@pytest.fixture()
+def clean_credential():
+    """每个测试从"没有凭据"的执行段开始，并且把绑定成对归还。
+
+    contextvar 不会随测试结束自动干净（同一条线程共享上下文），
+    于是"上一个测试残留的凭据"会让下一个测试**随运行顺序**变绿变红——
+    那正是本项目最反对的那类不确定性。
+    """
+    token = bind_credential("")
+    try:
+        yield
+    finally:
+        reset_credential(token)
+
+
+def _probe_app():
+    """挂一个只回显"当前执行段拿到的凭据"的路由——用来验通路，不用来验逻辑。"""
+
+    def probe() -> dict[str, str]:
+        return {"credential": current_credential()}
+
+    app = create_app()
+    app.get("/__credential_probe__")(probe)
+    return app
+
+
+@pytest.fixture()
+def desktop_monkey(monkeypatch: pytest.MonkeyPatch, fake_mapping: None) -> None:
+    """桌面角色 + 假模型表 + 配好网关地址（凭据留给各测试自己绑）。"""
+    monkeypatch.setattr("app.main.ROLE", "desktop")
+    monkeypatch.setattr(llm_config_module, "ROLE", "desktop")
+    monkeypatch.setattr(llm_config_module, "GATEWAY_URL", GATEWAY_URL)
+    factory.reset_llm_providers()
+
+
+def test_the_request_bearer_reaches_the_egress_point(
+    desktop_monkey: None, clean_credential: None
+) -> None:
+    """凭据的唯一通路：请求头 → 中间件 → 执行段 → 出网点，整条用真 HTTP 走一遍。
+
+    刻意不单测 `bind_credential`——它对了不代表链通了。这条链此前有过一个真陷阱：
+    `get_current_user` 是**同步依赖**（跑在 worker thread 里），线程内 set 的 contextvar
+    带不回事件循环那个任务，写出来的版本"有时能用、有时读到空"，随调度飘。
+    中间件在请求自己的任务上下文里，往下游（端点、SSE 生成器、子任务）都可见。
+    """
+    client = TestClient(_probe_app())
+
+    got = client.get(
+        "/__credential_probe__", headers={"Authorization": f"Bearer {GATEWAY_KEY}"}
+    ).json()["credential"]
+    assert got == GATEWAY_KEY
+
+    # 不带就什么都没有：不许残留上一个请求的凭据——那是"用别人的身份打网关"的形状
+    assert client.get("/__credential_probe__").json()["credential"] == ""
+
+
+def _bearer_strip_sites(path: Path) -> list[str]:
+    """这个文件里有没有"自己动手剥 Bearer 前缀"的代码。
+
+    按 AST 认（`startswith("Bearer…")` 的调用、`[7:]` 这类切片），不按文本认：
+    解释"为什么必须统一剥法"的 docstring 里必然要点名旧写法，文本扫描会把讲道理的
+    那一句当成作案现场——同一个错误今天已经在本仓犯过一次（变异锚点那次），不该撞第二次。
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "startswith":
+            for arg in node.args:
+                if (
+                    isinstance(arg, ast.Constant)
+                    and isinstance(arg.value, str)
+                    and arg.value.lower().startswith("bearer")
+                ):
+                    hits.append('自己 startswith("Bearer…")')
+        elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+            lower = node.slice.lower
+            if isinstance(lower, ast.Constant) and lower.value == 7:
+                hits.append("自己 [7:] 切片")
+    return hits
+
+
+def test_the_bearer_prefix_is_stripped_in_exactly_one_place() -> None:
+    """`Bearer ` 的剥法全仓只许有一处（`gateway.bearer_from_authorization`）。
+
+    原先 `deps.py` 自己写 `startswith("Bearer ")` + `[7:]`，中间件再来一遍就是两个产地；
+    而那个前缀检查是**大小写敏感**的，RFC 里 scheme 不区分大小写——
+    两处漂移的结局是"一处认一处不认"，比写错更难查。
+    """
+    offenders = [
+        (rel, _bearer_strip_sites(APP_DIR / rel))
+        for rel in sorted(str(p.relative_to(APP_DIR)) for p in APP_DIR.rglob("*.py"))
+        if rel != "core/gateway.py" and _bearer_strip_sites(APP_DIR / rel)
+    ]
+
+    assert offenders == []
+    for header in ("Bearer tok", "bearer tok", "BEARER tok", "  Bearer tok  "):
+        assert bearer_from_authorization(header) == "tok", header
+    for header in ("", "Token tok", "Bear tok", "Bearer"):
+        assert bearer_from_authorization(header) == ""
+
+
+def test_a_refreshed_credential_does_not_reuse_the_previous_provider(
+    desktop_monkey: None, clean_credential: None
+) -> None:
+    """Provider 实例按**"模型 + 凭据"**缓存。只按模型名缓存 = 第一个 token 一路用到底。
+
+    症状是"过一阵子突然 401"（token 刷新了而实例还拿着旧的），
+    根因藏在一张进程级 dict 里——而那条链没有任何测试走过时会一直绿。
+    """
+    first_token = bind_credential("token-A")
+    first = factory.get_llm_provider("test-flash")
+    assert factory.get_llm_provider("test-flash") is first, "同凭据内仍该复用实例"
+    reset_credential(first_token)
+
+    second_token = bind_credential("token-B")
+    try:
+        second = factory.get_llm_provider("test-flash")
+    finally:
+        reset_credential(second_token)
+
+    assert second is not first, "换了凭据还复用旧实例：旧 token 会继续被打出去"
+    assert second.api_key == "token-B"
+    factory.reset_llm_providers()
+
+
+def test_no_credential_means_no_request_rather_than_an_anonymous_one(
+    desktop_monkey: None, clean_credential: None
+) -> None:
+    """没有凭据就**不许发出去**：不是"以匿名身份烧平台的钱"。
+
+    这条判据拦的是最容易被"先让它跑通"绕过去的一步——留一个进程级兜底凭据，
+    等于把刚删掉的 `AINOVEL_GATEWAY_TOKEN` 从后门装回来（3c-2 的后台任务尤其要靠它）。
+    """
+    with pytest.raises(ValueError, match="没有可递给网关的用户凭据"):
+        factory.get_llm_provider("test-flash")
+
+
+def test_a_real_user_token_opens_the_forward_path(
+    fake_mapping: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """3c 的另一半不是"桌面递得出"，而是"网关接得住"：真 JWT → 真验签 → 才转发。
+
+    这里**没有** override 掉鉴权：用户是真写进库的、token 是 `create_access_token` 现签的，
+    于是"`ENV=production` 形态下桌面递来的凭据到底能不能被验通"这件事第一次被测试走过。
+    L0-1 的教训就是这类只在两进程之间坏的东西，源码态一条测不到。
+    """
+    from app.db.session import SessionLocal
+    from app.models import User
+    from app.services.auth.security import create_access_token
+
+    monkeypatch.setattr("app.main.ROLE", "gateway")
+    monkeypatch.setattr("app.main.ENV", "production")
+    monkeypatch.setattr(llm_config_module, "ROLE", "gateway")
+    seen = _use_upstream(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"choices": [{"message": {"content": "好"}}]}),
+    )
+
+    with TestClient(create_app()) as client:  # 进 with 才会跑 startup（建表）
+        with SessionLocal() as db:
+            user = User(email="3c-gw-user@test.local", name="gw", password="x")
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+            token = create_access_token(user)
+
+        resp = client.post(
+            f"{API_V1_STR}{INFERENCE_PREFIX}{CHAT_COMPLETIONS_PATH}",
+            json={"model": "test-flash", "messages": [{"role": "user", "content": "第一章"}]},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        listed = client.get(MODELS_PATH, headers={"Authorization": f"Bearer {token}"})
+
+        with SessionLocal() as db:
+            db.delete(user)
+            db.commit()
+
+    assert resp.status_code == 200, resp.text
+    assert listed.status_code == 200, listed.text
+    assert [m["alias"] for m in listed.json()["models"]] == ["test-flash"]
+    assert len(seen) == 1, "验签通过后确实转发了一次"
+    assert seen[0].headers["Authorization"] == f"Bearer {VENDOR_KEY}", "外发的是厂商 key"

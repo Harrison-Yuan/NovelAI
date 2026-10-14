@@ -15,6 +15,7 @@ from app.db.session import SessionLocal
 from app.models import User
 from app.services.auth.security import decode_access_token, hash_password
 from app.core.settings import ENV
+from app.core.gateway import bearer_from_authorization
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -131,9 +132,9 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     返回 User ORM 对象：id 为 Integer，与数据库外键/业务代码天然兼容
     """
     authorization = request.headers.get("Authorization", "")
-    if not authorization.startswith("Bearer "):
-        raise _UNAUTHORIZED
-    token = authorization[7:].strip()
+    # 剥 "Bearer " 的规则只写一处（`app/core/gateway.py`），与凭据绑定中间件共用：
+    # 两处各写一遍迟早会漂成"一处认一处不认"（那前缀大小写并不敏感）。
+    token = bearer_from_authorization(authorization)
     if not token:
         raise _UNAUTHORIZED
     return _verify_token(token, db)
