@@ -1,7 +1,9 @@
-"""推理网关：角色解析（谁拿厂商 key）+ OpenAI 兼容的逐帧透传 + 本地侧断根。
+"""推理网关：角色解析（谁拿厂商 key）+ OpenAI 兼容的逐帧透传 + 本地侧断根 + 平台侧模型清单。
 
 第 4 格之后这里还钉着一件事：**桌面端只有一个出口**。没配网关就抛，
 不退回厂商 key、不"先用本机的顶一下"——退一次，"平台出 key"这条前提就从后门没了。
+3a 之后又钉上第二件：**"哪些模型真能服务"由网关回答**，答只由别名 + 静态事实组成，
+厂商 id、key、定价都不在它嘴里（各有各的产地，各有各的格要解决）。
 
 这层最要紧的性质只有一句：**网关不改协议**。
 `ContextOverflowError` 的判据活在"上游状态码 + 错误正文"里，`usage` 的判据活在
@@ -15,6 +17,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.deps import get_current_user
@@ -428,8 +431,93 @@ def test_gateway_own_failures_are_not_disguised_as_upstream_answers(
 def test_inference_is_not_mounted_on_the_desktop_role(monkeypatch: pytest.MonkeyPatch) -> None:
     """互斥是双向的：桌面端不该挂出自己的转发入口——
     那会变成一个绕过配额、直接以桌面进程身份打上游的旁路。
+    整段 `/inference` 前缀都不许出现（清单同理：桌面端是消费者，不是回答者）。
     """
     monkeypatch.setattr("app.main.ROLE", "desktop")
     paths = {route.path for route in create_app().routes}
 
-    assert f"{API_V1_STR}{INFERENCE_PREFIX}{CHAT_COMPLETIONS_PATH}" not in paths
+    for suffix in (CHAT_COMPLETIONS_PATH, "/models"):
+        assert f"{API_V1_STR}{INFERENCE_PREFIX}{suffix}" not in paths
+
+
+# ═══════════════════════════════════════════════════════════
+# D · 3a：可用性这件事的事实源在网关，不在客户端
+# ═══════════════════════════════════════════════════════════
+
+MODELS_PATH = f"{API_V1_STR}{INFERENCE_PREFIX}/models"
+
+
+def _route_gates(app: FastAPI, path: str) -> set[str]:
+    """这条路由声明的入站依赖（闸在路由层的样子）。"""
+    for route in app.routes:
+        if getattr(route, "path", None) == path:
+            return {dep.call.__name__ for dep in route.dependant.dependencies}
+    raise AssertionError(f"路由没挂上：{path}")
+
+
+def test_models_lists_only_the_aliases_the_platform_can_serve(
+    gateway_client: TestClient,
+) -> None:
+    """第 2 格证明过桌面端再无能力判断可用性；这一格让网关把这件事回答出来。
+
+    `no-key-model` 在这张表里**没有上游 key**——它出现在清单里就意味着界面会把它列成
+    可选项，而第一次调用必撞 500。判据复用 `get_available_models()`（与真调用同一个解析器），
+    不复述"有没有 key"。
+    """
+    resp = gateway_client.get(MODELS_PATH)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [m["alias"] for m in body["models"]] == ["test-flash"]
+    assert body["models"][0]["context_length"] == 100_000
+    assert body["models"][0]["max_output_tokens"] == 8_000
+
+
+def test_the_inventory_leaks_neither_the_vendor_id_nor_a_credential(
+    gateway_client: TestClient,
+) -> None:
+    """清单就是清单：**别名 + 静态事实**，其余一概不给。
+
+    厂商 id 一旦出现在这里，桌面端就有了第二个模型 id 产地（翻译权本该独占）；
+    key/base_url 出现就是凭据外流；`pricing` 出现就是把"定价权威还没换边"（第 5 格）
+    默认成网关的副产品，从此谁都可能拿它算钱。
+    """
+    text = gateway_client.get(MODELS_PATH).text
+
+    for banned in (VENDOR_KEY, "vendor-model-id", "api.vendor.test", "pricing", "base_url"):
+        assert banned not in text, f"清单里出现了 {banned}"
+
+
+@pytest.mark.parametrize(
+    ("default", "expected"),
+    [("test-flash", "test-flash"), ("no-key-model", None)],
+)
+def test_a_default_the_platform_cannot_serve_answers_null_not_a_substitute(
+    gateway_client: TestClient, monkeypatch: pytest.MonkeyPatch, default: str, expected
+) -> None:
+    """默认值也必须"真能服务"才给；否则 `None`，**不许从清单里挑一个顶替**。
+
+    顶替就是第二个"默认模型"产地：本机常量说 A，网关却回了 B，界面按 B 显示默认项——
+    而用户以为默认值永远是可用的。
+    """
+    monkeypatch.setattr(LLMConfig, "DEFAULT_MODEL", default)
+
+    assert gateway_client.get(MODELS_PATH).json()["default"] == expected
+
+
+def test_the_inventory_and_the_forward_share_one_inbound_gate(
+    monkeypatch: pytest.MonkeyPatch, fake_mapping: None
+) -> None:
+    """两条路由的闸必须一模一样。
+
+    "清单不用登录也能看"这种例外，正是第二套机制的开始：将来 3c 换真验签时，
+    只有一条路由被换到，另一条继续裸奔，而测试全绿。
+    """
+    monkeypatch.setattr("app.main.ROLE", "gateway")
+    monkeypatch.setattr("app.main.ENV", "production")
+    app = create_app()
+
+    assert _route_gates(app, MODELS_PATH) == {"get_current_user"}
+    assert _route_gates(app, f"{API_V1_STR}{INFERENCE_PREFIX}{CHAT_COMPLETIONS_PATH}") == {
+        "get_current_user"
+    }

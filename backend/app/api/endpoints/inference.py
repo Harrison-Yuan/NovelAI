@@ -1,4 +1,8 @@
-"""推理网关的对话补全入口（L0-2 第 2 格）：OpenAI 兼容协议，逐帧透传。
+"""推理网关的入口（L0-2 第 2、3a 格）：OpenAI 兼容的对话补全透传 + 平台侧模型清单。
+
+这一层回答两件事：`POST /chat/completions`（转发）与 `GET /models`（平台真配了上游 key 的
+模型清单）。**两条挂同一个入站依赖**——闸门只有一个，将来 3c 换成真验签时两处一起换，
+不留"转发有闸、清单没闸"这种第二套。
 
 为什么是"透传"而不是"解析后重新组装"：
 
@@ -106,6 +110,44 @@ async def chat_completions(
     if payload.get("stream"):
         return await _forward_streaming(url, headers, body, current_user.id, alias)
     return await _forward_buffered(url, headers, body, current_user.id, alias)
+
+
+def model_inventory() -> dict[str, Any]:
+    """平台侧真正能服务的模型清单（3a：可用性这件事的事实源在网关）。
+
+    判据**不复述**，直接用 `llm_config.get_available_models()`——它与真调用共用
+    `resolve_wire_config`，另写一遍"有没有 key"就会漂成"列表说能用、调用说不能用"。
+    `get_context_length` / `get_max_output_tokens` 取的是静态事实（不随角色变，见 `get_model_static`），
+    桌面端拿它们算压缩预算，不必为此证明自己"能不能发请求"。
+
+    三件刻意**不给**的东西：
+    · 厂商模型 id——别名 → 厂商 id 的翻译权在网关，两边都认识厂商 id 就是第二个 id 产地；
+    · key / base_url——这是清单，不是凭据；
+    · 定价——定价权威还没换边（第 5 格）。在这里给出去等于把它默认成"网关的副产品"，
+      而第 5 格要的是"金额不接受客户端提交"那套服务端账。
+
+    `default` 只在该别名**也在清单里**时才给；不在就是 `None`，不许从清单里挑一个顶替——
+    顶替会造出第二个"默认模型"产地，而且界面会把平台没配 key 的那个当默认项，第一次调用就撞 500。
+    """
+    available = llm_config.get_available_models()
+    default = llm_config.get_default_model()
+    return {
+        "default": default if default in available else None,
+        "models": [
+            {
+                "alias": alias,
+                "context_length": llm_config.get_context_length(alias),
+                "max_output_tokens": llm_config.get_max_output_tokens(alias),
+            }
+            for alias in available
+        ],
+    }
+
+
+@router.get("/models")
+async def list_models(current_user=Depends(get_current_user)) -> dict[str, Any]:
+    """网关回答"平台现在能服务哪些模型"（与转发同一个入站依赖）。"""
+    return model_inventory()
 
 
 async def _forward_buffered(
