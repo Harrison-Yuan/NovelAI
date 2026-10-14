@@ -48,7 +48,15 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the complete deep dive — context me
 
 ### Backend (running model calls locally = two processes)
 
-In the `desktop` role the inference gateway is the **only** egress (decision ①: the platform owns
+> ⚠️ **This section describes the current code, not the target shipping shape.** Decision ① was
+> reversed on 2026-10-14 in favour of **BYOK — the user fills in their own DeepSeek key in the app
+> and the desktop talks to the vendor directly**; platform-billed inference is deferred to a later
+> tier. Once that lands, everything below ("two processes + sign a token locally + point auth back at
+> localhost") **goes away** — no second process to start, no login state to hand to anyone. Until
+> then the code is still gateway-shaped and these are the steps that work. Rationale and the new
+> build order (b1–b5) live in [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0, L0-2).
+
+In the `desktop` role the inference gateway is the **only** egress (old decision ①: the platform owns
 the vendor keys, they never ship inside the app). So a local run needs two processes: a gateway
 (holds the vendor key) and the desktop backend (project files, auth, what the frontend talks to).
 
