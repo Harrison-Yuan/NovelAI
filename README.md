@@ -46,14 +46,56 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the complete deep dive — context me
 - [uv](https://github.com/astral-sh/uv) (Python package manager)
 - DeepSeek API key (or compatible OpenAI API key)
 
-### Backend
+### Backend (running model calls locally = two processes)
+
+In the `desktop` role the inference gateway is the **only** egress (decision ①: the platform owns
+the vendor keys, they never ship inside the app). So a local run needs two processes: a gateway
+(holds the vendor key) and the desktop backend (project files, auth, what the frontend talks to).
 
 ```bash
 cd backend
 uv sync
-cp .env.example .env    # set your DEEPSEEK_API_KEY
-./start-dev.sh           # starts on http://localhost:8000
+cp .env.example .env      # put DEEPSEEK_API_KEY here
+                          # ⚠️ it only takes effect for `AINOVEL_ROLE=gateway`.
+                          # A desktop-role process never falls back to it — a missing gateway URL
+                          # is a hard error, by design.
+
+# terminal 1: the inference gateway
+#   `gateway` + development ENV refuses to start (dev auth is "any Bearer counts", and this
+#   process holds the platform's keys), so run it as production even locally.
+AINOVEL_ROLE=gateway ENV=production \
+  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18889
+
+# terminal 2: the desktop backend (Electron starts it on 18888; match that port)
+AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 \
+  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
 ```
+
+Both processes must share the **same `SECRET_KEY` and the same sqlite file** (default:
+`~/.novelai/novelai.db`): the gateway validates a token minted locally for a local user, which
+means it has to verify the signature *and* find that row in `users`. (The postgres string in
+`AINOVEL_DATABASE_URL` is not read in the sqlite mode — don't be misled by it.)
+
+Get a usable token with one request:
+
+```bash
+curl -s -X POST http://127.0.0.1:18888/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"dev@local.test","password":"dev-pass-123"}'   # use /api/auth/login if it exists
+```
+
+Put the returned `access_token` into `localStorage.authToken` in Electron devtools — `client.ts`
+attaches it to every request. To check the chain end to end, this is enough:
+
+```bash
+curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
+# expect "availability": "fresh" plus the aliases the platform actually configured
+# (availability is answered by the platform, not guessed from the local table)
+```
+
+⚠️ A token obtained from **cloud login** will not work on this local chain: the local gateway
+cannot verify the cloud signature (HS256 is symmetric), and the frontend's login currently points
+at the cloud. That is scope of L0-3, not something the two-process setup can substitute for.
 
 ### Frontend (Desktop App)
 
@@ -61,7 +103,9 @@ cp .env.example .env    # set your DEEPSEEK_API_KEY
 cd frontend-electron
 npm install
 cp env.example .env
-npm run dev              # starts Electron with HMR
+# Electron spawns the backend with `...process.env` (backend-manager.js:75-81), so exporting the
+# gateway URL in this shell is enough — no code change needed:
+AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 npm run dev   # starts Electron with HMR
 ```
 
 ---

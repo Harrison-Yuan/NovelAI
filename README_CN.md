@@ -46,14 +46,51 @@ LangGraph 图（2 个节点）:
 - [uv](https://github.com/astral-sh/uv) (Python 包管理器)
 - DeepSeek API key
 
-### 后端
+### 后端（本地跑通模型调用 = 两个进程）
+
+桌面角色的模型调用**只有网关这一个出口**（决策①：平台出 key，厂商 key 绝不进分发包）。
+所以本机要真跑起来，得一个网关进程（持厂商 key）+ 一个桌面后端进程（作品目录、鉴权、前端对面）：
 
 ```bash
 cd backend
 uv sync
-cp .env.example .env    # 填入你的 DEEPSEEK_API_KEY
-./start-dev.sh           # 启动在 http://localhost:8000
+cp .env.example .env      # 在这里填 DEEPSEEK_API_KEY
+                          # ⚠️ 它只对 `AINOVEL_ROLE=gateway` 那个进程生效；
+                          # 桌面角色填了也不会用——缺网关地址就是直接报错，不回退厂商 key。
+
+# 终端 1：推理网关
+#   `gateway` + 开发态是**拒绝启动**的组合（开发态鉴权是"Bearer 后面有东西就算登录"，
+#   而这个进程持着平台的 key ⇒ 任何连得上端口的人都能白拿额度），所以本地也按 production 起。
+AINOVEL_ROLE=gateway ENV=production \
+  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18889
+
+# 终端 2：桌面后端（Electron 自己拉的是 18888；手动跑就对齐它）
+AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 \
+  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
 ```
+
+两个进程必须共用**同一份 `SECRET_KEY` 与同一个 sqlite 库**（默认都在 `~/.novelai/novelai.db`）：
+网关验的是"本机签发给本机用户"的 token —— 它既要能解签，也要在 `users` 表里查得到那个人。
+（`AINOVEL_DATABASE_URL` 那条 postgres 串在 sqlite 形态下不被读取，别被它误导。）
+
+拿一个能用的 token，开发期就一条命令：
+
+```bash
+curl -s -X POST http://127.0.0.1:18888/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"dev@local.test","password":"dev-pass-123"}'   # 已注册过就改 /api/auth/login
+```
+
+把返回里的 `access_token` 塞进 Electron devtools 的 `localStorage.authToken`，`client.ts`
+每次请求都会带上它。验链路是否接通，看这一条就够了：
+
+```bash
+curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
+# 期望："availability": "fresh" + 平台真配了 key 的那几个别名（可用性由平台答，不由本机表猜）
+```
+
+⚠️ 用**云端登录**拿到的 token 在本机这条链上走不通：本机网关解不开云端那份签名（对称密钥不同），
+前端目前的登录口指向的正是云端。这是 L0-3 的范围，不是本地双进程的步骤能替它解决的。
 
 ### 前端（桌面端）
 
@@ -61,7 +98,9 @@ cp .env.example .env    # 填入你的 DEEPSEEK_API_KEY
 cd frontend-electron
 npm install
 cp env.example .env
-npm run dev              # 启动 Electron + HMR
+# Electron 拉起后端时是 `...process.env` 透传的（backend-manager.js:75-81），
+# 所以在这个 shell 里导出网关地址就够了，不用改代码：
+AINOVEL_GATEWAY_URL=http://127.0.0.1:18889 npm run dev   # 启动 Electron + HMR
 ```
 
 ---
