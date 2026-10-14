@@ -346,12 +346,11 @@ L0-2 据此拆成六格施工次序，并记下摸底结果——模型调用出
     （[`chat.store.ts`](../frontend-electron/src/stores/chat.store.ts) 的 `ModelChoice` + `ChatPanel` 硬编码两项）
     改为消费它——今天前端那两项与后端 6 个别名**没有任何同步机制**，是第三个产地。
     与第 6 格（断网/不可用要写到界面）**同批**，否则开发机只会看到"模型全灰"而没人解释。
-    ⛔ **本格被一个产品决策卡住**（不是技术问题）：网关清单**拉不到**的时候，缓存里那份旧清单
-    算不算可用？三条路各有代价——① 旧清单继续可用（网络抖动不会把"能写作"变成"不能写作"，
-    代价是可能选到一个刚下架的模型，然后撞一次 500）；② 拉不到就全灰 + 一句明确解释
-    （绝不让用户撞 500，代价是把一次抖动变成"今天写不了"）；③ 按"上次成功的时间"分级
-    （窗口内当①、过期当②）。**这条决定 3b 的缓存语义，也决定第 6 格界面的那句话**，
-    所以两格必须同时定、同时做——先定再写，否则写完要返工，返工就是双线。
+    ✅ **2026-10-14 决策（用户定）：按"上次成功的时间"分级。** 窗口内继续用缓存里那份旧清单，
+    超过窗口就全灰 + 界面明说原因。⇒ 缓存必须记**两样**：清单本身 + 最近一次成功拉取的时间；
+    窗口时长是一个**配置项**（默认值待定，先给 24h 作候选），而第 6 格界面上那句话随之分两档：
+    "清单有点旧（仍在用）" 与 "已经拿不到清单（模型不可用，本地稿照常能写能看）"。
+    ⛔ 剩下的施工前置：窗口时长与两档文案的措辞。**不许先写代码再补语义**。
   - [ ] **3c · 入站身份通路（方案 A）**：access token 穿透到出网点，`resolve_wire_config` 的 desktop 凭据
     改自运行上下文，删 `AINOVEL_GATEWAY_TOKEN`；网关侧真验签替掉"存在即信任"与 `gateway + dev` 拒起闸门。
     **与 L0-3 是同一条**（那边第 3 条"定义本地后端 → 网关的凭据链"就是这件事），不重复施工。
@@ -395,6 +394,33 @@ L0-2 据此拆成六格施工次序，并记下摸底结果——模型调用出
       两件事不互为前置**。3c 不需要等 L0-3 做完，L0-3 也不该被 3c 拖着。
     · 代价仍在原处：`llm/factory.py` 的 Provider **按模型名做进程级缓存**，凭据从此随请求变——
       这一对冲突必须正面解决（实例不再持有凭据快照，或缓存键含凭据），不许用"第一个请求的凭据一直用到底"糊过去。
+
+    🔴 **动笔前读出的一个缺口（决定 3c 必须再拆一次）**：出网点不是一个人，是七个，
+    而其中**三个不在任何运行上下文里**。逐个点名（`get_llm_provider(` 的全部调用点）：
+    · [`agent_node.py:760`](../backend/app/langgraph_agent/nodes/agent_node.py) 与 `:1588`、
+      [`message_compactor.py:265`](../backend/app/langgraph_agent/message_compactor.py) 与 `:336`
+      —— 都在 Agent 运行里，`RunContext` 覆盖得到；
+    · [`name_generator.py:233`](../backend/app/api/endpoints/name_generator.py) —— 在 **HTTP 请求内但没有 RunContext**；
+    · [`unified_index_extractor.py:150`](../backend/app/services/summary/unified_index_extractor.py)、
+      [`ln_recursive_builder.py:380`](../backend/app/services/summary/ln_recursive_builder.py)
+      —— 索引构建，由**后台任务**触发，**连请求都没有**（`get_llm_provider()` 连模型名都不传，取默认模型）。
+    ⇒ 两个后果，都要在实现里兑现，不许含糊：
+    ① **凭据的产地只能有一个：一个 contextvar**，而不是"`RunContext.credential` + `request.state` 两处各读一下"。
+      HTTP 鉴权依赖设置它，`RunContext` 在进入时捕获、退出时恢复（与 `event_log`/`sse_queue` 同一套嵌套语义），
+      子运行沿用父的那一份。否则 `name_generator` 那条路要么读不到、要么逼出第二个来源。
+    ② **后台任务天然没有活凭据**：token 60 分钟过期（`settings.py` 的 `ACCESS_TOKEN_EXPIRE_MINUTES`），
+      而任务可能在很久之后才跑。正确形态是**入队时捕获、执行时重绑**，过期就响亮失败
+      （"登录已过期，请重新登录后再触发索引构建"），**不许**为了让它跑通而留一个进程级兜底凭据——
+      那正好把刚删掉的 `AINOVEL_GATEWAY_TOKEN` 从后门装回来。
+    ⇒ 据此拆两格：
+    - [ ] **3c-1 · agent 与请求内的出网**：contextvar 承载凭据（deps 设、RunContext 捕获/恢复、子运行沿用）；
+      `resolve_wire_config` 的 desktop 分支改收这个凭据，**删 `AINOVEL_GATEWAY_TOKEN`**；
+      Provider 缓存键含凭据（并丢掉同模型的其他凭据实例）；桌面侧那个会按角色猜的可用性谓词
+      （`is_model_available` / `get_available_models`，生产代码**零读者**）就地删除，
+      可用性从此只有网关的回答（3b）。一条集成级封条：真 JWT + 真网关 app + 假上游，走通一次转发。
+    - [ ] **3c-2 · 后台任务的凭据**：入队时捕获、执行时重绑、过期响亮失败；
+      `unified_index_extractor` / `ln_recursive_builder` 两条出网点跟着通。
+      ☐ **3c-1 做完时 jobs 仍然不通**——这是已知未完成项，不许被"3c ☑"这种粗线条盖过去。
   - [ ] **3d · 账本落地**：`DeepSeekCall` 补列（别名、prompt/completion/cache_hit/cache_miss、作品名、幂等键）
     并进 alembic（**依赖 L0-5 迁移链**——它现在只靠 `create_all`），网关在 usage 帧之后写、写失败不许吞。
   - [ ] **3e · 配额闸门**：`plan → 额度`的单一产地、超额 429 且留痕（谁、哪部作品、烧了多少）。
