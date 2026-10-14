@@ -54,7 +54,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the complete deep dive — context me
 > tier. Once that lands, everything below ("two processes + sign a token locally + point auth back at
 > localhost") **goes away** — no second process to start, no login state to hand to anyone. Until
 > then the code is still gateway-shaped and these are the steps that work. Rationale and the new
-> build order (b1–b5) live in [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0, L0-2).
+> build order (b1/b2) live in [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0, L0-2).
 
 In the `desktop` role the inference gateway is the **only** egress (old decision ①: the platform owns
 the vendor keys, they never ship inside the app). So a local run needs two processes: a gateway
