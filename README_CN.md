@@ -89,8 +89,30 @@ curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_toke
 # 期望："availability": "fresh" + 平台真配了 key 的那几个别名（可用性由平台答，不由本机表猜）
 ```
 
-⚠️ 用**云端登录**拿到的 token 在本机这条链上走不通：本机网关解不开云端那份签名（对称密钥不同），
-前端目前的登录口指向的正是云端。这是 L0-3 的范围，不是本地双进程的步骤能替它解决的。
+**还差最后一步**（不配它，应用里的模型调用会 401）：桌面 app 手里的 token 是**登录那台服务器**签的，
+而本机网关解不开另一把对称密钥签出来的 JWT（`HS256` 验签＝签发，同一个串）。本地开发就把认证也指到本机后端：
+
+```bash
+# frontend-electron/.env
+VITE_API_BASE_URL=http://localhost:18888
+VITE_AUTH_API_BASE_URL=http://localhost:18888   # 认证也走这台后端（它自己就签发本机用户）
+VITE_WEB_BASE_URL=http://localhost:18888        # /device 授权页由这台后端承载
+```
+
+然后在登录窗里选"浏览器授权"，用上面 `register` 建的那个账号在那张页面里登录并确认。
+之后应用带着的就是本机网关认得的 token —— 设备授权那三个口（`/api/auth/device`、
+`/device/authorize`、`/device/token`）本机全都注册着，`GET /device` 实测 200。
+
+⚠️ 这一套只解决**开发形态**。生产分发包的登录口与网关都是云端的，两边共用同一套签发——
+"云端 token 打不进本机网关"不是要修的 bug，是两个形态本来就该分开的证据。
+（真正还欠的是 L0-3：本机后端那句"Bearer 后面有东西就算登录"的开发态短路，桌面发布态不该再有。）
+
+🪞 一条容易搞混的边界（实测）：**桌面后端**因为 Electron 写死了 `ENV: 'dev'`，鉴权是"存在即信任"，
+任何 token 都落回同一个**镜像用户**（`local@local.dev`）——在这台后端面前，两个人就是一个人。
+但**网关进程**必须按 `production` 起（`gateway + development` 是拒起的组合），它验的是真签名：
+实测 alice 与 bob 两个 token 打过去，网关分别记成 `user=2` 和 `user=3`，乱写的 token 直接 401。
+⇒ 所以"按人记账""按人限流"（清单里的 3d / 3e）住在网关侧，**本地双进程就测得出来**；
+被抹平的只有挂在桌面后端 `current_user.id` 上的那批逻辑。
 
 ### 前端（桌面端）
 

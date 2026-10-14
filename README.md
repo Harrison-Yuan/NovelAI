@@ -93,9 +93,38 @@ curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_toke
 # (availability is answered by the platform, not guessed from the local table)
 ```
 
-⚠️ A token obtained from **cloud login** will not work on this local chain: the local gateway
-cannot verify the cloud signature (HS256 is symmetric), and the frontend's login currently points
-at the cloud. That is scope of L0-3, not something the two-process setup can substitute for.
+**One last step** (without it, model calls inside the app get 401): the token the desktop app holds
+was signed by *whichever server it logged in against*, and this local gateway cannot verify a JWT
+signed by a different symmetric key (HS256 — verifying and issuing are the same secret). For local
+development, point auth at the local backend too:
+
+```bash
+# frontend-electron/.env
+VITE_API_BASE_URL=http://localhost:18888
+VITE_AUTH_API_BASE_URL=http://localhost:18888   # auth served by this backend as well
+VITE_WEB_BASE_URL=http://localhost:18888        # it also serves the /device authorize page
+```
+
+Then pick "browser authorization" in the login dialog and approve with the account you registered
+above. The app now carries a token the local gateway recognizes — the device flow endpoints
+(`/api/auth/device`, `/device/authorize`, `/device/token`) are all registered locally, and
+`GET /device` was measured to return 200.
+
+⚠️ This solves the **development shape** only. In production the login endpoint and the gateway are
+both cloud and share one issuance — "a cloud token doesn't open the local gateway" is not a bug to
+fix, it is evidence that the two shapes are correctly separate. What is genuinely still owed is
+L0-3: the local backend's development-mode shortcut ("anything after Bearer counts as logged in")
+must not exist in a shipped desktop build.
+
+🪞 One boundary that is easy to get wrong (measured): the **desktop backend** runs with `ENV: 'dev'`
+hard-coded by Electron, where auth is "a Bearer header is enough", so every token resolves to the
+same **mirror user** (`local@local.dev`) — in front of that backend two people are one person.
+The **gateway process**, however, must start as `production` (`gateway + development` refuses to
+boot) and verifies signatures for real: measured, tokens for alice and bob are logged there as
+`user=2` and `user=3`, and a garbage token gets 401.
+⇒ "Bill per person" and "quota per person" (checklist 3d / 3e) live on the gateway side and
+**are testable locally**; only the logic hanging off the desktop backend's `current_user.id`
+gets flattened.
 
 ### Frontend (Desktop App)
 
