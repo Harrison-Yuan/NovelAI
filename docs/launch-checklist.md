@@ -5,9 +5,29 @@
 > **"这台机器能不能作为一门生意开起来"**。两件事的判据不同，完成度也不同——
 > 前者大体完成，后者接近零。**不要用前者的完成度推断后者**（这是本文存在的主要理由）。
 
-**版本**：v3.4 / 2026-10-15（v1.1–v1.4 落在 2026-10-13，v1.5–v3.1 落在 2026-10-14，v3.2–v3.4 落在本日）。
+**版本**：v3.5 / 2026-10-15（v1.1–v1.4 落在 2026-10-13，v1.5–v3.1 落在 2026-10-14，v3.2–v3.5 落在本日）。
 所有结论来自当日的三路只读调研 + 逐条读码复核，附文件与行号。
 标注「推论」的地方是代码读出来但未实测的判断，不当事实用。
+
+**v3.5 的变化**：**打包实验跑到底**（回答"没有证书是不是不能打包"），结论是——
+**能打包**：`zip` 产出 193MB（189,288,860 字节）且里面确实带着后端；**但发出去的包今天跑不起来**，而且是两个独立原因，
+其中一个**比证书更靠前**：
+🔴 **开发机是 Intel，而后端由 PyInstaller 现场产出、不能交叉编译** ⇒ `--arm64` 包里的后端是 `x86_64`
+（`file` 指着同一个包：主程序 arm64、后端 x86_64）。Apple Silicon 用户要么靠 Rosetta 2 要么起不来。
+⇒ **发布机必须是一台 Apple Silicon Mac**，这条卡在证书前面：签名签得再对，架构错了照样白搭。
+🔴 另一个才是签名：产物只有 Electron 自带的 `adhoc` 签名、`Sealed Resources=none`、`Info.plist=not bound`，
+`spctl -a` 判死（`code has no resources but signature indicates they must be present`）
+⇒ "下载→双击"这条路不通。签名跳过的**原文**也拿到了（`cannot find valid "Developer ID Application" identity`）。
+⛔ `dmg` 这一步**在我这侧验不了**：症状是 `open /Volumes/…/.VolumeIcon.icns: permission denied`，
+ 看着像 macOS 权限或 electron-builder 的毛病，但日志最后一行写着
+ `TRAE Sandbox Error: hit restricted / Not allow operate files: /Volumes/…`
+ ⇒ **根因是我的执行环境不允许写挂载卷**，两次跑（第二次专门申请跳出沙箱）都卡在同一处。
+ 机器和挂载权限本身没问题（手工 `hdiutil` 造 UDRW 卷 + `touch` 隐藏文件成功、无残留挂载）——
+ 这条要**用户在终端跑一次**才有答案，记的是**观测环境的边界**，不是产品缺陷。
+↔️ v3.3 留的那条**推论**已查证：官方文档明写 macOS 自动更新**必须签名**、且 `zip` 是 Squirrel.Mac 的硬要求
+⇒ "没证书的代价"确认是"发出去再也更新不了"，不是"装不上"；本机侧补一个读数：
+`dist-electron/` 里**没有 `latest-mac.yml`**（`publish` 为 `null`）⇒ 更新元数据这一环今天压根不存在。
+⚠️ 边界：自动更新那条是**文档确证**，不是本机端到端实测（本机连 `electron-updater` 都没装）。
 
 **v3.4 的变化**：**L0-4 第二格（依赖可复现）落地**，并**再次用实测推翻本文自己的一句话**。
 被推翻的那句在 L0-5：~~"`.gitignore` 的 `alembic/versions/*.py` 真正会吃掉的是今后新写的迁移"~~——
@@ -309,7 +329,7 @@ BYOK 之后**失去商业理由**（3d 降级为"给用户看他自己烧了多�
 · **实测推翻推论时先改本文再动代码**，不许把不符留成静默偏差；
 · 行号会漂，以符号为准。
 
-**验证工具自己的七条规矩**（每条都是踩出来的，不是设计时想出来的）：
+**验证工具自己的八条规矩**（每条都是踩出来的，不是设计时想出来的）：
 · **形状封条按 AST 认动作，不许文本扫**——文本扫第一条命中的永远是"讲道理的那句 docstring"
   （3c-1 的 `startswith("Bearer` 一次、3b 的 `MODEL_MAPPING` 一次，同一坑踩了两次）；
   ⚠️ **b2 又给出一个新变体**：没有 AST 可用时（读 TS/TSX 源码那种封条），光把注释剥掉、
@@ -332,6 +352,14 @@ BYOK 之后**失去商业理由**（3d 降级为"给用户看他自己烧了多�
   当工作目录写（留下一份空配置）。它**全程绿着**，却改了用户机器上的东西：这类坏最难归因，
   因为症状不在测试输出里，而在下一次真跑时"为什么我家目录多了个文件"里。夹具补上后
   用"全套跑完再看一次那个路径存不存在"复验，才算这条真的关掉。
+· **归因之前先排除"我自己这侧的测量与环境"**（v3.5 一天内连撞三次，每次都差点把测量问题写成产品缺陷）：
+  ① `$?` 接在管道后面拿到的是**最后一个命令**（`tail`）的码，不是被测程序的码；
+  ② 大文件**还在写就读大小**会读到一个中间态（zip 先读到 122MB、跑完才是 193MB）⇒ 读数要落在写入完成之后；
+  ③ 最贵的一次：`dmg` 打包报 `permission denied`，症状长得像"macOS 权限问题"或"electron-builder 的毛病"，
+  我还为此实测排除了两条假设（手工挂载卷能写、无残留挂载）——**真因写在日志最后一行**：
+  `TRAE Sandbox Error: hit restricted / Not allow operate files: /Volumes/…`，是**执行环境的沙箱**拦的。
+  ⇒ 规矩：**跨进程/跨工具的失败，先把"观测工具本身"列进候选**，看完整 stderr（尤其是尾部），
+  再决定去改代码还是去改环境；把环境限制当成产品缺陷去修，会造出一堆根本不该存在的改动。
 
 ---
 
@@ -1117,8 +1145,10 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
 ### L0-4 ◐ 交付通道：图标 → 签名/公证 → 自动更新 → CI 门禁 → 依赖可复现
 
 按**可完成顺序**排（图标最便宜，先做能立刻看到产物变化）。
-**v3.4 进度**：门禁 ☑（第一格）、依赖可复现 ☑（第二格）、`.gitignore` 吃源资产 ☑（第三格，含一条假规则被删除）；
-图标 ☑（占位图待真品牌）；签名/公证、自动更新 ☐（外部前提，需要人来定凭据与发布源）。
+**v3.5 进度**：图标 ☑（占位图待真品牌）、门禁 ☑（第一格）、依赖可复现 ☑（第二格）、
+`.gitignore` 吃源资产 ☑（第三格，含一条假规则被删除）、打包态实测 ☑（结论：**能打包、不能交付**）。
+剩下的三格全是**外部前提**，而且顺序被实测打乱了：
+**发布机必须是 Apple Silicon**（架构错配这条卡在证书前面）→ 签名/公证 → 自动更新（含发布源）。
 
 #### 2026-10-13 进展：图标管线已就位，缺真实品牌图
 
@@ -1146,7 +1176,8 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
 
 - [ ] 代码签名 / 公证：`package.json` mac 段无 `notarize`、win 段无 `signtoolOptions`；
   `build_backend.spec:64` `codesign_identity=None` ⇒ macOS Gatekeeper 直接拒跑
-  （`scripts/README.md:45` 自己写着"需要开发者证书才能签名（可选）"——这一步从未做过，且**不可能是可选的**）
+  （`scripts/README.md` 原先自己写着"需要开发者证书才能签名（可选）"——**这句已于 v3.5 按实测改掉**，
+  这一步从未做过，且**不可能是可选的**）
   🔴 **v3.3 实测补一句更难受的**：0 个有效签名身份时 `electron-builder` **静默跳过签名**、不报错、
   照样出 `.app`。⇒ 这条**不会在打包时暴露**，只会在作者把包发给别人那天暴露。
   "可选"那句话的真正危害不是"省略了一步"，而是**没有任何一步会替它喊**（见下面打包态实测）
@@ -1156,6 +1187,11 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   重要度从阻塞降为高优先；仍要做的两条理由是**厂商接口自己会变**（别名/参数/错误形状——BYOK 下
   这层变化直接砸在用户界面上，见第 6 格）与**用户不会手动重装**。
   `frontend-web/src/pages/DownloadPage.tsx:21` 的版本是硬编码常量，靠人肉同步
+  🔬 **v3.5 补两个读数**：① 官方文档确证"macOS 自动更新必须签名"、`zip` 是 Squirrel.Mac 的硬要求
+  （⇒ 上面那句"再也不能拿修复"现在有了出处，不是我的推论）；② 本机跑一次打包，
+  `dist-electron/` 里**只有 `builder-debug.yml`、没有 `latest-mac.yml`** ⇒ 更新元数据这一环今天压根不存在。
+  ⛔ **但这条现在不是第一位的**：v3.5 实测发现**发布机架构**这条卡在它前面（Intel 机器产出的 arm64 包里
+  躺着 x86_64 后端）。先解决"包能不能在用户机器上跑起来"，再谈"能不能自己更新"。
 - [x] **发布门禁（v3.3 交付）**：~~"测试资产本身不缺，缺的是强制它通过的地方"~~
   **这句话被实测推翻**——检查本身就是红的：`ruff check .` **233** 条、`npm run lint` **150** 项含 **5 errors**
   ⇒ 退出码 1。用 `git worktree` 单 checkout 本周起点 `e76f174bc` 对照得 **234 / 150**，
@@ -1176,7 +1212,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   · **门禁自己也守本仓规矩**：一律用 `backend/.venv/bin/python`（不是"沿用当前解释器"），
     且**拒绝在 pytest 进程内跑测试套件**——它会再嵌套一层整套跑（实测把机器挂住十几分钟）。
   ⚠️ **门禁不含签名/公证/产物检查**：那属本性格其余三格，不是这一格的内容。
-- [ ] **打包态实测（v3.3，为回答"没有证书是不是不能打包"）**：三连败**根因各不相同**，
+- [x] **打包态实测（v3.3 起、v3.5 跑到底，为回答"没有证书是不是不能打包"）**：三连败**根因各不相同**，
   其中一条根本不在仓库里——
   ① 原样 `electron-builder --mac` 崩在 `@electron/rebuild`：pnpm 目录里
     `node_modules/.pnpm/node_modules/@esbuild/*` 有 **48 条悬空软链**；`-c.npmRebuild=false` 可绕过（**这是债，不是解决**）；
@@ -1186,9 +1222,65 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   ③ 换掉镜像后（直调 `cli.js`）下载 104MB 成功、进 packaging、**产出 `dist-electron/mac/Electron.app`**。
   🔴 **关键读数：`0 valid signing identities` 时签名被静默跳过，`electron-builder` 不拦打包。**
   ⇒ "没证书不能打包"是**假的**；能出 `.app`。剩下没验完的是 dmg/zip 两步（`.app` 已产出，被 ② 卡住的是网络与产物格式）。
-  ↔️ 由此得到的**推论（尚未实测，不当事实用）**：macOS 上 `electron-updater` 的自动更新通常要求签名包
+  ↔️ 由此得到的**推论（尚未实测，不当事实用）**：macOS 上 `electron-updater` 自动更新通常要求签名包
   ⇒ "没证书"的真实代价可能不是"装不上"，而是"发出去就再也更新不了"。下一格查证这条，
   因为它直接决定 L0-4 自动更新那一格的**优先级是不是被低估了**。
+
+#### v3.5 补完：打包实验跑到底了，结论比"有没有证书"更硬
+
+上面那格留了两件事没做完（dmg/zip 到底出不来、那条自动更新的推论）。这次都拿到了读数，
+外加一条**没在计划里、只有跑到底才会撞见**的缺陷。开发机是 **Intel**（`i7-9750H`、
+`hw.optional.arm64=0`、macOS 26.5.2），而这次显式带了 `--arm64` 去交叉打包。
+
+- ✅ **`zip` 出来了**：`AINovel Editor-1.0.0-arm64-mac.zip` **189,288,860 字节（193MB）** + 一份
+  `.zip.blockmap`（197,794 字节，自动更新做增量用的），里面**确实带着后端**
+  （`AINovel Editor.app/Contents/Resources/backend/_internal/…`）
+  ⇒ 回答用户那句"没证书是不是不能打包"：**能打包**，`electron-builder` 不拦。
+  ⚠️ **这里我先读错过一次数**：第一次报的是 127,926,272（≈122MB），那是**打包还在写文件时读到的**；
+  等进程退出再读才是 189,288,860。⇒ 读数要落在写入完成**之后**，否则报出去的是一个中间态。
+- ⛔ **`dmg` 这一步在我这侧验不了**——而且**根因不是产品、不是这台 macOS，是我自己的执行环境**：
+  表面症状是 `⨯ open /Volumes/AINovel Editor 1.0.0-arm64/.VolumeIcon.icns: permission denied`
+  （崩在 `app-builder BuildDmg` → `CopyDirOrFile`），看着像 macOS 权限或 electron-builder 的毛病；
+  日志**最后一行**才是真相：`TRAE Sandbox Error: hit restricted / Not allow operate files: /Volumes/…`。
+  两次跑（第二次专门申请跳出沙箱）都被同一处拦住 ⇒ **dmg 的成败今天无法从这里判定**。
+  ☐ ⇒ 这一条只能由**用户在终端直接跑** `bash scripts/build-electron.sh`（或 `pnpm run build:electron`）来回答；
+  也可以把 IDE 的 Sandbox 自定义配置放开 `/Volumes/**` 再由我重跑（设置 → 权限与审批 → 自定义配置）。
+  ⚠️ 排除掉的两条假设仍留档（省得下次重走）：手工 `hdiutil create -format UDRW` + 挂载 +
+  `touch .VolumeIcon.icns` **成功**；`hdiutil info` 没有残留挂载。⇒ 机器和挂载权限都没问题。
+- 🔴 **签名跳过的原文拿到了**（不再是推断）：
+  `skipped macOS application code signing reason=cannot find valid "Developer ID Application" identity …`
+  且 `codesign -dv` 指着产物说：`Signature=adhoc`、`flags=0x20002(adhoc,linker-signed)`、
+  `TeamIdentifier=not set`、`Sealed Resources=none`、`Info.plist=not bound`、`Identifier=Electron`
+  ⇒ 也就是说**包只带着 Electron 自己那层 linker 生成的 adhoc 签名，我们加进去的资源没有被重新签名**。
+  `spctl -a` 直接判死：`code has no resources but signature indicates they must be present`
+  ⇒ "从网上下载→双击"这条路今天走不通（不是"提示一下"，是评估不通过）。
+- 🔴 **最硬的一条：架构错配，而且它不是 bug 是物理约束。**
+  `file` 指着同一个包：主程序 `Mach-O arm64`、塞进去的后端 `Mach-O x86_64`（本机 PyInstaller 产出那份被
+  `extraResources` 原样拷贝）。⇒ 发到这代用户的 Apple Silicon 机器上，后端只能靠 **Rosetta 2** 跑，
+  没装就起不来。而**PyInstaller 不能交叉编译**（它打包的是"当前这台解释器"），所以
+  **"发 arm64 包"必须在 arm64 的 Mac 上打后端**；`npm run build:electron` 默认不带 `--arch` 时
+  产出与本机同架构的包、自洽，但那就是一台 **Intel 专属**的包——而目标用户几乎不可能还在用 Intel。
+  ☐ ⇒ 本格新增一条外部前提：**需要一台 Apple Silicon 机器（或 universal2 的后端方案）做发布机**。
+  这条比证书更靠前：**没有它，签名签得再对，发出去的包也跑不起来。**
+- ✅ **v3.3 留的那条推论已查证（官方文档确证，非本机实测）**：electron-builder 的 Auto Update 页原文
+  "Code signing is required on macOS — macOS application must be signed in order for auto updating to work"，
+  并另有 "`zip` target for macOS is **required** for Squirrel.Mac, otherwise `latest-mac.yml` cannot be created"。
+  ⇒ "没证书的真实代价"确认是**没有自动更新**，而不是装不上。本机侧还补了一个读数：
+  `dist-electron/` 里只有 `builder-debug.yml`，**没有 `latest-mac.yml`** ⇒ 更新元数据这一环今天根本不存在
+  （`publish` 是 `null`，与上面那条 `electron-updater` 出现 0 次同因）。
+  ⚠️ 诚实边界：这是**文档确证**，不是我这台机器上的端到端实测——本机连 `electron-updater` 都没装。
+
+由此新增三条待办（都在"能不能把成果交到用户手上"这条线上，按**卡得最死**排）：
+
+- [ ] **发布机必须是 Apple Silicon**（或给后端做 universal2）：这条**排在证书前面**——
+  现在这台是 Intel，交叉产出的 arm64 包里躺着一个 x86_64 后端，发出去要么靠 Rosetta 要么起不来。
+  需要的是一台 arm64 Mac 上重跑 `build_backend.sh` + `electron-builder`，不是在代码里改什么。
+- [ ] **签名 + 公证**：产物今天只有 Electron 自带的 adhoc 签名、`Sealed Resources=none`，
+  `spctl -a` 判死 ⇒ 下载后双击这条路走不通。要 Developer ID Application 证书 + `notarize`（Apple 账号是要花钱的，属外部前提）。
+- [ ] **`dmg` 到底能不能出——我这侧无法判定**（IDE 沙箱不允许写 `/Volumes/**`，两次跑都卡在同一行；
+  而"机器不能写挂载卷"与"残留挂载"两条假设都已实测排除）。**要用户在终端自己跑一次**
+  `bash scripts/build-electron.sh` 才有答案；或者放开沙箱配置（设置 → 权限与审批 → 自定义配置）再由我重跑。
+  ⚠️ 这条记的是**观测环境的边界**，不是产品缺陷——把它写成"打包链有 bug"就是又一次凭症状下结论。
 - [x] **依赖可复现（v3.4 交付）**：实测读数——`backend/uv.lock` 在盘上 **606KB / 3189 行 / 解析出 135 个包**，
   却被 `.gitignore` 里 `# uv` 那一段的 `uv.lock` 一行吃掉 ⇒ `git ls-files` = **0**（库里一份都没有）；
   而 `pyproject.toml` 的 39 条依赖里 **37 条是 `>=` 开区间**（只有 2 条钉死）

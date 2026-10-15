@@ -27,9 +27,10 @@
 
 - **后端可执行文件**：`backend/dist/novelai-backend/novelai-backend`
 - **Electron 安装包**：`frontend-electron/dist-electron/`
-  - macOS: `AINovel Editor-1.0.0-arm64.dmg` 和 `.zip`
-  - Windows: `.exe` 和 `.portable.exe`
-  - Linux: `.AppImage` 和 `.deb`
+  - macOS: `AINovel Editor-1.0.0-arm64-mac.zip`（实测过：193MB，里面带着后端）
+    和 `.dmg`（**未判定**：在带文件沙箱的环境里跑不通，卡在建卷后写卷图标那一步）
+  - Windows: `.exe` 和 `.portable.exe` —— **这台机器上从未跑过**（本机是 macOS），照抄配置的承诺
+  - Linux: `.AppImage` 和 `.deb` —— 同上，未实测
 
 ### 依赖要求
 
@@ -40,10 +41,18 @@
 
 ### 注意事项
 
-1. 首次运行会自动安装 PyInstaller（如果未安装）
-2. 打包过程可能需要几分钟时间
-3. macOS 打包需要开发者证书才能签名（可选）
-4. 后端打包需要 Python 环境和所有依赖
+1. **一开头会先跑发布门禁**（`scripts/release_gate.py`：lint 台账对账 + `uv lock --check` +
+   后端全套测试 + `tsc --noEmit` + 前端纯函数测试）。**红则不产出任何文件**，且**没有跳过开关**——
+   想发包就得先把检查跑绿。只想过 lint 可以对 `release_gate.py` 单独传 `--lint-only`（调试用，
+   打包路径不走它）。
+2. 首次运行会自动安装 PyInstaller（如果未安装）
+3. 打包过程可能需要几分钟时间（门禁本身约 2–3 分钟）
+4. **macOS 签名不是"可选"的**（原先这句是错的，实测于 2026-10-15）：没有 Developer ID 证书时
+   `electron-builder` **静默跳过签名**、照样出产物，产出的只有 Electron 自带的 adhoc 签名，
+   `spctl -a` 直接判死 ⇒ 别人下载后双击打不开。**能打包 ≠ 能交付。**
+5. **发布机必须是 Apple Silicon**：后端由 PyInstaller 现场产出、**不能交叉编译**，
+   所以在 Intel 机器上打 `--arm64` 会得到"壳是 arm64、后端是 x86_64"的包（用户侧只能靠 Rosetta 跑）。
+6. 后端打包需要 Python 环境和所有依赖（`backend/.venv`，`uv sync` 会读库里的 `uv.lock`）
 
 ## 📦 build-all.sh
 
