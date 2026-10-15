@@ -4,7 +4,6 @@
 统一管理所有索引数据的存储路径
 """
 from pathlib import Path
-import os
 
 
 class StorageConfig:

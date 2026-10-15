@@ -7,9 +7,7 @@
 3. 伏笔追踪
 """
 
-from typing import Dict, Any, List, Tuple
-import hashlib
-from app.services.summary.extraction_models import get_all_relation_types
+from typing import List
 
 
 def normalize_and_split(text: str) -> List[str]:

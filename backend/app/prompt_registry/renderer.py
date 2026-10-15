@@ -6,9 +6,8 @@ Prompt 渲染引擎 — 基于 Jinja2
 renderer 只负责模板引擎层面的渲染。
 """
 
-from typing import Optional
 
-from jinja2 import BaseLoader, Environment, TemplateNotFound
+from jinja2 import BaseLoader
 from jinja2.sandbox import SandboxedEnvironment
 
 from app.core.logging_config import get_logger

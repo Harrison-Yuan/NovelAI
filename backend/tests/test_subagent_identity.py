@@ -24,7 +24,6 @@ from types import SimpleNamespace
 
 sys.path.insert(0, '.')
 
-import pytest
 
 from app.prompt_registry import get_prompt_registry
 

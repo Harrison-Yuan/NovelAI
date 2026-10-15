@@ -9,7 +9,7 @@ import json
 import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models import Outline, User, Work
+from app.models import Outline, User
 from app.core.settings import DATABASE_URL
 from datetime import datetime
 
@@ -27,7 +27,7 @@ def import_templates():
         json_file = 'outline_templates_export.json'
         if not os.path.exists(json_file):
             print(f"❌ 文件不存在: {json_file}")
-            print(f"请先在浏览器中执行导出脚本，并将文件放到 backend 目录")
+            print("请先在浏览器中执行导出脚本，并将文件放到 backend 目录")
             return
         
         with open(json_file, 'r', encoding='utf-8') as f:
@@ -103,7 +103,7 @@ def import_templates():
         
         print()
         print("=" * 60)
-        print(f"📊 导入统计:")
+        print("📊 导入统计:")
         print(f"  ✅ 成功: {success_count}")
         print(f"  ⏭️  跳过: {skip_count}")
         print(f"  ❌ 失败: {error_count}")

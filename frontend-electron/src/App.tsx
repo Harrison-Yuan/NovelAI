@@ -155,7 +155,7 @@ function App() {
     }
 
     boot()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [])
 
   // 🔥 窗口获得焦点时，把后端「当前项目」同步为本窗口的作品（多窗口共享单后端）

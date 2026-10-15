@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, File, UploadFile, Form, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from pathlib import Path
-from typing import Optional, List, Any
+from typing import Optional, List
 from sqlalchemy.orm import Session
 from datetime import datetime
 
@@ -283,7 +283,7 @@ async def open_project(
         
         # 验证项目状态
         if not project_context.is_project_open():
-            logger.error(f"⚠️ 警告：项目打开成功但状态检查失败")
+            logger.error("⚠️ 警告：项目打开成功但状态检查失败")
         else:
             logger.info(f"✅ 项目状态已确认：{config.get('work_name')}")
 
@@ -2095,10 +2095,7 @@ async def list_chat_sessions(
         logger.error(f"列出会话失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
-from fastapi import UploadFile, File, Form
 from pathlib import Path
-import tempfile
-import os
 import json
 import chardet
 

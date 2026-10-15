@@ -6,7 +6,7 @@ Token 使用统计追踪器
 
 from typing import Any, Dict, Optional
 from threading import Lock
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from contextvars import ContextVar
 from app.core.logging_config import get_logger
 

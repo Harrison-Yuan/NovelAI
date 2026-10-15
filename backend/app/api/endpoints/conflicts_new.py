@@ -16,9 +16,7 @@ from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
     Conflict,
-    ConflictType,
     ConflictStatus,
-    ConflictTimeline,
     DataSource,
 )
 from app.core.logging_config import get_logger

@@ -5,7 +5,6 @@
 自动从 HuggingFace 下载量化模型到本地
 """
 
-import os
 import sys
 from pathlib import Path
 from huggingface_hub import hf_hub_download
@@ -29,7 +28,7 @@ def download_qwen_model():
     print(f"📦 仓库: {repo_id}")
     print(f"📄 文件: {filename}")
     print(f"📂 保存到: {models_dir}")
-    print(f"💾 大小: 约 1.2GB")
+    print("💾 大小: 约 1.2GB")
     print()
     
     try:

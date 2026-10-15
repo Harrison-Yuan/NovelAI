@@ -20,10 +20,10 @@ from types import SimpleNamespace
 sys.path.insert(0, '.')
 
 from app.langgraph_agent.run_context import AgentRunContext, get_run_context
-from app.langgraph_agent.event_log import get_current_event_log, set_current_event_log
-from app.tools.loop_guard import get_current_guard, set_current_guard
+from app.langgraph_agent.event_log import get_current_event_log
+from app.tools.loop_guard import get_current_guard
 from app.langgraph_agent.sse.service import get_sse_queue
-from app.llm.token_tracker import get_current_session, set_current_session, clear_current_session
+from app.llm.token_tracker import get_current_session
 
 
 def _assert_all_bound():

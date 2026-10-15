@@ -140,7 +140,7 @@ export function Resizer({
       cleanup()
       if (pending !== null) commitRef.current(pending)
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
     []
   )
 

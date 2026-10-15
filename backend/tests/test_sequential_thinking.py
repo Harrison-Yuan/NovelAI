@@ -12,7 +12,7 @@ import asyncio
 
 sys.path.insert(0, '.')
 
-from app.tools.atomic.sequential_thinking_tool import _thinking_fn, _thinking_ctx
+from app.tools.atomic.sequential_thinking_tool import _thinking_fn
 
 
 def test_normal_recording_and_cumulation():

@@ -70,10 +70,7 @@ def test_push_without_queue_drops_safely():
 
 def test_runtime_run_generates_stream():
     """runtime.run() 作为异步生成器产出事件（端到端链路）"""
-    import tempfile
-    from pathlib import Path
     from app.langgraph_agent.runtime import AgentRuntime
-    from app.services.project.project_context import ProjectContext
 
     # 不依赖真实项目，直接调用 runtime（无项目时 agent_node 会报错，
     # 但此处只验证 run() 会产出 SSE 帧而非因队列问题崩溃）

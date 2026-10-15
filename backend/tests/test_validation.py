@@ -8,7 +8,6 @@
 5. 未知参数透传（向后兼容）
 """
 import sys
-import asyncio
 
 sys.path.insert(0, '.')
 

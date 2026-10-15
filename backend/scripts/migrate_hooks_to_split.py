@@ -8,9 +8,7 @@
 
 import json
 import sys
-import hashlib
 from pathlib import Path
-from datetime import datetime
 
 
 def generate_id(prefix: str, chapter_id: str, seq_num: int) -> str:
@@ -159,7 +157,7 @@ def migrate_l1_to_foreshadowing_conflicts(project_path: Path):
     active_conflicts = len([c for c in conflicts_items if c["status"] == "Active"])
     resolved_conflicts = len(conflicts_items) - active_conflicts
     
-    print(f"\n📊 统计:")
+    print("\n📊 统计:")
     print(f"   伏笔: {len(foreshadowing_items)} 条 (活跃: {active_foreshadowing}, 已解决: {resolved_foreshadowing})")
     print(f"   冲突: {len(conflicts_items)} 条 (活跃: {active_conflicts}, 已解决: {resolved_conflicts})")
     

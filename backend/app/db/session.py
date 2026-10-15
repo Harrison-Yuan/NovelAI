@@ -9,7 +9,7 @@ from typing import Generator, Optional
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from app.core.settings import (
-    DATABASE_URL, DATABASE_TYPE, ENV
+    DATABASE_URL, DATABASE_TYPE
 )
 from app.core.logging_config import get_logger
 

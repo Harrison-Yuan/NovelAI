@@ -13,7 +13,7 @@
 import json
 import re
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, List
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import format_id
@@ -338,8 +338,8 @@ async def analyze_structure(
             # 尝试触发提取
             return ToolResult(
                 success=False,
-                error=f"L1 数据不存在。请先运行 extract_chapter_l1 提取章节摘要，"
-                      f"或确认章节文件 `chapters/chapter_*.md` 已存在。"
+                error="L1 数据不存在。请先运行 extract_chapter_l1 提取章节摘要，"
+                      "或确认章节文件 `chapters/chapter_*.md` 已存在。"
             )
         
         logger.info(f"📊 聚合分析: {len(chapters)} 章 L1 数据")
@@ -373,7 +373,7 @@ async def analyze_structure(
         ]
         
         # 节奏总览
-        lines.append(f"### 节奏总览")
+        lines.append("### 节奏总览")
         lines.append(f"- 情绪趋势: {rhythm.get('trend', '—')}")
         lines.append(f"- 冲突密度: {rhythm.get('conflict_density', 0):.0%}（{rhythm.get('conflict_count', 0)}/{rhythm.get('total_chapters', 1)} 章有冲突）")
         lines.append(f"- 高强度章节（情绪≥7）: {len(rhythm.get('high_emotion_chapters', []))} 章")

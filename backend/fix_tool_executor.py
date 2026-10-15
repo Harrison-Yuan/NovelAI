@@ -3,7 +3,6 @@
 将旧字段名映射到新的状态结构
 """
 
-import re
 from pathlib import Path
 
 def fix_tool_executor():

@@ -31,7 +31,7 @@ import asyncio
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from app.core.logging_config import get_logger
-from app.langgraph_agent.state import AgentState, create_initial_state
+from app.langgraph_agent.state import create_initial_state
 from app.langgraph_agent.nodes.agent_node import agent_node
 from app.langgraph_agent.sse import push_error
 

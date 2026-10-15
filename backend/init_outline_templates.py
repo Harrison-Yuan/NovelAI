@@ -6,7 +6,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.models import Outline, User, Work
 from app.core.settings import DATABASE_URL
-import json
 
 # 创建数据库连接
 engine = create_engine(DATABASE_URL)

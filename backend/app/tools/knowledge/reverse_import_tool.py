@@ -9,8 +9,6 @@
 4. 输出完整的追踪文件，Agent 可从下一章直接续写
 """
 
-import json
-import asyncio
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
@@ -210,7 +208,7 @@ async def reverse_import(
         next_id = format_id(next_no)
 
         lines = [
-            f"## ✅ 逆向导入完成",
+            "## ✅ 逆向导入完成",
             f"- 扫描章节: {len(chapters)} 章（最后一章 {last_ch['chapter_id']}）",
             f"- 总字数: {sum(c['word_count'] for c in chapters)}",
             f"- 账本重建: {state_result}",
@@ -218,7 +216,7 @@ async def reverse_import(
             f"- 已 L1 索引: {len(all_l1)}/{len(chapters)} 章",
             "",
             f"Agent 现在可以从「.novelai/tracking/context.md」读取当前进度，下一章的章节标识是 {next_id}。",
-            f"需要角色状态时参考「.novelai/tracking/character_state.md」，需要伏笔时参考「.novelai/tracking/foreshadowing.md」。",
+            "需要角色状态时参考「.novelai/tracking/character_state.md」，需要伏笔时参考「.novelai/tracking/foreshadowing.md」。",
         ]
 
         return ToolResult(

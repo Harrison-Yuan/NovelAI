@@ -367,7 +367,6 @@ def test_spawn_refuses_when_the_lineage_gate_says_no(tmp_path):
     """血缘闸在派子这条路上同样有效，而且拒在开文件之前。"""
     from app.langgraph_agent.event_log import SessionEventLog
     from app.langgraph_agent.subagent import run_subagent_once
-    from app.langgraph_agent.transcript import fold_session
 
     deep = SessionEventLog(tmp_path / "events" / "deep.jsonl", "deep")
     deep.record_session_created(parent_session="x", delegation_depth=MAX_DELEGATION_DEPTH)

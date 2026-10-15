@@ -27,7 +27,6 @@ from app.services.chapter import change_task
 from app.services.chapter.change_task import describe_task, task_change_detail
 from app.services.chapter.chapter_proposal import ChapterProposalStore
 from app.services.chapter.chapter_store import ChapterStore
-from app.services.chapter.chapter_text import body_of
 from app.services.project.project_context import project_context
 
 SESS = "sess_flow"

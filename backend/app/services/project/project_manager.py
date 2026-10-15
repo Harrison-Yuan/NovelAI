@@ -73,12 +73,12 @@ class ProjectManager:
                     return False
             
             # 创建标准目录结构
-            logger.info(f"📁 创建项目目录结构...")
+            logger.info("📁 创建项目目录结构...")
             for dir_name in ProjectManager.STANDARD_DIRS:
                 (project_path / dir_name).mkdir(parents=True, exist_ok=True)
             
             # 创建项目配置
-            logger.info(f"📝 创建项目配置...")
+            logger.info("📝 创建项目配置...")
             ProjectManager._create_project_config(
                 project_path, work_id, work_name, author
             )

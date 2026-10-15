@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from app.core.logging_config import get_logger
 from app.prompt_registry.types import (
@@ -22,7 +22,7 @@ from app.prompt_registry.types import (
     RenderResult,
     TemplateContext,
 )
-from app.prompt_registry.providers import BUILTIN_SECTIONS, build_context_sections
+from app.prompt_registry.providers import build_context_sections
 from app.prompt_registry.renderer import render_jinja_template
 
 logger = get_logger(__name__)

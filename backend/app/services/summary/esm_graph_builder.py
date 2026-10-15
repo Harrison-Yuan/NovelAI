@@ -9,7 +9,7 @@ ESM Graph 构建器
 """
 
 import json
-from typing import Dict, List, Any
+from typing import Dict
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

@@ -112,7 +112,7 @@ class ProjectContext:
                 logger.error(f"❌ 无效的NovelAI项目: {project_path}")
                 logger.error(f"   提示: 项目目录必须包含 "
                              f"{StorageConfig.get_project_config_path(project_path)}")
-                logger.error(f"   请确保选择的是正确的项目目录，而不是父目录")
+                logger.error("   请确保选择的是正确的项目目录，而不是父目录")
                 return False
             
             # 加载配置
@@ -467,7 +467,7 @@ class ProjectContext:
             # 向后兼容：如果配置中没有 volumes 字段，自动添加
             if "volumes" not in config:
                 config["volumes"] = []
-                logger.info(f"📝 为旧项目添加 volumes 字段")
+                logger.info("📝 为旧项目添加 volumes 字段")
                 # 保存更新后的配置
                 try:
                     with open(config_path, 'w', encoding='utf-8') as f:

@@ -34,7 +34,7 @@ async def rebuild_ln_index(project_path: str):
     ln_index_dir = StorageConfig.get_ln_index_dir(project_path)
     
     logger.info(f"\n{'='*60}")
-    logger.info(f"步骤 1: 删除旧的 L2+ 索引")
+    logger.info("步骤 1: 删除旧的 L2+ 索引")
     logger.info(f"{'='*60}")
     
     for layer in ["L2", "L3", "L4", "L5", "L6"]:
@@ -52,7 +52,7 @@ async def rebuild_ln_index(project_path: str):
     
     # 2. 加载章节数据
     logger.info(f"\n{'='*60}")
-    logger.info(f"步骤 2: 加载章节数据")
+    logger.info("步骤 2: 加载章节数据")
     logger.info(f"{'='*60}")
     
     # 从派生章节索引加载（顺序来自 chapters.json，标题来自 H1，路径来自磁盘实况）
@@ -67,7 +67,7 @@ async def rebuild_ln_index(project_path: str):
 
     # 3. 构建索引
     logger.info(f"\n{'='*60}")
-    logger.info(f"步骤 3: 重建 L2+ 索引（使用新命名规则）")
+    logger.info("步骤 3: 重建 L2+ 索引（使用新命名规则）")
     logger.info(f"{'='*60}")
 
     builder = GlobalIndexBuilder(project_path, max_concurrency=50)
@@ -96,7 +96,7 @@ async def rebuild_ln_index(project_path: str):
         )
         
         logger.info(f"\n{'='*60}")
-        logger.info(f"✅ 索引重建完成！")
+        logger.info("✅ 索引重建完成！")
         logger.info(f"{'='*60}")
         logger.info(f"  总章节数: {stats['total_chapters']}")
         logger.info(f"  层级: {' → '.join(stats['layers'])}")
@@ -105,7 +105,7 @@ async def rebuild_ln_index(project_path: str):
         
         # 4. 验证新索引
         logger.info(f"\n{'='*60}")
-        logger.info(f"步骤 4: 验证新索引文件")
+        logger.info("步骤 4: 验证新索引文件")
         logger.info(f"{'='*60}")
         
         for layer in ["L2", "L3", "L4", "L5"]:

@@ -141,7 +141,7 @@ export function CommandPalette({
     )
 
     return list
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [works, currentNovel, query])
 
   const filtered = useMemo(() => {

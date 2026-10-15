@@ -17,7 +17,7 @@ sys.path.insert(0, '.')
 
 import pytest
 
-from app.langgraph_agent.event_log import EventType, get_current_event_log
+from app.langgraph_agent.event_log import EventType
 from app.langgraph_agent.run_context import AgentRunContext
 from app.llm.token_tracker import get_token_tracker
 from app.tools.base import ErrorCode, ToolCategory, RiskLevel

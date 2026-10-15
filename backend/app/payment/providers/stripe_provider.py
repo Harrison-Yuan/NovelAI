@@ -3,8 +3,6 @@ Stripe 支付提供者实现
 支持国际支付，包括信用卡、Apple Pay、Google Pay 等
 """
 import stripe
-from typing import Dict, Any, Optional
-from decimal import Decimal
 
 from app.payment.base import PaymentProvider, PaymentResponse, CallbackResponse, PaymentStatus
 from app.core.settings import AppSettings, settings

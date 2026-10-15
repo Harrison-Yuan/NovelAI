@@ -75,7 +75,6 @@ async def execute_tool(
 
         # 🔥 2026 最佳实践：类型化错误码 → 精准错误消息
         if not result.success:
-            from app.tools.base import ErrorCode
             code_hint = {
                 "NOT_FOUND": "（资源不存在）",
                 "INVALID_INPUT": "（参数无效）",

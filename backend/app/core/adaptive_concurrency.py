@@ -3,7 +3,7 @@
 根据API错误动态调整并发数，自动恢复
 """
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 from app.core.logging_config import get_logger
 

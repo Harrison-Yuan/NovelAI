@@ -16,7 +16,7 @@ DeepSeek 前缀缓存机制:
 - 依赖 recency bias + 🔴 优先级标记确保 LLM 专注当前指令
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

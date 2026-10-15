@@ -10,7 +10,6 @@
 - 降级容错：异常时返回空字符串
 """
 
-from typing import Any, Dict, Optional
 
 from app.core.logging_config import get_logger
 
@@ -251,7 +250,7 @@ def plot_phase_section(state: dict) -> str:
     if unresolved:
         lines.append(f"- 未解危机：{unresolved}")
     if hidden_state:
-        lines.append(f"- 角色内心有未表达的隐藏情绪")
+        lines.append("- 角色内心有未表达的隐藏情绪")
     if foreshadowing:
         f_list = "、".join(foreshadowing[:5])
         lines.append(f"- 已埋伏笔：{f_list}")

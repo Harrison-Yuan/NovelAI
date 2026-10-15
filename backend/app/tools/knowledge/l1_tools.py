@@ -2,7 +2,6 @@
 
 import hashlib
 from typing import Optional
-from pathlib import Path
 from app.tools.base import (
     Tool,
     ToolParameter,
@@ -191,7 +190,7 @@ async def extract_chapter_l1(
             f"- 伏笔: {len(open_loops)} 条",
             f"- LLM 消耗: {tokens_used} tokens",
             "",
-            f"### 详细摘要",
+            "### 详细摘要",
             summary[:400] if summary else "（无）",
         ]
         if conflicts:

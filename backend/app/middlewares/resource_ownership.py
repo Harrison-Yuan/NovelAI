@@ -2,8 +2,8 @@
 资源所有权验证中间件
 用于确保用户只能访问自己的资源
 """
-from fastapi import Depends, HTTPException, status, Request
-from typing import Optional, Type, Union, List, Callable, Dict, Any
+from fastapi import Depends, HTTPException, status
+from typing import Type
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.api.deps import get_current_user

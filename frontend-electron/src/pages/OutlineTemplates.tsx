@@ -36,7 +36,7 @@ export function OutlineTemplates() {
   // 从数据库加载模板
   useEffect(() => {
     loadTemplates()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [])
 
   const loadTemplates = async () => {

@@ -33,7 +33,7 @@ async def create_payment(
         X-Idempotency-Key: 幂等键，防止重复创建（可选）
     """
     logger.info(
-        f"创建支付请求",
+        "创建支付请求",
         extra={
             "user_id": user_id,
             "payment_method": payment_data.payment_method.value,
@@ -76,7 +76,7 @@ async def get_payment_status(
     """
     查询支付状态
     """
-    logger.info(f"查询支付状态", extra={"order_id": order_id, "user_id": user_id})
+    logger.info("查询支付状态", extra={"order_id": order_id, "user_id": user_id})
     
     try:
         payment_service = UnifiedPaymentService(db)

@@ -17,7 +17,6 @@ from app.tools.web.security import (
     INJECTION_GUARD,
     consume_search_usage,
     filter_domains,
-    global_allowed_domains,
     reset_search_usage,
 )
 from app.tools.web import web_tools

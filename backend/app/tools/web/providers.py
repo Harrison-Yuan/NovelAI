@@ -6,7 +6,6 @@
 均复用 app.core.http_client 的全局连接池，短超时（15s）保证 agent 循环不卡死。
 """
 import re
-import json
 from typing import List, Optional
 from urllib.parse import quote, parse_qs, urlparse
 

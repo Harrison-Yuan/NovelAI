@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Optional
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -11,13 +11,12 @@ from app.core.settings import (
     PROJECT_NAME, DESCRIPTION, VERSION, API_V1_STR, 
     CORS_ORIGINS, CORS_ALLOW_METHODS, CORS_ALLOW_HEADERS, 
     CORS_ALLOW_CREDENTIALS, CORS_EXPOSE_HEADERS,
-    DEBUG, ENV, ROLE, SERVER_PORT
+    ENV, ROLE, SERVER_PORT
 )
 
 # 导入数据库模型以确保在启动时加载
 from app.db.session import engine
-from app.models import Base, User, Work  # 从models.py导入Base和模型
-from app.models.task_list import TaskList  # 导入TaskList模型
+from app.models import Base  # 从models.py导入Base和模型
 from app.middlewares.audit_middleware import AuditMiddleware
 from app.middlewares.security_middleware import SecurityMiddleware
 

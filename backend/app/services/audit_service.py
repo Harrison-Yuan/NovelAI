@@ -2,15 +2,13 @@
 审计日志服务
 用于记录和查询用户操作
 """
-import json
-from fastapi import Request, Depends
 from sqlalchemy.orm import Session
-from typing import Dict, List, Optional, Any, Union
-from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Union
+from datetime import datetime
 
 from app.core.logging_config import get_logger
 from app.db.session import get_db
-from app.models import User, AuditLog, ActionType, ResourceType
+from app.models import AuditLog, ActionType, ResourceType
 
 logger = get_logger(__name__)
 

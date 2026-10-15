@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from app.core.settings import USER_DATA_DIR, DATABASE_URL, DATABASE_TYPE
 from app.core.paths import ensure_all_dirs
-from app.db.session import engine, init_db
+from app.db.session import engine
 from app.models import Base
 
 def main():
@@ -39,9 +39,9 @@ def main():
         for table in Base.metadata.sorted_tables:
             print(f"   - {table.name}")
         
-        print(f"\n🎉 初始化完成！")
+        print("\n🎉 初始化完成！")
         print(f"\n数据库位置: {DATABASE_URL}")
-        print(f"你可以开始使用桌面端应用了。")
+        print("你可以开始使用桌面端应用了。")
         
     except Exception as e:
         print(f"❌ 创建数据库表失败: {e}")

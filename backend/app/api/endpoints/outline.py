@@ -8,7 +8,6 @@ from typing import Optional
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel
-from datetime import datetime
 
 from app.api.deps import get_current_user, TokenUser
 from app.schemas.base import ApiResponse

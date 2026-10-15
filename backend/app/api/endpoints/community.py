@@ -10,7 +10,7 @@
 数据模型：CommunityPost / CommunityComment / CommunityPostLike
 """
 from datetime import datetime
-from typing import Dict, List, Literal, Optional
+from typing import Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field

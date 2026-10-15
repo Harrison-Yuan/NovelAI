@@ -5,7 +5,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import List, Optional
 from app.api.deps import get_current_user, TokenUser
-from app.models import User
 from app.config.name_config import get_surnames, get_category_config
 import httpx
 import logging

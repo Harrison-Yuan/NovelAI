@@ -178,6 +178,5 @@ class SSEEventBuilder:
 
 def format_sse_message(event: SSEEvent) -> str:
     """将 SSEEvent 格式化为 SSE 协议字符串"""
-    import json
     json_str = event.model_dump_json(exclude_none=True)
     return f"event: {event.type}\ndata: {json_str}\n\n"

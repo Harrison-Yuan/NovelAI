@@ -7,7 +7,6 @@ Create Date: 2024-11-27 19:00:00.000000
 """
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import mysql
 
 # revision identifiers, used by Alembic.
 revision = 'add_abstract_tables'

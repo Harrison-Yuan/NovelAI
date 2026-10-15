@@ -16,7 +16,6 @@
    （规格见 docs/transcript-projection.md §6.2 / §10.3-10.4 / §10.8 / §10.13）
 """
 import sys
-import json
 import asyncio
 import tempfile
 from pathlib import Path

@@ -3,8 +3,7 @@
 用于统一处理应用中的各种异常，确保返回一致的错误响应格式
 """
 import traceback
-import json
-from typing import Any, Dict, Union
+from typing import Union
 from fastapi import Request, HTTPException, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError

@@ -31,7 +31,7 @@ def main():
     if errors:
         print(f"❌ 模板语法错误: {errors}")
         return 1
-    print(f"✅ 模板语法验证通过")
+    print("✅ 模板语法验证通过")
     print(f"  模板长度: {len(asset.template)} 字符")
     if asset.context_policy:
         print(f"  上下文策略: required={asset.context_policy.required_sections}")
@@ -48,7 +48,7 @@ def main():
     }
 
     result = registry.render("agent.system", state)
-    print(f"✅ 渲染成功")
+    print("✅ 渲染成功")
     print(f"  版本: {result.prompt_version}")
     print(f"  内容长度: {len(result.content)} 字符")
     print(f"  上下文段注入: {len(result.context_sections)} 个")

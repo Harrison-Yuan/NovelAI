@@ -1,6 +1,5 @@
-from typing import Any, Callable, Dict, Optional, Type, TypeVar
+from typing import Optional, Type, TypeVar
 from sqlalchemy.orm import Query
-from sqlalchemy.ext.declarative import DeclarativeMeta
 from sqlalchemy import inspect
 
 # 直接从models导入Base

@@ -113,7 +113,7 @@ async def build_global_index(
     except understanding.AlreadyBuilding:
         raise HTTPException(
             status_code=400,
-            detail=f"索引正在构建中，请稍后再试"
+            detail="索引正在构建中，请稍后再试"
         )
     except HTTPException:
         raise

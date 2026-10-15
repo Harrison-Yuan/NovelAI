@@ -237,7 +237,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
       if (qrContainerRef.current) qrContainerRef.current.innerHTML = ''
     }
     return stopAllTimers
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [open])
 
   if (!open) return null

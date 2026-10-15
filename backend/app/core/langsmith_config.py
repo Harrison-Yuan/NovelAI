@@ -26,7 +26,7 @@ def init_langsmith() -> None:
         os.environ['LANGCHAIN_PROJECT'] = langchain_project
         os.environ['LANGCHAIN_ENDPOINT'] = langchain_endpoint
         
-        print(f"✅ LangSmith 追踪已启用")
+        print("✅ LangSmith 追踪已启用")
         print(f"   - 项目名称: {langchain_project}")
         print(f"   - 追踪状态: {langchain_tracing}")
     else:

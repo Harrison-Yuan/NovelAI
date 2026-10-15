@@ -1,9 +1,8 @@
 """
 全局索引进度 SSE 推送端点
 """
-from fastapi import APIRouter, Query, HTTPException
+from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
-from pathlib import Path
 import asyncio
 import json
 from typing import AsyncGenerator

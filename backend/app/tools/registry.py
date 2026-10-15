@@ -15,7 +15,7 @@
 import contextvars
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Callable, Awaitable
-from app.tools.base import Tool, ToolResult, ToolCategory, RiskLevel, ErrorCode, fail
+from app.tools.base import Tool, ToolResult, ErrorCode, fail
 from app.events.bus import get_event_bus, MODE_SERIAL, MODE_WATERFALL
 from app.core.logging_config import get_logger
 

@@ -21,12 +21,11 @@ L2 压缩池（轻量 LLM 蒸馏）
 
 import asyncio
 import contextvars
-import json
 import re
 import time
 import uuid
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Optional, Tuple
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

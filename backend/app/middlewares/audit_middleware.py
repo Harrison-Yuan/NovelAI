@@ -5,8 +5,8 @@
 
 import json
 import re
-from typing import Dict, Optional, Pattern, List, Callable, Any
-from fastapi import Request, Response
+from typing import Dict, Optional, List, Callable, Any
+from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 

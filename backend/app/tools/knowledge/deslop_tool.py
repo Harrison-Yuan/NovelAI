@@ -7,7 +7,7 @@
 """
 
 import re
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType, ErrorCode
 from app.core.logging_config import get_logger
 
@@ -277,7 +277,7 @@ async def deslop_chapter(
 
         # ─── 构建报告 ───
         lines = [
-            f"## 🕵️ AI 味自检报告",
+            "## 🕵️ AI 味自检报告",
         ]
         if checked_chapter_id:
             lines.append(f"- 检测章节: {checked_chapter_id}")

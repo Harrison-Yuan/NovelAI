@@ -69,7 +69,7 @@ class GlobalIndexBuilder:
 
             # Phase 1: 构建 L1 层（增量提取 + 缺失检测）
             logger.info(f"\n{'='*60}")
-            logger.info(f"Phase 1: L1 层提取（增量 + 缺失检测）")
+            logger.info("Phase 1: L1 层提取（增量 + 缺失检测）")
             logger.info(f"{'='*60}")
             
             # 检测未索引的章节
@@ -91,13 +91,13 @@ class GlobalIndexBuilder:
             indexed_count = len(chapters) - len(unindexed_chapters)
             
             # 详细的索引状态报告
-            logger.info(f"\n📊 索引状态检查:")
+            logger.info("\n📊 索引状态检查:")
             logger.info(f"  - 总章节数: {len(chapters)}")
             logger.info(f"  - 已索引: {indexed_count}")
             logger.info(f"  - 待索引: {len(unindexed_chapters)}")
             
             if missing_chapter_info:
-                logger.info(f"\n🔍 缺失章节详情:")
+                logger.info("\n🔍 缺失章节详情:")
                 
                 # 按章节顺序排序
                 missing_chapter_info.sort(key=lambda x: x["order"])
@@ -117,7 +117,7 @@ class GlobalIndexBuilder:
                 mid_missing = sum(1 for info in missing_chapter_info if total * 0.33 < info["order"] <= total * 0.66)
                 late_missing = sum(1 for info in missing_chapter_info if info["order"] > total * 0.66)
                 
-                logger.info(f"\n📈 缺失分布:")
+                logger.info("\n📈 缺失分布:")
                 logger.info(f"  - 前期 (1-{int(total*0.33)}章): {early_missing} 个")
                 logger.info(f"  - 中期 ({int(total*0.33)+1}-{int(total*0.66)}章): {mid_missing} 个")
                 logger.info(f"  - 后期 ({int(total*0.66)+1}-{total}章): {late_missing} 个")
@@ -156,7 +156,7 @@ class GlobalIndexBuilder:
             
             # 🔥 Phase 2-n: 使用递归聚合构建所有高层级
             logger.info(f"\n{'='*60}")
-            logger.info(f"Phase 2+: 递归聚合 (L1 → 顶层)")
+            logger.info("Phase 2+: 递归聚合 (L1 → 顶层)")
             logger.info(f"{'='*60}")
             
             # 🔥 重新从存储中加载所有 L1 数据，确保使用完整数据
@@ -231,7 +231,7 @@ class GlobalIndexBuilder:
             }
             
             logger.info(f"\n{'='*60}")
-            logger.info(f"🎉 全局索引构建完成!")
+            logger.info("🎉 全局索引构建完成!")
             logger.info(f"{'='*60}")
             logger.info(f"  总章节数: {stats['total_chapters']}")
             logger.info(f"  L1 单元: {stats['l1_total']}（本轮重新提取 {stats['l1_extracted']} 章）")
@@ -286,7 +286,7 @@ class GlobalIndexBuilder:
                     logger.warning(f"⚠️ 缓存预热失败 (尝试 {attempt_idx + 1}): {e}")
                     if attempt_idx == max_warmup_attempts - 1:
                         # 所有尝试都失败，终止提取节省tokens
-                        logger.error(f"❌ 缓存预热全部失败，终止提取以节省tokens")
+                        logger.error("❌ 缓存预热全部失败，终止提取以节省tokens")
                         raise RuntimeError(f"缓存预热失败，无法建立DeepSeek缓存: {e}")
             
             # 剩余章节（排除预热成功的章节）
@@ -372,7 +372,7 @@ class GlobalIndexBuilder:
         
         # 如果有失败的章节，显示失败摘要
         if failed_chapters:
-            logger.warning(f"\n⚠️  失败章节摘要:")
+            logger.warning("\n⚠️  失败章节摘要:")
             for failed in failed_chapters[:10]:  # 最多显示前10个
                 logger.warning(f"  - 第{failed['order']}章 ({failed['id']}): {failed['error'][:100]}")
             

@@ -2,7 +2,7 @@ import os
 import json
 from pathlib import Path
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Union, TypeVar, Generic, cast
+from typing import Any, Dict, List, Optional, TypeVar, cast
 from dotenv import load_dotenv
 
 # 在开始之前加载.env文件

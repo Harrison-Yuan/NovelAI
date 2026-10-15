@@ -11,12 +11,11 @@
 `agent/sessions/` 不在此列：那是事件流之前的老对话格式，现在没有任何读写方。
 """
 
-import json
 import shutil
 import argparse
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 
 class StorageMigration:

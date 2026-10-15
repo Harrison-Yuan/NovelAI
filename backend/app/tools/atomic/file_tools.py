@@ -11,8 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional, Tuple
 
-from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory, RiskLevel, ok, fail, not_found
-from app.tools.registry import get_tool_registry
+from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory, RiskLevel
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

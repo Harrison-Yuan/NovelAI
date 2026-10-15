@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
 from app import models
-from app.payment import PaymentFactory, PaymentStatus, PaymentResponse
+from app.payment import PaymentFactory, PaymentStatus
 from app.schemas import payment as payment_schemas
 from app.core.logging_config import get_logger
 

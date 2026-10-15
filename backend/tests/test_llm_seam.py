@@ -12,7 +12,6 @@ import asyncio
 import json
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, '.')
 

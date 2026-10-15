@@ -12,7 +12,7 @@ DeepSeek 400（反思消息插入 tool 结果之间破坏配对）。
   （trae 客户端自持历史导致压缩困难；我们全量可见可压缩可净化）
 - 实例由 agent_node 每次调用创建（局部变量），无全局状态、天然会话隔离
 """
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 
 def _to_dict(msg: Any) -> Dict[str, Any]:

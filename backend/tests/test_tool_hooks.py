@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, '.')
 
-from app.tools.base import Tool, ToolResult, ok, fail, ErrorCode, RiskLevel
+from app.tools.base import Tool, ok, fail, ErrorCode, RiskLevel
 from app.tools.registry import get_tool_registry, reset_tool_registry
 from app.langgraph_agent.event_log import SessionEventLog, EventType, set_current_event_log
 

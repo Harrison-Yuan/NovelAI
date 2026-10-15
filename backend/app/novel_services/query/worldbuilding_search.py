@@ -1,8 +1,8 @@
 """世界观搜索服务 - 纯业务逻辑，无IO操作"""
 
-from typing import Dict, List, Optional
+from typing import Dict
 from sqlalchemy.orm import Session
-from app.models import User, WorkWorldBuilding
+from app.models import WorkWorldBuilding
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)

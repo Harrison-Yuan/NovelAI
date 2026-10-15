@@ -11,9 +11,8 @@
 4. 输出选题决策（对标 topic-decision.md）
 """
 
-import json
 import re
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, List
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
 from app.core.logging_config import get_logger
 
@@ -190,7 +189,7 @@ def _build_scan_report(
     lines = [
         f"# {platform_name} · 市场扫描",
         "",
-        f"- 抓取方式：WebSearch",
+        "- 抓取方式：WebSearch",
         f"- 抓取时间：{now}",
         f"- 条目数：{len(books)}",
         f"- 搜索方向：{genre_hint or '综合'}",

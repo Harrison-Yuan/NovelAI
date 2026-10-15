@@ -6,10 +6,9 @@ from typing import Optional, List
 from decimal import Decimal
 from datetime import datetime
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, or_
+from sqlalchemy import and_
 
 from app import models
-from app.payment.base import PaymentStatus
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
