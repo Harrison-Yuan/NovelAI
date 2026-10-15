@@ -52,6 +52,20 @@ check_command() {
     return 0
 }
 
+# ─────────────────────────────────────────────────────────────
+# 发布门禁（上线清单 L0-4 第一格）
+#
+# 写成顶层语句而不是塞进某个函数、再放进 main：这样它在文件里和在执行顺序上都
+# 排在第一个打包动作之前（`set -e` 保证门禁红 = 一个安装包都不产出）。
+# 刻意**不提供任何跳过开关**——门禁的价值恰恰只在赶工的时候，有开关就等于没有。
+# ─────────────────────────────────────────────────────────────
+if [ ! -x "$PROJECT_ROOT/backend/.venv/bin/python" ]; then
+    echo -e "${RED}❌ 缺 backend/.venv：Python 只在本仓的虚拟环境里跑，先在 backend/ 执行 uv sync${NC}"
+    exit 1
+fi
+"$PROJECT_ROOT/backend/.venv/bin/python" "$SCRIPT_DIR/release_gate.py"
+print_success "发布门禁通过"
+
 # 检查依赖
 check_dependencies() {
     print_step "检查依赖"
