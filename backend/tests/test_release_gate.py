@@ -1,4 +1,4 @@
-"""发布门禁（`scripts/release_gate.py`，L0-4 第一格）的化身测试。
+"""发布门禁（`scripts/release_gate.py`，L0-4 第一、二格）的化身测试。
 
 测的全是"这条纪律会不会静默失效"那几种形状：
 
@@ -13,13 +13,20 @@
    的 lint 计数与台账对账（慢，但它是这条格子的"实测"那一半）。
 ⑥ **门禁自己那张嘴**——`main` 的退出码：工具没跑起来必须红（"什么都没查出来"≠"查过没问题"）、
    `--update` 必须拒绝放宽、`--lint-only` 不许偷偷跑套件。这三条一漂，门禁就变成一台只会说绿的机器。
+⑦ **锁在库里 ≠ 锁有用**（第二格）——要同时钉三件各自能被单独绕过的事：
+   `git ls-files` 说它被跟踪、`git check-ignore` 说它没被忽略（只查前者挡不住"忽略了再 `-f` 强塞"，
+   那种文件在别人 clone 里根本不存在）、门禁的表里真的有 `uv lock --check`（只放文件不进门禁，
+   锁与 pyproject 哪天分叉了没人知道），而镜像那一头必须**真的 COPY 它并 `--locked` 用它**
+   （否则构建时现场重解析出一份谁也没见过的依赖树，锁就只是仓里那 606KB）。
 
 首跑实录：第 ⑤ 条当场抓出了作者自己刚写进去的一条 F841（`backend/tests/test_release_gate.py`）。
 修的是代码，不是台账——这正是这条格子存在的理由。
 """
 
+import ast
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 from typing import List, Tuple
 
@@ -28,6 +35,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "release_gate.py"
 BUILD_SCRIPT = ROOT / "scripts" / "build-electron.sh"
+DOCKERFILE = ROOT / "backend" / "docker" / "Dockerfile"
 
 
 def _load_gate():
@@ -39,6 +47,42 @@ def _load_gate():
 
 
 gate = _load_gate()
+
+
+def _gate_checks_table() -> List[Tuple[str, List[str], str]]:
+    """从门禁脚本的 **AST** 里取出 `gate_test_suites` 的检查表（[(名字, 命令, 目录名)]）。
+
+    为什么不执行它拿结果：① 它跑的是整套测试（见 F 组那条嵌套守卫）；② "确实跑了"与
+    "该跑哪几样"是两件事，后者是数据，从源码结构里取才对得上。命令里非字面量的部分
+    （`_pick_python()`）用 `ast.unparse` 保留**表达式本身**，这样换成 `sys.executable`
+    或 `uv run` 都会被抓到，而不是只看"有没有 python 这个词"。
+    """
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    fns = [
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gate_test_suites"
+    ]
+    assert fns, "门禁里没有 gate_test_suites 这个函数（整条检查链不见了）"
+
+    def _bound_name(node: ast.stmt) -> str:
+        if isinstance(node, ast.AnnAssign):
+            return getattr(node.target, "id", "")
+        if isinstance(node, ast.Assign):
+            return getattr(node.targets[0], "id", "")
+        return ""
+
+    assigns = [n for n in fns[0].body if _bound_name(n) == "checks"]
+    assert assigns, "gate_test_suites 里找不到 checks 表（换了名字或换了写法，封条该跟着改形）"
+    value = assigns[0].value
+    assert isinstance(value, ast.List) and value.elts, "checks 不是一张非空的表"
+    rows: List[Tuple[str, List[str], str]] = []
+    for item in value.elts:
+        name = ast.literal_eval(item.elts[0])
+        cmd = [
+            ast.literal_eval(part) if isinstance(part, ast.Constant) else ast.unparse(part)
+            for part in item.elts[1].elts
+        ]
+        rows.append((name, cmd, ast.unparse(item.elts[2])))
+    return rows
 
 
 # ═══════════════════════════════════════════════════════════
@@ -403,3 +447,76 @@ def test_the_gate_is_invoked_with_the_venv_interpreter() -> None:
     lines = _code_lines(BUILD_SCRIPT.read_text(encoding="utf-8"))
     call = next(ln for ln in lines if "release_gate.py" in ln)
     assert "backend/.venv/bin/python" in call, call
+
+
+# ═══════════════════════════════════════════════════════════
+# G · 依赖可复现（L0-4 第二格：锁文件必须在库里、必须与声明同步）
+# ═══════════════════════════════════════════════════════════
+
+LOCK = ROOT / "backend" / "uv.lock"
+
+
+def _git(args: List[str]) -> Tuple[int, str]:
+    proc = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True)
+    return proc.returncode, proc.stdout.strip()
+
+
+def test_the_lock_file_is_tracked() -> None:
+    """盘上有锁文件不等于库里有。实测正是这种情况：606KB 的 `uv.lock` 躺在磁盘、`git ls-files` 为 0。"""
+    rc, out = _git(["ls-files", "backend/uv.lock"])
+    assert rc == 0
+    assert out == "backend/uv.lock", "锁文件没进版本库（clone 出来的人只能重新解析依赖树）"
+
+
+def test_the_lock_file_is_not_ignored_anymore() -> None:
+    """`git check-ignore` 退出码 1 = 没有忽略规则命中它。
+
+    ⚠️ 必须带 `--no-index`：**默认它会跳过已跟踪的文件**，于是"文件在库里"反过来让这条检查
+    永远看不见被重新加回来的规则（变异 n04 实测：把 `uv.lock` 写回 .gitignore 后这条**照样绿**）。
+    加上 `--no-index` 才是"只看规则"，与上面那条"只看索引"各司其职——
+    只查 ls-files 挡不住规则复活，只查 check-ignore 挡不住"忽略了再用 -f 强塞"
+    （那种文件在别人 clone 里根本不存在）。
+    """
+    rc, out = _git(["check-ignore", "--no-index", "backend/uv.lock"])
+    assert rc == 1, f"锁文件又被忽略规则吃掉了：{out}"
+
+
+def test_the_lock_is_not_an_empty_placeholder() -> None:
+    """只验"文件在库里"会放过一个空的或残缺的锁——它照样能让 `uv sync --locked` 装出别的东西。"""
+    text = LOCK.read_text(encoding="utf-8")
+    assert "version" in text.splitlines()[0], text.splitlines()[0]
+    assert text.count("[[package]]") > 50, "锁里的包少得不像一份真解析结果"
+
+
+def test_the_gate_checks_the_lock_against_the_declaration() -> None:
+    """光把锁放进库里不够，还得有人**每次**核对它与 pyproject 是否同步（表从 AST 取，不执行）。"""
+    table = _gate_checks_table()
+    lock_rows = [(name, cwd) for name, cmd, cwd in table if cmd == ["uv", "lock", "--check"]]
+    assert lock_rows, f"门禁没核对依赖锁：{[c for _n, c, _w in table]}"
+    assert lock_rows[0][1] == "BACKEND", lock_rows
+
+
+def test_the_backend_suite_is_started_with_the_venv_interpreter() -> None:
+    """表里那一格必须是 `_pick_python()`（点名 venv），不能是 `sys.executable` 也不是 `uv run`。"""
+    table = _gate_checks_table()
+    py_cmd = next(cmd for name, cmd, _cwd in table if name == "后端测试全套")
+    assert py_cmd[0] == "_pick_python()", py_cmd
+    assert py_cmd[1:3] == ["-m", "pytest"], py_cmd
+
+
+def test_the_image_build_actually_uses_the_lock() -> None:
+    """锁进了库，但镜像若不去 **COPY 它 + `--locked` 用它**，它就只是一份躺在仓里的 606KB。
+
+    实测过的旧形状：`backend/docker/Dockerfile` 只 COPY `pyproject.toml`，注释写着
+    "项目未固化 uv.lock，首次自动生成" ⇒ 每次构建都现场重解析一份**谁也没见过的**依赖树
+    （37/39 条依赖是 `>=` 开区间）。Dockerfile 没有 AST，所以按文本封条的规矩钉**指令形状**：
+    必须是真指令行（`COPY`/`RUN` 开头），注释里提一句不算。
+    """
+    lines = DOCKERFILE.read_text(encoding="utf-8").splitlines()
+    copy_lines = [ln.strip() for ln in lines if ln.strip().startswith("COPY") and "uv.lock" in ln]
+    assert copy_lines, "Dockerfile 没有把锁文件拷进镜像"
+    sync_lines = [
+        ln.strip() for ln in lines if ln.strip().startswith("RUN") and "uv sync" in ln
+    ]
+    assert len(sync_lines) == 1, sync_lines
+    assert "--locked" in sync_lines[0], f"装依赖时没锁死（会现场重新解析）：{sync_lines[0]}"

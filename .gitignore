@@ -228,7 +228,9 @@ Pipfile.lock
 poetry.lock
 
 # uv
-uv.lock
+# ⚠️ uv.lock **必须进版本库**（上线清单 L0-4 第二格）：pyproject.toml 里 39 条依赖有 37 条是 `>=`
+# 开区间 ⇒ 只有锁文件能回答"这一天装的是哪些版本"。它曾经被这条规则吃掉（盘上有、库里没有），
+# 于是镜像与桌面包都不可复现、故障回溯不到"哪天的依赖"。别把它加回来。
 .venv/
 
 # celery beat schedule file
@@ -262,9 +264,10 @@ dmypy.json
 # Cython debug symbols
 cython_debug/
 
-# Alembic
-alembic/versions/*.py
-!alembic/versions/__init__.py
+# （原先这里有一条 `alembic/versions/*.py`，v3.4 删掉）
+# 它是**根锚定**的，只匹配仓库根的 alembic/，而本仓没有那个目录——迁移在 `backend/alembic/versions/`，
+# 实测根本没被这条规则吃过（8 个迁移都在库里）。留着它的唯一效果是让读的人以为迁移会被吃掉，
+# 上线清单就被它误导过一次。迁移产物（`*.pyc`）由上面的 __pycache__ 规则管。
 
 # Secrets and sensitive files
 *.pem

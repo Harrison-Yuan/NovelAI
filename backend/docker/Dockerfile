@@ -16,14 +16,17 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv
 
-# 复制项目文件
+# 复制依赖声明（锁文件必须一起复制，否则下面的 --locked 无从校验）
 COPY pyproject.toml .
+COPY uv.lock .
 COPY .python-version .
 
-# 同步依赖（只安装依赖，不构建项目本身；项目未固化 uv.lock，首次自动生成）
+# 同步依赖（只安装依赖，不构建项目本身）
+# `--locked`：锁与 pyproject 不一致时**直接构建失败**，而不是悄悄重新解析出一份
+# 谁也没见过的依赖树（pyproject 里 37/39 条是 `>=` 开区间，只有锁文件能决定镜像内容）。
 # llama-cpp-python 使用官方预编译 CPU wheel，避免源码编译（需要 CMake/g++）
 ENV UV_EXTRA_INDEX_URL="https://abetlen.github.io/llama-cpp-python/whl/cpu"
-RUN uv sync --no-install-project
+RUN uv sync --locked --no-install-project
 
 # 复制应用代码
 COPY . .

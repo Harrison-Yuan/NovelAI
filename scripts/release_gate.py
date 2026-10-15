@@ -194,7 +194,10 @@ def write_baseline(counts: Counts) -> None:
 
 
 def gate_test_suites() -> List[Tuple[str, int, str]]:
-    """三套"能不能跑起来"的硬检查。返回 [(名字, 退出码, 尾部输出)]。
+    """四套"能不能跑起来 / 能不能复现"的硬检查。返回 [(名字, 退出码, 尾部输出)]。
+
+    顺序按**便宜且致命**排：锁校验最便宜，而它红意味着"装出来的东西根本不一样"，
+    后面那三套跑通了也不代表发布的是同一个东西。
 
     ⚠️ 守卫：这里跑的是**包含本文件在内的整套后端测试**。若从 pytest 进程内部把它叫起来，
     就会再嵌套一层整套跑（实测能把一台机器挂住十几分钟）。所以直接拒绝，而不是靠人记得。
@@ -205,6 +208,7 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
             "测试要验它的行为请 monkeypatch 掉它。"
         )
     checks: List[Tuple[str, List[str], Path]] = [
+        ("依赖锁与声明同步（uv lock --check）", ["uv", "lock", "--check"], BACKEND),
         ("后端测试全套", [_pick_python(), "-m", "pytest", "-q", "-p", "no:randomly"], BACKEND),
         ("前端类型检查", ["npx", "tsc", "--noEmit"], FRONTEND),
         ("前端纯函数测试", ["npm", "run", "test:lib"], FRONTEND),
