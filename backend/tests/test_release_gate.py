@@ -13,11 +13,13 @@
    的 lint 计数与台账对账（慢，但它是这条格子的"实测"那一半）。
 ⑥ **门禁自己那张嘴**——`main` 的退出码：工具没跑起来必须红（"什么都没查出来"≠"查过没问题"）、
    `--update` 必须拒绝放宽、`--lint-only` 不许偷偷跑套件。这三条一漂，门禁就变成一台只会说绿的机器。
-⑦ **锁在库里 ≠ 锁有用**（第二格）——要同时钉三件各自能被单独绕过的事：
-   `git ls-files` 说它被跟踪、`git check-ignore` 说它没被忽略（只查前者挡不住"忽略了再 `-f` 强塞"，
-   那种文件在别人 clone 里根本不存在）、门禁的表里真的有 `uv lock --check`（只放文件不进门禁，
-   锁与 pyproject 哪天分叉了没人知道），而镜像那一头必须**真的 COPY 它并 `--locked` 用它**
-   （否则构建时现场重解析出一份谁也没见过的依赖树，锁就只是仓里那 606KB）。
+⑦ **锁在库里 ≠ 锁有用**（第二格）——要同时钉四件各自能被单独绕过的事：
+   `git ls-tree HEAD` 说它在 **commit** 里（查索引不够：`git add` 一下就绿，而别人 clone 得到的是
+   commit——v3.4 的 worktree 实测就是这么抓到一次假通过）、`git check-ignore --no-index` 说没有
+   忽略规则命中它（不带 `--no-index` 时 git 会跳过已跟踪文件，规则被重新加回来也看不见）、
+   门禁的表里真的有 `uv lock --check`（只放文件不进门禁，锁与 pyproject 哪天分叉了没人知道），
+   而镜像那一头必须**真的 COPY 它并 `--locked` 用它**（否则构建时现场重解析出一份谁也没见过的依赖树，
+   锁就只是仓里那 606KB）。
 
 首跑实录：第 ⑤ 条当场抓出了作者自己刚写进去的一条 F841（`backend/tests/test_release_gate.py`）。
 修的是代码，不是台账——这正是这条格子存在的理由。
@@ -461,21 +463,31 @@ def _git(args: List[str]) -> Tuple[int, str]:
     return proc.returncode, proc.stdout.strip()
 
 
-def test_the_lock_file_is_tracked() -> None:
-    """盘上有锁文件不等于库里有。实测正是这种情况：606KB 的 `uv.lock` 躺在磁盘、`git ls-files` 为 0。"""
-    rc, out = _git(["ls-files", "backend/uv.lock"])
+def test_the_lock_file_is_in_the_commit_not_just_the_index() -> None:
+    """钉 **HEAD**，不是索引：`git ls-files` 查的是 index，`git add` 一下就绿，
+    而别人 clone 得到的是 commit。
+
+    这不是假想：v3.4 第一次用 `git worktree` 从 HEAD 检出一份时，锁**根本不在检出里**，
+    而当时那条查索引的封条是绿的。⇒ "进了索引"与"别人拿得到"是两件事，
+    只有 `ls-tree HEAD` 说的是后者。对发布门禁来说这个口径才对：
+    打包一棵"锁还没提交"的树，产物就不可复现，必须红。
+    """
+    rc, out = _git(["ls-tree", "HEAD", "--name-only", "backend/uv.lock"])
     assert rc == 0
-    assert out == "backend/uv.lock", "锁文件没进版本库（clone 出来的人只能重新解析依赖树）"
+    assert out == "backend/uv.lock", (
+        "HEAD 里没有锁文件（盘上有 / 索引里有都不算——先 commit 它，或在版本库里删除它都行，"
+        "但别打包一个锁没入库的树）"
+    )
 
 
 def test_the_lock_file_is_not_ignored_anymore() -> None:
     """`git check-ignore` 退出码 1 = 没有忽略规则命中它。
 
-    ⚠️ 必须带 `--no-index`：**默认它会跳过已跟踪的文件**，于是"文件在库里"反过来让这条检查
+    ⚠️ 必须带 `--no-index`：**默认它会跳过已跟踪的文件**，于是"文件在库里"会让这条检查
     永远看不见被重新加回来的规则（变异 n04 实测：把 `uv.lock` 写回 .gitignore 后这条**照样绿**）。
-    加上 `--no-index` 才是"只看规则"，与上面那条"只看索引"各司其职——
-    只查 ls-files 挡不住规则复活，只查 check-ignore 挡不住"忽略了再用 -f 强塞"
-    （那种文件在别人 clone 里根本不存在）。
+    加上 `--no-index` 才是"只看规则"，与上面那条"只看 commit"各司其职——
+    只查 HEAD 挡不住规则复活（文件已经在库里、规则却把**新加的**同类文件吃掉），
+    只查 check-ignore 挡不住"忽略了再用 -f 强塞"（那种文件在别人 clone 里根本不存在）。
     """
     rc, out = _git(["check-ignore", "--no-index", "backend/uv.lock"])
     assert rc == 1, f"锁文件又被忽略规则吃掉了：{out}"
