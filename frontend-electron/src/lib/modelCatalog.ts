@@ -121,3 +121,18 @@ export function pickerFor(
     notice: picked === null ? '本机配置没有给出默认模型，请先选一个再发送。' : '',
   }
 }
+
+/**
+ * 该不该在提示那一行旁边给一个「去配置」的下一步（L0-2 b2）。
+ *
+ * 判据跟着后端那个原因码走，这里不重述"为什么不可用"：`no_model_key` 与 `config_unreadable`
+ * 要做的**是同一件事**（粘一次 key），所以两档都给那个入口；而"后端还没答"与
+ * "ready 却列不出项"不是缺 key，给按钮等于叫他去改一份没坏的东西。
+ *
+ * 它住在 `modelCatalog.ts` 而不是组件里：与上面那句 notice 是同一张原因码表的两个出口
+ * （一句措辞、一个动作）。拆成两处各枚举一遍原因码，加档时迟早有一处漏。
+ */
+export function needsModelKeySetup(answer: InventoryAnswer | null): boolean {
+  if (!answer) return false
+  return answer.reason === 'no_model_key' || answer.reason === 'config_unreadable'
+}

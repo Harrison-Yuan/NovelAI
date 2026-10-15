@@ -35,6 +35,9 @@ _KEY_HANDLING_MODULES = (
     "core/llm_config.py",
     "llm/factory.py",
     "api/endpoints/model_catalog.py",
+    # b2 起多出的两个：前者是**全仓唯一收到 key 的请求体**，后者把厂商原文往 detail 里放
+    "api/endpoints/model_config.py",
+    "services/model_verification.py",
 )
 
 #: 会被这些名字"点名"的写法：局部变量名、字段名、字典键

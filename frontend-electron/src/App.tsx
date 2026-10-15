@@ -28,6 +28,7 @@ import { cn } from './lib/utils'
 import { ImportNovelDialog } from './components/dialogs/ImportNovelDialog'
 import { CreateWorkDialog } from './components/dialogs/CreateWorkDialog'
 import { QuickNameDialog } from './components/dialogs/QuickNameDialog'
+import { ModelKeyDialog } from './components/dialogs/ModelKeyDialog'
 import { KeyboardShortcutsDialog } from './components/dialogs/KeyboardShortcutsDialog'
 import { useEditorStore } from './stores/editor.store'
 import { useShortcut } from './shortcuts/useShortcut'
@@ -498,6 +499,11 @@ function App() {
 
       {/* 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起） */}
       <KeyboardShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {/* 配置模型 key（L0-2 b2 那一个输入框）。开关在 store 里，所以只挂这一份：
+          菜单里的「设置」与 AI 面板那句「还没有配置模型 key」旁边的按钮共用同一个弹窗。
+          挂在这里而不是 UserMenu 内部，是因为未登录时那块菜单根本不存在，而本机后端并不拦他。 */}
+      <ModelKeyDialog />
     </div>
   )
 }

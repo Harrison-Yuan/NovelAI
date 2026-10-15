@@ -30,3 +30,23 @@ export function planUnsentRestore(currentInput: string, unsent: string): UnsentP
 export function isUnsentFailure(gotFirstFrame: boolean): boolean {
   return !gotFirstFrame
 }
+
+/**
+ * 断流时界面上那一句话（`isUnsentFailure` 的反面那一半：收到过帧之后连接断了）。
+ *
+ * 三件事都得对上，缺一句就是假话：
+ * ① 这一轮**已经进去了**（不是"没送出去"，别叫他原样重发——那会让同一句话长出两轮）；
+ * ② 它已经改过的稿子**在盘上**（工具落盘发生在执行那一刻，与这条连接断不断无关）；
+ * ③ 那半段还没说完的回答**没留下来**——硬中断不写 `assistant/message`，
+ *    它从未进过事件流，所以这句**不许**写成"回答已保存，可以继续看"。
+ *
+ * 屏幕上那一轮的终态与「查看改动 / 撤回」那张卡由复核投影带来（`useChatStream` 的 onError），
+ * 这句话只负责让作者知道该去看它们。
+ */
+export function streamBreakNotice(): string {
+  return (
+    '这一轮断在半路（连接断了，不是稿子丢了）。它已经改过的部分留在原处，' +
+    '可以在那一轮下面查看改动或撤回；那段还没说完的回答没有留下来——它没写进记录。' +
+    '想接着往下走就再发一句新的：这一句没有退回输入框，原样重发会让同一句话长出两轮。'
+  )
+}

@@ -8,8 +8,8 @@ import { TaskChangeCard } from './TaskChangeCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { JobsStrip } from './JobsStrip'
 import { getChatSessions, chatApi } from '@/api/chat.api'
-import { modelCatalogApi } from '@/api/model-catalog.api'
-import { pickerFor, type InventoryAnswer } from '@/lib/modelCatalog'
+import { useModelInventory } from '@/hooks/useModelInventory'
+import { openModelKeyDialog } from '@/stores/modelKeyDialog.store'
 import {
   Send,
   Plus,
@@ -24,7 +24,7 @@ import {
   CornerDownLeft,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { planUnsentRestore } from '@/lib/unsentInput'
+import { planUnsentRestore, streamBreakNotice } from '@/lib/unsentInput'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
 
@@ -50,27 +50,16 @@ export function ChatPanel() {
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [continuingTurn, setContinuingTurn] = useState<number | null>(null)
-  // 这一次失败已经以"没送出去 + 原文已退回"的形式喊过了：onUnsent 先于 onError 触发，
-  // 用它把随后那条原始 error.message 压掉，一次失败只说一次。
-  const unsentNoticeRef = useRef(false)
+  // 这一次失败已经以**作者读得懂的那句话**喊过了（"没送出去 + 原文已退回"，或"这一轮断了"）。
+  // onUnsent / onStreamBreak 都先于 onError 触发，用它把随后那条原始 error.message 压掉，
+  // 一次失败只说一次——而 `Failed to fetch` 那句英文正是 onError 里剩下的唯一内容。
+  const announcedRef = useRef(false)
 
   // 模型清单（b1）：可选项、默认选中、"现在能不能发"全部来自后端那一份答复——
   // 而它读的是本机那份用户配置（用户在界面里填的 key）。
-  // 前端这里**不列表也不判可用性**：那两个产地分别在后端的 `desktop_aliases` 与那份文件里。
-  const [inventory, setInventory] = useState<InventoryAnswer | null>(null)
-  const loadInventory = useCallback(async () => {
-    try {
-      setInventory(await modelCatalogApi.getInventory())
-    } catch (error) {
-      // 本机后端没答上（还在启动，或这条路没挂）。**留着上一份答案**：一次抖动不该把
-      // 已经确认过的东西抹成"不知道"。第一次就失败时 `inventory` 还是 null，那一行说实话。
-      console.warn('⚠️ 模型清单没问到:', error instanceof Error ? error.message : error)
-    }
-  }, [])
-  useEffect(() => {
-    void loadInventory()
-  }, [loadInventory])
-  const modelPicker = pickerFor(inventory, selectedModel)
+  // 取数时序与「去配置」判据在 `hooks/useModelInventory`（第一屏 `EmptyEditor` 用同一个），
+  // 这里**不列表也不判可用性**：那两个产地分别在后端的 `desktop_aliases` 与那份文件里。
+  const { picker: modelPicker, needsKey, reload: loadInventory } = useModelInventory(selectedModel)
 
   // 消息列表 = 会话过程投影。历史与实时是同一份形状：切会话时 `open()` 读全量投影，
   // 跑起来之后 SSE 推的补丁往同一份状态上并（见 hooks/useChatStream）。
@@ -89,10 +78,11 @@ export function ChatPanel() {
   } = useChatStream({
     onError: (error) => {
       console.error('Chat error:', error)
-      // 没送出去那一发已经单独喊过了（那条话作者看得见、也还拿得回来）。
-      // 这里再叠一条 "timeout of 30000ms exceeded" 只会把两件事搅成一条天书。
-      if (unsentNoticeRef.current) {
-        unsentNoticeRef.current = false
+      // 已经用人话喊过一发了（没送出去 / 断流）。这里再叠一条原始 error.message
+      // （`Failed to fetch`、`HTTP error! status: 500`）只会把两件事搅成一条天书，
+      // 而作者读不懂那句英文。
+      if (announcedRef.current) {
+        announcedRef.current = false
         return
       }
       toast({
@@ -101,10 +91,20 @@ export function ChatPanel() {
         variant: 'destructive',
       })
     },
+    // 收到过帧之后这条连接断了（第 6 格那一半）。它与"没送出去"必须说**两句不同的话**：
+    // 这一轮已经进去了、稿子可能已经改了一半，叫他原样重发会让同一句话长出两轮。
+    onStreamBreak: () => {
+      announcedRef.current = true
+      toast({
+        title: '这一轮断了',
+        description: streamBreakNotice(),
+        variant: 'destructive',
+      })
+    },
     // 一帧都没收到 = 这轮在后端根本没开始处理（连接被拒 / 499 / 重启空窗里挂到超时）。
     // 那句话只存在于作者手里：输入框是发送时就清空的，不退回就是悄悄吞掉一条。
     onUnsent: (message) => {
-      unsentNoticeRef.current = true
+      announcedRef.current = true
       const plan = planUnsentRestore(useChatStore.getState().currentInput, message)
       if (plan.kind === 'keep') {
         // 作者已经在打下一句：宁可丢上一条，也不能吃掉眼前的字
@@ -562,9 +562,20 @@ export function ChatPanel() {
         </div>
         {/* b1 + 第 6 格：模型不可用时，那一行话必须出现在界面上——
             "模型全灰而没人解释"就是这一格存在的理由。措辞由 `pickerFor` 组装，
-            这里不再自己判"能不能用、为什么不能用"。 */}
+            这里不再自己判"能不能用、为什么不能用"。
+            b2 补的是后半句：那句解释旁边直接给下一步，而不是让作者自己去菜单里找入口。 */}
         {modelPicker.notice && (
-          <div className="mt-1 text-[10px] leading-snug text-warning">{modelPicker.notice}</div>
+          <div className="mt-1 flex items-start gap-2 text-[10px] leading-snug text-warning">
+            <span className="flex-1">{modelPicker.notice}</span>
+            {needsKey && (
+              <button
+                onClick={openModelKeyDialog}
+                className="shrink-0 rounded border border-warning/40 px-1.5 py-0.5 text-[10px] transition-colors hover:bg-warning/10"
+              >
+                去配置
+              </button>
+            )}
+          </div>
         )}
         <div className="mt-2 flex items-center justify-between text-[10px] text-ink-tertiary">
           <span>⇧⏎ for new line</span>

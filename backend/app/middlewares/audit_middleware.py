@@ -16,6 +16,66 @@ from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+#: 这些字段名一旦出现在请求体/响应体里，值**不进审计**。
+#:
+#: 为什么按**字段名**而不是按路径清单：路径清单要求"每新增一个收凭据的端点，有人记得来这里
+#: 加一行"，而那条纪律从来没有被自动执行过——`PUT /api/model-config` 收的是作者自己的模型 key
+#: （BYOK，清单 L0-2 b2），一旦漏加，key 就随 `details` 写进 sqlite，而 sqlite 正是作品备份
+#: 带走的那个文件：一份"备份作品"于是成了一份"备份凭据"。按字段名认则反过来——**新端点默认被保护**，
+#: 只有故意改字段名才会漏，而那会在评审里显眼。
+#:
+#: 顺手补上的两个既成事实：`password` 与 `access_token` 早就在这条链的射程里（登录/注册的请求体、
+#: 认证响应的 token 对）。今天它们没被记下来，不是因为设计对了，而是因为这条链**目前是死的**
+#: （`_get_user_id` 读 `request.state.user`，而它全仓零赋值点 ⇒ 一律不记）。
+#: 也就是说：L0-3 把鉴权接通的那一刻，这批洞会一起通电。现在封住，是为了不给那时留一个"看起来是新 bug"的现场。
+SENSITIVE_FIELDS: frozenset = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "access_token",
+        "refresh_token",
+        "token",
+        "password",
+        "new_password",
+        "current_password",
+        "secret",
+        "client_secret",
+        "authorization",
+    }
+)
+
+#: 脱敏后留在审计里的占位值。刻意不是空串：空串看着像"这个字段本来就没填"，
+#: 会让人以为请求缺参数，而真相是参数有、但被扣下了。
+REDACTED = "[已脱敏]"
+
+
+def redact_credentials(payload: Any) -> Any:
+    """递归地把敏感字段的值换成占位符。纯函数，只认字段名。
+
+    结构原样保留（键还在、层级还在）：审计还要能回答"这次调用带了哪几个参数"，
+    它不能回答的只有"那个参数的值是什么"。
+    """
+    if isinstance(payload, dict):
+        return {
+            key: (REDACTED if isinstance(key, str) and key.lower() in SENSITIVE_FIELDS
+                  else redact_credentials(value))
+            for key, value in payload.items()
+        }
+    if isinstance(payload, list):
+        return [redact_credentials(item) for item in payload]
+    return payload
+
+
+def _redact_raw_text(text: str) -> str:
+    """正文不是 JSON 时，审计里**只留长度**，不留内容。
+
+    没有可靠的办法在一段自由文本里认出"这串是不是凭据"——而这条分支恰恰最容易碰上
+    自由文本（收 key 的口被误调成 `text/plain`、或厂商错误正文被原样回传）。
+    宁可让审计少一条正文，也不能"因为解析失败所以整串记下"。
+    """
+    return f"[非 JSON 正文，已省略 {len(text or '')} 字符]"
+
+
 # 资源ID解析正则表达式
 API_PATTERN: Dict[str, Dict[str, Any]] = {
     r"/api/v1/works/(\d+)": {
@@ -138,9 +198,12 @@ class AuditMiddleware(BaseHTTPMiddleware):
         
         if request_body:
             try:
-                details["body"] = json.loads(request_body)
+                details["body"] = redact_credentials(json.loads(request_body))
             except:
-                details["body"] = request_body
+                # 不是 JSON 的正文照样要过一遍：**整串原始文本本身就可能是个凭据**
+                # （收 key 的口被误调成 text/plain 时就是这个形状）。宁可让审计少一条正文，
+                # 也不能在这里"因为解析失败所以原样记下"。
+                details["body"] = _redact_raw_text(request_body)
         
         # 获取客户端信息
         ip_address = self._get_client_ip(request)
@@ -156,7 +219,9 @@ class AuditMiddleware(BaseHTTPMiddleware):
         if self.include_response and hasattr(response, "body"):
             try:
                 response_body = response.body.decode()
-                details["response"] = json.loads(response_body)
+                # 响应一样要过：**认证类端点的响应体整个就是凭据**（access/refresh token 对）。
+                # 今天它没被记，同样只是因为这条链是死的。
+                details["response"] = redact_credentials(json.loads(response_body))
             except:
                 pass
         

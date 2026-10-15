@@ -9,9 +9,26 @@
  * 于是这里也**不再有任何**"窗口长度取自后端"的对拍——留着它就是在给一个不存在的概念写测试。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, test } from 'node:test'
 
-import { pickerFor, type InventoryAnswer, type ModelEntry } from './modelCatalog.ts'
+import { needsModelKeySetup, pickerFor, type InventoryAnswer, type ModelEntry } from './modelCatalog.ts'
+
+/** 读组件源码（与 `rightPanel.test.ts` 里那条读 RightToolbar.tsx 的封条同一种写法）：
+ *  这个仓的 `test:lib` 只有 node --test、没有 React 渲染夹具，而"入口在不在"恰好是
+ *  一次删改就能弄丢、且丢了**不报错**的东西——只是那颗按钮没了、那一行话没人补。 */
+function sourceOf(relPath: string): string {
+  return readFileSync(fileURLToPath(new URL(relPath, import.meta.url)), 'utf8')
+}
+
+/** 只留代码，剥掉注释（块注释含 JSX 里那种花括号包起来的写法、以及整行双斜杠）。
+ *  与后端那条 AST 封条同一条规矩：**认动作，不认文本提及**。
+ *  留着注释会两头都错——注释里写了"还没有配置模型 key"会被判成"组件重述了措辞"，
+ *  而代码被删掉、注释留着时，"必须存在"那几条会照样绿（一条自证的封条）。 */
+function codeOnly(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+}
 
 const FLASH: ModelEntry = {
   alias: 'test-flash',
@@ -129,5 +146,81 @@ describe('没配 key 时', () => {
     assert.equal(picker.canSend, false)
     assert.match(picker.notice, /还没有关于模型可用性的答复/)
     assert.match(picker.notice, /本地稿子照常能写能看/)
+  })
+})
+
+describe('什么时候该给「去配置」那个下一步（b2）', () => {
+  test('"还没配 key"与"配过但读不出来"都给：要做的动作是同一个', () => {
+    assert.equal(
+      needsModelKeySetup(
+        answer({ availability: 'unconfigured', reason: 'no_model_key', models: [], default: null })
+      ),
+      true
+    )
+    assert.equal(
+      needsModelKeySetup(
+        answer({
+          availability: 'unconfigured',
+          reason: 'config_unreadable',
+          detail: '不是合法的 JSON（JSONDecodeError）',
+          models: [],
+          default: null,
+        })
+      ),
+      true
+    )
+  })
+
+  test('后端还没答时不给：那一句讲的是"没答上来"，不是"缺 key"', () => {
+    assert.equal(needsModelKeySetup(null), false)
+  })
+
+  test('ready 却不给默认项时不给：那份配置没坏，叫他改它就是把人支去查错的地方', () => {
+    assert.equal(needsModelKeySetup(answer({ default: null })), false)
+  })
+
+  test('ready 却列不出任何一项时也不给（后端答得不成立，界面上没有能填的东西）', () => {
+    assert.equal(needsModelKeySetup(answer({ models: [], default: null })), false)
+  })
+})
+
+/**
+ * b2 的入口封条：那一行话与那颗按钮必须**同时**出现在两处屏幕上。
+ *
+ * 为什么要钉源码：`ChatPanel` 只在有作品时才挂载，而"作者第一次打开应用"那一屏是
+ * `EmptyEditor`。子代理交付时只接了 ChatPanel + UserMenu，我读源码才发现第二处入口对
+ * 目标人群根本不存在——这类洞只有"入口在哪个文件里"这一层能挡住，纯函数测试看不见挂载条件。
+ */
+describe('封条：两处屏幕都得有那个入口', () => {
+  const EMPTY_EDITOR = codeOnly(sourceOf('../components/editor/EmptyEditor.tsx'))
+  const CHAT_PANEL = codeOnly(sourceOf('../components/chat/ChatPanel.tsx'))
+
+  for (const [name, src] of [
+    ['EmptyEditor.tsx（作者第一次打开那一屏）', EMPTY_EDITOR],
+    ['ChatPanel.tsx（有作品那一屏）', CHAT_PANEL],
+  ] as const) {
+    test(`${name} 问清单、并按 needsKey 给出去配置按钮`, () => {
+      assert.match(src, /useModelInventory/, '清单要从同一个 hook 来，别各写一遍取数时序')
+      assert.match(src, /needsKey/, '「去配置」的判据要出自 needsModelKeySetup，不在组件里重述')
+      assert.match(src, /openModelKeyDialog/, '同一屏就得给下一步，不能只报坏消息')
+      assert.match(src, /picker\.notice|modelPicker\.notice/, '那一行话要用 pickerFor 组装的 notice')
+    })
+  }
+
+  test('入口不许无条件挂着：配好 key 之后那一屏要回到安静', () => {
+    // EmptyEditor 里画 notice 的那一段必须被 needsKey 门控，否则配好之后还在喊"没配 key"
+    assert.match(EMPTY_EDITOR, /needsKey\s*&&[\s\S]*picker\.notice/)
+  })
+
+  test('判据与措辞不许在组件里重述：那一句"还没有配置模型 key"只许住在 modelCatalog.ts', () => {
+    // 组件里再写一遍就有两套字：加一档原因时迟早有一处漏（与后端八档那条同一理由）
+    const noRestatement = [
+      EMPTY_EDITOR,
+      CHAT_PANEL,
+      codeOnly(sourceOf('../hooks/useModelInventory.ts')),
+    ]
+    for (const src of noRestatement) {
+      assert.doesNotMatch(src, /还没有配置模型 key/)
+    }
   })
 })

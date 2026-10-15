@@ -6,6 +6,7 @@ from app.api.endpoints import (
     wechat_login,  # 💬 微信扫码登录
     inference,  # 🔀 推理网关：OpenAI 兼容的转发（gateway 角色白名单里唯一认领的一条）
     model_catalog,  # 📋 桌面端问"平台现在能服务哪些模型"（3b；**不**在网关白名单里——它是问的一方）
+    model_config,  # 🔑 用户自带 key 的读写与验真（b2；全仓**唯一**收到凭据的请求体，见审计脱敏）
     name_generator, settings, graph_relationships, global_index, global_index_sse, project, jobs,
     # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
@@ -34,6 +35,9 @@ api_router.include_router(name_generator.router, prefix="/name-generator", tags=
 # 📋 桌面侧模型清单（`GET /api/models`）。它**不在网关白名单里**：网关是答的一方，
 # 桌面端是问的一方，两条挂在一起就成了"网关自己也有一份本机清单"——那正是 3b 要断掉的方向。
 api_router.include_router(model_catalog.router, tags=["model-catalog"])
+# 🔑 模型配置的读写口（`/api/model-config`）。同样**不进网关白名单**：它管的是这台机器上的
+# 用户 key，网关那侧没有"本机配置"这个概念。挂在一起会让网关进程也开出一个能写本机凭据的口。
+api_router.include_router(model_config.router, tags=["model-config"])
 api_router.include_router(settings.router, tags=["settings"])
 # 手填角色关系已并入世界圣经的角色条目（characters_new 的 /characters/relationships/*）
 api_router.include_router(graph_relationships.router, tags=["graph-relationships"])

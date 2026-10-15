@@ -5,6 +5,7 @@ import { authApi } from '@/api/auth.api'
 import { tokenSecureStore } from '@/utils/tokenSecureStore'
 import { LoginDialog } from '@/components/dialogs/LoginDialog'
 import { BindWechatDialog } from '@/components/dialogs/BindWechatDialog'
+import { openModelKeyDialog } from '@/stores/modelKeyDialog.store'
 
 export function UserMenu() {
   // 与首页 Dashboard 使用相同的逻辑：直接从 authStore 获取 name
@@ -109,8 +110,11 @@ export function UserMenu() {
             </button>
             <button
               onClick={() => {
-                // TODO: 打开设置页面
+                // 「设置」目前只有这一格可给：BYOK 之后作者在这台机器上唯一要配的东西
+                // 就是模型 key（`base_url`/模型 id/静态事实都内置，界面不给改）。
+                // 弹窗挂在 App 上（见 stores/modelKeyDialog.store.ts），这里只是唤起。
                 setShowMenu(false)
+                openModelKeyDialog()
               }}
               className="w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2 transition-colors"
             >

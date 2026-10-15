@@ -117,6 +117,30 @@ class LLMConfig:
         },
     }
 
+    #: provider 级别的**展示事实**（界面上那一句"去哪拿 key"、显示名）。
+    #: 与 key、base_url 一样属于"内置、不给用户编辑"的那一类（清单 v3.0 换尺子第 1 条）：
+    #: 作者只需要知道去哪儿申请、这一家大概什么价，不需要在我们的界面里重新发明一个 provider。
+    #: 单独一层（而不是塞进 `MODEL_MAPPING` 的每一条）：同一把 key 下的多个别名共用这些字段，
+    #: 抄三遍就有三个产地，改 URL 时漏一处的症状是"三个入口有两个还指向旧页面"。
+    #:
+    #: `offers_setup` = 这一家**要不要出现在设置页**。刻意不是"内置了就都摆出来"：
+    #: `MODEL_MAPPING` 里还挂着 openai 那三个别名，但它们在 BYOK 形态下既没有可靠定价、
+    #: 也没有做过一次真验实，把输入框摆出去等于给作者一个"照着做就会失败"的入口，
+    #: 而最坏的一下是他把 DeepSeek 的 key 粘进 OpenAI 那格——后端会照存并去 OpenAI 验，
+    #: 回来说的一句他看不懂的话。上线形态只支持 DeepSeek；要加一家，先补齐它的定价与验实。
+    PROVIDER_PRESENTATION = {
+        "deepseek": {
+            "display_name": "DeepSeek",
+            "key_page_url": "https://platform.deepseek.com/api_keys",
+            "offers_setup": True,
+        },
+        "openai": {
+            "display_name": "OpenAI",
+            "key_page_url": "https://platform.openai.com/api-keys",
+            "offers_setup": False,
+        },
+    }
+
     @classmethod
     def get_default_model(cls) -> str:
         return cls.DEFAULT_MODEL

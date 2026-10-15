@@ -68,6 +68,10 @@ interface UseChatStreamOptions {
   /** 这一轮**一个事件都没收到**就断了：后端没开始处理它（连接被拒 / 499 / 超时）。
    *  那句话只存在于作者手里，退回输入框由外围负责 —— 详见 `send` 里那条判据。 */
   onUnsent?: (message: string) => void
+  /** 反面那一半（上线清单第 6 格）：**收到过帧之后**这条连接断了。
+   *  这一轮已经进去了、稿子可能已经被改了一半，所以绝不该和"没送出去"共用一句"请重发"。
+   *  那句话的措辞在 `lib/unsentInput.ts` 的 `streamBreakNotice()`。 */
+  onStreamBreak?: () => void
   /** 后端发来的会话号第一次现身时告诉外围（新会话的号是后端起的，见 `adopt`）。
    *  外围据此把"我在看哪条会话"对上号：后续轮次要续用同一个文件。 */
   onSessionAdopted?: (sessionId: string) => void
@@ -75,6 +79,15 @@ interface UseChatStreamOptions {
 
 /** 投影复核失败后的重试间隔（首试之后 2s、6s 各一次；见 `hydrate`） */
 const HYDRATE_RETRY_MS = [2000, 6000]
+
+/** 断流之后隔多久去读那份权威投影。
+ *
+ *  不是随手取的：客户端断开时，后端的收尾（生成器 `finally` 里把这条会话从取消树上摘掉）
+ *  与这一轮任务的取消几乎是同时发生的。而"补上 `turn/end(interrupted)`"这件事发生在
+ *  **有人打开这条会话的事件流**时，且要求此刻**没有活着的写入方**——
+ *  抢在那之前读，修复不会跑，屏幕上那一轮就永远没有终态（转圈不停、改动卡也不出现）。
+ *  `cancel()` 里那个 400ms 是同一个理由，这里取同一量级。 */
+const STREAM_BREAK_HYDRATE_DELAY_MS = 600
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
   const [transcript, setTranscript] = useState<TranscriptState>(emptyTranscript)
@@ -307,7 +320,22 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             // 一帧都没收到 = 这轮在后端根本没开始处理（连接被拒、499、挂在重启空窗里
             // 直到超时）。那句话只存在于作者手里，退回去别让它悄悄消失（判据在
             // `lib/unsentInput.ts`：收到过帧的属于断流，不许退回，否则会诱导重发一遍）。
-            if (isUnsentFailure(gotFirstFrame)) options.onUnsent?.(message)
+            if (isUnsentFailure(gotFirstFrame)) {
+              options.onUnsent?.(message)
+            } else {
+              // 断流那一半（第 6 格）：作者需要一句与"没送出去"**不同**的话，
+              // 还需要屏幕上那一轮拿到终态。硬中断不写 `assistant/message` 也不写 `turn/end`，
+              // 闭合发生在"下一次有人打开这条会话的事件流"时（后端补 interrupted）。
+              // 所以这里主动去打开它一次：不这么做，那一轮就一直挂着转圈、
+              // 没有终态徽章、也没有「查看改动 / 撤回」那张卡——而那才是"稿子还在不在"的答案。
+              options.onStreamBreak?.()
+              // 只有**这一轮**还轮到在场时才折：作者要是已经发了下一句，
+              // 那次延迟读会把上一轮盘上的样子盖在新那一轮的实时流上（同一个会话、同一个号）。
+              const brokenGen = streamGenRef.current
+              setTimeout(() => {
+                if (streamGenRef.current === brokenGen) void hydrate(sid || sessionIdRef.current)
+              }, STREAM_BREAK_HYDRATE_DELAY_MS)
+            }
             options.onError?.(err)
           },
         }
@@ -321,7 +349,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       setIsStreaming(false)
       options.onError?.(err)
     }
-  }, [handleSSEEvent, options, setActive])
+  }, [handleSSEEvent, hydrate, options, setActive])
 
   /** 断开前端连接；后端由调用方的 cancelSession 通知，之后用投影复核拿回权威状态 */
   const cancel = useCallback(async () => {

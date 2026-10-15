@@ -60,10 +60,13 @@ cp .env.example .env      # there is no model-key entry in here any more
 ```
 
 The model key lives in a **machine-level** config file (deliberately a different thing from the
-work library: exporting, backing up or sharing a novel never carries the key with it):
+work library: exporting, backing up or sharing a novel never carries the key with it).
+You fill it in **from the app** — click "配置模型 key" (the button on the first screen, or the entry
+in the user menu at the top right); pasting a key triggers a real verification request right there.
+No restart, no file to edit:
 
 ```bash
-# ~/.novelai/model_config.json   (0600; no process restart needed after editing)
+# it lands in ~/.novelai/model_config.json (0600), but you do not have to write it by hand
 {
   "version": 1,
   "providers": {
@@ -72,9 +75,10 @@ work library: exporting, backing up or sharing a novel never carries the key wit
 }
 ```
 
-> ⚠️ For now this file must be **written by hand**. Checklist item b2 replaces it with a single
-> input box in the app (paste + verify immediately + a cost preview). Rationale and the build
-> order live in [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0, L0-2).
+> Hand-editing still works (no restart needed), but prefer the UI: that input box sends one real
+> request and turns the vendor's rejection into a plain sentence per bucket (key rejected / out of
+> balance / rate limited / unknown model / network). Rationale and the build order live in
+> [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0–v3.2, L0-2).
 
 One request is enough to check the chain:
 

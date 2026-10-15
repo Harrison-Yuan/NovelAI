@@ -207,13 +207,21 @@ def _write_keys(keys: Dict[str, str]) -> None:
 
 
 def set_api_key(provider: str, key: str) -> None:
-    """配一把 key。空 key 不是配置——要清掉请走 `clear_api_key`（否则"保存了一个空的"会伪装成"配好了"）。"""
+    """配一把 key。空 key 不是配置——否则"保存了一个空的"会伪装成"配好了"。
+
+    ⚠️ 这句话会**原样出现在界面上**（端点把它放进 400 的 message），所以它是写给作者看的，
+    不是写给调用本函数的人看的：不许出现函数名、参数名、Python 的 `repr` 列表。
+    上一版写的是"要撤掉请用 clear_api_key"，作者读到的是一个他从未见过的英文标识符。
+    """
     name = (provider or "").strip().lower()
     if not name:
-        raise ValueError("provider 不能为空（key 是按 provider 存的，不是按模型别名存的）")
+        raise ValueError("没说要给哪家配 key。请从界面上的那张卡片里粘贴 key。")
     value = (key or "").strip()
     if not value:
-        raise ValueError(f"{name} 的 key 是空的：要撤掉请用 clear_api_key，别存一把空 key")
+        raise ValueError(
+            "粘进来的 key 是空的（大概是复制或粘贴时没带上内容）。"
+            "要撤掉已经配好的 key，请点「清除」，不用留一个空的在这里。"
+        )
 
     keys = dict(api_keys())
     keys[name] = value
