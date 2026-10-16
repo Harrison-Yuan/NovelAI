@@ -5,9 +5,82 @@
 > **"这台机器能不能作为一门生意开起来"**。两件事的判据不同，完成度也不同——
 > 前者大体完成，后者接近零。**不要用前者的完成度推断后者**（这是本文存在的主要理由）。
 
-**版本**：v3.7 / 2026-10-16（v1.1–v1.4 落在 10-13，v1.5–v3.1 落在 10-14，v3.2–v3.5 落在 10-15，v3.6–v3.7 落在本日）。
+**版本**：v3.8 / 2026-10-16（v1.1–v1.4 落在 10-13，v1.5–v3.1 落在 10-14，v3.2–v3.5 落在 10-15，v3.6–v3.8 落在本日）。
 所有结论来自当日的三路只读调研 + 逐条读码复核，附文件与行号。
 标注「推论」的地方是代码读出来但未实测的判断，不当事实用。
+
+**v3.8 的变化**：**L0-5 第二格（撤三处谎）落地**，而动手前的实测**推翻了我自己 v3.5 写下的两条**——
+按本仓规矩先改本文，再动代码：
+
+🔴 ~~"README 教作者用 Git 备份，同批生成的 `.gitignore` 却把 `.novelai/backups/` 与 `exports/` 排除在外
+⇒ 作者照着做，**备份根本进不了版本控制**"~~ —— **这句不成立**。实测（真 `git init` + 真生成物 + 真写一章存一版）：
+`git status --porcelain --ignored` 里被排除的真实文件数 = **0**，8 个文件全部进了版本库，
+**含 `.novelai/chapter_versions/` 里那份历史快照**。原因很简单：那两个目录**压根不会被生成**
+（`get_backups_dir` / `get_exports_dir` / `get_cache_dir` 三个 getter 全仓零调用方，
+`STANDARD_DIRS` 早在 v 之前那轮就缩成 `chapters/` + `.novelai/` 两个根）。
+⇒ 所以真实的病灶不是"挡住了作者的备份"，而是**三条排除不存在的目录的死规则**——
+与本仓刚清掉的 `uv.lock` / `alembic/versions/*.py` 那两条同形：**它不挡任何东西，只误导读它的人，
+并且埋一颗雷**：哪天真实现 `.novelai/backups/`，那条规则会在没人注意的那一刻把备份排除掉。
+好消息也被实测钉住了：**README 教的那句"可以用 Git 进行版本控制"今天真的管用** ⇒ 它不该被撤掉，
+该被**写实**（拷走目录/一次提交保住的是稿子与版本历史；带不走的是应用数据目录里的账号与跨作品账目）。
+
+🔴 ~~"正文是普通文件（`project.json` 的 `structure.chapters_dir = "chapters"`）"~~ —— 结论对，**依据取错了**：
+那个键全仓零读者，代码用的是常量 `chapter_identity.CHAPTERS_DIR_NAME`。
+⇒ 顺手撞出 `project.json` 里 `settings` 与 `structure` **两段共 9 个键全是写了没人读**
+（写它的只有 `_create_project_config` 一处，读它的代码一个都没有，前端也一次都没读过）。
+其中 `auto_backup: true` / `backup_interval_minutes: 30` 是本格的靶心——**对作者明写一个不存在的功能**；
+而 `auto_save` / `index_auto_build` 是另一种害：它们**碰巧**说的是真话（自动保存与索引刷新确实存在），
+但不由这两个键承载，留着就是让下一个人以为"改这个键能关掉它"。
+
+撤的四处（都按"确定没用的整条删掉"，不做兼容、不留开关）：
+① `project.json` 的 `settings` 与 `structure` 两段**整段删掉**；
+② 项目 `.gitignore` 模板里 `.novelai/cache/`、`.novelai/backups/`、`exports/` 三条死规则删掉
+  （`*.tmp` / `*.bak` / `.DS_Store` / `Thumbs.db` 这些管的是真会出现的垃圾文件，留着）；
+③ README 模板把"定期备份项目"这句空话换成**可操作的事实**（备份=拷走这个文件夹/一次 Git 提交，
+  保的是 `chapters/` 与 `.novelai/chapter_versions/`，带不走的是 `~/.novelai/` 里的账号与账目）；
+④ `background_tasks.py:80` 那句"作品的备份/导出/随手分享都不会把它带出去"（它约束一条不存在的链路）
+  改成它想说的真事实：模型 key 存在 `~/.novelai/model_config.json`，**在作品目录之外**，
+  所以拷走/分享作品目录天然带不走它。
+🔎 **动手时又撞出同一族的第五处**（判据相同，所以一并撤）：`.novelai/config/settings.json`
+——建作品时写的一份"用户设置"（editor / ai_assistant / index / export 四组），实测**全仓零读者**：
+`StorageConfig.get_settings_path` 除了写它这一行再无调用方，前端一次都没读过。
+它比 `project.json` 里那两个键更会误导：文件里写着 `theme: dark`、`model: deepseek`、
+`export.include_metadata`，每一行都像"改了这里就生效"，而主题在 Electron 侧、模型 key 在
+`~/.novelai/model_config.json`、导出根本没有链路。⇒ 写它的那一步与那个 getter **整条删掉**；
+老作品盘上那份文件不动（零读者 ⇒ 无行为变化，不做兼容）。
+⚠️ 但**搬运它的东西要留着**：`backend/scripts/migrate_storage.py` 仍会搬这份既有文件，
+`tests/test_author_decisions.py` 仍拿它当"作品里一个非章节文件"来写——那都是既有事实，不是承诺。
+
+**封条的形状**（仿本仓已有的 `test_project_structure.py::test_standard_dirs_have_owners`——
+"每一项都得有人用"是同一把尺子）：`RETIRED_CONFIG_SECTIONS` / `RETIRED_PROMISE_KEYS` /
+`RETIRED_IGNORE_RULES` / `RETIRED_ARTIFACT_FILES` 四张"已经撤掉的东西"清单钉死不许回来；
+`.gitignore` 那三条不许回来，而垃圾文件那几条**必须留着**（防"删过头"）；
+README 用两条判据钉形状而不是措辞：**讲备份的那一节必须同时给出"保什么"（点名 `chapters/` 与
+`chapter_versions`）与"怎么做"（拷走 / Git）**——将来重写文案不该红，退化成"记得常备份哦"必须红；
+**README 那句"用 Git 提交一次也算备份"用真 git 验**（稿子、顺序表、版本历史快照都必须
+出现在"会被带进版本库"那一半里，且没有任何真实文件被排除）。
+为什么不自己写一份 `.gitignore` 匹配器：那等于第二套真相，它会与真 git 漂开。
+
+四条**守卫自己的守卫**（每条都对应一次真摔过的坑，见"验证工具"那十条）：
+· **阳性对照**：往 `.gitignore` 里临时加一条真能挡住 `chapters/` 的规则，同一段读法**必须**报出被挡的文件
+  ——否则"没有文件被排除"的全绿可能只是读不懂 `git status` 的 `!! ` 前缀；
+· **扫描面不许缩小**：假承诺键既可能住在后端也可能被前端读，`PROMISE_SCAN_ROOTS` 钉成
+  `{后端 app, 前端 src}` 的**集合相等**，而不是"遍历它验存在"（后者少一项照样绿）；
+· **判据形状不许漂**：只认引号里的键形状（`"auto_backup"`），注释里提到这个名字不算违规——
+  这条也配了反向用例（塞进去的假键必须被抓、写成注释的必须不抓）；
+· **清单不许清空**：`test_the_retired_lists_are_not_emptied`——把基线清零、把扫描根减一项，
+  测试都会立刻全绿，而它守的东西已经没人守了。
+⚠️ 顺带更正一条**测试自己在骗人**的写法：`test_work_identity.py` 原先用
+`config["settings"]["auto_save"]` 来验"改名不会顺手重写别的段"——拿一段**死数据**当"别的段"，
+验的其实是空气。已换成 `created_at`（改名不许动它）。
+
+⚠️ **一条判据上的区分，记下来免得下一格搞混**：`get_backups_dir` / `get_exports_dir` 这两个 getter
+是**未接线的内部能力**（第三格"导出/恢复"要接的就是它们），不是**对外承诺** ⇒ 本格不删它们；
+要删的是"README/`.gitignore`/`project.json` 里对作者明写出来的那部分"。
+
+**验证**：`tests/test_project_structure.py` 从 9 条长到 **13 条**（新增的正是上面那一族），
+`tests/test_work_identity.py` 里那条假探针已换掉；**13 条变异全杀**（读数记在 L0-5 那一格）；
+后端全套 **1568 passed**、发布门禁**五步全绿**、lint 台账仍是 185 条（本轮没引一条新债）。
 
 **v3.7 的变化**：**L0-5 第一格（静默丢稿）实测成立并修掉**。形状是"当场拒 + 说人话"，
 不是"记一条没人看的日志"——这条传统本仓早有（`test_chapter_write_gate.py`、`PinnedLimitReached`），
@@ -431,7 +504,7 @@ BYOK 之后**失去商业理由**（3d 降级为"给用户看他自己烧了多�
 · **实测推翻推论时先改本文再动代码**，不许把不符留成静默偏差；
 · 行号会漂，以符号为准。
 
-**验证工具自己的九条规矩**（每条都是踩出来的，不是设计时想出来的）：
+**验证工具自己的十条规矩**（每条都是踩出来的，不是设计时想出来的）：
 · **形状封条按 AST 认动作，不许文本扫**——文本扫第一条命中的永远是"讲道理的那句 docstring"
   （3c-1 的 `startswith("Bearer` 一次、3b 的 `MODEL_MAPPING` 一次，同一坑踩了两次）；
   ⚠️ **b2 又给出一个新变体**：没有 AST 可用时（读 TS/TSX 源码那种封条），光把注释剥掉、
@@ -470,6 +543,15 @@ BYOK 之后**失去商业理由**（3d 降级为"给用户看他自己烧了多�
   (b) 在副本/worktree 里跑，(c) 明确接受"这一步可能改状态"并准备好回滚。
   顺带一条同源的：`open`/`&` 起的长进程会被短命令回收，"秒退 + 空日志"**不等于程序起不来**
   ——这次打包产物的后端就是这么被我误判了一次，换成长驻会话后它跑得好好的。
+· **变异要先验它"打歪的确实是那一条判据"**（v3.8，动手前自查出来的）：第一版 harness 里
+  "README 备份段退化成空话"那条变异只替换了**标题行**，而判据读的是整节内容 ⇒ 段里其余行还在，
+  测试照样全绿。**若当时直接把"没红"报成"封条无牙"，下一步就会去改一条本来正确的封条**——
+  这是第八条（先怀疑测量工具本身）在变异环节的 reproducing。⇒ 两条规矩：
+  (a) 每条变异要写明它模拟哪一种**真实回归**，并优先做整段替换而不是只碰外壳；
+  (b) 删除型变异（替换成空串）的"改动确实落盘"校验要**反过来**验 `old not in after`，
+      因为 `"" in text` 恒真，照抄插入型的校验就等于没校验。
+  这一格最终的 13 条里，同一条判据的三个方向（整节不见／只有空话／点名路径却不给做法）各杀一次，
+  才敢说那条 README 封条读得懂自己在读什么。
 
 ---
 
@@ -1460,10 +1542,14 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
 
 ### L0-5 ◐ 不可逆损失防线：作品备份与容量（本地作品形态下的唯一防线）
 
-**进度（v3.7）**：第一格**静默丢稿**已实测并修掉（`_backup` 现在当场拒、四个端点回人话、
-前端两条保存通路都必须让作者看见"没存成"）；剩下**撤三处谎**与**真防线＋容量/GC**两格。
+**进度（v3.8）**：第一格**静默丢稿**（v3.7）与第二格**撤三处谎**（v3.8，实测后清到五处）都已交付；
+只剩第三格**真防线（导出/恢复）＋容量/GC**。这一格剩下的部分从此不再是"文档对不对"，
+而是"功能有没有"——它的形状由 `get_backups_dir` / `get_exports_dir` 那两条待接的 getter 决定。
+前两格留下一个共同的读数值得单独记：**作者今天靠自己就能保住稿子**——拷走项目文件夹或
+对它做一次 Git 提交，都能把正文、顺序表与版本历史快照一起带走（实测被排除的真实文件数 = 0）。
 
-网关帮不了磁盘故障与误删。现状更难看一点：**对外承诺了一个不存在的功能**。
+网关帮不了磁盘故障与误删。而这一格开局的状况更难看一点：**对外承诺了一个不存在的功能**
+（v3.8 已全部撤掉，撤的过程见下面那段实测与文首的 v3.8 变化）。
 
 #### v3.5 追加实测（开真人前的下一格，读数先钉住）
 
@@ -1471,16 +1557,23 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   `project_manager.py:244-245` 往 `project.json` 写 `auto_backup: True / backup_interval_minutes: 30`
   ——**只有这两处写、全仓零读取方**；`get_backups_dir`（`storage_config.py:150`）与
   `get_exports_dir`（`:182`）——**只有定义、零调用方**（`app/api/` 里也没有任何导出/备份端点）。
-- 🔴 **新撞出一条自相矛盾**（比"没实现"更具体）：同一批代码生成的项目里，
+  ⚠️ v3.8 补一条同形读数：`get_cache_dir`（`:142`）**也零调用方** ⇒ `.gitignore` 里连
+  `.novelai/cache/` 那条都是死规则（三条一起撤）。
+- 🔴 ~~**新撞出一条自相矛盾**（比"没实现"更具体）：同一批代码生成的项目里，
   用户 README（`project_manager.py:311-312`）教作者"**定期备份项目**"+"可以使用 Git 进行版本控制"，
   而它同时生成的 `.gitignore`（`:322-323,335`）把 **`.novelai/backups/` 和 `exports/` 排除在 Git 之外**
-  ⇒ 作者照着自己写的说明去做，**备份根本进不了版本控制**。两份都是我们生成的文件，互相打架。
+  ⇒ 作者照着自己写的说明去做，**备份根本进不了版本控制**。~~
+  ⇒ **v3.8 实测推翻**：那两条排除的是**根本不会被生成的目录**，真实被排除的文件数 = **0**，
+  稿子与版本历史快照都进得了版本库（读数见文首 v3.8 那段）。病灶降级为"**死规则 + 埋雷 + 误导读者**"，
+  仍然是要撤的谎，但**不是**"作者的备份会落空"那一种。
 - 🔴 还有一处注释**把不存在的链路当成事实来划边界**：`background_tasks.py:80`
   "作品的备份/导出/随手分享都不会把它带出去"——它在约束一个还没有的功能。
-  记下来是因为这类句子会诱导下一个人以为那条链存在（本仓反复清的就是这一类）。
-- ✅ **决定这一格形状的好消息**：正文是**普通文件**（`project.json` 的 `structure.chapters_dir = "chapters"`，
-  在项目根，不在 `.novelai/` 里）⇒ 作者今天用 Finder 拷走项目文件夹，就等于保住了**稿子本身**
-  （版本历史快照也在 `.novelai/chapter_versions/` 下，一并被拷走）。
+  记下来是因为这类句子会诱导下一个人以为那条链存在（本仓反复清的就是这一类）。✅ v3.8 已改成它想说的真事实。
+- ✅ **决定这一格形状的好消息**：正文是**普通文件**（~~`project.json` 的 `structure.chapters_dir = "chapters"`~~
+  ——v3.8 更正依据：那个键**零读者**，代码用的是常量 `chapter_identity.CHAPTERS_DIR_NAME`；
+  实测新建作品盘上就是 `chapters/` + `.novelai/config/`），在项目根、不在 `.novelai/` 里
+  ⇒ 作者今天用 Finder 拷走项目文件夹，就等于保住了**稿子本身**
+  （版本历史快照也在 `.novelai/chapter_versions/` 下，一并被拷走，且实测**它也进得了 Git**）。
 - ⚠️ 但"拷文件夹"**不是全量还原**：跨作品的东西在 SQLite（`~/.novelai/novelai.db`，L0-1 实测过它装着
   `works` / `payments` / `deepseek_calls`）——那部分**带不走也不该由作品目录带**。
   ⇒ 所以本格的次序是：**① 撤掉那三处谎并把"拷走项目目录保的是什么"写清楚**（几乎纯文本，当天能完），
@@ -1491,16 +1584,32 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   正文一字不写、接口回 409 人话、前端 ⌘S 与防抖都把那句摊到作者眼前。
   判据与封条在 `tests/test_chapter_backup_gate.py`（16 条，14 条变异全杀，含缺陷本体那一条）。
 
+- ✅ **v3.8 交付读数**（同一支探针跑改前/改后各一次：临时作品 + 真 `git init`）：
+  改前 `project.json` 的 `settings` = `{"auto_save": true, "auto_backup": true, "backup_interval_minutes": 30, "index_auto_build": true}`，
+  改后 = 这一段不存在；`.gitignore` 模板里三条死规则消失。而 `git status --porcelain --ignored`
+  两边都是**被排除的真实文件数 = 0**，`chapters/chapter_00001_*.md`、`.novelai/chapters.json`、
+  `.novelai/chapter_versions/chapter_00001/{manifest.json, v001_*.md}` 全在"会被带进版本库"那一半里
+  ⇒ 撤掉的是死规则，**没有顺手把作者真正能用的那条备份路挡掉**（这一条是"删过头"的反向对照）。
+  13 条变异全杀：把 `settings` 段加回来、把 `structure` 段加回来、三条死规则加回来、
+  **加一条真能挡住 `chapters/` 的排除**、README 备份段整节不见、退化成"定期备份项目"空话、
+  点名路径却不给做法、`.gitignore` 删过头、`settings.json` 又生成出来、扫描面缩小、
+  键形状判据放宽、git 的 `!! ` 读法失效、`RETIRED_CONFIG_SECTIONS` 被清空。
 - [x] **旧版没保住就不许覆盖正文**（v3.7 交付）：`chapter_store._backup` 抛专用类型
   `VersionBackupFailed`；`/chapters/save`、`/chapters/rename`、`/chapter/rollback`、
   `/chapter/proposals/apply` 共用一处措辞回 `409 reason=version_backup_failed`；
   整任务撤回把它报进 `result.blocked`（不进 `restored`）；采纳被拒时**提案不被消费**；
   前端 `src/lib/saveRejection.ts` + `noteSaveOutcome` 保证"没存成"看得见
+- [x] **撤三处谎**（v3.8 交付，动手时又清掉同族第五处）：`project.json` 的 `settings` + `structure` 两段整段删掉
+  （9 个键全仓零读者，其中 `auto_backup` / `backup_interval_minutes` 是明写的假承诺）；
+  项目 `.gitignore` 模板里 `.novelai/cache/`、`.novelai/backups/`、`exports/` 三条死规则删掉；
+  用户 README 把"定期备份项目"换成可操作的事实（拷走这个文件夹 / 一次 Git 提交 = 稿子 + 版本历史，
+  带不走的是 `~/.novelai/` 里的账号与跨作品账目）；`background_tasks.py` 那句约束不存在链路的注释改成真事实；
+  外加只写不读的 `.novelai/config/settings.json` 整条停掉（连 `StorageConfig.get_settings_path`）。
+  封条在 `tests/test_project_structure.py`（四张 `RETIRED_*` 清单 + `.gitignore` 三条死规则 +
+  **用真 git 验 README 那句话管不管用** + 四条"守卫自己的守卫"）
 - [ ] 整本导出 / 恢复到某时刻：`get_backups_dir` / `get_exports_dir`
   （`storage_config.py:151,183`）**零调用方**；`app/api/` 里没有任何"导出整本书 / 备份作品"的端点
-- [ ] 撤谎或兑现：`project_manager.py:244-245` 往 `project.json` 写
-  `auto_backup: True / backup_interval_minutes: 30`（全仓无读取方），`:323` 的用户 README 模板
-  还向作者承诺"定期备份项目 / `.novelai/backups/`"。**承诺未实现的功能比不承诺更坏**
+  ⚠️ v3.8：这两个 getter 是**未接线的内部能力**，与上面撤掉的"对外承诺"不是一回事，故保留待接
 - [ ] 版本历史两处容量缺口（`chapter_version_manager.py` 的保留曲线本身做得很好）：
   ① 淘汰只在 `save_version` 里发生 ⇒ 一章不再编辑，它的快照就永远停在盘上（无后台 GC）；
   ② 删章不删版本目录（`chapter_store.py:236-249` 明确保留）⇒ 永久孤儿；

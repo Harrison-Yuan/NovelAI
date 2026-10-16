@@ -128,12 +128,6 @@ class StorageConfig:
         return config_dir / "project.json"
     
     @staticmethod
-    def get_settings_path(project_path: Path) -> Path:
-        """获取项目设置文件路径"""
-        config_dir = StorageConfig.get_config_dir(project_path)
-        return config_dir / "settings.json"
-    
-    @staticmethod
     def get_index_progress_path(project_path: Path) -> Path:
         """获取索引进度文件路径"""
         return StorageConfig.get_indexes_dir(project_path, create=True) / "progress.json"

@@ -83,13 +83,13 @@ class ProjectManager:
                 project_path, work_id, work_name, author
             )
             
-            # 创建用户设置
-            ProjectManager._create_settings(project_path)
-            
-            # 创建README
+            # 这里曾写过一份 `.novelai/config/settings.json`（editor / ai_assistant /
+            # index / export 四组设置）。实测：全仓**零读者**——写它的只有这一行，
+            # `StorageConfig.get_settings_path` 除了这里再无调用方，前端一次都没读过它。
+            # 它比 project.json 里那两段"配置"更误导：那份文件里的 `theme: dark`、
+            # `model: deepseek`、`export.include_metadata` 看着都像"改了这里就生效"，
+            # 而主题、模型、导出各有各的真实去处。⇒ 整条删掉（不做兼容：零读者=无行为变化）。
             ProjectManager._create_readme(project_path, work_name)
-            
-            # 创建.gitignore
             ProjectManager._create_gitignore(project_path)
             
             logger.info(f"✅ 项目创建成功: {project_path}")
@@ -230,22 +230,16 @@ class ProjectManager:
                 "word_count": 0,
                 "chapter_count": 0
             },
-            
-            "structure": {
-                "chapters_dir": "chapters",
-                "characters_dir": "characters",
-                "worldbuilding_dir": "worldbuilding",
-                "outline_dir": "outline",
-                "assets_dir": "assets"
-            },
-            
-            "settings": {
-                "auto_save": True,
-                "auto_backup": True,
-                "backup_interval_minutes": 30,
-                "index_auto_build": True
-            }
         }
+        # 这里曾有另外两段"配置"：structure（五个目录名）与 settings（四个开关）。
+        # 实测：**九条键全仓零读者**——写它的只有这一处，读它的代码一个都没有（前端也一次没读）。
+        # 真正在用的目录名是常量 `chapter_identity.CHAPTERS_DIR_NAME`；"自动保存"住在前端 store
+        # 的 3 秒防抖里，"索引自动刷新"住在 `story_state.schedule_auto_update` 里，都不看这里。
+        # 其中最坏的两条是 `auto_backup: True` 与 `backup_interval_minutes: 30`：
+        # 它们对作者**明写了一个不存在的功能**（自动备份），而这份文件会被人当事实读。
+        # 写了没人读的配置段不是"冗余"，是**第二套真相**——它会与真正干活的那处一点点漂开，
+        # 漂开之后没人能判断哪边作数。判据与封条：tests/test_project_structure.py 的
+        # RETIRED_CONFIG_SECTIONS / RETIRED_PROMISE_KEYS。
         
         config_path = StorageConfig.get_project_config_path(project_path)
         # 确保父目录存在
@@ -254,47 +248,17 @@ class ProjectManager:
             json.dump(config, f, ensure_ascii=False, indent=2)
     
     @staticmethod
-    def _create_settings(project_path: Path):
-        """创建用户设置"""
-        settings = {
-            "editor": {
-                "theme": "dark",
-                "font_size": 14,
-                "font_family": "Monaco",
-                "auto_save_interval": 5,
-                "show_line_numbers": True,
-                "word_wrap": True
-            },
-            
-            "ai_assistant": {
-                "model": "deepseek",
-                "temperature": 0.7,
-                "max_tokens": 2000,
-                "context_window": 10
-            },
-            
-            "index": {
-                "auto_build": True,
-                "cache_max_memory_mb": 30,
-                "enable_memory_monitor": True
-            },
-            
-            "export": {
-                "default_format": "txt",
-                "include_metadata": True,
-                "chapter_separator": "\n\n---\n\n"
-            }
-        }
-        
-        settings_path = StorageConfig.get_settings_path(project_path)
-        # 确保父目录存在
-        settings_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(settings_path, 'w', encoding='utf-8') as f:
-            json.dump(settings, f, ensure_ascii=False, indent=2)
-    
-    @staticmethod
     def _create_readme(project_path: Path, work_name: str):
-        """创建README"""
+        """创建README——作者是照着它决定"怎么保住稿子"的，所以每一句都得是真话。
+
+        原先最后三条注意事项里有一条只写着"定期备份项目"：既没说备份什么、也没说怎么备份，
+        而同一批生成的 `.gitignore` 里还躺着三条排除不存在目录的空规则，读起来像在挡什么。
+        实测（真 git init + 真写一章存一版）：稿子与版本历史快照**一个都不被排除**，
+        全都能进版本库 ⇒ 于是这里不撤掉"可以用 Git"，而是把它**写实**：
+        备份=拷走这个文件夹或做一次提交，保的是 `chapters/` 与 `.novelai/chapter_versions/`，
+        带不走的是应用数据目录里的账号与统计（那本来也不属于这部作品）。
+        守卫：tests/test_project_structure.py::test_git_backup_carries_the_manuscript
+        """
         readme_content = (
             f"# {work_name}\n\n"
             "## 项目说明\n\n"
@@ -306,10 +270,19 @@ class ProjectManager:
             "1. 使用NovelAI打开此项目目录\n"
             "2. 开始创作或编辑章节\n"
             "3. 使用AI助手进行对话和查询\n\n"
+            "## 备份：这部作品的全部内容都在这个文件夹里\n\n"
+            "- `chapters/` 是正文，普通 Markdown 文件，用别的编辑器也打得开\n"
+            "- `.novelai/chapter_versions/` 是每次覆盖之前存下的历史快照"
+            "（软件里「版本历史」那一栏读的就是它）\n\n"
+            "所以备份有两种做法，都真的管用：\n\n"
+            "1. 把整个文件夹拷一份走（移动硬盘、网盘都行）\n"
+            "2. 用 Git 提交一次（这个目录里的 `.gitignore` 只排除系统与临时垃圾文件，"
+            "不会挡住稿子和版本历史）\n\n"
+            "带不走的：账号、这部作品的归属关系、用量统计——它们住在应用数据目录"
+            "（`~/.novelai/`）里，不属于这个文件夹，也不需要由它来备份。\n\n"
             "## 注意事项\n\n"
-            "- 不要手动修改`.novelai/`目录下的文件\n"
-            "- 定期备份项目\n"
-            "- 可以使用Git进行版本控制\n"
+            "- 不要手动修改 `.novelai/` 里的文件：那是软件自己的账目，改坏了软件会读不懂；"
+            "你的正文在 `chapters/`，不受它影响\n"
         )
         
         readme_path = project_path / "README.md"
@@ -317,10 +290,23 @@ class ProjectManager:
             f.write(readme_content)
     @staticmethod
     def _create_gitignore(project_path: Path):
-        """创建.gitignore"""
-        gitignore_content = """# NovelAI缓存
-.novelai/cache/
-.novelai/backups/
+        """创建.gitignore——只挡系统与临时垃圾文件。
+
+        这里曾有 `.novelai/cache/`、`.novelai/backups/`、`exports/` 三条排除。实测：
+        那三个目录**根本不会被生成**（`get_cache_dir` / `get_backups_dir` / `get_exports_dir`
+        三个 getter 全仓零调用方，`STANDARD_DIRS` 也只 eager 建 `chapters/` 与 `.novelai/`），
+        三条规则一条都没挡过任何东西（`git status --ignored` 里被排除的真实文件数 = 0）。
+        它们的作用只有一个：让读到它的人以为"这些目录有东西、而且不该进 Git"——
+        与本仓清掉的 `uv.lock`、`alembic/versions/*.py` 两条假规则完全同形。
+        更要紧的是它埋着一颗雷：哪天真实现 `.novelai/backups/`，这条现成的排除会在
+        没人注意的那一刻把备份挡在版本库外。⇒ 要加回来，得等到那个目录真的存在、
+        并且是**有意识地**决定它不该进 Git 的那一天。
+        守卫：tests/test_project_structure.py 的 RETIRED_IGNORE_RULES
+        """
+        gitignore_content = """# NovelAI 作品目录的 .gitignore
+#
+# 只排除系统与临时垃圾文件。稿子（chapters/）和版本历史
+# （.novelai/chapter_versions/）都必须能进版本库——它们就是备份本身。
 
 # 临时文件
 *.tmp
@@ -330,9 +316,6 @@ class ProjectManager:
 # 系统文件
 .DS_Store
 Thumbs.db
-
-# 导出文件(可选)
-exports/
 """
         
         gitignore_path = project_path / ".gitignore"

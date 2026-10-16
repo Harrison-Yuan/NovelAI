@@ -90,11 +90,19 @@ def test_rename_preserves_other_config_sections(tmp_path):
     path = make_work(tmp_path)
     ProjectManager._update_project_metadata(path, {"chapter_count": 7})
 
+    before = read_config(path)
     ProjectManager.rename_work(path, "深空纪元")
 
     config = read_config(path)
     assert config["metadata"]["chapter_count"] == 7
-    assert config["settings"]["auto_save"] is True, "改名不该顺手重写掉别的段"
+    # created_at 是"改名只动 work_name 与 updated_at"的证据。
+    # 这里原先钉的是 config["settings"]["auto_save"]，而 settings 整段是写了没人读的假配置
+    # （auto_backup: True 承诺的是一个不存在的功能），已随 v3.8 一起删掉——
+    # 拿一段死数据当"别的段"来验"不会顺手重写"，验的其实是空气。
+    assert config["created_at"] == before["created_at"], "改名不许把创建时间也刷掉"
+    assert "settings" not in config and "structure" not in config, (
+        "project.json 里不许再有写了没人读的配置段（封条见 test_project_structure.py）"
+    )
 
 
 @pytest.mark.parametrize("bad", ["", "   ", None])

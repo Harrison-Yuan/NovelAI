@@ -508,9 +508,16 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 
 ```
 {project_path}/.novelai/config/project.json       # 项目元数据（work_id 等）
-{project_path}/.novelai/config/settings.json      # 项目设置
 ```
 
+> 这里曾列着第二行 `.novelai/config/settings.json`（"项目设置"）：**全仓零读者**。
+> 建作品时写它的那一步、以及唯一的入口 `StorageConfig.get_settings_path` 已整条删掉（v3.8）——
+> 那份文件里的 `theme: dark` / `model: deepseek` / `export.include_metadata` 看着都像
+> "改了这里就生效"，而主题、模型、导出各有各的真实去处（`~/.novelai/model_config.json` 与前端 store）。
+> ⚠️ 老作品盘上那份文件**不会被动**（不做兼容：它从来没有读者，删不删它行为都一样）。
+> 同一轮还撤掉了 `project.json` 里 `settings`（四个开关，含明写"自动备份开着"的 `auto_backup`）
+> 与 `structure`（五个目录名，代码用的是常量 `chapter_identity.CHAPTERS_DIR_NAME`）两段，同样零读者。
+>
 > 这里曾列着 `.novelai/creation/outline.json`：**从来没被写过**，盘上也没有这个目录。
 > 大纲的真实位置是 §十三 的 `world_bible/outline.json`（`world_bible/storage.py` 读写、
 > `prompt_registry/providers/builtin.py` 取 L0 大纲都走那里）。对应的
