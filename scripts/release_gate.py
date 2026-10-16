@@ -210,7 +210,11 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
     checks: List[Tuple[str, List[str], Path]] = [
         ("依赖锁与声明同步（uv lock --check）", ["uv", "lock", "--check"], BACKEND),
         ("后端测试全套", [_pick_python(), "-m", "pytest", "-q", "-p", "no:randomly"], BACKEND),
-        ("前端类型检查", ["npx", "tsc", "--noEmit"], FRONTEND),
+        # 跑的是**打包脚本将要跑的那条命令**，不是它的一个子集。
+        # 实测教训（2026-10-16）：这里原先是 `npx tsc --noEmit`，而 `build-electron.sh` 跑的是
+        # `pnpm run build`——那条因为 pnpm-workspace.yaml 缺 `packages` 直接挂掉，而门禁五步全绿。
+        # `pnpm run build` 是 `tsc && vite build`，类型检查一分不少，还顺手把"产物造得出来"覆盖了。
+        ("前端产物构建（打包脚本用的同一条）", ["pnpm", "run", "build"], FRONTEND),
         ("前端纯函数测试", ["npm", "run", "test:lib"], FRONTEND),
     ]
     results: List[Tuple[str, int, str]] = []

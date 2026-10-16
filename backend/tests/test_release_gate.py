@@ -516,6 +516,85 @@ def test_the_backend_suite_is_started_with_the_venv_interpreter() -> None:
     assert py_cmd[1:3] == ["-m", "pytest"], py_cmd
 
 
+def test_the_gate_builds_the_way_the_packaging_script_does() -> None:
+    """门禁跑的检查必须是**打包脚本将要跑的那条命令**，不能是它的一个便宜子集。
+
+    实测教训（2026-10-16）：门禁里前端那一格原本是 `npx tsc --noEmit`，而 `build-electron.sh`
+    跑的是 `pnpm run build`。后者因为 `pnpm-workspace.yaml` 缺 `packages` 直接挂
+    （`ERROR packages field missing or empty`），而**门禁五步全绿**——一条声称"能不能打包"的检查，
+    恰好跳过了唯一会失败的那一步。这条封条把两边**钉成同一条命令**，改回便宜版本就红。
+    """
+    build_lines = _code_lines(BUILD_SCRIPT.read_text(encoding="utf-8"))
+    packager_runs = [ln.strip() for ln in build_lines if "pnpm run build" in ln]
+    assert "pnpm run build" in packager_runs, f"打包脚本里前端构建那行变了：{packager_runs}"
+
+    table = _gate_checks_table()
+    cmds = [cmd for _name, cmd, _cwd in table]
+    assert ["pnpm", "run", "build"] in cmds, (
+        f"门禁没有跑打包脚本用的那条前端构建（跑便宜子集会假绿）：{cmds}"
+    )
+    frontend_rows = [(n, w) for n, c, w in table if c == ["pnpm", "run", "build"]]
+    assert frontend_rows[0][1] == "FRONTEND", frontend_rows
+
+
+WORKSPACE = ROOT / "frontend-electron" / "pnpm-workspace.yaml"
+
+
+def _workspace_package_entries(text: str) -> List[str]:
+    """从 `pnpm-workspace.yaml` 里取 `packages:` 的条目（块状 `- x` 或流状 `[a]` 都认）。
+
+    判据刻意只回答"有没有非空声明"这一件事，不去猜 YAML 的其余语义——封条自己越小越不会出错。
+    """
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        stripped = ln.strip()
+        if not stripped.startswith("packages:"):
+            continue
+        inline = stripped[len("packages:") :].strip()
+        if inline.startswith("["):
+            return [p.strip().strip("\"'") for p in inline.strip("[]").split(",") if p.strip()]
+        if inline:
+            return [inline.strip("\"'")]
+        got: List[str] = []
+        for nxt in lines[i + 1 :]:
+            s = nxt.strip()
+            if s.startswith("- "):
+                got.append(s[2:].strip("\"'"))
+            elif s and not nxt.startswith(" "):
+                break  # 走到下一个顶层键了
+        return got
+    return []
+
+
+def test_the_frontend_workspace_declares_its_packages() -> None:
+    """pnpm 只要看见 `pnpm-workspace.yaml` 就把这里当 workspace 根，而 **pnpm 9 要求 `packages:` 非空**
+    ——否则任何 `pnpm run …` 都直接失败：`ERROR packages field missing or empty`。
+
+    实测（2026-10-16）：这个文件当时只有 `ignoredBuiltDependencies` 一段，于是打包脚本第二步
+    `pnpm run build` 当场挂掉，而**门禁全绿**（它当时跑 `npx tsc --noEmit`，根本不碰 pnpm）。
+    这条封条**不依赖跑 pnpm**，所以它比门禁那一格更早红，且报的是根因而非"vite 没跑起来"。
+    """
+    if not WORKSPACE.exists():
+        return  # 没有 workspace 文件是合法形状（单包项目本来不需要它）
+    entries = _workspace_package_entries(WORKSPACE.read_text(encoding="utf-8"))
+    assert entries, (
+        "frontend-electron/pnpm-workspace.yaml 存在却没有非空 packages ⇒ pnpm 9 会让任何 "
+        "`pnpm run …` 失败，打包第二步（前端构建）必挂。要么补 packages，要么整条删掉这个文件"
+    )
+
+
+def test_the_workspace_seal_itself_reads_all_shapes() -> None:
+    """封条自己也要有测试：块状、流状、空数组、缺键四种形状各验一次。
+
+    只验"现在这份能过"的封条，会在别人换成流状写法时**假红**、在 `packages: []` 时**假绿**。
+    """
+    assert _workspace_package_entries('packages:\n  - "."\n') == ["."]
+    assert _workspace_package_entries('packages: ["."]') == ["."]
+    assert _workspace_package_entries('packages:\n  - "."\n\nother: 1\n') == ["."]
+    assert _workspace_package_entries("packages: []") == []
+    assert _workspace_package_entries("ignoredBuiltDependencies:\n  - electron\n") == []
+
+
 def test_the_image_build_actually_uses_the_lock() -> None:
     """锁进了库，但镜像若不去 **COPY 它 + `--locked` 用它**，它就只是一份躺在仓里的 606KB。
 

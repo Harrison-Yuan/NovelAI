@@ -35,9 +35,12 @@
 ### 依赖要求
 
 - Node.js (v20+)
-- pnpm (v10+)
+- **pnpm 9.7.0**（`frontend-electron/package.json` 的 `packageManager` 钉死了它；
+  原先这里写"v10+"是过期的，而 v9/v10 对 `pnpm-workspace.yaml` 的要求不一样——
+  v9 遇到缺 `packages:` 的 workspace 文件会让**任何** `pnpm run …` 直接失败）
 - uv (Python 包管理器)
-- PyInstaller (会自动安装)
+- PyInstaller（dev 依赖组里已声明，`uv sync` 会装；**别用 `uv pip install` 手工装**，
+  下一次 `uv sync` 会把它剪掉）
 
 ### 注意事项
 
