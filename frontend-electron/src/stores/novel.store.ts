@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
 import { OutlineTemplate } from '@/types/outline.types'
 import { isEmptyContent } from '@/utils/wordCount'
+import { saveRejectionText } from '@/lib/saveRejection'
 import { toast } from '@/stores/toast.store'
 import {
   loadTabsForWork,
@@ -78,6 +79,12 @@ interface NovelState {
   dirtyChapterIds: Record<string, true>
   isSaving: boolean
   lastSaved: Date | null
+  // 最近一次保存没成时那句话（null = 目前保存得顺）。
+  // 存在的理由只有一个：防抖每 3 秒就会重试一次，那句提示得靠它判断"是不是第一次坏"，
+  // 既不能静默也不能刷屏（⌘S 那一侧不受这个限制，见 noteSaveOutcome 的 announce）。
+  // 它是"这一刻这台机器写不进去"，不是上次会话的状态，所以不进 partialize
+  // （重启后第一次保存会重新判一次，那时再报也来得及）。
+  saveRejection: string | null
 
   // 侧边栏状态
   sidebarOpen: boolean
@@ -109,6 +116,10 @@ interface NovelState {
   // 落盘指定章节；该章不脏则直接返回 false（不发无谓请求）。返回是否真的保存成功。
   saveChapterNow: (chapterId: string) => Promise<boolean>
   setLastSaved: (date: Date) => void
+  // 记一笔保存的结果：null = 这次真的写进磁盘了。没写进去时报一次即可（⌘S 与防抖自动
+  // 保存共用这一处，见 saveRejection）；`announce` 给 ⌘S 用 —— 作者主动按的那一次
+  // 无论此前是否已经报过，都必须当场有回音。
+  noteSaveOutcome: (rejection: string | null, announce?: boolean) => void
   toggleSidebar: () => void
   addChapter: (title: string) => Promise<Chapter | null>
   deleteChapter: (chapterId: string) => Promise<void>
@@ -153,6 +164,7 @@ export const useNovelStore = create<NovelState>()(
         dirtyChapterIds: {} as Record<string, true>,
         isSaving: false,
         lastSaved: null,
+        saveRejection: null,
         sidebarOpen: true,
         lastOpenedProjectPath: null,
 
@@ -504,16 +516,36 @@ export const useNovelStore = create<NovelState>()(
               get().markChapterDirty(chapterId, false)
             }
             set({ isSaving: false, lastSaved: new Date() })
+            get().noteSaveOutcome(null)
             console.log('📖 章节已保存', chapterId, backendWordCount, '字')
             return true
           } catch (error) {
             console.error('自动保存失败:', error)
+            // 🔥 失败不许只活在 console 里。后端现在会**主动拒绝覆盖**（旧版存不进
+            // 版本库时 409 reason=version_backup_failed），磁盘上的正文一字未动 ——
+            // 这是有意为之的一次"没存成"，作者必须知道自己没存成，否则它与静默丢稿
+            // 只隔一层窗户纸。标题栏那个"未保存"是事实，但没说清"我写的字还在不在、
+            // 该怎么办"，而那正是作者这一刻唯一关心的问题。
+            get().noteSaveOutcome(
+              saveRejectionText(
+                error,
+                '这次没能保存到磁盘：你写的字还在编辑器里，稍后会自己重试'
+              )
+            )
             set({ isSaving: false })
             return false
           }
         },
 
         setLastSaved: (date) => set({ lastSaved: date }),
+
+        noteSaveOutcome: (rejection, announce = false) => {
+          // 已经在报过一次的前提下不重复报：防抖每 3 秒重试一次，每次都 toast 就是刷屏，
+          // 而刷屏的下场是作者把这条提示当成噪声关掉 —— 那时它才真的等于没有。
+          // ⌘S 是作者主动按的，那一侧给 announce=true：按了就得有回音。
+          if (rejection && (announce || !get().saveRejection)) toast.error(rejection, 8000)
+          set({ saveRejection: rejection })
+        },
         toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
 
         addChapter: async (title: string): Promise<Chapter | null> => {

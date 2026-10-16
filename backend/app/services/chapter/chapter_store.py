@@ -3,8 +3,8 @@
 ## 每个操作动几样东西
 
     create  领编号 → 写文件（投影命名） → 编号进顺序表
-    save    备份旧版本 → 写正文（保留 H1）
-    rename  改 H1 → 按新标题重命名投影文件        ← 到此为止，下游一个都不动
+    save    备份旧版本 → 写正文（保留 H1）        ← 旧版没保住就不写正文（VersionBackupFailed）
+    rename  备份旧版本 → 改 H1 → 按新标题重命名投影文件   ← 到此为止，下游一个都不动
     delete  删文件 → 编号移出顺序表 → 清掉这一章的提案记录（编号永不复用）
     move    只改顺序表的数组位置                   ← 连文件都不碰
 
@@ -49,6 +49,22 @@ class InvalidChapterNo(ValueError):
 
 class ChapterNameCollision(RuntimeError):
     """目标文件名被别的编号占用。编号唯一 ⇒ 这只可能是外部塞进来的同名文件。"""
+
+
+class VersionBackupFailed(RuntimeError):
+    """旧版没能存进版本库 ⇒ 这次覆盖**当场作废**，盘上正文一字未动。
+
+    单独一个类型（而不是让它混在 Exception 里被上层转成 500，也不是靠字符串猜）是
+    为了让接口层能原样回一句人话 —— 与 `PinnedLimitReached` 同一条理由。
+
+    为什么不许"warning 一声继续写"：那条日志之后 `_atomic_write` 照旧执行，作者看到
+    的是"已保存"，而先前那一版永久蒸发。静默丢稿不可回撤，而拒绝保存付得出代价：
+    新稿还在编辑器里，作者腾出空间/修好目录后再存一次，两边都不丢。
+    """
+
+    def __init__(self, chapter_id: str, cause: Exception):
+        super().__init__(f"版本备份失败，已拒绝覆盖正文: {chapter_id}（{cause}）")
+        self.chapter_id = chapter_id
 
 
 class ChapterStore:
@@ -189,6 +205,10 @@ class ChapterStore:
                 AI 任务要覆盖掉它"。默认 None = 无归属（作者手改、改标题都是这种）。
                 由**调用方**传入而不是在这里现读：本方法是所有写盘路径的汇流点，
                 其中采纳提案那条根本不在 Agent 运行之内，现读只会读到别人的轮次。
+
+        Raises:
+            VersionBackupFailed: 要被覆盖掉的那一版没能存进版本库。此时**正文一字未动**，
+                作者手上那一稿仍在编辑器里，重试即可；绝不"先覆盖再想办法"。
         """
         entry = self._entry_or_raise(chapter_no)
         chapter_id = entry.chapter_id
@@ -213,6 +233,11 @@ class ChapterStore:
         L1 索引、版本目录、图谱、向量都按 chapter_id 寻址，一个都不用迁移；
         顺序表也不动（它只存编号）。旧实现把标题编进了身份，改名要连带换
         L1 文件名、换版本目录名、换前端本地键，漏一处就是"摘要凭空消失"。
+
+        Raises:
+            VersionBackupFailed: 改名前那一版没存下来 ⇒ 不改（同 save_content）。
+                改名看着无害，但它要重写 H1 —— 版本库进不去时，"改名"和"覆盖"
+                丢的是同一份东西，没有理由对它更宽松。
         """
         entry = self._entry_or_raise(chapter_no)
 
@@ -282,6 +307,13 @@ class ChapterStore:
         归属（session_id / turn_seq）在这里透传给 save_version。之所以是这一个
         漏斗而不是每条写路径各铺一遍：新加一个写盘入口时最容易忘的就是"这一版
         是谁要覆盖的"，而漏掉的后果不是报错、是那份快照永久无法归属到任务。
+
+        🔴 这个漏斗同时握有**否决权**：那一版没存下来就抛 `VersionBackupFailed`，
+        调用方（save_content / rename）因此不会覆盖正文。
+        这里曾写着"备份失败不阻塞保存，正文比旧版本快照重要" —— 那句话把两件事比错了：
+        被比掉的不是"一版可有可无的快照"，而是**作者已经写下来、除了这里再无第二份**的字。
+        只留一条 logger.warning 就等于静默丢稿（实测：版本目录写不进时保存照旧成功，
+        旧版一字不剩，界面显示"章节已保存"）。
         """
         from app.novel_services.data.chapter_version_manager import ChapterVersionManager
 
@@ -299,8 +331,7 @@ class ChapterStore:
                     turn_seq=turn_seq,
                 )
         except Exception as e:
-            # 备份失败不阻塞保存：正文比旧版本快照重要，但必须留下痕迹
-            logger.warning(f"⚠️ 版本备份失败（不影响保存）: {chapter_id}, {e}")
+            raise VersionBackupFailed(chapter_id, e) from e
 
     def _record_creation(
         self,
@@ -316,8 +347,11 @@ class ChapterStore:
         共用一个入口迟早会让人以为 `created` 也能当回退落点。
         代价是快照内容在这一处重复了一次；换来的是"存哪一版"这件事在代码里只有一个答案。
 
-        失败只告警不抛：与 `_backup` 同规矩 —— 章已经在盘上了，因为记不了账而回滚
-        创建动作反而是更大的破坏。
+        失败只告警不抛 —— 这一点与 `_backup` **相反**（那边是"没保住旧版就不许覆盖"）。
+        区别在时序：`_backup` 失败时破坏还没发生，拦住它就是零损失；而走到这里章已经
+        落盘，抛出去既撤不回那一章，又会让作者以为"没建成"而再建一次。
+        代价因此只是"这一章无法归属到那一轮任务"，撤回时会把它当无主历史如实报出来，
+        不是丢稿。
         """
         from app.novel_services.data.chapter_version_manager import (
             SOURCE_CREATED,

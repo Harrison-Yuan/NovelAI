@@ -8,6 +8,7 @@ import { useNovelStore } from '@/stores/novel.store'
 import { useEditorStore } from '@/stores/editor.store'
 import { useEditorSettingsStore } from '@/stores/editorSettings.store'
 import { countWords } from '@/utils/wordCount'
+import { saveRejectionText } from '@/lib/saveRejection'
 import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
 import { TokensDisplay } from '@/components/editor/TokensDisplay'
 import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
@@ -36,6 +37,7 @@ export function NovelEditor() {
     markChapterDirty,
     saveChapterNow,
     setLastSaved,
+    noteSaveOutcome,
     renameChapter,
   } = useNovelStore()
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
@@ -216,11 +218,7 @@ export function NovelEditor() {
         return
       }
       const s = useProposalStore.getState()
-      dispatchProposals(
-        editor.view,
-        selectInlineHunks(s.proposals, s.chapterId),
-        s.current
-      )
+      dispatchProposals(editor.view, selectInlineHunks(s.proposals, s.chapterId), s.current)
     }
     push()
     const unsubscribe = useProposalStore.subscribe(push)
@@ -398,11 +396,18 @@ export function NovelEditor() {
               // 🔥 显式清脏：这次连带把防抖未到期编辑一起存了
               markChapterDirty(currentChapter.id, false)
               setLastSaved(new Date())
+              noteSaveOutcome(null)
               setVersionRefreshKey((k) => k + 1) // 🔥 刷新版本列表
             })
             .catch((err) => {
               console.error('[Editor] ⌘S 保存失败:', err)
-              // 失败不清脏：切章/下一次防抖仍会重试这一章
+              // 失败不清脏：切章/下一次防抖仍会重试这一章。
+              // ⌘S 是作者主动按的，所以 announce=true —— 即便防抖已经报过一次，
+              // 这一次也必须当场给回音，否则"按了没反应"就是下一个静默失效。
+              noteSaveOutcome(
+                saveRejectionText(err, '⌘S 没有生效：你写的字还在编辑器里，可以再按一次'),
+                true
+              )
             })
         })
       }

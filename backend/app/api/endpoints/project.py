@@ -13,6 +13,7 @@ from datetime import datetime
 from app.services.project.project_manager import ProjectManager
 from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_store import VersionBackupFailed
 from app.services.summary.storage_config import StorageConfig
 from app.api.deps import get_db, get_current_user, get_optional_current_user
 from app.models import User, UserLocalProject
@@ -90,6 +91,23 @@ def _store(project_path: Path):
     from app.services.chapter.chapter_store import ChapterStore
 
     return ChapterStore(project_path)
+
+
+def _backup_refusal(e: VersionBackupFailed) -> HTTPException:
+    """版本库进不去 ⇒ 这次写入被当场拒绝。四个写盘端点共用这一句话，别各写一套。
+
+    409 而不是 500：盘满 / 目录不能写是**作者自己处理得了**的外部状态，不是程序故障
+    （与 pinned_limit 同一条理由：能照话做出下一步的动作，才谈得上"人话"）。
+    开头必须先讲"正文一个字没动" —— 作者在这一刻唯一关心的是手上这稿还在不在。
+    """
+    return HTTPException(status_code=409, detail={
+        "reason": "version_backup_failed",
+        "chapter_id": e.chapter_id,
+        "message": (
+            "上一版没能存进版本历史，所以这次改动被拒绝了：磁盘上的正文一个字没动，"
+            "你写的东西还在编辑器里。请先确认磁盘没有满、作品目录还能写入，再试一次。"
+        ),
+    })
 
 
 class OpenProjectRequest(BaseModel):
@@ -724,6 +742,7 @@ async def post_chapter_rollback(request: ChapterRollbackRequest):
         {"success","chapter_id","word_count","restored_version","saved_current_version"}
         saved_current_version 为 None 表示没有产生新的保护版（这一章原本没有正文）。
         版本不存在 → 404。
+        退回前那一版没能存进版本库 → 409 reason=version_backup_failed（当前稿原样留着）。
     """
     try:
         project_path = _require_project_path()
@@ -785,6 +804,10 @@ async def post_chapter_rollback(request: ChapterRollbackRequest):
 
     except HTTPException:
         raise
+    except VersionBackupFailed as e:
+        # 退回更要拦：这一步本来就是为了"保住手上这稿再去拿旧稿"，
+        # 保不住还照样写，等于用回撤造一次新的丢失
+        raise _backup_refusal(e)
     except Exception as e:
         logger.error(f"退回版本失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -1150,6 +1173,8 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
         提案不存在 → 404；那一处的原话已被作者改掉 → 409 reason=conflict；
         请求里的 id 已不在提案上（被摘走或已采纳过）→ 409 reason=gone。
         两种 409 都一字未写，前端重拉一次列表即可。
+        采纳前那一版没能存进版本库 → 409 reason=version_backup_failed：
+        一字未写、**提案也没被消费**，作者腾出磁盘后可以原样再采纳一次。
     """
     try:
         project_path = _require_project_path()
@@ -1231,6 +1256,9 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
 
     except HTTPException:
         raise
+    except VersionBackupFailed as e:
+        # 提案**不会被消费**：拒绝发生在 replace_hunks/delete 之前，作者修好磁盘再采纳
+        raise _backup_refusal(e)
     except Exception as e:
         logger.error(f"采纳提案失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -1683,6 +1711,10 @@ async def save_chapter_content(request: SaveChapterRequest):
 
     except HTTPException:
         raise
+    except VersionBackupFailed as e:
+        # ⌘S 与防抖自动保存都落在这里：拒绝必须回一句人话，
+        # 让作者知道"没存成"而不是"存好了但历史空了一格"
+        raise _backup_refusal(e)
     except Exception as e:
         logger.error(f"保存章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -1829,6 +1861,8 @@ async def rename_chapter(request: RenameChapterRequest):
 
     except HTTPException:
         raise
+    except VersionBackupFailed as e:
+        raise _backup_refusal(e)
     except Exception as e:
         logger.error(f"重命名章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

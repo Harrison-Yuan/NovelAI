@@ -8,7 +8,7 @@
 P0a 已经给每一次写入打上了归属（哪条会话的第几轮），这一层是它的**唯一消费者**：
 按归属把散落在各章的改动聚回一个任务，并给出可执行的撤回计划。
 
-## 落点规则（全套设计里唯一会静默丢稿的一处，见 docs/creation-scenarios.md §6.2）
+## 落点规则（判据写错就会静默丢稿的一处，见 docs/creation-scenarios.md §6.2）
 
 版本快照存的是**这次写入要覆盖掉的那一版**（`chapter_store.save_content` 先 `_backup`
 后写盘），不是写完之后的那一版。所以：
@@ -656,6 +656,7 @@ def rollback_task(
         ChapterNotFound,
         ChapterStore,
         InvalidChapterNo,
+        VersionBackupFailed,
     )
 
     project_path = Path(project_path)
@@ -698,12 +699,20 @@ def rollback_task(
                 if snapshot is None:
                     result.blocked.append(impact.chapter_id)
                     continue
-                entry = store.save_content(
-                    impact.chapter_no,
-                    body_of(snapshot),
-                    force_version=True,
-                    version_source=SOURCE_PRE_ROLLBACK,
-                )
+                try:
+                    entry = store.save_content(
+                        impact.chapter_no,
+                        body_of(snapshot),
+                        force_version=True,
+                        version_source=SOURCE_PRE_ROLLBACK,
+                    )
+                except VersionBackupFailed as e:
+                    # 与"落点快照已丢失"归同一类：这一章一字未动，如实报出来比硬退一半好。
+                    # 撤回要保住的就是"退回之前手上那一版"，它存不下时继续往下写，
+                    # 等于用一次撤回又造出一次新的丢失 —— 正是这道闸要拦的事。
+                    logger.warning(f"⚠️ 退回被拒（旧稿没保住）: {impact.chapter_id}, {e}")
+                    result.blocked.append(impact.chapter_id)
+                    continue
                 result.restored.append(
                     {
                         "chapter_id": impact.chapter_id,
