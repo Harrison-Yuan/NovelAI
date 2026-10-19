@@ -65,6 +65,10 @@ class VersionBackupFailed(RuntimeError):
     def __init__(self, chapter_id: str, cause: Exception):
         super().__init__(f"版本备份失败，已拒绝覆盖正文: {chapter_id}（{cause}）")
         self.chapter_id = chapter_id
+        # 真因留着而不只是塞进 `__cause__`：接口层要按**两种被拒**分别说人话
+        # （见 `endpoints/project._backup_refusal_text`）——盘满与撞号的下一步动作不同，
+        # 共用一句就会把作者支去做错的那件事。
+        self.cause = cause
 
 
 class ChapterStore:

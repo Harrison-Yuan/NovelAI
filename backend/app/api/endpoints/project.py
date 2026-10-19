@@ -93,20 +93,41 @@ def _store(project_path: Path):
     return ChapterStore(project_path)
 
 
+def _backup_refusal_text(e: VersionBackupFailed) -> str:
+    """被拒时给作者看的那句话——**两种被拒分开说，因为下一步动作不一样**。
+
+    · 版本目录写不进（盘满、权限）：作者处理得了，照话做就能继续（腾出空间再存一次）；
+    · 快照撞号：账本与盘对不上账，此时"再试一次"是**错的指引**（同一个号还会再撞），
+      要紧的是先把已有历史整体备份一份，而不是反复按 ⌘S。
+    ⇒ 共用一句就等于把作者支去做错的那件事（错误分档上本仓摔过同形的一次：文案让人换别名，
+    而真问题是本机没存上 key）。这里按 `e.cause` 的类型分，不按字符串猜。
+    """
+    from app.novel_services.data.chapter_version_manager import VersionSnapshotCollision
+
+    if isinstance(e.cause, VersionSnapshotCollision):
+        return (
+            "版本历史里已经有一版占着这个号，所以这次改动被拒绝了：磁盘上的正文一个字没动，"
+            "你写的东西还在编辑器里。请先把整个作品文件夹拷一份（或用 Git 提交一次）保住现有历史，"
+            "再来保存；如果反复被拒，请把手上这稿另存一份到别处——这一章的版本历史需要人工处理。"
+        )
+    return (
+        "上一版没能存进版本历史，所以这次改动被拒绝了：磁盘上的正文一个字没动，"
+        "你写的东西还在编辑器里。请先确认磁盘没有满、作品目录还能写入，再试一次。"
+    )
+
+
 def _backup_refusal(e: VersionBackupFailed) -> HTTPException:
     """版本库进不去 ⇒ 这次写入被当场拒绝。四个写盘端点共用这一句话，别各写一套。
 
     409 而不是 500：盘满 / 目录不能写是**作者自己处理得了**的外部状态，不是程序故障
     （与 pinned_limit 同一条理由：能照话做出下一步的动作，才谈得上"人话"）。
-    开头必须先讲"正文一个字没动" —— 作者在这一刻唯一关心的是手上这稿还在不在。
+    措辞见 `_backup_refusal_text`——开头必须先讲"正文一个字没动"，
+    作者在这一刻唯一关心的是手上这稿还在不在。
     """
     return HTTPException(status_code=409, detail={
         "reason": "version_backup_failed",
         "chapter_id": e.chapter_id,
-        "message": (
-            "上一版没能存进版本历史，所以这次改动被拒绝了：磁盘上的正文一个字没动，"
-            "你写的东西还在编辑器里。请先确认磁盘没有满、作品目录还能写入，再试一次。"
-        ),
+        "message": _backup_refusal_text(e),
     })
 
 

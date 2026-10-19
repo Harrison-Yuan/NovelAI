@@ -18,9 +18,12 @@
 """
 
 import json
+import os
+import re
+import tempfile
 import time
 from pathlib import Path
-from typing import Optional, Dict
+from typing import Dict, Iterable, List, Optional
 
 from app.services.chapter.chapter_text import body_of, count_words
 from app.services.summary.storage_config import StorageConfig
@@ -41,6 +44,91 @@ _EDITOR_SOURCES = frozenset({"user_edit", "manual_save"})
 #                  的几种来源排除掉，用名字来排就得同源
 SOURCE_CREATED = "created"
 SOURCE_PRE_ROLLBACK = "pre_rollback"
+
+#: 快照文件名的形状：`v{版本号:03d}_{秒级时间戳}.md`（在 save_version 里生成）。
+#: 它自己就带着账本需要的两样事实，所以账本读不懂时能拿它重算，而不是当没历史。
+#: 位数写死成"至少三位"是因为写侧就是 `%03d`：`v00_1.md` 这种名字不是这套东西产出的，
+#: 把它当成"第 0 版"会造出一个谁也寻址不到的条目。
+SNAPSHOT_NAME_RE = re.compile(r"^v(\d{3,})_(\d+)\.md$")
+
+
+def snapshot_versions_from_names(names: Iterable[str]) -> List[Dict]:
+    """从快照文件名重造版本清单——账本读不懂时的事实源是这些文件，不是那份 JSON。
+
+    纯函数（只认文件名，不碰磁盘），所以"哪些文件算数、同版本号撞上来留哪一份"
+    这件事只有一个答案，测试也能直接喂形状。
+
+    三条判据各有理由：
+    · **同一个版本号只留时间戳最早那一份**：重号在这套设计里只可能来自一个地方——
+      账本坏了 ⇒ 版本号算回 1 ⇒ 同一秒写出同名文件。那"最早的那一份"正是作者的初稿，
+      也是**今天会被静默覆盖掉的这一份**。宁可账本少列一版（后那份文件仍在盘上、没删），
+      也不能让初稿消失。
+    · **来源标成空串**：`_tier_of` 走的是"不是编辑器产出的就算里程碑档"，
+      空来源因此落在不随时间衰减的那一档；`attribution_of` 则报"无归属"，
+      整任务撤回会把它如实算成无主历史，而不是替作者猜一个轮次。
+      代价是面板上这一版的来源显示"未知"——这是**承认不知道**，比编一个来源诚实。
+    · **不算 word_count**：算它要读每一份快照的正文（可能几百个文件），而这一版可能根本
+      没人点开。读路径不许偷偷变贵。前端那一栏本来就是 `word_count !== undefined` 才显示，
+      缺着就是"不知道"，不会显示成一个假数字。
+    """
+    newest_kept: Dict[int, tuple] = {}
+    for name in names:
+        match = SNAPSHOT_NAME_RE.match(name)
+        if not match:
+            continue
+        version, timestamp = int(match.group(1)), int(match.group(2))
+        current = newest_kept.get(version)
+        if current is None or timestamp < current[0]:
+            newest_kept[version] = (timestamp, name)
+
+    return [
+        {
+            "version": version,
+            "timestamp": newest_kept[version][0],
+            "source": "",
+            "file": newest_kept[version][1],
+        }
+        for version in sorted(newest_kept)
+    ]
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """先写临时文件再 `os.replace`：崩溃或盘满不会留下半截文件。
+
+    这一族的注释在本仓已经写过四遍（`chapter_manifest.py:101-104` 那句最直白：
+    "非原子写一次崩溃就会留下半截 JSON，然后 load 永久报错、作品打不开"）。
+    版本库这两处（快照正文与账本）恰恰是漏掉的——而它们管的正是作者写过的字，
+    半截 JSON 落进这里，代价是 v3.9 实测到的那条：**初稿被同名覆盖**。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+class VersionSnapshotCollision(RuntimeError):
+    """要写的快照文件名上已经有一份快照 ⇒ **拒绝写入**，绝不覆盖。
+
+    单独一个类型（而不是让它冒成 `OSError` 或混进 `ValueError`）是为了让这条能顺着
+    v3.7 那条通路走到作者眼前：`ChapterStore._backup` 把它包成 `VersionBackupFailed` ⇒
+    正文一字不写 ⇒ 接口按**真因**回人话（`_backup_refusal_text` 里撞号那一档：先把作品整体
+    备份一份，而不是叫作者"再试一次"——同一个号还会再撞）。
+    账本与盘对不上账时宁可拒绝写，也**不能踩掉作者写过的一版**——那正是这一模块的立身之本。
+    """
+
+    def __init__(self, chapter_id: str, version: int, file_name: str):
+        self.chapter_id = chapter_id
+        self.version = version
+        self.file_name = file_name
+        super().__init__(
+            f"{chapter_id} 的 v{version} 快照文件已存在（{file_name}），拒绝覆盖"
+        )
 
 
 class PinnedLimitReached(Exception):
@@ -159,9 +247,10 @@ class ChapterVersionManager:
         chapter_dir.mkdir(parents=True, exist_ok=True)
         manifest = self._load_manifest(chapter_id)
         
-        # 计算新版本号
+        # 计算新版本号。取 max 而不是"最后一项 + 1"：账本可能是重建出来的、
+        # 也可能被手改过，"数组末尾就是最大号"不是盘上的事实，而猜错的后果是撞名。
         existing_versions = manifest.get("versions", [])
-        new_version = (existing_versions[-1]["version"] + 1) if existing_versions else 1
+        new_version = max((v["version"] for v in existing_versions), default=0) + 1
 
         # 名额在**动盘之前**检查：钉不住却已经把快照写出来，会留下一版"看着像定稿"的孤儿
         if pinned:
@@ -171,9 +260,16 @@ class ChapterVersionManager:
         timestamp = int(time.time())
         version_file = f"v{new_version:03d}_{timestamp}.md"
         version_path = chapter_dir / version_file
-        
-        # 写入内容
-        version_path.write_text(content, encoding="utf-8")
+
+        # 🔴 同名已有快照 ⇒ 拒绝，绝不覆盖（v3.9 实测：账本读不懂时版本号会算回 1，
+        # 同一秒内正好撞上原来 v001 的名字，于是作者的第一版初稿被 write_text 原样踩掉，
+        # 全程零异常、面板只显示"从来没有过历史"）。这里抛出去之后正文也不会被写：
+        # `_backup` 把它包成 VersionBackupFailed，作者看到的是那句"磁盘上的正文一个字没动"。
+        if version_path.exists():
+            raise VersionSnapshotCollision(chapter_id, new_version, version_file)
+
+        # 写入内容（原子：崩溃不留半截快照）
+        _atomic_write_text(version_path, content)
 
         # 构建版本元数据（字数与全系统同一口径：正文去标题，见 chapter_text.count_words。
         # 过去这里是 len(整份文件.strip())，于是版本行显示的字数总比编辑器大一点）
@@ -634,26 +730,86 @@ class ChapterVersionManager:
         return self._versions_dir / chapter_id
 
     def _load_manifest(self, chapter_id: str) -> dict:
-        """加载章节版本 manifest（无目录/无文件 = 还没有版本，不建目录）"""
+        """读章节版本账本。三种情形分开处理，因为它们的后果完全不同：
+
+          ① 没有目录 / 没有 manifest ⇒ 这一章确实还没存过版本 ⇒ 空账本（不建目录）；
+          ② manifest 读不懂（坏 JSON、形状不对）⇒ **从盘上的快照文件重建**，绝不空着回去；
+          ③ 读得懂 ⇒ 原样返回。
+
+        ② 是 v3.9 补的，前面那里写的是一句看着合理的容错：
+        `except (json.JSONDecodeError, Exception): logger.warning("…将重新创建")` 然后返回
+        `versions: []`。后果实测过（文首 v3.9 那一段）：下一次保存把版本号算回 1，
+        `v001_<同一秒>.md` 撞上原来那一版的名字，**作者的第一版初稿被覆盖**，
+        而面板此时显示"从来没有过历史"——零异常、零提示。
+        ⇒ 账本只是索引，**快照文件才是事实**；索引读不懂就重算索引，不许清空事实。
+        （同一族的老话在本仓是："派生值一旦落盘就变成第二份事实"——这里更进一步：
+        第二份事实读不懂时，得回第一份去。）
+
+        重建不落盘（读函数不许有写副作用，同 `_chapter_dir` 那条规矩）；
+        下一次真正保存时自然把重建出来的账本写回去。
+        """
         manifest_path = self._chapter_dir(chapter_id) / self.MANIFEST_FILE
         if manifest_path.exists():
             try:
-                return json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, Exception) as e:
-                logger.warning(f"⚠️ manifest 读取失败: {e}，将重新创建")
-        
+                loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception as e:
+                return self._rebuild_manifest(chapter_id, f"JSON 读不懂：{e}")
+            if not self._manifest_shape_ok(loaded):
+                return self._rebuild_manifest(chapter_id, "账本形状不对（versions 不是带 version/file 的列表）")
+            # 按版本号排好再交出去：`list_versions` 对外承诺升序、`_decay_doomed` 的入参
+            # 前提也是升序（它按"每桶最后一个 = 该时段最新"来留版），而账本本身的顺序
+            # 只是当初追加的顺序——被别的工具改写过就会乱。顺序这件事由读侧统一保证，
+            # 不靠"写的时候一定是升序"这种没人守的约定。
+            loaded["versions"] = sorted(loaded["versions"], key=lambda v: v["version"])
+            return loaded
+
         return {
             "chapter_id": chapter_id,
             "max_versions": self._max_versions,
             "max_milestones": self._max_milestones,
             "versions": [],
         }
-    
+
+    @staticmethod
+    def _manifest_shape_ok(loaded: object) -> bool:
+        """账本至少要是 `{versions: [{version: int, file: str}, …]}`。
+
+        `json.loads` 成功不等于读得懂：`[]`、`{"versions": null}`、被别的工具改写过的半成品、
+        同步盘合并出来的怪东西，都用不了——而把它们交给 `save_version` 的结果与读失败一模一样
+        （版本号算回 1 ⇒ 撞名 ⇒ 覆盖初稿）。
+        所以这里按**用到的字段**验，不按整个 schema 验：多验一个键就是多一份会误判的规矩。
+        """
+        if not isinstance(loaded, dict):
+            return False
+        versions = loaded.get("versions")
+        if not isinstance(versions, list):
+            return False
+        return all(
+            isinstance(v, dict) and isinstance(v.get("version"), int) and isinstance(v.get("file"), str)
+            for v in versions
+        )
+
+    def _rebuild_manifest(self, chapter_id: str, reason: str) -> dict:
+        """按盘上的快照文件重造账本，并把"这份账本是重建的"这件事留下痕迹。"""
+        chapter_dir = self._chapter_dir(chapter_id)
+        names = [p.name for p in chapter_dir.glob("v*.md")] if chapter_dir.is_dir() else []
+        versions = snapshot_versions_from_names(names)
+        # 这条 warning 是唯一能看到"历史曾经坏过"的地方。它不进界面：界面此时已经正常显示了
+        # 一版一版的时间与「未知」来源，而那正是作者需要的；把事故弹到作者眼前是运维的事。
+        logger.warning(
+            f"⚠️ 版本账本读不懂（{reason}），已按盘上快照重建 {chapter_id}："
+            f"{len(names)} 个快照文件 → {len(versions)} 版（来源与字数标为未知）"
+        )
+        return {
+            "chapter_id": chapter_id,
+            "max_versions": self._max_versions,
+            "max_milestones": self._max_milestones,
+            "versions": versions,
+        }
+
     def _save_manifest(self, chapter_id: str, manifest: dict) -> None:
-        """保存章节版本 manifest（目录在这里按需创建）"""
+        """保存章节版本 manifest（目录在这里按需创建；原子写，不留半截 JSON）"""
         manifest_path = self._chapter_dir(chapter_id) / self.MANIFEST_FILE
-        manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        manifest_path.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2),
-            encoding="utf-8"
+        _atomic_write_text(
+            manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2)
         )
