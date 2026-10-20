@@ -12,11 +12,26 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.api.deps import get_current_user_id
 from app.schemas import payment as payment_schemas
-from app.services.unified_payment import UnifiedPaymentService
+from app.services.unified_payment import UnifiedPaymentService, plan_prices
 from app.core.logging_config import get_logger
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+
+# 档位报价（公开、无鉴权）
+@router.get("/plans", response_model=payment_schemas.PlanPricesResponse)
+async def get_plan_prices():
+    """官网显示的价格与下单真正收的钱**必须来自这一条**（v4.2：钱只有一个产地）。
+
+    为什么单独开一条而不是让前端自己写着：原先 `PricingPage` 与 `PaymentPage` 各自硬编码了一份
+    （49/468、199/1908），后端 `PLAN_PRICES` 是另一份（39.99/399.99），而付款页把 URL 上的
+    `?amount=` 直接当成交金额发过来 ⇒ 三个产地，最后说话的是客户端。
+    这里**只回数字**：功能清单（额度、知识图谱、团队协作、批量导出……）在系统里都没有对应实现，
+    等"卖点定真"那一格有了事实再加，不由报价端点替产品编。
+    """
+    return payment_schemas.PlanPricesResponse(prices=plan_prices())
+
 
 # 创建支付
 @router.post("/create", response_model=payment_schemas.PaymentResponse)
@@ -31,14 +46,16 @@ async def create_payment(
     
     Headers:
         X-Idempotency-Key: 幂等键，防止重复创建（可选）
+
+    成交金额不在请求体里（见 `PaymentCreate`）：由服务端按 (plan, billing_cycle) 定价。
     """
     logger.info(
         "创建支付请求",
         extra={
             "user_id": user_id,
             "payment_method": payment_data.payment_method.value,
-            "amount": payment_data.amount,
             "plan": payment_data.plan.value,
+            "billing_cycle": payment_data.billing_cycle.value,
             "idempotency_key": idempotency_key
         }
     )

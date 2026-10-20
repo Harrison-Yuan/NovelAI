@@ -29,13 +29,30 @@ export enum PaymentStatus {
 }
 
 // 支付创建请求参数
+// ⚠️ 没有 amount 字段（v4.2）：成交金额由服务端按 (plan, billing_cycle) 定价。
+// 原先这里带着 `amount: number`，而付款页填的是 URL 上的 `?amount=` ⇒
+// `/payment?plan=pro&cycle=yearly&amount=0.01` 就能按 1 分钱买年费专业版，
+// 订单、回调、账目全都"正常"——这是涉钱的静默错误，不是显示问题。
 export interface CreatePaymentRequest {
   payment_method: PaymentMethod;
-  amount: number;
   return_url: string;
   billing_cycle: BillingCycle;
   plan: SubscriptionPlan;
 }
+
+// 档位报价（唯一产地：后端 GET /payment/plans）
+export interface PlanPricesResponse {
+  prices: Record<string, Record<string, number>>;
+}
+
+/**
+ * 取服务端定价表。页面上**任何**一个金额数字都必须来自这里，
+ * 取不到就不显示金额——"先写个大概的数占位"就是这次事故的起点。
+ */
+export const getPlanPrices = async (): Promise<PlanPricesResponse> => {
+  const response = await fetchApi.get<PlanPricesResponse>('/payment/plans');
+  return response.data as PlanPricesResponse;
+};
 
 // 支付创建响应
 export interface PaymentResponse {

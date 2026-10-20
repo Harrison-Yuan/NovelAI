@@ -1,26 +1,59 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fadeUp, VIEWPORT_ONCE } from "@/lib/motion";
-import { createPayment, PaymentMethod, BillingCycle, SubscriptionPlan } from "../api/payment";
+import {
+  createPayment,
+  getPlanPrices,
+  PaymentMethod,
+  BillingCycle,
+  SubscriptionPlan,
+} from "../api/payment";
 
-const planPrices: Record<string, Record<string, string>> = {
-  pro: { monthly: "49", yearly: "468" }, // 39 * 12 = 468
-  enterprise: { monthly: "199", yearly: "1908" }, // 159 * 12 = 1908
-};
-
+/**
+ * 这一页曾经把成交金额**写在 URL 里再发给后端**：
+ * `const amount = searchParams.get("amount") || planPrices[plan]?.[cycle] || "0"`，
+ * 而 `planPrices` 是页面上自己硬编码的一份价目表（pro 49/468、enterprise 199/1908），
+ * 与后端 `PLAN_PRICES`（39.99/399.99）是**两套数字**。后端当时又只在 `amount == 0` 时才用档位价
+ * ⇒ `/payment?plan=pro&cycle=yearly&amount=0.01` 就能按 1 分钱买到年费专业版，
+ * 订单、回调、账目全都正常——没有任何一处会红。
+ * ⇒ 现在这一页**不持有价格**：金额只有一个产地（`GET /payment/plans`），
+ * 拿不到价格就宁可什么都不显示，也不"先写一个数占位"。
+ */
 export default function PaymentPage() {
   const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | "">("");
+  const [prices, setPrices] = useState<Record<
+    string,
+    Record<string, number>
+  > | null>(null);
+  const [priceError, setPriceError] = useState("");
 
   // Get parameters from URL
   const plan = (searchParams.get("plan") || "pro") as SubscriptionPlan;
   const cycle = (searchParams.get("cycle") || "monthly") as BillingCycle;
-  const amount = searchParams.get("amount") || planPrices[plan]?.[cycle] || "0";
+
+  useEffect(() => {
+    let alive = true;
+    getPlanPrices()
+      .then((res) => {
+        if (alive) setPrices(res.prices);
+      })
+      .catch(() => {
+        if (alive) setPriceError("价格暂时取不到，请稍后刷新页面重试");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // 金额来自服务端定价表；档位不在表里（free、拼错、没配价）就是 undefined。
+  const amount = prices?.[plan]?.[cycle];
+  const canPay = amount !== undefined && amount > 0 && !priceError;
 
   async function handlePayment(method: PaymentMethod) {
     setSelectedMethod(method);
@@ -31,10 +64,9 @@ export default function PaymentPage() {
       // Get the window URL origin for the return URL
       const returnUrl = window.location.origin + "/payment/callback";
 
-      // 使用API客户端创建支付
+      // 使用API客户端创建支付（**不传金额**：服务端按 plan/cycle 定价）
       const paymentData = await createPayment({
         payment_method: method,
-        amount: parseFloat(amount),
         return_url: returnUrl,
         billing_cycle: cycle,
         plan,
@@ -83,7 +115,7 @@ export default function PaymentPage() {
             custom={1}
             className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
           >
-            选择您喜欢的支付方式完成订阅，支付成功后您将立即获得对应套餐的所有功能。
+            选择支付方式完成订阅，订阅在支付成功后生效。
           </motion.p>
         </motion.div>
 
@@ -104,7 +136,11 @@ export default function PaymentPage() {
               <div className="flex justify-between">
                 <span className="text-sm text-ink-secondary">套餐类型</span>
                 <span className="text-sm text-ink-primary">
-                  {plan === "pro" ? "专业版" : "企业版"}
+                  {plan === "pro"
+                    ? "专业版"
+                    : plan === "enterprise"
+                      ? "企业版"
+                      : "未知套餐"}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -117,7 +153,12 @@ export default function PaymentPage() {
                 <span className="font-medium text-ink-primary">总计</span>
                 <div className="text-right">
                   <div className="text-3xl font-semibold tracking-tight text-brand-400">
-                    ¥{amount}
+                    {
+                      /* 金额只在拿到服务端定价之后出现；拿不到时这里是一句实话而不是一个猜的数 */
+                      amount === undefined
+                        ? priceError || "正在获取价格…"
+                        : `¥${amount}`
+                    }
                   </div>
                   <div className="text-xs text-ink-tertiary">
                     {cycle === "monthly" ? "每月" : "每年"}
@@ -153,12 +194,12 @@ export default function PaymentPage() {
                   <button
                     key={method.key}
                     type="button"
-                    disabled={loading}
+                    disabled={loading || !canPay}
                     onClick={() => handlePayment(method.key)}
                     className={cn(
                       "flex flex-col items-center justify-center gap-3 h-32 rounded-2xl border p-6 transition-all duration-300",
                       "hover:translate-y-[-2px] hover:shadow-apple",
-                      selected ? "bg-surface-3" : "bg-surface-2"
+                      selected ? "bg-surface-3" : "bg-surface-2",
                     )}
                     style={{
                       borderColor: selected ? method.color : undefined,
@@ -184,6 +225,15 @@ export default function PaymentPage() {
                 正在跳转支付...
               </div>
             )}
+
+            {!loading &&
+              (priceError || (prices !== null && amount === undefined)) && (
+                <div className="mt-6 rounded-xl bg-amber-500/10 border border-amber-500/20 p-3">
+                  <p className="text-sm text-amber-400">
+                    {priceError || "这个套餐没有可支付的定价，暂时不能下单。"}
+                  </p>
+                </div>
+              )}
 
             <p className="mt-6 text-center text-xs text-ink-tertiary">
               点击支付按钮后，您将跳转到相应的支付页面完成支付

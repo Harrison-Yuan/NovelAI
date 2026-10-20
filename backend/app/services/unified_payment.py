@@ -4,7 +4,7 @@
 """
 import uuid
 from datetime import datetime
-from typing import Dict, Any, Optional, List, Union
+from typing import Dict, Any, Optional, Union
 
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
@@ -15,6 +15,24 @@ from app.schemas import payment as payment_schemas
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+
+def plan_prices() -> Dict[str, Dict[str, float]]:
+    """档位价格的**唯一产地**（读侧入口）。
+
+    为什么是个函数而不是直接用 `settings.PLAN_PRICES`：这一份数字现在有**两个读者**
+    （下单时算钱、官网显示价格），封条要钉的是"这两个读者读的是同一份"，
+    而"同一个函数"是一个能被静态检查钉住的形状，"同一个模块级变量"不是。
+    ⚠️ 这里**不许出现任何数字字面量**：上一版在两个地方各自写了兜底数
+    （`PLAN_PRICES.get(k, {}).get(c, 0)` 的那个 `0`，与 `get_subscription_plans` 里
+    整套 `{"monthly": 39.99, "yearly": 399.99}`）——那就是同一份价格的第二、第三个产地，
+    而多产地的下场已经实测过一次（前端那份 49/468 与这里的 39.99/399.99 谁也没说服谁，
+    最后由 URL 说了算）。
+    拿不到档位就让它拿不到（由调用方拒绝下单），不在这里编一个数。
+    """
+    from app.core.settings import PLAN_PRICES
+
+    return PLAN_PRICES
 
 class UnifiedPaymentService:
     """统一支付服务"""
@@ -39,18 +57,39 @@ class UnifiedPaymentService:
             return now.replace(year=now.year + 1)
         return now.replace(month=now.month + 1)  # 默认按月
     
-    def _get_plan_amount(self, plan: payment_schemas.SubscriptionPlan, 
+    def _get_plan_amount(self, plan: payment_schemas.SubscriptionPlan,
                          billing_cycle: payment_schemas.BillingCycle) -> float:
-        """获取计划价格"""
-        from app.core.settings import PLAN_PRICES
-        
+        """**这个订单该收多少钱，只有这里能回答**（v4.2：金额只有一个产地）。
+
+        真实事故（实测，不是推演）：原先这里是
+        `amount = payment_data.amount; if amount == 0: 才用档位价`，而 `payment_data.amount`
+        来自官网 `PaymentPage.tsx:23` 的 `searchParams.get("amount")`——
+        也就是说 **URL 查询串里写多少就收多少**：`/payment?plan=pro&cycle=yearly&amount=0.01`
+        今天就能买到年费专业版。前端那份 `planPrices`（49/468/199/1908）与后端
+        `PLAN_PRICES`（39.99/399.99）本来就是两套数字，谁说了算取决于谁先被填进请求体——
+        而答案是"客户端"。涉钱的东西由客户端定价，这条一旦上线就是**静默的**（订单、账目、
+        回调全都正常，没有任何一处会红）。
+
+        所以这一版把口径钉死：
+        · 请求里**没有** amount 这个字段（schema 层删掉，见 `PaymentCreate`），
+          不是"传了不信"，是**根本没有这条通路**；
+        · 价格只从 `PLAN_PRICES` 这一个产地取；
+        · 取不到正数就当错误处理，**不回落 0**。原先 `return PLAN_PRICES.get(plan, {}).get(cycle, 0)`
+          那个 `, 0` 是同一件事的另一半：配置漂了会静默生成 0 元订单，而不是当场拒绝。
+        """
         if plan == payment_schemas.SubscriptionPlan.FREE:
-            return 0
-        
-        plan_key = plan.value
-        cycle_key = billing_cycle.value
-        
-        return PLAN_PRICES.get(plan_key, {}).get(cycle_key, 0)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="免费版不需要支付，请直接使用",
+            )
+
+        price = plan_prices().get(plan.value, {}).get(billing_cycle.value)
+        if not isinstance(price, (int, float)) or price <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"该套餐没有可用定价（{plan.value}/{billing_cycle.value}），已拒绝下单而不是按 0 元收款",
+            )
+        return float(price)
     
     async def create_payment(self, 
                        user_id: int, 
@@ -86,10 +125,9 @@ class UnifiedPaymentService:
                     "payment_url": ""  # 已存在的订单，可能没有支付链接
                 }
         
-        # 计算金额
-        amount = payment_data.amount
-        if amount == 0:
-            amount = self._get_plan_amount(payment_data.plan, payment_data.billing_cycle)
+        # 金额**只**由服务端按档位算（v4.2）。这里曾经写的是
+        # `amount = payment_data.amount; if amount == 0: 才查档位价` ⇒ URL 里写多少收多少。
+        amount = self._get_plan_amount(payment_data.plan, payment_data.billing_cycle)
         
         # 生成订单ID（包含幂等键）
         order_id = self._generate_order_id() if not idempotency_key else f"AINovel_{idempotency_key}_{int(datetime.now().timestamp())}"
@@ -126,7 +164,6 @@ class UnifiedPaymentService:
             description=f"AINovel {payment_data.plan.value} 订阅",
             notify_url="",  # 使用默认配置的回调URL
             return_url=payment_data.return_url,
-            **payment_data.dict(exclude={"payment_method", "amount", "return_url", "billing_cycle", "plan"})
         )
         
         if not payment_response.success:
@@ -365,39 +402,11 @@ class UnifiedPaymentService:
             updated_at=subscription.updated_at
         )
     
-    def get_subscription_plans(self) -> List[Dict[str, Any]]:
-        """
-        获取所有可用的订阅计划
-        
-        Returns:
-            List[Dict[str, Any]]: 订阅计划列表
-        """
-        from app.core.settings import PLAN_PRICES
-        
-        # 构建订阅计划列表
-        return [
-            {
-                "id": "free",
-                "name": "免费版",
-                "description": "基础功能，适合体验使用",
-                "features": ["基础创作功能", "每日有限AI生成", "基础大纲管理"],
-                "prices": PLAN_PRICES.get("free", {"monthly": 0, "yearly": 0}),
-                "popular": False
-            },
-            {
-                "id": "pro",
-                "name": "专业版",
-                "description": "全功能访问，适合个人创作者",
-                "features": ["全部创作功能", "高级AI辅助", "无限大纲与角色", "优先客户支持"],
-                "prices": PLAN_PRICES.get("pro", {"monthly": 39.99, "yearly": 399.99}),
-                "popular": True
-            },
-            {
-                "id": "enterprise",
-                "name": "企业版",
-                "description": "团队协作，适合专业工作室",
-                "features": ["全部专业版功能", "多用户协作", "批量导出", "专属客户经理", "API访问"],
-                "prices": PLAN_PRICES.get("enterprise", {"monthly": 99.99, "yearly": 999.99}),
-                "popular": False
-            }
-        ]
+    # （原先这里有一个 `get_subscription_plans()`，v4.2 整条删掉。三条理由：
+    # ① **零读者**——全仓没有任何端点或调用方用它（`app/api/endpoints/payments.py` 只挂了
+    #   create / status/{order_id} / alipay.notify / alipay.return / wechat.notify），
+    #   而它带着一整套 `{"monthly": 39.99, ...}` 兜底数字，是同一份价格的**第三个产地**；
+    # ② 它的 features 写的是**不存在的卖点**（"多用户协作""批量导出"——团队协作前后端零实现，
+    #   "批量导出"那条链路的 `get_exports_dir` 刚在 v4.0 按实测删掉）；
+    # ③ 价格对外应该走 `GET /payment/plans`（只有数字、没有编造的功能清单），
+    #   档位"该卖什么"由产品定完再加，不由一个没人读的方法代劳。）

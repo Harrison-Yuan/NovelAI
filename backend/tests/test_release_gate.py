@@ -29,6 +29,9 @@
    `pnpm run build` 必挂，而门禁五步全绿；同一个页面上还写着三个指向不存在文件的下载链接
    （`frontend-web/public/` 这个目录压根没有）。⇒ 两条新判据：**跑 Dockerfile 里那条构建命令**
    （不是它的子集），以及**页面上每个安装包链接都必须有产地**（拼出来的链接算没有产地）。
+   ⚠️ v4.2 把这条判据的射程**加了第二类**：页面直接引用的静态资产（图片/pdf）也要有产地——
+   `AboutPage` 那四个虚构成员的头像就是"写了路径、仓库里没有文件、构建一声不响"的同一形状。
+   （为什么 v4.1 不加：那时"团队要不要真有其人"还没定形，**先定内容再定判据**。）
 
 ⑨ **在盘上 ≠ 在库里**（v4.1）：`@/lib/utils` 缺失的病根不是"没人写"，是根 `.gitignore` 那套
    kitchen-sink 模板里的 `lib/`、`public`、`downloads/` **没有前导斜杠**⇒ 任意深度命中，
@@ -751,11 +754,41 @@ def test_a_path_written_in_a_comment_is_not_a_link(tmp_path: Path) -> None:
     assert gate.web_artifact_link_gaps(src, public) == []
 
 
+def test_an_unbacked_image_reference_is_a_gap(tmp_path: Path) -> None:
+    """静态资产也在射程内（v4.2）：页面引用了一张图，而 `public/` 里没有 ⇒ 必须报。
+
+    真实形状：`AboutPage.tsx` 那四个虚构成员的头像写着 `/images/team/*.jpg`，
+    而这个仓库连 `frontend-web/public/` 都不存在——作者看到的是四个破图，
+    而构建、类型检查、门禁一声不响。头像与安装包在判据眼里是同一件事：
+    **页面上写了一个站点路径，仓库里就得有它的产地**。
+    """
+    src, public = _web_tree(
+        tmp_path,
+        'const avatar = "/images/team/zhang-ming.jpg";\nexport default avatar;\n',
+    )
+    gaps = gate.web_artifact_link_gaps(src, public)
+    assert len(gaps) == 1, gaps
+    assert "images/team/zhang-ming.jpg" in gaps[0], gaps[0]
+
+
+def test_an_image_reference_backed_by_a_real_file_passes(tmp_path: Path) -> None:
+    """反向对照：文件真放在 `public/` 对应路径下就该放行（判据不许逼人删掉真资产）。"""
+    src, public = _web_tree(
+        tmp_path,
+        'const avatar = "/images/team/real.jpg";\nexport default avatar;\n',
+        artifacts=("images/team/real.jpg",),
+    )
+    assert gate.web_artifact_link_gaps(src, public) == []
+
+
 def test_the_artifact_scope_is_named_not_emptied() -> None:
-    """这张表是判据的**射程**（清空 = 拆封条还留着门），钉内容而不是钉非空。"""
+    """两张射程表都要钉**内容**（清空任何一张 = 拆封条还留着门）。"""
     assert set(gate.ARTIFACT_SUFFIXES) == {
         ".dmg", ".exe", ".msi", ".apk", ".blockmap", ".zip",
     }, "安装包类扩展名的射程：换成占位符或清空，这条判据就掏空了"
+    assert set(gate.STATIC_ASSET_SUFFIXES) == {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf",
+    }, "静态资产的射程同理。注意 `.svg` 不在里面：官网的 svg 都走 Vite 的 /src/ 源码路径，不是站点静态目录"
 
 
 def test_the_web_scan_refuses_a_wrong_root(tmp_path: Path) -> None:
@@ -769,11 +802,11 @@ def test_the_web_scan_refuses_a_wrong_root(tmp_path: Path) -> None:
 def test_the_shipped_site_has_no_unbacked_download_links() -> None:
     """这一条是**实测**那一半：拿仓内真实的官网源码跑一遍判据，必须为空。
 
-    它同时钉住两件事：`DownloadPage` 已不再指向不存在的包，
-    以及将来谁再加一个下载链接，就得先把包放到 `frontend-web/public/` 对应路径下。
+    它同时钉住两件事：`DownloadPage` 已不再指向不存在的包、`AboutPage` 已不再指向不存在的头像，
+    以及将来谁再写一个站点路径（安装包或图片），就得先把文件放到 `frontend-web/public/` 对应路径下。
     """
     assert gate.web_artifact_link_gaps(WEB_ROOT / "src", WEB_ROOT / "public") == [], (
-        "官网页面上有安装包链接没有产地：作者点下去就是 404"
+        "官网页面上有安装包链接或静态资产没有产地：作者点下去是 404、看起来是破图"
     )
 
 

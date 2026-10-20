@@ -232,8 +232,17 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
     return results
 
 
-#: 官网页面上"点出去就为了拿一个文件"的那类链接的扩展名。这张表是判据的**射程**，不许清空。
+#: 官网页面上"点出去或看得到就为了拿一个文件"的那类链接的扩展名。这张表是判据的**射程**，不许清空。
 ARTIFACT_SUFFIXES = (".dmg", ".exe", ".msi", ".apk", ".blockmap", ".zip")
+
+#: 第二类射程（v4.2）：**页面上直接引用的静态资产**（图片、图标、pdf）。
+#: 起因是 AboutPage 那四张 `/images/team/*.jpg`——头像与安装包在判据眼里是同一件事：
+#: 页面写了一个站点路径，而仓库里没有它的产地，作者看到的就是一个破图。
+#: （本轮先由用户定完内容——四个虚构成员整段撤掉——再补这条判据：
+#: 先定内容再定判据，否则判据会把一个待定形的东西判成既成事实。）
+STATIC_ASSET_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf")
+
+_LINK_SUFFIXES = ARTIFACT_SUFFIXES + STATIC_ASSET_SUFFIXES
 
 #: 行首是这些的一行**不算链接**：判据管的是"作者点得出去的东西"，注释里的路径点不出去。
 #: 不设这条的后果实测撞过一次——解释这次撤稿的那段注释里就写着被撤掉的那个路径。
@@ -242,7 +251,7 @@ ARTIFACT_SUFFIXES = (".dmg", ".exe", ".msi", ".apk", ".blockmap", ".zip")
 _COMMENT_LINE_PREFIXES = ("//", "*", "/*", "*/", "{/*", "<!--")
 
 _ARTIFACT_LINK_RE = re.compile(
-    r"""['"`](/[^'"`\n]*?\.(?:""" + "|".join(s[1:] for s in ARTIFACT_SUFFIXES) + r"""))['"`]"""
+    r"""['"`](/[^'"`\n]*?\.(?:""" + "|".join(s[1:] for s in _LINK_SUFFIXES) + r"""))['"`]"""
 )
 
 #: 这些目录里的每一个文件都**必须是可提交的**：源码、样式、静态资产都算。
@@ -364,7 +373,11 @@ def uncommitted_changes(repo_root: Path) -> List[str]:
 
 
 def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
-    """官网源码里写给作者的**安装包链接**，逐个要求在 `public/` 下有真文件。
+    """官网源码里写给作者的**安装包链接与静态资产路径**，逐个要求在 `public/` 下有真文件。
+
+    两类射程（`ARTIFACT_SUFFIXES` + `STATIC_ASSET_SUFFIXES`）在判据眼里是同一件事：
+    页面上出现了一个站点绝对路径，而仓库里没有它的产地——安装包点下去是 404，
+    图片渲染出来是一个破图（`AboutPage` 那四张 `/images/team/*.jpg` 就是这么躺着的）。
 
     为什么单独一条，而构建步骤抓不住它：这类链接是运行期赋给 `window.location.href` 的字符串，
     Vite 与 tsc 都不解析它的目标是否存在，所以**构建全绿而作者点下去是 404**。
@@ -468,12 +481,12 @@ def main(argv: List[str] | None = None) -> int:
 
     gaps = web_artifact_link_gaps(FRONTEND_WEB / "src", FRONTEND_WEB / "public")
     if gaps:
-        print("❌ 官网写给作者的下载链接没有产地（点下去就是 404）：")
+        print("❌ 官网写给作者的下载链接或静态资产没有产地（点下去是 404、看起来是破图）：")
         for gap in gaps:
             print("   " + gap)
-        print("   要么把安装包真放到 frontend-web/public/ 对应路径下，要么别放这个链接。")
+        print("   要么把文件真放到 frontend-web/public/ 对应路径下，要么别放这个引用。")
         return 1
-    print("✅ 官网下载链接对账（页面上每个安装包链接都真有产地）")
+    print("✅ 官网链接与静态资产对账（安装包链接与页面引用的图片都真有产地）")
 
     eaten = ignored_source_gaps(ROOT)
     if eaten:
