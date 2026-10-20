@@ -27,7 +27,9 @@ settings.PLAN_PRICES              : 39.99 / 399.99 / 99.99 / 999.99
 """
 
 import ast
+import importlib.util
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List
 
@@ -49,10 +51,16 @@ WATCHED_PRICES = (39.99, 399.99, 99.99, 999.99)
 
 PRICE_ORIGIN_FILE = "core/settings.py"
 
-#: 与 `scripts/release_gate.py` 的 `_COMMENT_LINE_PREFIXES` 同一套约定（那里是 JS/TS 侧的原样）。
-#: ⚠️ 只跳**整行注释**：行尾注释里的字面量仍会被算进去。方向与那边一致——宁可假红一次，
-#: 不可假绿（产地回来而没人知道，比多改一行写法贵得多）。
-_COMMENT_PREFIXES = ("//", "*", "/*", "*/", "{/*", "<!--")
+
+@lru_cache(maxsize=1)
+def _gate():
+    """按路径加载门禁脚本（它不是包，`import` 不进来；先例见 `tests/test_release_gate.py`）。"""
+    script = Path(__file__).resolve().parents[2] / "scripts" / "release_gate.py"
+    spec = importlib.util.spec_from_file_location("release_gate", script)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _service() -> UnifiedPaymentService:
@@ -68,8 +76,12 @@ def _amount_for(plan: str, cycle: str) -> float:
 
 
 def _code_lines(text: str) -> List[str]:
-    """去掉整行注释之后的代码行（判据管的是会被执行的东西）。"""
-    return [ln for ln in text.splitlines() if not ln.strip().startswith(_COMMENT_PREFIXES)]
+    """去掉整行注释之后的代码行（判据管的是会被执行的东西）。
+
+    整行注释的约定**只有一个定义**：门禁那份。这里原先自带一张前缀表——同一个约定住在两处，
+    改一处漏一处，而漏掉的那一处照样在判，判出的是各自想象中的规则。
+    """
+    return [ln for ln in text.splitlines() if not _gate().is_comment_line(ln)]
 
 
 def _code_lines_text(text: str) -> str:

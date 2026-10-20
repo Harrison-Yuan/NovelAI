@@ -11,6 +11,8 @@ import AuthLayout from "@/layouts/AuthLayout";
 import PaymentPage from "@/pages/PaymentPage";
 import PaymentCallbackPage from "@/pages/PaymentCallbackPage";
 import DownloadPage from "@/pages/DownloadPage";
+import PrivacyPage from "@/pages/PrivacyPage";
+import TermsPage from "@/pages/TermsPage";
 import HeaderBar from "@/layouts/HeaderBar";
 import ThirdPartyCallbackPage from "@/pages/auth/ThirdPartyCallbackPage";
 import DeviceAuthorizePage from "@/pages/auth/DeviceAuthorizePage";
@@ -50,6 +52,16 @@ export const router = createBrowserRouter([
           {
             path: "download",
             element: <DownloadPage />,
+          },
+          // 对外文本。注册页那句"同意 用户协议 和 隐私政策"承诺的是这两条路由——
+          // 承诺连着的路由必须真存在，所以它们也进了门禁的对账（见 release_gate 的路由链接判据）。
+          {
+            path: "privacy",
+            element: <PrivacyPage />,
+          },
+          {
+            path: "terms",
+            element: <TermsPage />,
           },
           // 支付相关路由
           {

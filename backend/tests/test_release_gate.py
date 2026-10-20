@@ -44,6 +44,7 @@
 import ast
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import List, Tuple
@@ -1145,3 +1146,258 @@ def test_a_dirty_tree_refuses_to_package(monkeypatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(gate, "gate_test_suites", boom)
     assert gate.main([]) == 1
+
+
+# ═══════════════════════════════════════════════════════════
+# K · 站内地址必须连着一条真路由（v4.4：对外承诺的落点）
+# ═══════════════════════════════════════════════════════════
+
+ROUTER = WEB_ROOT / "src" / "router" / "index.tsx"
+
+
+def _route_tree(tmp_path: Path, page_body: str, routes_ts: str) -> Tuple[Path, Path]:
+    """造一棵官网源码树：足够多的源文件（扫描面自证要过）+ 一个可控的路由表。"""
+    src = tmp_path / "src"
+    src.mkdir(parents=True, exist_ok=True)
+    for i in range(24):
+        (src / f"filler_{i}.tsx").write_text("export const x = 1;\n", encoding="utf-8")
+    (src / "PricingPage.tsx").write_text(page_body, encoding="utf-8")
+    router = src / "index.tsx"
+    router.write_text(routes_ts, encoding="utf-8")
+    return src, router
+
+
+def _ts_code_lines(text: str) -> List[str]:
+    """JS/TS 侧的代码行——**用门禁那张表**，测试不另立一份整行注释的定义。"""
+    return [ln for ln in text.splitlines() if not gate.is_comment_line(ln)]
+
+
+MINIMAL_ROUTES = """
+export const router = createBrowserRouter([
+  { path: "/", element: <RootLayout />, children: [
+    { path: "", element: <MainLayout />, children: [
+      { path: "", element: <HomePage /> },
+      { path: "pricing", element: <PricingPage /> },
+      { path: "payment", children: [
+        { path: "", element: <PaymentPage /> },
+        { path: "callback", element: <PaymentCallbackPage /> },
+      ] },
+    ] },
+  ] },
+  { path: "auth", element: <AuthLayout />, children: [
+    { path: "login", element: <LoginPage /> },
+    { path: "callback/:provider", element: <ThirdPartyCallbackPage /> },
+  ] },
+]);
+"""
+
+
+def test_the_nested_route_table_is_flattened_into_absolute_paths(tmp_path: Path) -> None:
+    """解析器要能把 `path: "payment"` + 子层 `path: "callback"` 拼成 `/payment/callback`。
+
+    这条是整组判据的地基：拼接错了，判据要么把真路由报成断链（逼人改路由表），
+    要么把断链看绿。所以钉**内容的集合相等**（v4.0 第五条守卫同形），不钉"非空"。
+    """
+    router = tmp_path / "index.tsx"
+    router.write_text(MINIMAL_ROUTES, encoding="utf-8")
+    assert set(gate.declared_routes(router)) == {
+        "/",
+        "/auth",
+        "/auth/callback/:provider",
+        "/auth/login",
+        "/payment",
+        "/payment/callback",
+        "/pricing",
+    }
+
+
+def test_a_link_to_a_missing_route_is_a_gap(tmp_path: Path) -> None:
+    """阳性对照（这一格就是为它写的）：`navigate("/contact")` 而路由表里没有 /contact。
+
+    真实形状：企业版按钮原先跳 `/contact`（三处），而那条路由从来不存在；
+    注册页的"同意 用户协议 和 隐私政策"指向 `/terms`、`/privacy`，同样两条空地址。
+    """
+    src, router = _route_tree(
+        tmp_path, 'const go = () => navigate("/contact");\nexport default go;\n', MINIMAL_ROUTES
+    )
+    gaps = gate.web_route_link_gaps(src, router)
+    assert len(gaps) == 1, gaps
+    assert "/contact" in gaps[0] and "PricingPage.tsx" in gaps[0]
+
+
+def test_a_link_to_a_declared_route_passes(tmp_path: Path) -> None:
+    """反向对照：真路由就该放行（包括父路径与 index 路由）。"""
+    src, router = _route_tree(
+        tmp_path,
+        'const a = <Link to="/pricing" />;\nconst b = <Link to="/" />;\nconst c = <Link to="/payment" />;\n'
+        "export default a;\n",
+        MINIMAL_ROUTES,
+    )
+    assert gate.web_route_link_gaps(src, router) == []
+
+
+def test_a_real_route_is_matched_through_a_dynamic_segment(tmp_path: Path) -> None:
+    """/auth/callback/wechat 命中 `/auth/callback/:provider`——动态段不许被看成断链。"""
+    src, router = _route_tree(
+        tmp_path,
+        'const go = () => navigate("/auth/callback/wechat");\nexport default go;\n',
+        MINIMAL_ROUTES,
+    )
+    assert gate.web_route_link_gaps(src, router) == []
+
+
+def test_query_and_hash_neither_hide_nor_fake_a_link(tmp_path: Path) -> None:
+    """query/hash 要先剥掉再比：不许让 `?x=1` 把真路由搅成假断链，也不许让它掩护一个假地址。"""
+    src, router = _route_tree(
+        tmp_path,
+        'const ok = () => navigate("/payment?plan=pro");\nconst bad = () => navigate("/nope?plan=pro");\n'
+        'const hashed = () => navigate("/pricing#faq");\nexport default ok;\n',
+        MINIMAL_ROUTES,
+    )
+    gaps = gate.web_route_link_gaps(src, router)
+    assert len(gaps) == 1, gaps
+    assert "/nope" in gaps[0]
+
+
+def test_a_template_link_only_needs_a_real_prefix(tmp_path: Path) -> None:
+    """拼在最后面的那一段是正当写法：`/auth/callback/${provider}` 不许被误判成断链。
+
+    ⚠️ 这与产物那条（"拼出来的链接算没有产地"）**故意不一样**：安装包必须精确到文件名
+    才有产地，页面只要路径那一段是真的就有落点。
+    """
+    src, router = _route_tree(
+        tmp_path,
+        "const go = () => navigate(`/auth/callback/${provider}`);\nexport default go;\n",
+        MINIMAL_ROUTES,
+    )
+    assert gate.web_route_link_gaps(src, router) == []
+
+
+def test_a_template_link_with_a_fake_prefix_is_a_gap(tmp_path: Path) -> None:
+    """阳性对照：`/nope/${x}` 前面那一截就得是真路由。
+
+    这条抓的是判据自己的一次假绿：第一版的正则引号类里**没有反引号**，
+    整个模板串没被匹配到，于是这一类**全绿躺着**。反引号是 JS 里这类链接最常见的引号，
+    漏掉它等于把判据的主要射程交出去。
+    """
+    src, router = _route_tree(
+        tmp_path,
+        "const go = () => navigate(`/nope/${x}`);\nexport default go;\n",
+        MINIMAL_ROUTES,
+    )
+    gaps = gate.web_route_link_gaps(src, router)
+    assert len(gaps) == 1, gaps
+    assert "/nope" in gaps[0]
+
+
+def test_the_root_path_is_a_path_not_an_empty_string() -> None:
+    """`_strip_query` 的契约：交出来的永远是一个**绝对路径**，根路径 `/` 不许被 rstrip 成空串。
+
+    这条是变异 m09 教出来的。原先这个约定只在两处**各自兜底**（函数末尾的 `or "/"`
+    与报错文案里的 `{head or '/'}`），而没有任何一条测试走过它——把 `or "/"` 删掉，
+    九个形状里挑得出的红一个都没有（`_route_matcher` 把 `/` 与 `` 都切成零段，判据结论不变），
+    留下的只有"根路径会打印成 `静态部分  不在路由表里`"这种话。
+    同一个约定住两处 + 没有链 = 双重假安全 ⇒ 把文案那处兜底撤掉，把约定钉在这里。
+    """
+    assert gate._strip_query("/") == "/"
+    assert gate._strip_query("//") == "/"
+    assert gate._strip_query("/?plan=pro") == "/"
+    assert gate._strip_query("/pricing/?x=1#faq") == "/pricing"
+
+
+def test_an_asset_link_is_left_to_the_other_seal(tmp_path: Path) -> None:
+    """两种地址两种判据：带扩展名的归产物那条，这条不许抢（抢了会给出相反的修法）。"""
+    src, router = _route_tree(
+        tmp_path,
+        'const a = <a href="/downloads/app.dmg">下载</a>;\nexport default a;\n',
+        MINIMAL_ROUTES,
+    )
+    assert gate.web_route_link_gaps(src, router) == []
+    assert gate.web_artifact_link_gaps(src, tmp_path / "public")
+
+
+def test_a_comment_line_link_is_not_a_link(tmp_path: Path) -> None:
+    """整行注释点不出去（撤稿说明里原样写着被撤的地址，那些不许判成违规）。"""
+    src, router = _route_tree(
+        tmp_path,
+        '// 原先这里跳 navigate("/contact")，那条路由不存在，已撤掉\nexport const x = 1;\n',
+        MINIMAL_ROUTES,
+    )
+    assert gate.web_route_link_gaps(src, router) == []
+
+
+def test_the_route_scan_refuses_a_broken_parser_or_scan_area(tmp_path: Path) -> None:
+    """扫描面自己坏了要报，不许报"没问题"：路由表解析不出东西 / 源文件太少 两种。"""
+    src, router = _route_tree(tmp_path, "export const x = 1;\n", "export const router = null;\n")
+    gaps = gate.web_route_link_gaps(src, router)
+    assert gaps and "路由表解析出来的条数不对" in gaps[0], gaps
+
+    empty = tmp_path / "nothing"
+    empty.mkdir()
+    _, router = _route_tree(tmp_path, "", MINIMAL_ROUTES)
+    gaps = gate.web_route_link_gaps(empty, router)
+    assert gaps and "扫描面不对" in gaps[0], gaps
+
+
+def test_the_shipped_site_has_no_unrouted_internal_links() -> None:
+    """**实测**那一半：拿仓内真实的官网源码与真实路由表跑一遍，必须为空。
+
+    它同时钉住三件事：`/privacy`、`/terms` 现在真有页面与路由；
+    `/contact` 那三处入口确实撤干净了；今后再写一个站内地址而忘了挂路由，打包前就红。
+
+    路由条数的下限也钉在这里（而不是门禁里）：**今天有多少条路由是仓库的事实**，
+    写进门禁会让"合法地少一条"变成与断链无关的红。
+    """
+    routes = set(gate.declared_routes(ROUTER))
+    assert len(routes) >= 15, f"路由表比实测的还少，解析器大概空转了：{sorted(routes)}"
+    assert {"/privacy", "/terms", "/payment/callback", "/auth/callback/:provider"} <= routes, routes
+    assert gate.web_route_link_gaps(WEB_ROOT / "src", ROUTER) == [], (
+        "官网写着作者点得出去、却哪也不去的地址"
+    )
+
+
+def test_the_gate_actually_runs_the_route_link_check() -> None:
+    """判据住在门禁脚本里，门禁**调了它**才算数（存在不等于会被执行）。"""
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    main_fn = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"
+    )
+    called = [
+        n.func.id
+        for n in ast.walk(main_fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    ]
+    assert "web_route_link_gaps" in called, f"main() 没查站内链接：{called}"
+
+
+def test_the_legal_promise_now_points_at_pages_that_exist() -> None:
+    """注册页那句"同意 用户协议 和 隐私政策"承诺的两条路由必须真在路由表里。
+
+    为什么单独一条（上一条实测已经覆盖）：这条钉的是**承诺与路由的对应关系**——
+    哪天有人改了 `LEGAL_ROUTES` 或删了路由，上一条可能因为"那行是表达式不是字面量"而看不见，
+    而这句话本身还在页面上。
+    """
+    text = (WEB_ROOT / "src" / "legal" / "siteLegal.ts").read_text(encoding="utf-8")
+    promised = set(re.findall(r"""["'](/[^"']+)["']""", text))
+    routes = set(gate.declared_routes(ROUTER))
+    assert {"/privacy", "/terms"} <= promised, f"对外文本的地址不见了：{promised}"
+    assert promised <= routes | {"/"}, f"承诺了路由表里没有的页面：{promised - routes}"
+    for page in ("PrivacyPage.tsx", "TermsPage.tsx"):
+        assert (WEB_ROOT / "src" / "pages" / page).exists(), f"{page} 缺失——地址有了，页面没有"
+
+
+def test_the_filing_number_has_one_origin() -> None:
+    """备案号与主体名只许住在 `legal/siteLegal.ts` 一处（代码行里，注释不算）。
+
+    为什么钉产地而不是钉值：值是从同主体的另一处已公开使用（cosvast 官网页脚）取来的，
+    抄在两个文件里就会漂开——而漂开的那一份照样对外生效。页脚、两份文本的页脚、
+    将来的关于页，都必须读同一个常量。
+    """
+    needles = ("蜀ICP备", "星图无疆", "beian.miit.gov.cn")
+    hits: List[str] = []
+    for ts in sorted(list((WEB_ROOT / "src").rglob("*.ts")) + list((WEB_ROOT / "src").rglob("*.tsx"))):
+        rel = str(ts.relative_to(WEB_ROOT / "src"))
+        for line in _ts_code_lines(ts.read_text(encoding="utf-8", errors="ignore")):
+            if any(needle in line for needle in needles):
+                hits.append(rel)
+    assert set(hits) == {"legal/siteLegal.ts"}, f"法律标识出现了第二个产地：{sorted(set(hits))}"

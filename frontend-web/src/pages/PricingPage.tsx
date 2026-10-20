@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { PricingCard, type PricingPlan } from "@/components/ui/pricing-card";
-import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
+import { fadeUp, VIEWPORT_ONCE } from "@/lib/motion";
 import { getPlanPrices } from "@/api/payment";
 
 /**
@@ -22,6 +21,7 @@ interface PlanCopy {
   description: string;
   features: string[];
   buttonText: string;
+  action: "register" | "pay";
   buttonVariant: "default" | "outline" | "gradient";
   highlighted?: boolean;
 }
@@ -39,6 +39,7 @@ const planCopy: PlanCopy[] = [
       "本地项目存储",
     ],
     buttonText: "开始使用",
+    action: "register",
     buttonVariant: "outline",
   },
   {
@@ -55,6 +56,7 @@ const planCopy: PlanCopy[] = [
       "快速起名工具",
     ],
     buttonText: "升级专业版",
+    action: "pay",
     buttonVariant: "gradient",
     highlighted: true,
   },
@@ -69,7 +71,11 @@ const planCopy: PlanCopy[] = [
       "自定义类型与文风",
       "AI 一致性检查",
     ],
-    buttonText: "联系我们",
+    // 原先这一档的按钮写着"联系我们"、跳 /contact——那条路由不存在，于是"企业版"唯一
+    // 的对外通路是一个断链。企业版有服务端定价，所以按钮改成真能走的那条：下单。
+    // 要做销售洽谈，得先有一个真的受理渠道（邮箱/表单），那之前不摆一个点了什么都没发生的按钮。
+    buttonText: "升级企业版",
+    action: "pay",
     buttonVariant: "outline",
   },
 ];
@@ -265,26 +271,6 @@ export default function PricingPage() {
               </motion.div>
             ))}
           </div>
-
-          {/* 联系我们按钮 */}
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={VIEWPORT_ONCE}
-            variants={scaleIn}
-            className="mt-16 text-center"
-          >
-            <p className="text-ink-secondary mb-4">
-              有其他问题? 我们很乐意为您提供帮助
-            </p>
-            <Button
-              variant="outline"
-              className="rounded-full border-line-2 text-white hover:bg-surface-3 hover:text-white px-8"
-              onClick={() => (window.location.href = "/contact")}
-            >
-              联系我们
-            </Button>
-          </motion.div>
         </div>
       </section>
     </div>

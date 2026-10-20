@@ -250,6 +250,15 @@ _LINK_SUFFIXES = ARTIFACT_SUFFIXES + STATIC_ASSET_SUFFIXES
 #: 这是刻意选的保守方向：宁可假红一次（改一下写法就绿），不可假绿（断链躺在代码里没人知道）。
 _COMMENT_LINE_PREFIXES = ("//", "*", "/*", "*/", "{/*", "<!--")
 
+
+def is_comment_line(line: str) -> bool:
+    """整行注释的判定（v4.4 提出来给测试用）。
+
+    这条约定现在有**三个读者**（产物链接判据、站内链接判据、测试里的前端扫描）。
+    各写一份前缀表迟早漂开——而漂开的那一份照样在判，判出的是各自想象中的规则。
+    """
+    return line.strip().startswith(_COMMENT_LINE_PREFIXES)
+
 _ARTIFACT_LINK_RE = re.compile(
     r"""['"`](/[^'"`\n]*?\.(?:""" + "|".join(s[1:] for s in _LINK_SUFFIXES) + r"""))['"`]"""
 )
@@ -372,6 +381,164 @@ def uncommitted_changes(repo_root: Path) -> List[str]:
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
+#: 站内路由引用（v4.4）：`to=`、`href=`、`navigate("…")`、`location.href = "…"`、`push("…")`
+#: 后面跟一个以 `/` 开头的字符串字面量。
+#: ⚠️ 引号类里**必须有反引号**：JS 的模板串（`` navigate(`/auth/callback/${p}`) ``）是这一族里
+#: 最常见的一种写法。第一版漏掉它时，"`/nope/${x}` 这种假路由前段"实测**判成绿**——
+#: 判据看着还在，实际把最需要它的那一类整个放过去了。
+_INTERNAL_LINK_RE = re.compile(
+    r"""(?:\bto=|\bhref=|\bnavigate\(|\.push\(|location\.href\s*=\s*)"""
+    r"""(['"`])(/[^'"`\n]*)\1"""
+)
+
+#: `path: "…"` 字面量（路由表用它，解析也用它）
+_PATH_LITERAL_RE = re.compile(r"""\bpath:\s*(['"])([^'"]*)\1""")
+
+
+def declared_routes(router_file: Path) -> List[str]:
+    """从 `router/index.tsx` 的**嵌套结构**里算出完整的绝对路径清单。
+
+    做法：从 `createBrowserRouter(` 起扫字符，遇 `{` 压一层、读到 `path: "…"` 就填进当前层、
+    遇 `}` 弹层并把"父链各层的段"拼成这一条的绝对路径。
+    为什么不在 Python 里用真解析器：那是 TypeScript + JSX，引一套 TS 解析等于再造一台构建工具
+    （第二套真相，v3.8 的原话）。为什么这个扫描够用：路由文件里 `path:` 与它的 `{}` 都在同一行，
+    而 `element: <X />` 不带花括号；真出现带 `{}` 的 JSX 时多算出来的条目等于它的父路径，
+    去重之后不影响判据。
+
+    ⚠️ 解析结果必须能自证（见 `web_route_link_gaps` 里的数量下限）：
+    **路由表形状一改、解析器空转，而判据报"没问题"，是最贵的那种假。**
+    """
+    text = router_file.read_text(encoding="utf-8")
+    start = text.find("createBrowserRouter(")
+    if start < 0:
+        return []
+
+    routes: List[str] = []
+    frames: List[str] = []          # 每一层对象已读到的 path 段（没读到 = ""）
+    i = start
+    while i < len(text):
+        char = text[i]
+        if char == "{":
+            frames.append("")
+        elif char == "}":
+            if frames:
+                segment = frames.pop()
+                routes.append(_join_route(_join_chain(frames), segment))
+        elif text.startswith("path:", i):
+            match = _PATH_LITERAL_RE.match(text, i)
+            if match and frames:
+                frames[-1] = match.group(2)
+                i = match.end()
+                continue
+        i += 1
+    return sorted(set(routes))
+
+
+def _join_chain(frames: List[str]) -> str:
+    """把栈里各层的段依次拼起来（父链的绝对路径）。"""
+    absolute = ""
+    for segment in frames:
+        absolute = _join_route(absolute, segment)
+    return absolute
+
+
+def _join_route(parent: str, segment: str) -> str:
+    """把嵌套的一段拼到父路径上（`path: ""` 就是父路径本身，即 index 路由）。"""
+    if not segment:
+        return parent or "/"
+    return "/" + f"{parent.strip('/')}/{segment.strip('/')}".strip("/")
+
+
+def _route_matcher(pattern: str):
+    """一条路由变成一个匹配器：按段比长度比内容，`:xxx` 那一段匹配任何东西。
+
+    必须有动态段支持，否则 `/auth/callback/wechat` 这种"运行时才知道的那一段"
+    会被判成断链——而它是真路由。
+    """
+    segments = [s for s in pattern.split("/") if s]
+
+    def matches(target: str) -> bool:
+        parts = [s for s in target.split("/") if s]
+        if len(parts) != len(segments):
+            return False
+        return all(own.startswith(":") or own == other
+                   for own, other in zip(segments, parts))
+
+    return matches
+
+
+def web_route_link_gaps(src_dir: Path, router_file: Path) -> List[str]:
+    """页面上写出去的每一个**站内绝对路径**，都必须在路由表里真的有一条路由。
+
+    起因（实测，v4.4）：`RegisterPage.tsx` 写着"注册即表示同意 用户协议 和 隐私政策"，
+    而 `/terms`、`/privacy` 既没有页面也没有路由——一句对外承诺连着两个不存在的地址；
+    `/contact` 同理有三处（其中一处是企业版唯一的"购买通路"）。这类链接是字符串，
+    Vite 与 tsc 都不解析它的目标，所以**构建全绿而作者点下去是空白页**。
+
+    与下载链接那条（`web_artifact_link_gaps`）的分工：那条管"指向文件的地址"（最后一段带扩展名），
+    这条管"指向页面的地址"。带扩展名的在这里跳过——两个判据不许抢同一件事，
+    否则同一个人会在两处看到同一个链接被报红、却拿到两种相反的修法。
+
+    三条口径（前两条沿用下载链接那条的实测教训，第三条是这一条自己的判断）：
+    · **整行注释不算链接**（讲历史的注释点不出去），行尾注释仍算：宁可假红不可假绿；
+    · 外链（`http:`、`//cdn…`）不在射程内——它们不归这页的路由表管；
+    · **模板串只验"静态那一截"**：`/auth/callback/${provider}` 这种是正当的动态段，
+      要求整条可静态验会把它判成违规。所以这里要求的是"拼在最后面的那段之前，
+      必须命中一条真路由"——落点存在即可。
+      ⚠️ 这与产物那条判据（"拼出来的链接算没有产地"）**故意不一样**：
+      安装包必须精确到文件名才有产地，页面只要那一段路径是真的就有落点。
+      `to={某个变量}` 这类整个是表达式的地址今天还看不见，由 `LEGAL_ROUTES` 那条封条补一半。
+    """
+    routes = declared_routes(router_file)
+    # 这里的下限只管"解析器空转"这一种假（0 条、或根路径都没认出来）。
+    # **今天有多少条路由是仓库的事实，不是判据**：它钉在测试里（真仓 ≥ 15 且必须含 /privacy、/terms），
+    # 因为把 18 写进门禁会让"合法地少一条路由"变成红，而那条红跟断链这件事没关系。
+    if len(routes) < 3 or "/" not in routes:
+        return [
+            f"路由表解析出来的条数不对（{len(routes)} 条，且必须含根路径 /）："
+            f"{router_file} 的形状变了，这条判据现在是空转，先修解析器再说"
+        ]
+    pages = sorted(src_dir.rglob("*.tsx")) + sorted(src_dir.rglob("*.ts"))
+    if len(pages) < 20:
+        return [f"扫描面不对：{src_dir} 下只找到 {len(pages)} 个源文件"]
+
+    matchers = [_route_matcher(item) for item in routes]
+    gaps: List[str] = []
+    for page in pages:
+        text = page.read_text(encoding="utf-8", errors="ignore")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if is_comment_line(line):
+                continue
+            for match in _INTERNAL_LINK_RE.finditer(line):
+                link = match.group(2)
+                if link.startswith("//"):
+                    continue
+                if "${" in link:
+                    head = _strip_query(link.split("${", 1)[0])
+                    if not any(route == head or route.startswith(head + "/") for route in routes):
+                        gaps.append(
+                            f"{page}:{lineno} 站内链接 {link} 拼出来的那一截前面没有真路由"
+                            f"（静态部分 {head} 不在路由表里）"
+                        )
+                    continue
+                target = _strip_query(link)
+                last = target.rstrip("/").split("/")[-1]
+                if "." in last:
+                    continue  # 指向文件的地址由 web_artifact_link_gaps 管
+                if not any(matcher(target) for matcher in matchers):
+                    gaps.append(
+                        f"{page}:{lineno} 站内链接 {link} 在路由表里没有对应路由"
+                        "（作者点下去是空白页）"
+                    )
+    return gaps
+
+
+def _strip_query(link: str) -> str:
+    """剥掉 query 与 hash，并保证根路径 `/` 不会被 rstrip 成空串。"""
+    base = link.split("?", 1)[0].split("#", 1)[0]
+    return base.rstrip("/") or "/"
+
+
 def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
     """官网源码里写给作者的**安装包链接与静态资产路径**，逐个要求在 `public/` 下有真文件。
 
@@ -403,7 +570,7 @@ def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
     for page in pages:
         text = page.read_text(encoding="utf-8", errors="ignore")
         for lineno, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith(_COMMENT_LINE_PREFIXES):
+            if is_comment_line(line):
                 continue
             for match in _ARTIFACT_LINK_RE.finditer(line):
                 link = match.group(1)
@@ -487,6 +654,17 @@ def main(argv: List[str] | None = None) -> int:
         print("   要么把文件真放到 frontend-web/public/ 对应路径下，要么别放这个引用。")
         return 1
     print("✅ 官网链接与静态资产对账（安装包链接与页面引用的图片都真有产地）")
+
+    broken_links = web_route_link_gaps(
+        FRONTEND_WEB / "src", FRONTEND_WEB / "src" / "router" / "index.tsx"
+    )
+    if broken_links:
+        print("❌ 官网写出去的站内地址在路由表里没有对应路由（点下去是空白页）：")
+        for line in broken_links:
+            print("   " + line)
+        print("   要么补上那条路由与页面，要么把这个入口撤掉——不许留一个点了没反应的入口。")
+        return 1
+    print("✅ 站内链接对账（页面上每个站内地址都有一条真路由）")
 
     eaten = ignored_source_gaps(ROOT)
     if eaten:

@@ -1,4 +1,3 @@
-import { Link as RouterLink } from "react-router-dom";
 import { Lightbulb, BrainCircuit, ShieldCheck, Users } from "lucide-react";
 
 /**
@@ -79,24 +78,6 @@ export default function AboutPage() {
               </div>
             ))}
           </div>
-        </div>
-      </section>
-
-      {/* Contact */}
-      <section className="py-20 px-6">
-        <div className="max-w-md mx-auto text-center">
-          <h2 className="text-section font-semibold tracking-[-0.02em]">
-            联系我们
-          </h2>
-          <p className="mt-4 text-ink-secondary leading-relaxed">
-            如果您有任何问题或建议，欢迎随时与我们联系。我们期待听到您的声音！
-          </p>
-          <RouterLink
-            to="/contact"
-            className="inline-flex items-center mt-8 px-8 py-3.5 rounded-md bg-brand-gradient text-white font-medium transition-opacity hover:opacity-90"
-          >
-            联系我们
-          </RouterLink>
         </div>
       </section>
     </div>

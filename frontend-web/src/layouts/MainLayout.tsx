@@ -1,4 +1,6 @@
 import { Outlet } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { LEGAL_ENTITY, LEGAL_ROUTES } from "@/legal/siteLegal";
 
 export default function MainLayout() {
   return (
@@ -12,22 +14,22 @@ export default function MainLayout() {
       <footer className="border-t border-line-1 py-8">
         <div className="container mx-auto px-4">
           <p className="text-center text-sm text-ink-secondary">
-            © 2024-2028 星图无疆{" "}
-            <a href="/privacy" className="text-ink-secondary hover:text-white transition-colors duration-200">
+            © {LEGAL_ENTITY.copyrightYears} {LEGAL_ENTITY.name}{" "}
+            <Link to={LEGAL_ROUTES.privacy} className="text-ink-secondary hover:text-white transition-colors duration-200">
               隐私政策
-            </a>
+            </Link>
             {" · "}
-            <a href="/terms" className="text-ink-secondary hover:text-white transition-colors duration-200">
+            <Link to={LEGAL_ROUTES.terms} className="text-ink-secondary hover:text-white transition-colors duration-200">
               服务条款
-            </a>
+            </Link>
             {" · "}
             <a
-              href="https://beian.miit.gov.cn/"
+              href={LEGAL_ENTITY.icp.queryUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-ink-secondary hover:text-white transition-colors duration-200"
             >
-              蜀ICP备2024080778号-1
+              {LEGAL_ENTITY.icp.number}
             </a>
           </p>
         </div>

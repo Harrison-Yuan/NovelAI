@@ -23,6 +23,9 @@ export interface PricingPlan {
   description: string;
   features: string[];
   buttonText: string;
+  /** 按钮按下真的去做什么。原先这里靠 `buttonText === "联系我们"` 这类**文案匹配**决定跳哪，
+   *  改一个字就换一条通路（而那条通路可以是根本不存在的页面）⇒ 动作是行为，不是文案。 */
+  action: "register" | "pay";
   buttonVariant: "default" | "outline" | "gradient";
   highlighted?: boolean;
 }
@@ -37,15 +40,11 @@ export function PricingCard({ plan, yearly, index }: PricingCardProps) {
   const navigate = useNavigate();
 
   const handleClick = () => {
-    if (plan.buttonText === "开始使用") {
+    if (plan.action === "register") {
       navigate("/auth/register");
-    } else if (plan.buttonText === "联系我们") {
-      navigate("/contact");
-    } else {
-      navigate(
-        `/payment?plan=${plan.id}&cycle=${yearly ? "yearly" : "monthly"}`,
-      );
+      return;
     }
+    navigate(`/payment?plan=${plan.id}&cycle=${yearly ? "yearly" : "monthly"}`);
   };
 
   return (
