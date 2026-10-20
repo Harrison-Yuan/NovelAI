@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
@@ -13,38 +12,37 @@ import {
   BookOpen,
   type LucideIcon,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
 
-/** 当前发布版本（与 frontend-electron/package.json 保持一致） */
-const VERSION = "1.0.0";
-
 /**
- * 下载文件约定路径：将构建产物放入 frontend-web/public/downloads/ 即可生效
- * 命名与 electron-builder 输出保持对应
+ * 发布状态：桌面端**今天没有可自助下载的安装包**。
+ *
+ * 这一页曾把 `/downloads/AINovelEditor-1.0.0-arm64.dmg` 一类路径写死在按钮上，实测：
+ * `frontend-web/public/` 这个目录**根本不存在**，整个版本库里 0 个 `.dmg/.exe/.zip`
+ * ⇒ 作者点下去必然是 404，而页面、构建、类型检查一声不响（Vite 不解析运行期赋给
+ * `window.location.href` 的字符串，所以"链接写了、文件不在"这类病不红任何判据）。
+ * 原先那句注释"把构建产物放进 public/downloads/ 即可生效"**也不是接线说明而是错的形状**：
+ * 没有 Developer ID 签名与公证的包本来就不该由官网自助分发（macOS 会被 Gatekeeper 拦住），
+ * 真要开放自助下载，先定的是签名与托管，不是往 public/ 里塞文件。
+ * ⇒ 这里只如实说明状态。开放下载时要改的是这一段，同时门禁
+ * `scripts/release_gate.py::web_artifact_link_gaps` 会验：**页面上每个安装包链接都必须有产地**
+ * （动态拼接出来的链接也算没有产地——验不了就等于没有）。
  */
-const DOWNLOADS = {
-  mac: {
-    arm64: `/downloads/AINovelEditor-${VERSION}-arm64.dmg`,
-    x64: `/downloads/AINovelEditor-${VERSION}-x64.dmg`,
-  },
-  windows: {
-    x64: `/downloads/AINovelEditor-Setup-${VERSION}.exe`,
-  },
-} as const;
+const RELEASE: { available: false; note: string } = {
+  available: false,
+  note: "桌面端尚未公开发布，官网不提供下载",
+};
 
 type PlatformKey = "mac" | "windows";
-type ArchKey = string;
 
 interface PlatformInfo {
   key: PlatformKey;
   name: string;
   req: string;
   icon: LucideIcon;
-  archs: { key: ArchKey; label: string }[];
-  /** 各架构下载地址 */
-  url: (arch: ArchKey) => string;
+  /** 支持的芯片架构（纯说明：选它没有下一步动作，因为现在没有包可下） */
+  archs: string[];
 }
 
 const platforms: PlatformInfo[] = [
@@ -53,19 +51,14 @@ const platforms: PlatformInfo[] = [
     name: "macOS",
     req: "macOS 12.0 及以上",
     icon: Apple,
-    archs: [
-      { key: "arm64", label: "Apple 芯片" },
-      { key: "x64", label: "Intel 芯片" },
-    ],
-    url: (arch) => DOWNLOADS.mac[arch as keyof typeof DOWNLOADS.mac],
+    archs: ["Apple 芯片", "Intel 芯片"],
   },
   {
     key: "windows",
     name: "Windows",
     req: "Windows 10 / 11（64 位）",
     icon: Monitor,
-    archs: [{ key: "x64", label: "x64 安装包" }],
-    url: () => DOWNLOADS.windows.x64,
+    archs: ["x64"],
   },
 ];
 
@@ -92,10 +85,6 @@ const GradientContainer = () => (
 
 export default function DownloadPage() {
   const navigate = useNavigate();
-  const [selectedArch, setSelectedArch] = useState<Record<PlatformKey, ArchKey>>({
-    mac: "arm64",
-    windows: "x64",
-  });
   const recommended = detectPlatform();
 
   return (
@@ -120,19 +109,18 @@ export default function DownloadPage() {
             custom={1}
             className="mt-8 text-5xl md:text-7xl lg:text-display font-semibold tracking-tight leading-[1.05] text-balance bg-brand-gradient bg-clip-text text-transparent"
           >
-            下载 AINovel Editor
+            AINovel Editor 桌面端
           </motion.h1>
           <motion.p
             variants={fadeUp}
             custom={2}
             className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
           >
-            选择您的平台，即刻开始 AI 辅助创作。
-            自动识别系统，已为您推荐
+            桌面端尚未公开发布，官网暂不提供下载。 已为您识别当前系统为
             <span className="text-ink-primary font-medium">
               {recommended === "mac" ? " macOS" : " Windows"}
             </span>
-            版本。
+            ；开放下载时，请选择与它对应的版本。
           </motion.p>
         </motion.div>
       </section>
@@ -142,7 +130,6 @@ export default function DownloadPage() {
         <div className="max-w-6xl mx-auto">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {platforms.map((platform, index) => {
-              const arch = selectedArch[platform.key];
               return (
                 <motion.div
                   key={platform.key}
@@ -166,42 +153,20 @@ export default function DownloadPage() {
                   <h3 className="text-cardTitle font-semibold tracking-tight text-ink-primary">
                     {platform.name}
                   </h3>
-                  <p className="mt-1.5 text-sm text-ink-secondary">{platform.req}</p>
-
-                  {/* 架构选择 */}
-                  <div className="mt-6 flex flex-wrap gap-2">
-                    {platform.archs.map((a) => (
-                      <button
-                        key={a.key}
-                        type="button"
-                        onClick={() =>
-                          setSelectedArch((prev) => ({ ...prev, [platform.key]: a.key }))
-                        }
-                        className={cn(
-                          "px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-200",
-                          arch === a.key
-                            ? "bg-brand-500/15 border-brand-400/30 text-brand-300"
-                            : "border-line-2 text-ink-secondary hover:text-ink-primary hover:border-line-3"
-                        )}
-                      >
-                        {a.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* 下载按钮 */}
-                  <Button
-                    variant="gradient"
-                    size="lg"
-                    className="mt-8 w-full rounded-full"
-                    onClick={() => (window.location.href = platform.url(arch))}
-                  >
-                    <Download className="mr-2 h-4 w-4" />
-                    下载 {platform.name} 版
-                  </Button>
-                  <p className="mt-3 text-center text-xs text-ink-tertiary">
-                    v{VERSION} · {platform.archs.find((a) => a.key === arch)?.label}
+                  <p className="mt-1.5 text-sm text-ink-secondary">
+                    {platform.req}
                   </p>
+
+                  {/* 支持架构：纯说明。没有包可下，就不给一个点下去什么都不改的选择器 */}
+                  <p className="mt-6 text-xs text-ink-tertiary">
+                    支持 {platform.archs.join(" / ")}
+                  </p>
+
+                  {/* 状态而不是按钮：按钮按下去必须真拿得到东西（原来三个链接全指向
+                      不存在的文件，作者点下去是 404，而页面一声不响） */}
+                  <div className="mt-8 w-full rounded-full border border-line-2 bg-surface-2 px-4 py-3 text-center text-sm text-ink-secondary">
+                    {RELEASE.note}
+                  </div>
                 </motion.div>
               );
             })}
@@ -223,14 +188,15 @@ export default function DownloadPage() {
               custom={0}
               className="text-section font-semibold tracking-tight text-balance bg-brand-gradient bg-clip-text text-transparent"
             >
-              下载即享完整创作能力
+              桌面端内置的创作能力
             </motion.h2>
             <motion.p
               variants={fadeUp}
               custom={1}
               className="mt-5 text-lg text-ink-secondary max-w-2xl mx-auto"
             >
-              桌面端内置全部创作模块，本地优先存储，作品数据始终掌握在自己手中。
+              以下是桌面端已经实现的能力。发布后它们随安装包一起交付，本地优先存储，
+              作品数据始终掌握在自己手中。
             </motion.p>
           </motion.div>
 
@@ -272,7 +238,9 @@ export default function DownloadPage() {
                 <h3 className="text-lg font-semibold tracking-tight text-ink-primary mb-2">
                   {item.title}
                 </h3>
-                <p className="text-sm text-ink-secondary leading-relaxed">{item.desc}</p>
+                <p className="text-sm text-ink-secondary leading-relaxed">
+                  {item.desc}
+                </p>
               </motion.div>
             ))}
           </div>
@@ -297,7 +265,11 @@ export default function DownloadPage() {
             </motion.h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 max-w-2xl">
               {[
-                { name: "macOS", req: "12.0 及以上", note: "Apple 芯片 / Intel" },
+                {
+                  name: "macOS",
+                  req: "12.0 及以上",
+                  note: "Apple 芯片 / Intel",
+                },
                 { name: "Windows", req: "10 / 11", note: "64 位" },
               ].map((item, index) => (
                 <motion.div
@@ -311,10 +283,14 @@ export default function DownloadPage() {
                 >
                   <div className="flex items-center gap-2 text-brand-300 mb-2">
                     <Sparkles size={14} />
-                    <span className="text-sm font-medium text-ink-primary">{item.name}</span>
+                    <span className="text-sm font-medium text-ink-primary">
+                      {item.name}
+                    </span>
                   </div>
                   <p className="text-sm text-ink-secondary">{item.req}</p>
-                  <p className="text-xs text-ink-tertiary mt-0.5">{item.note}</p>
+                  <p className="text-xs text-ink-tertiary mt-0.5">
+                    {item.note}
+                  </p>
                 </motion.div>
               ))}
             </div>
@@ -334,10 +310,10 @@ export default function DownloadPage() {
           <div className="pointer-events-none absolute top-[-40%] left-1/2 -translate-x-1/2 w-[600px] h-[400px] rounded-full bg-brand-600/20 blur-[100px]" />
           <div className="relative">
             <h2 className="text-3xl md:text-5xl font-semibold tracking-tight mb-4 text-balance text-ink-primary">
-              下载后即可开始创作
+              先把账号建好
             </h2>
             <p className="text-lg text-ink-secondary mb-10 max-w-xl mx-auto">
-              免费注册账号，登录桌面端即可体验完整的 AI 创作工作流。
+              注册现在就能完成；桌面端开放下载后，登录这个账号即可使用完整的创作工作流。
             </p>
             <Button
               variant="gradient"

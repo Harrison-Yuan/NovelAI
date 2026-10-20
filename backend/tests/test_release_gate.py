@@ -23,6 +23,19 @@
 
 首跑实录：第 ⑤ 条当场抓出了作者自己刚写进去的一条 F841（`backend/tests/test_release_gate.py`）。
 修的是代码，不是台账——这正是这条格子存在的理由。
+
+⑧ **对外门面（官网）那一头**（v4.1）：门禁原先只构建 `frontend-electron`，于是官网
+   23 个模块 import 一个**从来没存在过**的 `@/lib/utils`、`tsc -b` 退出码 1、镜像里那条
+   `pnpm run build` 必挂，而门禁五步全绿；同一个页面上还写着三个指向不存在文件的下载链接
+   （`frontend-web/public/` 这个目录压根没有）。⇒ 两条新判据：**跑 Dockerfile 里那条构建命令**
+   （不是它的子集），以及**页面上每个安装包链接都必须有产地**（拼出来的链接算没有产地）。
+
+⑨ **在盘上 ≠ 在库里**（v4.1）：`@/lib/utils` 缺失的病根不是"没人写"，是根 `.gitignore` 那套
+   kitchen-sink 模板里的 `lib/`、`public`、`downloads/` **没有前导斜杠**⇒ 任意深度命中，
+   正好吃掉 `frontend-web/src/lib/`；写了、`git add` 不上、`git status` 连"未跟踪"都不显示。
+   同一族已经咬过一次（`4f3f69ade` 给 `frontend-electron/src/lib` 加了反向豁免，病根留着）。
+   ⇒ 两条判据：**源码根里不许存在被忽略且未跟踪的文件**（`ignored_source_gaps`），
+   以及**打包前工作区必须干净**（`uncommitted_changes`——它同时回答"这个包对应哪个 commit"）。
 """
 
 import ast
@@ -288,6 +301,15 @@ def _forbid_suites(monkeypatch) -> None:
     monkeypatch.setattr(gate, "gate_test_suites", boom)
 
 
+def _stub_worktree(monkeypatch, dirty: List[str] | None = None) -> None:
+    """工作区干净与否、lint 台账、测试套件是三件独立的事。
+
+    验后两件的测试必须把这一件桩掉：否则这条测试的绿/红取决于**本仓当时有没有未提交改动**，
+    一个人正常开发时就莫名红一片（而这正是"机制第一天就被无视"的形状）。
+    """
+    monkeypatch.setattr(gate, "uncommitted_changes", lambda root: list(dirty or []))
+
+
 def test_the_suite_runner_refuses_to_nest(monkeypatch: None) -> None:
     """自我递归守卫：`gate_test_suites` 跑的是**包含本文件在内的整套测试**。
 
@@ -364,6 +386,7 @@ def test_red_suite_fails_the_gate_even_when_lint_is_green(monkeypatch, tmp_path:
     _isolate_ledger(monkeypatch, tmp_path)
     gate.write_baseline({"ruff:backend/app/a.py|E722": 2})
     _stub_lint(monkeypatch, {"ruff:backend/app/a.py|E722": 2})
+    _stub_worktree(monkeypatch)
 
     def suites() -> List[Tuple[str, int, str]]:
         return [("后端测试全套", 1, "1 failed")]
@@ -376,6 +399,7 @@ def test_green_gate_needs_both_the_ledger_and_the_suites(monkeypatch, tmp_path: 
     _isolate_ledger(monkeypatch, tmp_path)
     gate.write_baseline({"ruff:backend/app/a.py|E722": 2})
     _stub_lint(monkeypatch, {"ruff:backend/app/a.py|E722": 2})
+    _stub_worktree(monkeypatch)
 
     def suites() -> List[Tuple[str, int, str]]:
         return [("后端测试全套", 0, "ok"), ("前端类型检查", 0, "ok"), ("前端纯函数测试", 0, "ok")]
@@ -534,7 +558,11 @@ def test_the_gate_builds_the_way_the_packaging_script_does() -> None:
         f"门禁没有跑打包脚本用的那条前端构建（跑便宜子集会假绿）：{cmds}"
     )
     frontend_rows = [(n, w) for n, c, w in table if c == ["pnpm", "run", "build"]]
-    assert frontend_rows[0][1] == "FRONTEND", frontend_rows
+    # 桌面端与官网**各有一条** `pnpm run build`（2026-10-19 起）：只钉"第一行的目录名"会在
+    # 加上官网那一步之后悄悄变成"只查了桌面端"，而官网正是当时构建不出来的那一个。
+    assert {w for _n, w in frontend_rows} >= {"FRONTEND", "FRONTEND_WEB"}, (
+        f"打包要跑的两条 `pnpm run build`（桌面端 + 官网），门禁少一条就是跑便宜子集：{frontend_rows}"
+    )
 
 
 WORKSPACE = ROOT / "frontend-electron" / "pnpm-workspace.yaml"
@@ -611,3 +639,476 @@ def test_the_image_build_actually_uses_the_lock() -> None:
     ]
     assert len(sync_lines) == 1, sync_lines
     assert "--locked" in sync_lines[0], f"装依赖时没锁死（会现场重新解析）：{sync_lines[0]}"
+
+
+# ==================== 第 ⑧ 组：官网——能不能构建、能不能把包交出去 ====================
+
+WEB_ROOT = ROOT / "frontend-web"
+WEB_DOCKERFILE = WEB_ROOT / "Dockerfile"
+
+
+def _web_tree(tmp_path: Path, page_body: str, artifacts=()) -> Tuple[Path, Path]:
+    """造一棵最小官网源码树（判据会自证扫描面，所以 filler 文件要够数）。"""
+    src = tmp_path / "src"
+    src.mkdir(parents=True)
+    for i in range(20):
+        (src / f"filler_{i}.tsx").write_text("export const x = 1;\n", encoding="utf-8")
+    (src / "DownloadPage.tsx").write_text(page_body, encoding="utf-8")
+
+    public = tmp_path / "public"
+    for rel in artifacts:
+        artifact = public / rel
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text("假安装包", encoding="utf-8")
+    return src, public
+
+
+def test_the_gate_builds_the_website_too() -> None:
+    """官网也要被**构建镜像里那条命令**构建一次。
+
+    实测过的形状：门禁只跑 `frontend-electron` 的 `pnpm run build`，而官网 23 个模块
+    import 一个从来没存在过的 `@/lib/utils` ⇒ `tsc -b` 退出码 1、镜像必挂、门禁全绿。
+    "缺一个被引用 23 次的文件"不会红任何类型检查以外的判据，而当时连类型检查都没跑过它。
+    """
+    docker_lines = [ln.strip() for ln in WEB_DOCKERFILE.read_text(encoding="utf-8").splitlines()]
+    assert "RUN pnpm run build" in docker_lines, (
+        f"官网镜像里构建那行不是 `RUN pnpm run build`（门禁要与它同一条）：{docker_lines}"
+    )
+    table = _gate_checks_table()
+    assert ("官网产物构建（Dockerfile 里跑的同一条）", ["pnpm", "run", "build"], "FRONTEND_WEB") in table, (
+        f"门禁没有构建官网这一步：{[n for n, _c, _w in table]}"
+    )
+
+
+def test_a_download_link_without_a_file_is_a_gap(tmp_path: Path) -> None:
+    """阳性对照：页面写了安装包、`public/` 里没有 ⇒ 必须报，且报出是哪一个文件。"""
+    src, public = _web_tree(
+        tmp_path,
+        'const url = "/downloads/AINovelEditor-1.0.0.dmg";\nexport default url;\n',
+    )
+    gaps = gate.web_artifact_link_gaps(src, public)
+    assert len(gaps) == 1, gaps
+    assert "AINovelEditor-1.0.0.dmg" in gaps[0] and "DownloadPage.tsx" in gaps[0]
+
+
+def test_a_download_link_backed_by_a_real_file_passes(tmp_path: Path) -> None:
+    """反向对照：真有那个文件就放行——这条判据不许把"能下载"当成错。"""
+    src, public = _web_tree(
+        tmp_path,
+        'const url = "/downloads/AINovelEditor-1.0.0.dmg";\nexport default url;\n',
+        artifacts=("downloads/AINovelEditor-1.0.0.dmg",),
+    )
+    assert gate.web_artifact_link_gaps(src, public) == []
+
+
+def test_an_interpolated_link_counts_as_no_origin(tmp_path: Path) -> None:
+    """拼出来的链接算**没有产地**。
+
+    这不是苛刻，是这一格的立身之本：`${VERSION}` 让静态检查说不出它指向哪个文件，
+    而"要么真有文件、要么别放"这条判据一旦允许"运行时才知道"，就等于允许任何断链。
+    实测过的正是这种写法：`/downloads/AINovelEditor-${VERSION}-arm64.dmg`。
+    """
+    src, public = _web_tree(
+        tmp_path,
+        "const V = '1.0.0';\n"
+        "const url = `/downloads/app-${V}-arm64.dmg`;\n"
+        "export default url;\n",
+        artifacts=("downloads/app-1.0.0-arm64.dmg",),  # 即使文件在，拼出来的仍验不了
+    )
+    gaps = gate.web_artifact_link_gaps(src, public)
+    assert len(gaps) == 1 and "拼出来" in gaps[0], gaps
+
+
+def test_vite_source_paths_are_not_release_links(tmp_path: Path) -> None:
+    """`/src/...` 是 Vite 的源码路径（构建期处理），不是作者点出去的地址 ⇒ 不在射程内。
+
+    不区分会怎样：`index.html` 与页面里到处是 `/src/assets/logo.svg`，
+    判据当场红成一片，于是下一条规矩就是"把这条关掉"——误报会让机制被无视。
+    """
+    src, public = _web_tree(
+        tmp_path,
+        'import logo from "/src/assets/logo.svg";\nexport default logo;\n',
+    )
+    assert gate.web_artifact_link_gaps(src, public) == []
+
+
+def test_a_path_written_in_a_comment_is_not_a_link(tmp_path: Path) -> None:
+    """**整行注释里提到安装包路径不算链接**——这一条是被自己的假红教出来的。
+
+    撤掉那三个链接时，解释"当初撤了什么、为什么"的注释里就把那个路径原样写了一遍，
+    判据当场把它判成违规。若就此把注释改口（"三个 .dmg 链接"），下次读到的人就查不到
+    原来那个名字——判据在逼人删掉有用的历史，这本身就是误报会让机制被无视的形状。
+    反面也要钉住：同样的路径写进**代码**里必须报（上一条正向用例管着）。
+    """
+    src, public = _web_tree(
+        tmp_path,
+        "/**\n"
+        " * 这里曾有 `/downloads/AINovelEditor-1.0.0.dmg`，public/ 不存在所以它是 404。\n"
+        " */\n"
+        "// 见上：`/downloads/another-1.0.0.exe` 也已撤掉\n"
+        "export const note = 1;\n",
+    )
+    assert gate.web_artifact_link_gaps(src, public) == []
+
+
+def test_the_artifact_scope_is_named_not_emptied() -> None:
+    """这张表是判据的**射程**（清空 = 拆封条还留着门），钉内容而不是钉非空。"""
+    assert set(gate.ARTIFACT_SUFFIXES) == {
+        ".dmg", ".exe", ".msi", ".apk", ".blockmap", ".zip",
+    }, "安装包类扩展名的射程：换成占位符或清空，这条判据就掏空了"
+
+
+def test_the_web_scan_refuses_a_wrong_root(tmp_path: Path) -> None:
+    """扫错地方不许报成"没问题"。"""
+    empty = tmp_path / "nope"
+    empty.mkdir()
+    gaps = gate.web_artifact_link_gaps(empty, tmp_path / "public")
+    assert gaps and "扫描面不对" in gaps[0], gaps
+
+
+def test_the_shipped_site_has_no_unbacked_download_links() -> None:
+    """这一条是**实测**那一半：拿仓内真实的官网源码跑一遍判据，必须为空。
+
+    它同时钉住两件事：`DownloadPage` 已不再指向不存在的包，
+    以及将来谁再加一个下载链接，就得先把包放到 `frontend-web/public/` 对应路径下。
+    """
+    assert gate.web_artifact_link_gaps(WEB_ROOT / "src", WEB_ROOT / "public") == [], (
+        "官网页面上有安装包链接没有产地：作者点下去就是 404"
+    )
+
+
+def _git_at(repo: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
+    """在指定仓库里跑 git（上面 G 组那个 `_git` 是"在本仓跑"，两者不同：这个带 cwd）。"""
+    return subprocess.run(
+        ["git", *args], cwd=repo, input=stdin, capture_output=True, text=True, check=True
+    )
+
+
+def _git_source_repo(tmp_path: Path, gitignore: str, files: dict) -> Path:
+    """造一个**真 git 仓库**（判据用真 git 判，所以测试也得有真 git）。"""
+    _git_at(tmp_path, "init", "-q")
+    _git_at(tmp_path, "config", "user.email", "t@t")
+    _git_at(tmp_path, "config", "user.name", "t")
+    (tmp_path / ".gitignore").write_text(gitignore, encoding="utf-8")
+    for rel, body in files.items():
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
+    return tmp_path
+
+
+def test_an_ignored_source_file_is_reported(tmp_path: Path) -> None:
+    """阳性对照（这条判据就是为这一种形状写的）：`.gitignore` 写 `lib/` ⇒
+    `frontend-web/src/lib/utils.ts` 被吃掉，必须报，而且要报出是哪一个文件。
+
+    真实事故：根 `.gitignore` 的 Python/Gatsby 模板块里有 `lib/` 与 `public`（无前导斜杠 ⇒
+    任意深度命中），正好吃掉 `frontend-web/src/lib/` 与 `frontend-web/public/`。
+    于是 23 处 `import { cn } from "@/lib/utils"` 在库里没有对应文件、官网构建必挂，
+    而 `git status` 对被忽略的文件**连"未跟踪"都不显示**——写了也交不上，且一声不响。
+    """
+    repo = _git_source_repo(
+        tmp_path,
+        "node_modules/\nlib/\n",
+        {"frontend-web/src/lib/utils.ts": "export const cn = 1;\n",
+         "frontend-web/src/main.tsx": "export const a = 1;\n"},
+    )
+    gaps = gate.ignored_source_gaps(repo, source_roots=("frontend-web/src",))
+    assert any("frontend-web/src/lib/utils.ts" in g for g in gaps), gaps
+
+
+def test_anchoring_the_rule_frees_the_source_file(tmp_path: Path) -> None:
+    """反向对照：锚到仓根（`/lib/`）之后同一个文件就不该再被报。
+
+    这条钉的是**修法**：要改的是那条规则的形状，不是把源码文件挪个名字躲开它。
+    """
+    repo = _git_source_repo(
+        tmp_path,
+        "node_modules/\n/lib/\n",
+        {"frontend-web/src/lib/utils.ts": "export const cn = 1;\n",
+         "frontend-web/src/main.tsx": "export const a = 1;\n"},
+    )
+    assert gate.ignored_source_gaps(repo, source_roots=("frontend-web/src",)) == []
+
+
+def test_generated_caches_inside_source_roots_are_allowed(tmp_path: Path) -> None:
+    """例外表必须点名且极小：只放工具自己生成的缓存，别的一律报。
+
+    例外生效（`__pycache__`、`.pyc` 不报）与例外不吞掉真源码（同目录旁一个 `.ts` 要报）
+    要各验一次——只验前者，这张表迟早被塞成一个"什么都能躲进去"的口袋。
+    """
+    repo = _git_source_repo(
+        tmp_path,
+        "__pycache__/\n*.py[cod]\nlib/\n",
+        {"backend/app/__pycache__/x.cpython-312.pyc": "x",
+         "backend/app/services/__pycache__/y.pyc": "y",
+         "backend/app/services/lib/real.py": "def f():\n    pass\n"},
+    )
+    gaps = gate.ignored_source_gaps(repo, source_roots=("backend/app",))
+    assert len(gaps) == 1, gaps
+    assert "backend/app/services/lib/real.py" in gaps[0], gaps[0]
+
+
+def test_a_file_already_committed_despite_the_rule_is_not_this_seals_business(
+    tmp_path: Path,
+) -> None:
+    """被忽略**但已经在库里**的不是这条管的事（那是误提交的凭据，归 L0-6）。
+
+    本仓真有两份：`backend/app/.secrets.toml` 与 `.env.py`（`.gitignore` 写着忽略，
+    文件却已被跟踪）。两种病共用一处红，下一个人就会去修错的那一个——
+    所以这里显式把它排除掉，并在 `tests/test_model_key_leak.py` 那头钉着另一面。
+    """
+    repo = _git_source_repo(
+        tmp_path,
+        ".secrets.toml\n",
+        {"backend/app/.secrets.toml": "KEY = 'x'\n", "backend/app/main.py": "x = 1\n"},
+    )
+    _git_at(repo, "add", "-f", "backend/app/.secrets.toml")
+    assert gate.ignored_source_gaps(repo, source_roots=("backend/app",)) == []
+
+
+def test_the_ignored_source_scan_refuses_a_missing_root(tmp_path: Path) -> None:
+    """扫描面自己坏了不许报成"没问题"（根不存在 / 根里没有文件 两种）。"""
+    repo = _git_source_repo(tmp_path, "lib/\n", {"scripts/x.py": "x = 1\n"})
+    gaps = gate.ignored_source_gaps(repo, source_roots=("frontend-web/src",))
+    assert gaps and "源码根不存在" in gaps[0], gaps
+
+
+def test_the_source_roots_and_exceptions_are_named_not_emptied() -> None:
+    """三张表都钉**内容**：清空任何一张，这条判据要么当场乱红、要么什么都不查。"""
+    assert set(gate.SOURCE_ROOTS) == {
+        "backend/app",
+        "backend/scripts",
+        "scripts",
+        "frontend-web/src",
+        "frontend-electron/src",
+        "frontend-electron/electron",
+    }, "源码根少一项 = 那一处的「被吃掉的源码」永远查不到"
+    assert set(gate.IGNORED_OK_SUFFIXES) == {".pyc", ".pyo"}
+    assert set(gate.IGNORED_OK_DIR_NAMES) == {
+        "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache",
+    }
+    assert set(gate.IGNORED_OK_NAMES) == {".DS_Store"}
+
+
+def test_no_source_file_is_eaten_by_gitignore_right_now() -> None:
+    """**实测**那一半：拿真仓跑一遍，必须为空。
+
+    它同时钉住两条：这次的修法（`lib/`→`/lib/`、`downloads/`→`/downloads/`、删掉 Gatsby 的
+    `public`）真的把 `frontend-web/src/lib/utils.ts` 放出来了；
+    以及今后任何人再往根 `.gitignore` 里塞一条会命中源码的规则，打包前就会红。
+    """
+    assert gate.ignored_source_gaps(ROOT) == [], (
+        "源码根里有文件被 .gitignore 吃掉：任何人 clone 出来都缺它，而 git status 不会提示"
+    )
+
+
+def test_the_paths_that_were_eaten_have_no_ignoring_rule_left() -> None:
+    """点名验"**没有任何忽略规则命中它们**"——上一条查不到的那一半由这条补上。
+
+    为什么两条都要有（与 `test_the_lock_file_is_not_ignored_anymore` 同一个道理）：
+    `ignored_source_gaps` 只报"被忽略**且未被跟踪**"的文件，而 `utils.ts` 一 commit 之后
+    就从它的报表里消失了——那时把 `lib/` 原样写回去，那条判据**照样绿**，
+    要等到下一个人往 `src/lib/` 里放新文件才炸。规则复活应当在**复活的那一天**红。
+    所以这里对每个曾经的受害者（以及 Gatsby 那条 `public` 的假想受害者——它今天还没有真文件，
+    所以只有这种"探一个不存在的路径"的写法能钉住它）单独跑一次 `check-ignore --no-index`。
+    """
+    for probe in (
+        "frontend-web/src/lib/utils.ts",
+        "frontend-web/src/lib/motion.ts",
+        "frontend-electron/src/lib/childFetch.ts",
+        "backend/app/lib/probe.py",
+        "frontend-web/public/downloads/probe.dmg",
+        "frontend-web/public/images/team/probe.jpg",
+        # 图标这一对是**同族的下一次**：v3.6 实测 `build/` 被两层规则吃掉，当时的处置是
+        # 把源资产搬到 `resources/` 躲开规则（不是改规则）。既然搬到哪儿都不安全，就把它们点名钉住。
+        "frontend-electron/resources/icon.icns",
+        "frontend-electron/resources/icon.ico",
+    ):
+        rc, hit = _git(["check-ignore", "--no-index", probe])
+        assert rc == 1, f"忽略规则又命中 {probe}：{hit}"
+
+
+def test_the_gitignore_holds_no_local_negations() -> None:
+    """根 `.gitignore` 里**不许有反向豁免**（`!` 开头的规则）——那是"局部补丁"这个形状本身。
+
+    为什么钉形状而不是钉名字：这个仓库上一次就是这么坏的。`4f3f69ade` 给 `frontend-electron/src/lib`
+    加了两行 `!` 豁免，病根（裸 `lib/`）原地留着，于是官网的 `src/lib/` 接着被吃掉、构建必挂没人知道。
+    豁免**看起来**是在修问题，实际是替那条坏规则找一个"允许它继续存在"的理由，而且每加一条，
+    下一个人就多一点"照这个样式再加一条"的模板。规则都锚对了的时候，`!` 一条也不需要。
+    """
+    lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    negations = [
+        line.strip()
+        for line in lines
+        if line.strip().startswith("!") and not line.strip().startswith("#")
+    ]
+    assert not negations, f"又有人用反向豁免盖住病根而不是改它：{negations}"
+
+
+def test_the_gate_actually_runs_the_ignored_source_check() -> None:
+    """判据住在门禁脚本里，但门禁**调了它**才算数（"存在即信任"在本仓不许用）。"""
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    main_fn = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"
+    )
+    called = [
+        n.func.id
+        for n in ast.walk(main_fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    ]
+    assert "ignored_source_gaps" in called, f"main() 没调用源码被吃掉这条检查：{called}"
+    assert "web_artifact_link_gaps" in called, f"main() 没调用下载链接这条检查：{called}"
+
+
+def test_every_aliased_import_resolves_to_a_tracked_file() -> None:
+    """官网每个 `@/xxx` 的 import 都要能在**版本库里**找到对应文件——不是只在盘上。
+
+    为什么判据要落在 `git ls-files` 而不是 `Path.exists()`：这次的事故正是"本地有、库里没有"
+    （`.gitignore` 的 `lib/` 把它吃掉了），只验盘上存在的话，作者自己机器上永远绿，
+    而任何人 clone 出来 `tsc` 就挂 23 条。这与 v3.4 那条"在索引里 ≠ 在 commit 里"是同一条律，
+    方向换成"**在盘上 ≠ 在库里**"。
+
+    为什么这里查**索引**而锁文件那条查 **HEAD**：两个口径各在它该在的地方，合起来才闭合。
+    · 这条天天跑，钉 HEAD 会让"新组件 + 引用它的页面"这种正常开发提交当场红（文件还没 commit）；
+    · 打包那一头由 `uncommitted_changes` 钉住"工作区必须干净"⇒ 门禁绿的那一刻 index == HEAD，
+      所以索引口径在**发布**这个场景里不会放过"`git add` 了就以为别人拿得到"。
+    别名 `@` → `frontend-web/src` 由 `vite.config.ts` 定义，这里按同一套规则解析（含 `index.*`）。
+    """
+    import re
+
+    src = WEB_ROOT / "src"
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", "frontend-web/src"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    tracked_paths = {line.strip() for line in tracked if line.strip()}
+    assert len(tracked_paths) > 30, f"扫描面不对：库里只找到 {len(tracked_paths)} 个官网源文件"
+
+    spec_re = re.compile(r"""from\s+['"](@/[^'"]+)['"]""")
+    checked = 0
+    broken: List[str] = []
+    for file in sorted(list(src.rglob("*.ts")) + list(src.rglob("*.tsx"))):
+        for match in spec_re.finditer(file.read_text(encoding="utf-8", errors="ignore")):
+            rel = match.group(1)[len("@/"):]
+            candidates = [f"frontend-web/src/{rel}{ext}" for ext in
+                          ("", ".ts", ".tsx", ".js", ".jsx", ".json")]
+            candidates += [
+                f"frontend-web/src/{rel}/index{ext}" for ext in (".ts", ".tsx")
+            ]
+            checked += 1
+            if not any(c in tracked_paths for c in candidates):
+                broken.append(f"{file.name}: {match.group(1)}")
+    assert checked > 50, f"扫描面不对：只解析到 {checked} 个 @/ import"
+    assert not broken, f"这些站内 import 在版本库里没有对应文件（clone 出来构建必挂）：{broken}"
+
+
+# ═══════════════════════════════════════════════════════════
+# I · 打包的这棵树必须对应一次真实的 commit（v4.1）
+# ═══════════════════════════════════════════════════════════
+
+
+def _committed_repo(tmp_path: Path, gitignore: str = "") -> Path:
+    """一个**已经有一次 commit** 的仓库：不然"干净"这件事无从谈起。"""
+    repo = _git_source_repo(
+        tmp_path, gitignore, {"backend/app/main.py": "x = 1\n", "backend/app/util.py": "y = 1\n"}
+    )
+    _git_at(repo, "add", ".")
+    _git_at(repo, "commit", "-q", "-m", "seed")
+    return repo
+
+
+def test_uncommitted_changes_are_all_reported(tmp_path: Path) -> None:
+    """阳性对照：改了没 commit，与新写一个没 add 的文件——**两种都要报**。
+
+    真实形状：这次的 `frontend-web/src/lib/utils.ts` 就是"写了没 add"那一类。
+    只报 modified 不报 untracked，判据就正好放过它自己要说的那件事。
+    """
+    repo = _committed_repo(tmp_path)
+    (repo / "backend/app/main.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "backend/app/new.py").write_text("z = 1\n", encoding="utf-8")
+    gaps = gate.uncommitted_changes(repo)
+    assert any("backend/app/main.py" in g for g in gaps), gaps
+    assert any("backend/app/new.py" in g for g in gaps), gaps
+    assert len(gaps) == 2, gaps
+
+
+def test_a_committed_worktree_is_clean(tmp_path: Path) -> None:
+    """反向对照：commit 过之后必须为空。它是 `git status --porcelain` 的唯一绿条件。"""
+    assert gate.uncommitted_changes(_committed_repo(tmp_path)) == []
+
+
+def test_ignored_files_alone_do_not_block_packaging(tmp_path: Path) -> None:
+    """被忽略的产物（缓存、构建输出）不许把门禁拦死。
+
+    每个开发机上都会有一堆 `__pycache__/`、`dist/`，把它们算成"工作区不干净"，
+    这条判据第二天就被人关掉——判据宁缺勿假是同一条律的另一面。
+    """
+    repo = _committed_repo(tmp_path, gitignore="__pycache__/\ndist/\n*.py[cod]\n")
+    (repo / "backend/app/__pycache__").mkdir()
+    (repo / "backend/app/__pycache__/main.cpython-312.pyc").write_text("x", encoding="utf-8")
+    (repo / "dist").mkdir()
+    (repo / "dist/bundle.js").write_text("x", encoding="utf-8")
+    assert gate.uncommitted_changes(repo) == []
+
+
+def test_eaten_source_is_the_other_seals_business(tmp_path: Path) -> None:
+    """两种病不共用一处红（反方向）：被忽略的**源码**不由这条报，由 `ignored_source_gaps` 报。
+
+    否则同一个人会在两处看到同一件事、却拿到两种修法（一处叫它 commit，另一处叫它改 .gitignore）——
+    而正确的那个是改 `.gitignore`：那个文件根本 commit 不上。
+    """
+    repo = _committed_repo(tmp_path, gitignore="lib/\n")
+    (repo / "backend/app/lib").mkdir(parents=True)
+    (repo / "backend/app/lib/helper.py").write_text("def h():\n    pass\n", encoding="utf-8")
+    assert gate.uncommitted_changes(repo) == []
+    assert gate.ignored_source_gaps(repo, source_roots=("backend/app",))
+
+
+def test_the_gate_actually_runs_the_dirty_worktree_check() -> None:
+    """门禁**调了**这条才算数（同上一条判据的规矩：存在不等于会被执行）。"""
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    main_fn = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"
+    )
+    called = [
+        n.func.id
+        for n in ast.walk(main_fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    ]
+    assert "uncommitted_changes" in called, f"main() 没查工作区是否干净：{called}"
+
+
+def test_the_two_ledger_modes_are_not_blocked_by_a_dirty_tree(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """`--lint-only` / `--update` 是**开发动作**，天然发生在还没 commit 的时候。
+
+    把它们也拦住等于要求"先 commit 再调台账"——而 `--update` 本身就会改台账，
+    那条链永远闭合不了（先有鸡还是先有蛋）。这条测试钉住豁免，免得下一个人
+    "统一一下"把检查挪到 main() 开头，把两个开发模式一起打死。
+    """
+    _isolate_ledger(monkeypatch, tmp_path)
+    gate.write_baseline({"ruff:backend/app/a.py|E722": 2})
+    _stub_lint(monkeypatch, {"ruff:backend/app/a.py|E722": 2})
+    _stub_worktree(monkeypatch, ["M backend/app/a.py"])
+    _forbid_suites(monkeypatch)
+    assert gate.main(["--lint-only"]) == 0
+    assert gate.main(["--update"]) == 0
+
+
+def test_a_dirty_tree_refuses_to_package(monkeypatch, tmp_path: Path) -> None:
+    """发布那条路（不带参数）必须被脏工作区当场拦下，而且**在跑套件之前**——
+    绿一片"能构建、能测试"却答不出打包的是哪棵树，那种绿最贵。"""
+    _isolate_ledger(monkeypatch, tmp_path)
+    gate.write_baseline({"ruff:backend/app/a.py|E722": 2})
+    _stub_lint(monkeypatch, {"ruff:backend/app/a.py|E722": 2})
+    _stub_worktree(monkeypatch, ["?? frontend-web/src/lib/utils.ts"])
+
+    def boom() -> List[Tuple[str, int, str]]:
+        raise AssertionError("脏工作区不该跑到测试套件那一步")
+
+    monkeypatch.setattr(gate, "gate_test_suites", boom)
+    assert gate.main([]) == 1

@@ -16,10 +16,21 @@ __pycache__/
 build/
 develop-eggs/
 dist/
-downloads/
+# ⚠️ 下面这条与后面的 `/lib/` 都**锚到仓根**（前导 `/`）。原样写 `downloads/`、`lib/`、`public`
+# 会在**任意深度**命中同名目录，而这个仓库里的源码正好叫这些名字。
+# 实测（在 /tmp 造一棵同结构树、用 `git show HEAD:.gitignore` 原样喂给 `git check-ignore -v`）：
+#   .gitignore:22:lib/    → frontend-web/src/lib/utils.ts
+#   .gitignore:159:public → frontend-web/public/images/team/a.jpg
+#   .gitignore:159:public → public/downloads/app-1.0.dmg
+# 这条族**不是第一次咬人**：`4f3f69ade fix(repo): frontend-electron/src/lib 不再被 .gitignore 吞掉`
+# 已经为 `lib/` 打过一次局部补丁（在文件末尾加 `!frontend-electron/src/lib/**` 反向豁免），
+# 病根留着 ⇒ 下一个受害者是 `frontend-web/src/lib/`：官网 23 处 `import { cn } from "@/lib/utils"`
+# 在库里没有对应文件、`pnpm run build` 必挂，而 `git status` 对被忽略的文件连"未跟踪"都不显示。
+# 判据：`scripts/release_gate.py::ignored_source_gaps`（源码目录里不许存在被忽略的文件）。
+/downloads/
 eggs/
 .eggs/
-lib/
+/lib/
 lib64/
 parts/
 sdist/
@@ -156,7 +167,12 @@ dist
 
 # Gatsby files
 .cache/
-public
+# 这里原有单独一行 `public`（Gatsby 的产物目录名，本仓没有 Gatsby）。实测它会任意深度命中
+# `frontend-web/public/**`——那是 Vite 的**静态资产源码目录**（`index.html` 里引用的图片、
+# 以及将来真要放安装包的地方），一条给 Gatsby 的死模板规则凭什么吃本仓源码？故删除。
+# （`frontend-web/public/` 目前还不存在，所以这一条今天还没咬到人；留着它，第一个往那里
+# 放资产的人就会重复 `lib/` 的事故：写了、`git add` 不上、`git status` 一声不响。）
+# 判据同一条：release_gate.ignored_source_gaps。
 
 # Vuepress build output
 .vuepress/dist
@@ -328,12 +344,11 @@ frontend-electron/out/
 frontend-electron/.webpack/
 frontend-electron/release/
 
-# 前端源码里的 lib/ 是**源码**，不是 Python 构建产物。
-# 上面第 22 行那条裸 `lib/`（setuptools 模板带进来的）会把它整个吞掉 ——
-# 结果是 frontend-electron/src/lib/ 下的文件从来没进过版本库，
-# 新克隆的仓库里 `cn()` 这个全项目都在 import 的工具函数是缺的。
-!frontend-electron/src/lib/
-!frontend-electron/src/lib/**
+# （原先这里是两行 `!frontend-electron/src/lib/` 反向豁免，v4.1 删掉。）
+# 那是 4f3f69ade 给裸 `lib/` 打的局部补丁——只救了一个目录，病根还在，于是接着吞掉
+# `frontend-web/src/lib/`。现在 `lib/` 已锚成 `/lib/`，`frontend-*/src/lib/` 本来就不该命中，
+# 豁免成了空转：留着它，下一个人会以为还需要这类豁免，或者照着再给新目录加一条 ⇒ 局部补丁
+# 越积越多，没人回头改病根。删。
 
 # Python 测试覆盖
 .coverage

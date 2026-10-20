@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,7 @@ from typing import Dict, List, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend-electron"
+FRONTEND_WEB = ROOT / "frontend-web"
 BASELINE_PATH = Path(__file__).resolve().parent / "lint_baseline.json"
 
 #: 台账里的键形状：`"<文件相对路径>|<规则码>" -> 条数`。
@@ -194,7 +196,7 @@ def write_baseline(counts: Counts) -> None:
 
 
 def gate_test_suites() -> List[Tuple[str, int, str]]:
-    """四套"能不能跑起来 / 能不能复现"的硬检查。返回 [(名字, 退出码, 尾部输出)]。
+    """五套"能不能跑起来 / 能不能复现"的硬检查。返回 [(名字, 退出码, 尾部输出)]。
 
     顺序按**便宜且致命**排：锁校验最便宜，而它红意味着"装出来的东西根本不一样"，
     后面那三套跑通了也不代表发布的是同一个东西。
@@ -215,6 +217,11 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
         # `pnpm run build`——那条因为 pnpm-workspace.yaml 缺 `packages` 直接挂掉，而门禁五步全绿。
         # `pnpm run build` 是 `tsc && vite build`，类型检查一分不少，还顺手把"产物造得出来"覆盖了。
         ("前端产物构建（打包脚本用的同一条）", ["pnpm", "run", "build"], FRONTEND),
+        # 同一条律的第二次兑现，对象是**官网**（对外门面）：这一步之前完全没有，
+        # 于是 23 个模块 import 一个不存在的 `@/lib/utils`、`tsc -b` 退出码 1、
+        # `frontend-web/Dockerfile:21` 那条 `pnpm run build` 在镜像里必挂，而门禁五步全绿。
+        # 这里跑的就是 Dockerfile 里那一条，不是它的子集。
+        ("官网产物构建（Dockerfile 里跑的同一条）", ["pnpm", "run", "build"], FRONTEND_WEB),
         ("前端纯函数测试", ["npm", "run", "test:lib"], FRONTEND),
     ]
     results: List[Tuple[str, int, str]] = []
@@ -223,6 +230,183 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
         tail = (out or err).strip().splitlines()[-3:]
         results.append((name, rc, " / ".join(tail)))
     return results
+
+
+#: 官网页面上"点出去就为了拿一个文件"的那类链接的扩展名。这张表是判据的**射程**，不许清空。
+ARTIFACT_SUFFIXES = (".dmg", ".exe", ".msi", ".apk", ".blockmap", ".zip")
+
+#: 行首是这些的一行**不算链接**：判据管的是"作者点得出去的东西"，注释里的路径点不出去。
+#: 不设这条的后果实测撞过一次——解释这次撤稿的那段注释里就写着被撤掉的那个路径。
+#: ⚠️ 只跳**整行注释**：行尾注释（`code // "/downloads/a.dmg"`）仍会被算成链接。
+#: 这是刻意选的保守方向：宁可假红一次（改一下写法就绿），不可假绿（断链躺在代码里没人知道）。
+_COMMENT_LINE_PREFIXES = ("//", "*", "/*", "*/", "{/*", "<!--")
+
+_ARTIFACT_LINK_RE = re.compile(
+    r"""['"`](/[^'"`\n]*?\.(?:""" + "|".join(s[1:] for s in ARTIFACT_SUFFIXES) + r"""))['"`]"""
+)
+
+#: 这些目录里的每一个文件都**必须是可提交的**：源码、样式、静态资产都算。
+#: 少一条根 = 那条根里的"被忽略的源码"永远查不到（v3.8 第二条守卫同形：扫描面要钉死）。
+SOURCE_ROOTS = (
+    "backend/app",
+    "backend/scripts",
+    "scripts",
+    "frontend-web/src",
+    "frontend-electron/src",
+    "frontend-electron/electron",
+)
+
+#: 源码根里**允许**被 git 忽略的东西：只有解释器/工具自己生成的缓存与系统垃圾。
+#: 这张表是判据的例外，不是判据的一部分——它必须小、必须点名、不许清空
+#: （清空 = 门禁当天红在一片 `__pycache__` 上，第二天就有人把整条判据关掉）。
+IGNORED_OK_SUFFIXES = (".pyc", ".pyo")
+IGNORED_OK_DIR_NAMES = ("__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache")
+IGNORED_OK_NAMES = (".DS_Store",)
+
+
+def ignored_source_gaps(repo_root: Path, source_roots=SOURCE_ROOTS) -> List[str]:
+    """源码根里**不许存在被 git 忽略的文件**——除非它是上面那张例外表点名的产物。
+
+    这一条是 v4.1 实测教出来的：根 `.gitignore` 是套 kitchen-sink 模板，里面的
+    `lib/`（Python 块）与 `public`（Gatsby 块）都**没有前导斜杠**，于是会在任意深度命中，
+    正好吃掉本仓两个源码目录 `frontend-web/src/lib/` 与 `frontend-web/public/`：
+    23 个模块 `import { cn } from "@/lib/utils"` 而那个文件在仓库里"不存在"——
+    **不是没人写，是写了进不了库**，而且 `git status` 对被忽略的文件一声不响
+    （它连"未跟踪"都不显示）。⇒ 官网当时 `tsc -b` 退出码 1、根本构建不出来。
+    同一族还有一条：`.gitignore:19` 的 `downloads/` 会吃掉 `frontend-web/public/downloads/`，
+    所以那句"把产物放进 public/downloads/ 即可生效"就算照做也进不了版本库。
+
+    为什么不自己实现 `.gitignore` 匹配器：那是第二套真相，它会与真 git 漂开（v3.8 的原话）。
+    ⇒ 用 `git check-ignore --stdin` 判，并带 `--no-index`（口径写清楚：这里问的是"规则会不会命中"，
+    不是"git 会不会管这个文件"）。⚠️ 但真正把这四种情况分开的是下面那道 **tracked 过滤**——
+    本函数里 `--no-index` 其实是冗余的（已跟踪的文件随后就被滤掉了），别照抄它当理由；
+    它真正不可省的地方在 `test_the_paths_that_were_eaten_have_no_ignoring_rule_left`：
+    那里探的**一半是已跟踪的受害者**，不带 `--no-index` 时 git 会直接跳过它们 ⇒ 封条悄悄少掉三个探针
+    （与 v3.4 锁文件那条变异 n04 同形：不是全空，是**空了一半而没人看得出**）。
+
+    ⚠️ 只报**被忽略且未被跟踪**的文件，两件事要分开：
+    · 被忽略 + 没进库 + 住在源码根里 ⇒ 就是 `utils.ts` 那种"写了也交不上"的源码 ⇒ 本条管；
+    · 被忽略 + **已经在库里** ⇒ 问题反过来了（那是不该提交的东西提交进去了，比如
+      `backend/app/.secrets.toml` 与 `.env.py` 里躺着的历史凭据）⇒ 那是 L0-6 的射程，
+      已有 `tests/test_model_key_leak.py` 钉着，不该由这条判据冒充（同一处红两种病，
+      下一个人会去修错的那一个）。
+    """
+    gaps: List[str] = []
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", *source_roots],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    if tracked.returncode != 0:
+        return [f"git ls-files 没跑起来：{tracked.stderr.strip()}"]
+    tracked_paths = {line.strip() for line in tracked.stdout.splitlines() if line.strip()}
+
+    for rel in source_roots:
+        root = repo_root / rel
+        if not root.is_dir():
+            gaps.append(f"源码根不存在：{rel}（扫描面坏了，不是「没问题」）")
+            continue
+        files = [p for p in sorted(root.rglob("*")) if p.is_file()]
+        if not files:
+            gaps.append(f"源码根里一个文件都没有：{rel}（扫描面坏了）")
+            continue
+        probe = subprocess.run(
+            ["git", "check-ignore", "--no-index", "--stdin"],
+            cwd=repo_root,
+            input="\n".join(str(p.relative_to(repo_root)) for p in files),
+            capture_output=True,
+            text=True,
+        )
+        if probe.returncode not in (0, 1):  # 1 = 没有任何命中，是正常的绿
+            gaps.append(f"git check-ignore 在 {rel} 上没跑起来：{probe.stderr.strip()}")
+            continue
+        for line in probe.stdout.splitlines():
+            path = line.strip()
+            if not path or path in tracked_paths:
+                continue
+            parts = Path(path).parts
+            name = Path(path).name
+            ok = (
+                Path(path).suffix in IGNORED_OK_SUFFIXES
+                or name in IGNORED_OK_NAMES
+                or any(d in IGNORED_OK_DIR_NAMES for d in parts)
+            )
+            if not ok:
+                gaps.append(f"{path} 被 .gitignore 吃掉：别人 clone 出来就缺这个文件")
+    return gaps
+
+
+def uncommitted_changes(repo_root: Path) -> List[str]:
+    """要打包的这棵树**必须已经提交**：返回工作区里未提交的东西（modified / staged / 未跟踪）。
+
+    为什么单列一条，而不是让每条判据自己去查 `git ls-tree HEAD`：
+    "在盘上 ≠ 在库里"这条律有两种口径，各在它该在的地方——
+    · **测试**查"索引里有没有"（`git ls-files`）：它天天跑，若钉 HEAD，
+      任何"新增一个组件 + 引用它的页面"的开发提交都会被这条红卡住（文件还没 commit）；
+    · **打包**必须钉 HEAD：只有 commit 才回答"别人 clone 下来拿到什么"（v3.4 的锁文件教训）；
+      而让 commit 之前必须过的那道门禁先验"工作区干净"，index 口径与 HEAD 口径当场重合，
+      两条判据拼起来才是完整的：不会出现"`git add` 一下就绿，clone 出来却缺文件"。
+
+    这同时钉住另一件更要紧的事：**产物对应哪个 commit**。今天没有任何地方把
+    `git rev-parse HEAD` 写进构建信息（实测 `build-electron.sh` 里没有 status/rev-parse 字样），
+    于是一个装了未提交改动的包，事后既说不清它是什么、也复现不出来。工作区干净是唯一可行的尺子。
+
+    空列表 = 干净。忽略的文件不算（`git status` 本来就不显示它们）——
+    它们由 `ignored_source_gaps` 那一头管：被忽略的源码是另一种病，两种病不共用一处红。
+    """
+    proc = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=repo_root, capture_output=True, text=True
+    )
+    if proc.returncode != 0:
+        return [f"git status 没跑起来：{proc.stderr.strip()}"]
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
+    """官网源码里写给作者的**安装包链接**，逐个要求在 `public/` 下有真文件。
+
+    为什么单独一条，而构建步骤抓不住它：这类链接是运行期赋给 `window.location.href` 的字符串，
+    Vite 与 tsc 都不解析它的目标是否存在，所以**构建全绿而作者点下去是 404**。
+    实测过的形状（v4.1 撤掉）：`DownloadPage.tsx` 把
+    `/downloads/AINovelEditor-${VERSION}-arm64.dmg` 一类三个路径写死在按钮上，
+    而 `frontend-web/public/` 这个目录根本不存在、整个版本库里 0 个 `.dmg/.exe/.zip`。
+
+    三条判据：
+    · **拼出来的链接一律算没有产地**（`${...}` 在字符串里，静态检查验不了它指向哪个文件；
+      验不了就等于没有——这一格的前提是"链接要么真有文件，要么别放"）；
+    · 静态链接必须在 `public_dir` 下真存在（Vite 把 `public/` 原样搬到站点根，路径同形）；
+    · **整行注释里的路径不算链接**（判据管的是作者点得出去的东西；把讲历史的注释判成违规，
+      等于逼注释改口，而那条判据本来要防的事一件也没少）。
+
+    `/src/` 开头的跳过：那是 Vite 的源码路径，构建期就被处理掉，不是运行期点出去的地址。
+    扫描面本身也要自证：找不到足够多的源文件就报——扫错地方时的"全绿"是最贵的那种假。
+    """
+    pages = sorted(src_dir.rglob("*.tsx")) + sorted(src_dir.rglob("*.ts"))
+    if len(pages) < 20:
+        return [f"扫描面不对：{src_dir} 下只找到 {len(pages)} 个源文件"]
+
+    gaps: List[str] = []
+    for page in pages:
+        text = page.read_text(encoding="utf-8", errors="ignore")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith(_COMMENT_LINE_PREFIXES):
+                continue
+            for match in _ARTIFACT_LINK_RE.finditer(line):
+                link = match.group(1)
+                if link.startswith("/src/"):
+                    continue
+                if "${" in link:
+                    gaps.append(
+                        f"{page}:{lineno} 链接 {link} 是拼出来的 ⇒ 静态检查验不了它的产地"
+                    )
+                    continue
+                if not (public_dir / link.lstrip("/")).is_file():
+                    gaps.append(
+                        f"{page}:{lineno} 链接 {link} 在 {public_dir} 下没有对应文件"
+                        "（作者点下去是 404）"
+                    )
+    return gaps
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -268,6 +452,37 @@ def main(argv: List[str] | None = None) -> int:
 
     if args.lint_only:
         return 0
+
+    # ↓ 以下只在"要发布"这条路上跑（`--lint-only` / `--update` 是两种调台账的开发动作，
+    #   它们天然发生在工作区还没提交的时候，拿这条去拦等于逼人把台账改动先 commit 再调台账）。
+    dirty = uncommitted_changes(ROOT)
+    if dirty:
+        print("❌ 工作区不干净：现在打包出来的东西不对应任何一次 commit，事后复现不出来。")
+        for line in dirty[:30]:
+            print("   " + line)
+        if len(dirty) > 30:
+            print(f"   …另有 {len(dirty) - 30} 条")
+        print("   commit 掉它们（或明确地 stash 掉），再打包。门禁不替你决定留不留这些改动。")
+        return 1
+    print("✅ 工作区干净（要打包的这棵树对应一次真实的 commit）")
+
+    gaps = web_artifact_link_gaps(FRONTEND_WEB / "src", FRONTEND_WEB / "public")
+    if gaps:
+        print("❌ 官网写给作者的下载链接没有产地（点下去就是 404）：")
+        for gap in gaps:
+            print("   " + gap)
+        print("   要么把安装包真放到 frontend-web/public/ 对应路径下，要么别放这个链接。")
+        return 1
+    print("✅ 官网下载链接对账（页面上每个安装包链接都真有产地）")
+
+    eaten = ignored_source_gaps(ROOT)
+    if eaten:
+        print("❌ 源码根里有文件被 .gitignore 吃掉（别人 clone 出来就缺它）：")
+        for line in eaten:
+            print("   " + line)
+        print("   修的是 .gitignore（把命中源码的那条锚到仓根或删掉），不是把文件挪走。")
+        return 1
+    print("✅ 源码没被 .gitignore 吃掉（backend/app、两个前端 src、scripts 全扫一遍）")
 
     failed = False
     for name, code, tail in gate_test_suites():
