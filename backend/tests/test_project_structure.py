@@ -166,15 +166,21 @@ def _new_work(tmp_path) -> Path:
 
 
 def test_the_retired_lists_are_not_emptied():
-    """四张"已经撤掉的东西"清单不许被清空——清空等于把封条拆了却还留着门。
+    """五张"已经撤掉的东西"清单不许被清空，也不许被**换成占位符**。
 
     这类自毁在别处以另一种形式出现过：把基线台账清零、把扫描根减少一项，测试立刻全绿，
-    而它守的东西已经没人守了。所以**清单本身**要有一条断言。
+    而它守的东西已经没人守了。⚠️ 只验"非空"挡不住更省事的那种拆法——塞一个
+    `("__placeholder__",)` 进去照样非空，而后面每条按名字验的断言同时变成真空。
+    ⇒ 所以钉**内容**（集合相等），改动必须连断言一起改，那正是想让人看见的那一下。
     """
-    assert RETIRED_CONFIG_SECTIONS, "撤掉过的配置段清单不许清空"
-    assert RETIRED_PROMISE_KEYS, "撤掉过的假承诺键清单不许清空"
-    assert RETIRED_IGNORE_RULES, "撤掉过的死排除规则清单不许清空"
-    assert RETIRED_ARTIFACT_FILES, "撤掉过的没人读的文件清单不许清空"
+    assert set(RETIRED_CONFIG_SECTIONS) == {"settings", "structure"}
+    assert set(RETIRED_PROMISE_KEYS) == {"auto_backup", "backup_interval_minutes"}
+    assert set(RETIRED_IGNORE_RULES) == {".novelai/cache/", ".novelai/backups/", "exports/"}
+    assert set(RETIRED_ARTIFACT_FILES) == {".novelai/config/settings.json"}
+    assert set(RETIRED_PATH_GETTERS) == {
+        "get_cache_dir", "get_backups_dir", "get_exports_dir", "get_outline_dir",
+        "get_assets_dir", "get_agent_plans_dir", "get_l2_errors_dir",
+    }, "撤掉过的无主定位器清单：清空或换成占位符，这条封条就掏空了"
 
 
 def _git(work: Path, *args: str) -> str:
@@ -380,4 +386,182 @@ def test_readme_backs_up_its_promise_with_paths(tmp_path):
     assert ("拷" in section) or ("Git" in section), (
         "备份那段必须给出做得出的动作（整个文件夹拷走 / 一次 Git 提交）"
     )
+
+
+# ==================== 反向对账：路径定位器自己也得有主人（v4.0） ====================
+#
+# 上面 `test_standard_dirs_have_owners` 钉的是朝内的一面：**表里每一个目录**都要有一个
+# "确实被人调用"的 getter 算出来。它管住了"凭空 mkdir 空壳"，却**没管朝外的一面**：
+# getter 自己没人调用时，表里根本没有它（`cache/backups/exports/outline/assets` 早在
+# `RETIRED_SHELLS` 里），于是 7 个死定位器全绿躺着——v4.0 用 AST 可达性实测出来的就是这 7 个。
+#
+# 为什么值得单独一条：这类东西的害不在磁盘，在**它会教错下一个人**。同一文件里
+# `get_tool_outputs_dir` 的注释早就写着"一个只在文档里存在的落盘位置，比没有这个位置更糟"，
+# 而 `.novelai/outline/` 已经为此真炸过一次：`detect_gaps` 拿它的 `exists()` 判"有没有大纲"，
+# 大纲的真实位置是 `world_bible/outline.json` ⇒ 只要有正文就恒定误报。
+# `get_exports_dir` 是同形的下一个坑：导出物若真落进 `.novelai/exports/`，它会被作者的
+# Git 提交与"拷走整个文件夹"一起带上，而作者要的是自己选落点（见 launch-checklist L1-11）。
+
+RETIRED_PATH_GETTERS = (
+    "get_cache_dir",
+    "get_backups_dir",
+    "get_exports_dir",
+    "get_outline_dir",
+    "get_assets_dir",
+    "get_agent_plans_dir",
+    "get_l2_errors_dir",
+)
+
+BACKEND_ROOT = APP_ROOT.parent
+#: 找"调用方"要扫的根。钉**集合相等**而不是"遍历它验存在"（少一项照样绿，v3.8 第二条守卫同形）
+OWNER_SCAN_ROOTS = (
+    APP_ROOT,
+    BACKEND_ROOT / "tests",
+    BACKEND_ROOT / "scripts",
+    REPO_ROOT / "scripts",
+)
+
+
+def _python_files(roots) -> list:
+    """扫描面上的源文件（`storage_config.py` 自己不算调用方）。"""
+    files = []
+    for root in roots:
+        files.extend(p for p in root.rglob("*.py") if p.name != "storage_config.py")
+    return files
+
+
+def _called_names(files) -> set:
+    """这些文件里出现过的**被调用方法名**。
+
+    只认 AST 的调用点，不做文本匹配：封条自己住在 `test_project_structure.py` 里，
+    而它要禁的名字就写在 `RETIRED_PATH_GETTERS` 里——按文本算，封条会**替被禁的东西找主人**。
+    这条形状由 `test_a_name_only_mentioned_in_text_is_not_an_owner` 验，不由这里保证。
+    """
+    used = set()
+    for file in files:
+        tree = ast.parse(file.read_text(encoding="utf-8"), filename=str(file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                used.add(node.func.attr)
+    return used
+
+
+def _unowned_getters(source: str, external: set) -> set:
+    """这份 StorageConfig 源码里**没人可达**的 `get_*` 名。纯函数，不碰盘。
+
+    "有主"的定义是可达性：外部有人调它，**或**被某个已经有主的方法在本文件内调它（传递）。
+    只算直接调用会把 `get_l1_index_file → get_l1_index_dir` 这种合法形状误判成死码；
+    把内部引用整个不算又会让"只有一个内部人用、而那个人自己没人用"溜过去 ⇒ 要的是 fixpoint。
+    """
+    tree = ast.parse(source)
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "StorageConfig")
+    methods = [m for m in cls.body if isinstance(m, ast.FunctionDef)]
+    names = {m.name for m in methods if m.name.startswith("get_")}
+
+    calls = {m.name: set() for m in methods}
+    for m in methods:
+        for node in ast.walk(m):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in calls and node.func.attr != m.name:
+                    calls[m.name].add(node.func.attr)
+
+    owned = names & external
+    while True:
+        grown = set(owned)
+        for name in owned:
+            grown |= calls[name]
+        if grown == owned:
+            return names - owned
+        owned = grown
+
+
+#: 合成源码，一次验五种形状：
+#: · `get_anchor_dir` —— 外部有人调 ⇒ 有主；
+#: · `get_leaf_path` —— 只被**有主的** `get_anchor_dir` 在文件内调 ⇒ 传递有主（判据不许误杀，
+#:   也不许只认 `_dir` 结尾的名字：`get_project_config_path` 那一族就是 `_path` 结尾）；
+#: · `get_dead_dir` —— 谁都不调 ⇒ 必须报出来；
+#: · `get_also_dead_dir` —— **被死码调着的死码** ⇒ 照样报出来（内部引用本身不产生主人）；
+#: · `get_dead_path` —— 死码且不叫 `_dir` ⇒ 也要报出来（射程由 `get_` 前缀定，不由后缀定）。
+_SYNTH_SOURCE = (
+    "class StorageConfig:\n"
+    "    @staticmethod\n"
+    "    def get_anchor_dir(p):\n        return StorageConfig.get_leaf_path(p) / 'a'\n"
+    "    @staticmethod\n"
+    "    def get_leaf_path(p):\n        return p / 'leaf.json'\n"
+    "    @staticmethod\n"
+    "    def get_dead_dir(p):\n        return p / 'dead'\n"
+    "    @staticmethod\n"
+    "    def get_also_dead_dir(p):\n        return StorageConfig.get_dead_dir(p) / 'x'\n"
+    "    @staticmethod\n"
+    "    def get_dead_path(p):\n        return p / 'dead.json'\n"
+)
+_SYNTH_UNOWNED = {"get_dead_dir", "get_also_dead_dir", "get_dead_path"}
+
+
+def test_the_ownership_rule_itself_is_verified():
+    """守卫自己的守卫：判据形状由合成源码验，不靠真盘上的运气。"""
+    assert _unowned_getters(_SYNTH_SOURCE, {"get_anchor_dir"}) == _SYNTH_UNOWNED, (
+        "可达性判据算错了：传递引用没算上、死码链漏掉了，或只认 `_dir` 结尾的名字"
+    )
+
+
+def test_a_name_only_mentioned_in_text_is_not_an_owner(tmp_path):
+    """**注释与字符串里提到名字，不算调用方**。
+
+    这条不是吹毛求疵：本封条自己要禁的七个名字就写在 `RETIRED_PATH_GETTERS` 里，
+    而 `storage_config.py` 的模块注释也把它们列了一遍——按文本匹配算，
+    封条就是在**替被禁的东西找主人**，判据当场失效且全绿。
+    """
+    mentions = tmp_path / "mentions.py"
+    mentions.write_text(
+        "# 以前这里调过 StorageConfig.get_dead_dir(p)\n"
+        "BANNED = ('get_dead_dir', 'get_dead_path')\n",
+        encoding="utf-8",
+    )
+    caller = tmp_path / "caller.py"
+    caller.write_text("def use(p):\n    return StorageConfig.get_anchor_dir(p)\n", encoding="utf-8")
+
+    files = _python_files([tmp_path])
+    assert _called_names(files) == {"get_anchor_dir"}, "文本里的名字被算成了调用方"
+    assert _unowned_getters(_SYNTH_SOURCE, _called_names(files)) == _SYNTH_UNOWNED
+
+
+def test_every_path_getter_has_an_owner():
+    """`StorageConfig` 里每个 `get_*` 都必须有人用——包括只被注释和文档提到的那一种。"""
+    files = _python_files(OWNER_SCAN_ROOTS)
+    per_root = {
+        str(root.relative_to(REPO_ROOT)): len(_python_files([root])) for root in OWNER_SCAN_ROOTS
+    }
+    # 扫错地方时"无主"会一大片冒出来，看着像代码坏了、其实是测量坏了 ⇒ 先自证扫描面非空
+    assert all(n > 0 for n in per_root.values()), f"有扫描根是空的：{per_root}"
+    assert len(files) > 300, f"扫描面不对：{per_root}"
+
+    source = Path(getfile(StorageConfig)).read_text(encoding="utf-8")
+    unowned = _unowned_getters(source, _called_names(files))
+
+    assert not unowned, (
+        f"这些路径定位器没有任何调用方：{sorted(unowned)}。"
+        "要么给它找到真正的主人（写方与读方都在），要么整条删掉——"
+        "留着就是在教下一个人往这个位置写东西"
+    )
+
+
+def test_the_retired_path_getters_stay_retired():
+    """撤掉的七个不许改回来（名字不许是 StorageConfig 的属性）。"""
+    assert RETIRED_PATH_GETTERS, "撤掉过的定位器清单不许清空"
+    back = [name for name in RETIRED_PATH_GETTERS if hasattr(StorageConfig, name)]
+    assert not back, f"这些无主定位器又回来了：{back}。要它，先写一个真会调用它的链路"
+
+
+def test_the_owner_scan_roots_are_the_whole_place_a_caller_can_live():
+    """扫描面钉成集合相等：漏掉一个根 = 那条根里的调用方全被算成无主（假红），
+    而把根减一项 = 死码换个地方躺照样绿（假无牙）。两种都不可接受。"""
+    assert set(OWNER_SCAN_ROOTS) == {
+        APP_ROOT,
+        BACKEND_ROOT / "tests",
+        BACKEND_ROOT / "scripts",
+        REPO_ROOT / "scripts",
+    }, "调用方可能住在别处时，先扩这张表，别把判据放宽"
+    for root in OWNER_SCAN_ROOTS:
+        assert root.is_dir(), f"扫描根不存在，这条封条读的是空气：{root}"
 

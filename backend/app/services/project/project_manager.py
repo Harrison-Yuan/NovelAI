@@ -294,7 +294,8 @@ class ProjectManager:
 
         这里曾有 `.novelai/cache/`、`.novelai/backups/`、`exports/` 三条排除。实测：
         那三个目录**根本不会被生成**（`get_cache_dir` / `get_backups_dir` / `get_exports_dir`
-        三个 getter 全仓零调用方，`STANDARD_DIRS` 也只 eager 建 `chapters/` 与 `.novelai/`），
+        三个 getter 当时全仓零调用方——v4.0 已把它们连同另四个无主定位器整条删掉；
+        `STANDARD_DIRS` 也只 eager 建 `chapters/` 与 `.novelai/`），
         三条规则一条都没挡过任何东西（`git status --ignored` 里被排除的真实文件数 = 0）。
         它们的作用只有一个：让读到它的人以为"这些目录有东西、而且不该进 Git"——
         与本仓清掉的 `uv.lock`、`alembic/versions/*.py` 两条假规则完全同形。

@@ -2,6 +2,18 @@
 索引数据存储配置
 
 统一管理所有索引数据的存储路径
+
+🔴 **这里的每一个 `get_*` 都必须有人调用**（封条：`tests/test_project_structure.py::
+test_every_path_getter_has_an_owner`，判据是可达性——外部有调用，或被某个"有主"的方法
+在本文件内调用，才算有主）。v4.0 一次撤掉七个只躺在文档与注释里的定位器：
+`get_cache_dir` `get_backups_dir` `get_exports_dir` `get_outline_dir` `get_assets_dir`
+`get_agent_plans_dir` `get_l2_errors_dir`。
+理由不是"洁癖"，是它们**会教错人**：`get_exports_dir` 把导出物指到 `.novelai/exports/`，
+而那份东西会被作者的 Git 提交与"拷走整个文件夹"一起带上，作者要的是自己选落点
+（见 `docs/launch-checklist.md` L1-11）；`.novelai/outline/` 更已经真炸过一次——
+`detect_gaps` 拿它的 `exists()` 判"有没有大纲"，而大纲的真实位置是 `world_bible/outline.json`，
+于是只要有正文就恒定误报。**一个只在文档里存在的落盘位置，比没有这个位置更糟**
+（这句道理本来写在下面 `get_tool_outputs_dir` 的注释里，它却没管住自己旁边的六个）。
 """
 from pathlib import Path
 
@@ -56,13 +68,6 @@ class StorageConfig:
             l1_dir.mkdir(parents=True, exist_ok=True)
         return l1_dir
 
-    @staticmethod
-    def get_l2_errors_dir(project_path: Path) -> Path:
-        """获取 L2 错误目录"""
-        errors_dir = StorageConfig.get_indexes_dir(project_path) / "l2_errors"
-        errors_dir.mkdir(parents=True, exist_ok=True)
-        return errors_dir
-    
     @staticmethod
     def get_ln_intermediate_dir(project_path: Path) -> Path:
         """获取 Ln 聚合中间过程 MD 数据目录（L1→L2, L2→L3, ...）"""
@@ -131,54 +136,6 @@ class StorageConfig:
     def get_index_progress_path(project_path: Path) -> Path:
         """获取索引进度文件路径"""
         return StorageConfig.get_indexes_dir(project_path, create=True) / "progress.json"
-    
-    @staticmethod
-    def get_cache_dir(project_path: Path) -> Path:
-        """获取缓存目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        cache_dir = storage_dir / "cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        return cache_dir
-    
-    @staticmethod
-    def get_backups_dir(project_path: Path) -> Path:
-        """获取备份目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        backups_dir = storage_dir / "backups"
-        backups_dir.mkdir(parents=True, exist_ok=True)
-        return backups_dir
-    
-    @staticmethod
-    def get_agent_plans_dir(project_path: Path) -> Path:
-        """获取 Agent 计划存储目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        plans_dir = storage_dir / "agent" / "plans"
-        plans_dir.mkdir(parents=True, exist_ok=True)
-        return plans_dir
-    
-    @staticmethod
-    def get_outline_dir(project_path: Path) -> Path:
-        """获取大纲目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        outline_dir = storage_dir / "outline"
-        outline_dir.mkdir(parents=True, exist_ok=True)
-        return outline_dir
-    
-    @staticmethod
-    def get_assets_dir(project_path: Path) -> Path:
-        """获取资源文件目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        assets_dir = storage_dir / "assets"
-        assets_dir.mkdir(parents=True, exist_ok=True)
-        return assets_dir
-    
-    @staticmethod
-    def get_exports_dir(project_path: Path) -> Path:
-        """获取导出文件目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
-        exports_dir = storage_dir / "exports"
-        exports_dir.mkdir(parents=True, exist_ok=True)
-        return exports_dir
     
     @staticmethod
     def get_tool_outputs_dir(project_path: Path) -> Path:

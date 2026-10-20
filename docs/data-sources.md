@@ -443,7 +443,9 @@ GET/工具 search_chapters(query, limit)
 > | `registry/chapter_registry.json` | 唯一有内容的一个 | `ChapterRegistry` 已退役，运行时**零读取方**（只有一次性迁移工具 `chapter_migrate.py` 认它，用来还原作者手排的顺序）。它里面照样写着 title / word_count / file_path，**长得极像权威注册表**——一本已经迁完的作品留着它，只会让人以为"界面和注册表对不上"（实测就误来过一次） |
 > | `characters/`、`worldbuilding/`、`outline/`、`assets/`、`exports/`、`backups/`、`cache/`、`chat_history/`、`indexes/l1_atomic_units/`、`indexes/l2_arcs/` | 全空 | 所属模块已删或从未存在；它们是 `STANDARD_DIRS` 当年凭空 mkdir 的壳，现在已从那张表里删掉（新作品不再长出） |
 >
-> `indexes/ln_index/`、`indexes/l2_errors/` **不在此列**：Ln 聚合（§三）还活着，只是这部作品没建过。
+> `indexes/ln_index/` **不在此列**：Ln 聚合（§三）还活着，`get_ln_index_dir` 有多处真调用。
+> ⚠️ 这一句 v4.0 改过：原文把 `indexes/l2_errors/` 一起算成"活着"，实测它**没有任何写入方**
+> （`get_l2_errors_dir` 零调用、`app/` 里再无人拼这个路径），属于同一族死定位器，已随 v4.0 撤掉。
 > 已有的存量壳没人清：`chapter_migrate --apply` 会顺手删掉 `registry/`、`cache/`、
 > `indexes/l1_atomic_units/`、`indexes/l2_arcs/` 这几个，其余空壳直接 `rm -rf` 即可，不用对账。
 
@@ -535,7 +537,8 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 > （`world_bible/storage.py:41`、`builtin.py:177`、`tracking_state.py:198`、`watch_service.py:36`）——
 > 权威定义只该有一处，这四行早晚会有一处写错。
 >
-> 这里也曾列着 `.novelai/outline/`：它没有任何写入方（`get_outline_dir` 零调用），
+> 这里也曾列着 `.novelai/outline/`：它没有任何写入方（`get_outline_dir` 零调用，该定位器已在
+> 上线清单 v4.0 连同另六个同族一起撤掉），
 > 唯一碰它的是 `tracking_state` 的一句"有没有大纲"检查——而它靠 `exists()` 判断，
 > 目录在不在都给出同一个答案。以前还列过 `.novelai/characters/` 与
 > `worldbuilding.md`（§十二 说明它零读者），三者都已删除。

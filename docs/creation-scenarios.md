@@ -313,7 +313,10 @@ v1.13 添 ㊘：㊘ 记的是**登记过的方案与读码读出来的形状不�
 
 ### S20 导出 / 多平台改写
 
-- `StorageConfig.get_exports_dir` 预留了目录（`storage_config.py:180-185`），但无导出链路。
+- ~~`StorageConfig.get_exports_dir` 预留了目录（`storage_config.py:180-185`），但无导出链路。~~
+  ⇒ **上线清单 v4.0 撤掉了那个预留目录**（连同另六个零调用方的路径定位器）：导出物不该住在作品目录里
+  ——它会被作者的 Git 提交与"拷走整个文件夹"带上，而作者要的是自己选落点。真做导出时的形状见
+  `docs/launch-checklist.md` L1-11。
 - 多平台：有三份评分标准 `rubric-qidian / rubric-fanqie / rubric-zhihu.md`（只读参考），无自动化改写。
 - ❌ 缺口，**明确不在 MVP**。
 
