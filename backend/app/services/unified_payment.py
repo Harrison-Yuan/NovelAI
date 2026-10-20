@@ -2,10 +2,11 @@
 统一支付服务
 使用统一支付模块提供支付服务
 """
-import uuid
+import re
 from datetime import datetime
 from typing import Dict, Any, Optional, Union
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
@@ -15,6 +16,12 @@ from app.schemas import payment as payment_schemas
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+#: 幂等键的**形状**。它会被编进对外单号 `order_id`（`String(128)` + 唯一约束），
+#: 所以长度有界、字符集有限：不校验就是"把任意字符串拼进支付单号与查询条件里"。
+#: 上限 32（而不是 64）是给 `AINovel_` + user_id 留位置——溢出会被数据库静默截断或报错，
+#: 两种都不是"下单"这条链该有的失败方式。
+IDEMPOTENCY_KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,32}")
 
 
 def plan_prices() -> Dict[str, Dict[str, float]]:
@@ -45,10 +52,6 @@ class UnifiedPaymentService:
             db: 数据库会话
         """
         self.db = db
-    
-    def _generate_order_id(self) -> str:
-        """生成唯一订单ID"""
-        return f"AINovel_{uuid.uuid4().hex[:16]}_{int(datetime.now().timestamp())}"
     
     def _calculate_subscription_end_date(self, billing_cycle: payment_schemas.BillingCycle) -> datetime:
         """根据计费周期计算订阅结束日期"""
@@ -91,49 +94,61 @@ class UnifiedPaymentService:
             )
         return float(price)
     
-    async def create_payment(self, 
-                       user_id: int, 
+    def _order_id_for(self, user_id: int, idempotency_key: str) -> str:
+        """订单号由 (user, 幂等键) **确定性**导出。
+
+        原先这里拼的是 `AINovel_{key}_{int(time.time())}`——带时间戳 ⇒ **同一个 key 每次算出不同单号**，
+        于是"这单是不是下过了"只能写成 `order_id LIKE '%key%'` 那种模糊匹配（L1-4 的病名）。
+        时间戳正是"一个 key 对多张订单"的成因：幂等键要的就是"重复请求指向同一张订单"，
+        而单号里塞进请求时刻，等于亲手把这件事打散。
+        去掉时间戳之后，`payments.order_id` 上那条**既有**的唯一约束就成了最后防线
+        （并发两个同 key 的请求：查询都 miss，但第二个 insert 撞唯一约束 ⇒ 见 create_payment）。
+        """
+        return f"AINovel_{user_id}_{idempotency_key}"
+
+    async def create_payment(self,
+                       user_id: int,
                        payment_data: payment_schemas.PaymentCreate,
                        idempotency_key: Optional[str] = None) -> Dict[str, Any]:
+        """创建支付（幂等：同一 (用户, 幂等键) 只会存在一张订单）。
+
+        ⚠️ 这一格 v4.3 之前的形状（实测读码，不是推演）：
+        · 端点在没带 `X-Idempotency-Key` 时**自己 `uuid4()` 造一个** ⇒ 造出来的键下次不会再出现
+          ⇒ 幂等检查永远 miss ⇒ "看起来有幂等，其实每次都是新订单"（用户在付款页双击就是两张
+          可支付的 PENDING 订单，而重复扣款这件事在账面上是静默的）；
+        · 带了键则用 `LIKE '%key%'` 找历史订单，命中后返回 `"payment_url": ""`，
+          而前端那句 `if (paymentData.payment_url)` 会把它变成"无法获取支付链接，请稍后再试"
+          ——订单其实存在，指引却是错的（该去查订单状态，不是再试一次）。
+        两条都在"静默"那一侧，所以修法是把通路拆了而不是加日志。
         """
-        创建支付
-        
-        Args:
-            user_id: 用户ID
-            payment_data: 支付数据
-            idempotency_key: 幂等键，防止重复创建
-            
-        Returns:
-            Dict[str, Any]: 支付响应
-        """
-        # ✅ 幂等性检查：防止重复创建订单
-        if idempotency_key:
-            existing_payment = self.db.query(models.Payment).filter(
-                models.Payment.user_id == user_id,
-                models.Payment.order_id.like(f"%{idempotency_key}%")
-            ).first()
-            
-            if existing_payment:
-                logger.info(f"幂等性检查：订单已存在 {existing_payment.order_id}")
-                return {
-                    "id": existing_payment.id,
-                    "payment_method": payment_schemas.PaymentMethod(existing_payment.payment_method.value),
-                    "amount": existing_payment.amount,
-                    "order_id": existing_payment.order_id,
-                    "status": payment_schemas.PaymentStatus(existing_payment.status.value),
-                    "created_at": existing_payment.created_at,
-                    "payment_url": ""  # 已存在的订单，可能没有支付链接
-                }
-        
+        if not idempotency_key or not IDEMPOTENCY_KEY_RE.fullmatch(idempotency_key):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "下单必须携带 X-Idempotency-Key（8–32 位字母、数字、- 或 _）。"
+                    "服务端不会替你生成：伪造一个随机键等于每次都是新订单，幂等就不存在了。"
+                ),
+            )
+
+        order_id = self._order_id_for(user_id, idempotency_key)
+        existing = self.db.query(models.Payment).filter(
+            models.Payment.user_id == user_id,
+            models.Payment.order_id == order_id,
+        ).first()
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"这个付款意图已经下过单了：订单 {existing.order_id}，"
+                    f"当前状态 {existing.status.value}。请查订单状态，不要重复下单。"
+                ),
+            )
+
         # 金额**只**由服务端按档位算（v4.2）。这里曾经写的是
         # `amount = payment_data.amount; if amount == 0: 才查档位价` ⇒ URL 里写多少收多少。
         amount = self._get_plan_amount(payment_data.plan, payment_data.billing_cycle)
-        
-        # 生成订单ID（包含幂等键）
-        order_id = self._generate_order_id() if not idempotency_key else f"AINovel_{idempotency_key}_{int(datetime.now().timestamp())}"
-        
-        # ❌ 问题：应该在事务中一起提交
-        # 创建支付记录
+
+        # 创建支付记录（订单号确定 ⇒ 唯一约束就是同 key 并发的兜底）
         payment = models.Payment(
             user_id=user_id,
             payment_method=models.PaymentMethod(payment_data.payment_method.value),
@@ -141,11 +156,21 @@ class UnifiedPaymentService:
             order_id=order_id,
             status=models.PaymentStatus.PENDING
         )
-        
+
         self.db.add(payment)
-        # 注意：这里先不 commit，等支付创建成功后再提交
-        self.db.flush()  # 获取 ID 但不提交
-        self.db.refresh(payment)
+        try:
+            # 注意：这里先不 commit，等支付创建成功后再提交
+            self.db.flush()  # 获取 ID 但不提交
+            self.db.refresh(payment)
+        except IntegrityError:
+            # 两个同 key 的请求同时过了上面的查询：这里撞 `order_id` 唯一约束。
+            # 不接住它会落到端点那个 `except Exception` ⇒ 500"创建支付失败"，
+            # 而真话是"这单已经在了"——状态码与指引都得说对的才是幂等。
+            self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"同一幂等键的订单已在另一条请求里创建（订单 {order_id}），请查订单状态。",
+            )
         
         # 获取对应的支付提供者
         provider_name = payment_data.payment_method.value

@@ -86,13 +86,33 @@ export interface SubscriptionResponse {
 }
 
 /**
+ * 一次付款意图一个幂等键（服务端 v4.3 起必填，且**不会替你生成**）。
+ *
+ * 键必须**跨请求稳定**——这就是它不能写在点击处理函数里现生成的原因：
+ * 每次点一下换一个新键，等于每次都告诉后端"这是一件新的事"，双击就是两张可支付的 PENDING 订单。
+ * 所以调用方要在**页面加载时**取一次，重试复用同一个（见 PaymentPage 的 useState）。
+ * 形状受后端约束：`[A-Za-z0-9_-]{8,32}`（它会被编进对外单号 order_id）。
+ */
+export const createIdempotencyKey = (): string => {
+  const uuidLike = globalThis.crypto?.randomUUID?.();
+  const raw = uuidLike ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return raw.replace(/-/g, '').slice(0, 32);
+};
+
+/**
  * 创建支付订单
- * @param data 支付创建请求参数
+ * @param data 支付创建请求参数（**不含金额**：服务端按档位定价）
+ * @param idempotencyKey 幂等键，同一次付款意图的重试必须复用同一个
  * @returns 支付创建响应
  */
-export const createPayment = async (data: CreatePaymentRequest): Promise<PaymentResponse> => {
+export const createPayment = async (
+  data: CreatePaymentRequest,
+  idempotencyKey: string,
+): Promise<PaymentResponse> => {
   try {
-    const response = await fetchApi.post<PaymentResponse>('/payment/create', data);
+    const response = await fetchApi.post<PaymentResponse>('/payment/create', data, {
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+    });
     return response.data as PaymentResponse;
   } catch (error: any) {
     console.error('创建支付订单失败:', error);

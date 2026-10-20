@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { fadeUp, VIEWPORT_ONCE } from "@/lib/motion";
 import {
   createPayment,
+  createIdempotencyKey,
   getPlanPrices,
   PaymentMethod,
   BillingCycle,
@@ -32,6 +33,9 @@ export default function PaymentPage() {
     Record<string, number>
   > | null>(null);
   const [priceError, setPriceError] = useState("");
+  // 幂等键在**页面加载时**取一次、整页复用：写成 `createIdempotencyKey()` 放在 handlePayment 里
+  // 就是每次点击一个新键 ⇒ 双击/网络重试各下一张订单，幂等当场失效。
+  const [idempotencyKey] = useState(createIdempotencyKey);
 
   // Get parameters from URL
   const plan = (searchParams.get("plan") || "pro") as SubscriptionPlan;
@@ -64,13 +68,16 @@ export default function PaymentPage() {
       // Get the window URL origin for the return URL
       const returnUrl = window.location.origin + "/payment/callback";
 
-      // 使用API客户端创建支付（**不传金额**：服务端按 plan/cycle 定价）
-      const paymentData = await createPayment({
-        payment_method: method,
-        return_url: returnUrl,
-        billing_cycle: cycle,
-        plan,
-      });
+      // 使用API客户端创建支付（**不传金额**：服务端按 plan/cycle 定价；键整页复用）
+      const paymentData = await createPayment(
+        {
+          payment_method: method,
+          return_url: returnUrl,
+          billing_cycle: cycle,
+          plan,
+        },
+        idempotencyKey,
+      );
 
       if (paymentData.payment_url) {
         // Redirect to the payment URL
@@ -78,8 +85,15 @@ export default function PaymentPage() {
       } else {
         setError("无法获取支付链接，请稍后再试");
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "支付过程中出现错误");
+    } catch (err: any) {
+      // fetchClient 抛的是 `{success, message, code}` 这种**对象**，不是 Error 实例；
+      // 原先写 `err instanceof Error ? err.message : "支付过程中出现错误"` ⇒
+      // 后端刚说清楚的那句人话（"这单已经下过了""这个套餐没有定价"）在这里全被换成套话。
+      setError(
+        typeof err?.message === "string" && err.message
+          ? err.message
+          : "支付过程中出现错误",
+      );
     } finally {
       setLoading(false);
     }

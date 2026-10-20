@@ -148,7 +148,13 @@ async function fetchClient<T = any>(
       }
       
       // 处理其他HTTP错误
-      const errorMessage = responseData?.message || getDefaultErrorMessage(response.status);
+      // 后端 FastAPI 的 HTTPException 正文形状是 `{"detail": "…"}`，而这个客户端原先只读
+      // `message` ⇒ 后端每处"说人话"的 400/409（"这个套餐没有可支付的定价"、
+      // "这个付款意图已经下过单了，请查订单状态"）到了界面上统统变成
+      // `getDefaultErrorMessage(status)` 那句套话（"请求参数错误"/"请求失败"）。
+      // 这是"错误也要说人话"这条判据在**客户端那一头**的缺口——后端写得再清楚都会被换掉。
+      const errorMessage =
+        responseData?.message || responseData?.detail || getDefaultErrorMessage(response.status);
       throw {
         success: false,
         message: errorMessage,

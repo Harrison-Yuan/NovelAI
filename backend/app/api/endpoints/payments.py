@@ -2,7 +2,6 @@
 支付相关API路由
 """
 import json
-import uuid
 import traceback
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Header
@@ -38,16 +37,19 @@ async def get_plan_prices():
 async def create_payment(
     payment_data: payment_schemas.PaymentCreate,
     db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user_id),  # 6位UUID字符串
+    user_id: int = Depends(get_current_user_id),  # deps 返回的是 users.id（Integer），不是 6 位串
     idempotency_key: Optional[str] = Header(None, alias="X-Idempotency-Key")
 ):
     """
     创建新支付
-    
+
     Headers:
-        X-Idempotency-Key: 幂等键，防止重复创建（可选）
+        X-Idempotency-Key: **必填**，一次付款意图一个（重试要复用同一个）
 
     成交金额不在请求体里（见 `PaymentCreate`）：由服务端按 (plan, billing_cycle) 定价。
+    ⚠️ 这里原先在没带键时 `uuid.uuid4()` 造一个塞下去——那等于**每次都 miss**：
+    造出来的键下次不会再出现，幂等检查形同虚设，而代码看起来像在防重复下单。
+    服务端不代替客户端决定"这两次请求是不是同一件事"，所以缺键就是缺键，直接 400 说人话。
     """
     logger.info(
         "创建支付请求",
@@ -59,12 +61,8 @@ async def create_payment(
             "idempotency_key": idempotency_key
         }
     )
-    
+
     try:
-        # 如果没有提供幂等键，生成一个
-        if not idempotency_key:
-            idempotency_key = uuid.uuid4().hex[:16]
-        
         payment_service = UnifiedPaymentService(db)
         result = await payment_service.create_payment(
             user_id, 
@@ -88,7 +86,7 @@ async def create_payment(
 async def get_payment_status(
     order_id: str,
     db: Session = Depends(get_db),
-    user_id: str = Depends(get_current_user_id)  # 6位UUID字符串
+    user_id: int = Depends(get_current_user_id)  # 同上：Integer
 ):
     """
     查询支付状态
