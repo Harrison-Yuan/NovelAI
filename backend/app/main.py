@@ -26,15 +26,16 @@ from app.core.exceptions import setup_exception_handlers
 # 导入日志配置
 from app.core.logging_config import setup_logging, get_logger
 
-# 导入 LangSmith 配置
-from app.core.langsmith_config import init_langsmith
-
 # 初始化日志系统
 setup_logging()
 logger = get_logger(__name__)
 
-# 初始化 LangSmith 追踪
-init_langsmith()
+# 这里原先有一行 `init_langsmith()`：LangSmith 追踪整条通路已删（v4.6）。
+# 删的理由不是"它把数据送出去了"，而是**它什么都送不出去**：全仓没有一个 `langchain`/`langgraph`
+# 的 import（`app/langgraph_agent/` 是自研 agent），所以 `get_current_run_tree()` 恒为 None，
+# 没有一次调用被追踪过。一条永远打印"✅ 追踪已启用"却零可观测性的通路，唯一的实际作用是
+# 让读代码的人（和上一轮的我）以为这里有一套追踪——它甚至被写进过隐私政策的第三方清单。
+# 真要接追踪的前提是：先有 LangChain 运行时，或换成显式的埋点（那是 L1-5 错误上报那一格）。
 
 # 确保数据库表存在
 def setup_db():

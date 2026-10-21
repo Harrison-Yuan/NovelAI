@@ -1491,3 +1491,144 @@ def test_the_withdrawn_fake_paths_are_not_coming_back() -> None:
                 if dead_prefix in line:
                     offenders.append(f"{rel}:{lineno} {line.strip()[:70]}")
     assert not offenders, f"前端又在打一条后端没有的通路：{offenders}"
+
+
+# ═══════════════════════════════════════════════════════════
+# M · 对外说出去的每一个第三方，代码里都得有那条通路（v4.6）
+# ═══════════════════════════════════════════════════════════
+
+#: 隐私政策第 10 节点名的第三方 → 它在后端的**出网产地**（一个真会出现在源码里的符号）。
+#: 这张表是本轮那个错误的固化：v4.4 我在政策里写了"部署方可以启用 LangSmith，一旦启用整包外流"，
+#: 而实测证明这条通路**追踪不到任何东西**（全仓没有一个 langchain/langgraph 的 import，
+#: `get_current_run_tree()` 恒为 None）——对外列了一个代码里不存在的第三方。
+#: ⚠️ 微信支付在这里的产地是 SDK 模块名而不是域名：域名在 `wechatpay` 包里面，不在我们代码里。
+#:    这不是放宽——产地必须是"我们代码里真存在的一个符号"，能 grep 到才算有通路。
+POLICY_THIRD_PARTIES = {
+    "支付宝": "openapi.alipay.com",
+    "微信支付": "wechatpay",
+    "DeepSeek": "api.deepseek.com",
+    "OpenAI": "api.openai.com",
+    "微信开放平台": "open.weixin.qq.com",
+    "DuckDuckGo": "html.duckduckgo.com",
+    "Tavily": "api.tavily.com",
+    "第三方写作平台": "pcwrite.yuewen.com",
+}
+
+#: 已经整条撤掉的通路：它连"历史名"都不许留在对外正文里（读者看到服务名只会怀疑它还在）。
+RETIRED_IN_PUBLIC_TEXT = ("LangSmith", "langchain", "langsmith", "smith.langchain.com")
+
+
+def _backend_source() -> str:
+    """后端全部 .py 的**代码行**（整行注释按同一套前缀约定跳掉）。
+
+    为什么跳注释：产地必须是会被执行的东西。深链一例——`llm/deepseek.py` 的注释里也写着
+    `https://api.deepseek.com/v1`，若连注释一起算，"通路被删了而政策还列着"这一类就会看绿。
+    """
+    backend = ROOT / "backend"
+    return "\n".join(
+        "\n".join(_code_lines(p.read_text(encoding="utf-8", errors="ignore")))
+        for p in sorted((backend / "app").rglob("*.py"))
+    )
+
+
+def _backend_top_level_imports() -> set:
+    """后端全部 .py 的顶层 import 模块名（AST，不看注释也不看字符串）。"""
+    backend = ROOT / "backend"
+    names: set = set()
+    for py in sorted((backend / "app").rglob("*.py")):
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+        except SyntaxError:  # pragma: no cover - 语法错的包进不了门禁
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names.add(node.module.split(".")[0])
+    return names
+
+
+def _policy_third_party_paragraph() -> str:
+    """隐私政策第 10 节第一段（那份第三方清单本体）。"""
+    for paragraph in _rendered_paragraphs("pages/PrivacyPage.tsx"):
+        if paragraph.startswith("支付："):
+            return paragraph
+    raise AssertionError("隐私政策里找不到以「支付：」开头的第三方清单段——清单换了形状，这条判据看不见东西了")
+
+
+def test_every_third_party_named_in_the_policy_has_a_code_origin() -> None:
+    """政策点名的每一家，后端源码里都得真有一条出网通路（正向）。
+
+    这条钉的是**对外清单与代码的对应关系**：删掉一条出网通路而忘了改政策，
+    与写了政策里根本没有的第三方，是同一件事的两个方向；后者本轮真犯过一次。
+    """
+    source = _backend_source()
+    listing = _policy_third_party_paragraph()
+    missing_origin = [name for name, symbol in POLICY_THIRD_PARTIES.items() if symbol not in source]
+    missing_in_policy = [name for name in POLICY_THIRD_PARTIES if name not in listing]
+    assert not missing_origin, f"政策列了这些第三方，后端却找不到出网产地：{missing_origin}"
+    assert not missing_in_policy, f"这张表里的第三方没在政策清单里出现（清单漂开了）：{missing_in_policy}"
+
+
+def test_retired_tracking_pathway_is_not_in_the_public_text_or_the_tree() -> None:
+    """LangSmith 这条装饰性通路整条撤掉后，四处都不许留半条（反向）。
+
+    留哪一处都会重新变成谎：
+    · 对外正文留着服务名 ⇒ 读者以为还有；
+    · `pyproject.toml` 留着依赖 ⇒ 产物里装着没人 import 的包（体积 + 攻击面）；
+    · 配置模板留着 `LANGCHAIN_TRACING_V2=true` ⇒ **模板才是"默认值"的产地**，
+      代码里那句 `.get(..., 'false')` 从来不算数——每个照模板配环境的人都会以为自己在追踪。
+    """
+    for rel in LEGAL_PAGES:
+        for paragraph in _rendered_paragraphs(rel):
+            hit = [word for word in RETIRED_IN_PUBLIC_TEXT if word in paragraph]
+            assert not hit, f"{rel} 的对外正文里还写着已撤掉的通路：{hit}"
+
+    # 用 AST 查 import，不按文本搜：main.py 的注释里原样写着被删掉的 `init_langsmith()`，
+    # 文本搜会把"解释为什么删"判成"还在用"（本仓同一课已经上过三次）。
+    imported = _backend_top_level_imports()
+    assert "langsmith" not in imported, f"后端又 import 了 langsmith：它没有任何可追踪的东西（{sorted(imported)[:5]}…）"
+    assert not ({"langchain", "langgraph", "langchain_core"} & imported), (
+        f"后端引入了 LangChain 运行时（{sorted(imported)}）：那要么是真接上了追踪/编排，"
+        "要么就是又一个装饰性依赖——两者都必须先改隐私政策的第三方清单再上线"
+    )
+
+    declared = _code_lines((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))
+    hits = [ln.strip() for ln in declared if "langsmith" in ln]
+    assert not hits, f"依赖声明里又把 langsmith 装回来了（它没有任何可追踪的东西）：{hits}"
+
+    template = _code_lines((ROOT / "backend" / ".env.example").read_text(encoding="utf-8"))
+    tracing_on = [ln.strip() for ln in template if "TRACING" in ln.upper() and ln.strip().endswith("true")]
+    assert not tracing_on, f"配置模板里有默认开启的追踪开关（对外承诺的「默认关」就死在这一行）：{tracing_on}"
+
+
+def test_the_policy_date_moves_with_the_policy_text() -> None:
+    """页首那句"更新日期"不许落后于正文：改动对外文本就必须同时改日期。
+
+    这条不是形式主义。政策第 6 节那一节是**实测**出来的（今天写"没有找回密码通路"，
+    明天接上邮件能力它就假了），而页脚那句承诺写的是"系统在变，文本也在变，
+    每次改动都会更新上面的日期"——**一句关于本文自身的承诺，同样要有链走过**，
+    否则它就只是排版。判据方向取"日期 ≥ 最近一次改动"：提前 bump 不算违规，
+    落后才是（落后＝读者看到的是一个已过期的版本却以为是最新的）。
+    """
+    text = (WEB_ROOT / "src" / "legal" / "siteLegal.ts").read_text(encoding="utf-8")
+    match = re.search(r'lastUpdated:\s*"(\d{4}-\d{2}-\d{2})"', text)
+    assert match, "siteLegal.ts 里找不到 lastUpdated（那句日期承诺的产地漂了）"
+    declared = match.group(1)
+
+    touched: List[str] = []
+    for rel in (
+        "frontend-web/src/pages/PrivacyPage.tsx",
+        "frontend-web/src/pages/TermsPage.tsx",
+        "frontend-web/src/legal/LegalShell.tsx",
+        "frontend-web/src/legal/siteLegal.ts",
+    ):
+        rc, out = _git(["log", "-1", "--format=%ad", "--date=format:%Y-%m-%d", "--", rel])
+        assert rc == 0, f"git log 失败（{rel}）：这条判据现在什么都不知道"
+        if out:                       # 还没进版本库的新文件没有"上次改动日"，跳过
+            touched.append(f"{out} ← {rel.split('/')[-1]}")
+    assert touched, "四个对外文本文件都没进过版本库：这条判据在空转"
+    latest = max(day.split(" ")[0] for day in touched)
+    assert declared >= latest, (
+        f"对外文本最后一次改动在 {latest}，而页首日期还写着 {declared} ⇒ 改了正文没改日期"
+    )

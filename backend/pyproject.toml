@@ -49,7 +49,10 @@ dependencies = [
     "stripe>=13.2.0",
     # Redis 客户端（桌面端不需要,已使用内存缓存）
     # "redis>=5.0.0",
-    "langsmith>=0.1.0",
+    # langsmith：v4.6 删除。全仓没有一个 langchain/langgraph 的 import（agent 是自研的），
+    # 它唯一的读者 `core/langsmith_config.py` 已随之一整条删掉 ⇒ 这个包没有任何可追踪的东西，
+    # 却一直在启动时打印"✅ 追踪已启用"。装着一个纯装饰的依赖，代价是产物体积 + 一句
+    # 让人以为有可观测性的假话（上一轮它甚至被写进了隐私政策的第三方清单）。
     "websockets>=15.0.1",
     "python-socketio>=5.14.3",
     # Code Interpreter
