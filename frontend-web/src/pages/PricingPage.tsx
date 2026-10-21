@@ -74,7 +74,7 @@ const IMPLEMENTED_CAPABILITIES = [
   "结构与节奏分析",
   "文风基线测量",
   "大纲管理与模板导入",
-  "AI 写作助手（妙笔）",
+  "AI 写作助手（案头）",
 ];
 
 const planCopy: PlanCopy[] = [

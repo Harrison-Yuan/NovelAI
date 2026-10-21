@@ -351,7 +351,7 @@ export function ChatPanel() {
           <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
             <Sparkles className="h-4 w-4 text-white" />
           </div>
-          <span className="text-[13px] font-semibold text-ink-primary">妙笔生花</span>
+          <span className="text-[13px] font-semibold text-ink-primary">案头</span>
         </div>
         <div className="flex items-center gap-1">
           <Button

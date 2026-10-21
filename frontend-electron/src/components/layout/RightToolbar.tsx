@@ -35,7 +35,7 @@ export function RightToolbar({ onToolSelect, activeTool }: RightToolbarProps) {
     { id: 'worldbuilding', label: '设定', icon: <Map className="w-5 h-5" /> },
     { id: 'quick-name', label: '取名', icon: <Sparkles className="w-5 h-5" /> },
     { id: 'community', label: '圈子', icon: <MessagesSquare className="w-5 h-5" /> },
-    { id: 'ai-assistant', label: '妙笔', icon: <Sparkles className="w-5 h-5" /> },
+    { id: 'ai-assistant', label: '案头', icon: <Sparkles className="w-5 h-5" /> },
     { id: 'relationship', label: '关系', icon: <Network className="w-5 h-5" /> },
   ]
 

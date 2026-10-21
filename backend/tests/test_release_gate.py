@@ -1841,3 +1841,37 @@ def test_the_availability_story_has_exactly_one_origin() -> None:
             "RELEASE_STATUS.available 被翻成 true，而 public/downloads/ 里没有任何交付物"
             " ⇒ 状态位在替不存在的东西背书（先有包与签名，再翻这一位）"
         )
+
+
+#: 借来的机制名：「妙笔」是阅文作家助手已公开的 AI 功能名（"妙笔 AI / 妙笔辅助"），
+#: 「妙笔生花」是另一家在推荐投稿工作流的第三方工具名。v4.9 起产品内外一律叫**案头**。
+#: 病因与 RETIRED_SELLING_POINTS 那一族同形：对外写一个看起来像别人机制的名字，
+#: 读者会以为我们接的是那家的模型——而这句话我们既兑现不了，也不该兑现（BYOK，决策①）。
+#: ⚠️ 射程：认字面，且只认两棵 src 树；设计文档与代码注释里允许留"原先叫什么"的历史记述。
+RETIRED_PRODUCT_NAMES = ("妙笔",)
+_OWN_ASSISTANT_NAME = "案头"
+
+
+def test_no_borrowed_feature_name_survives_in_the_ui_or_the_website() -> None:
+    """界面与官网里不许留着别人的功能名，而新名字必须真在界面上（两个方向都钉）。"""
+    trees = (WEB_ROOT / "src", ROOT / "frontend-electron" / "src")
+    offenders = [
+        f"{ts.relative_to(base)}:{lineno} {line.strip()[:60]}"
+        for base in trees
+        for ts in sorted(list(base.rglob("*.ts")) + list(base.rglob("*.tsx")))
+        for lineno, line in enumerate(ts.read_text(encoding="utf-8", errors="ignore").splitlines(), 1)
+        if not gate.is_comment_line(line)
+        and any(name in line for name in RETIRED_PRODUCT_NAMES)
+    ]
+    assert not offenders, (
+        "借来的机制名又回到对外/界面文本里了（要做的是换名字，不是加一句免责）：\n  "
+        + "\n  ".join(offenders)
+    )
+
+    toolbar = (ROOT / "frontend-electron" / "src" / "components" / "layout" / "RightToolbar.tsx").read_text(
+        encoding="utf-8"
+    )
+    assert _OWN_ASSISTANT_NAME in toolbar, (
+        f"撤掉旧名之后没有给新名：工具条上找不到 {_OWN_ASSISTANT_NAME} 这一档的 label"
+        "（面板不许空着一个 label，也不许退回别人的名字）"
+    )
