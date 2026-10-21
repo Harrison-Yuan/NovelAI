@@ -5,11 +5,35 @@
 > **"这台机器能不能作为一门生意开起来"**。两件事的判据不同，完成度也不同——
 > 前者大体完成，后者接近零。**不要用前者的完成度推断后者**（这是本文存在的主要理由）。
 
-**版本**：v4.10 / 2026-10-21（v1.1–v1.4 落在 10-13，v1.5–v3.1 落在 10-14，v3.2–v3.5 落在 10-15，
-v3.6–v3.8 落在 10-16，v3.9 落在 10-19，v4.0–v4.4 落在 10-20，v4.5–v4.10 落在 10-21。
+**版本**：v4.11 / 2026-10-21（v1.1–v1.4 落在 10-13，v1.5–v3.1 落在 10-14，v3.2–v3.5 落在 10-15，
+v3.6–v3.8 落在 10-16，v3.9 落在 10-19，v4.0–v4.4 落在 10-20，v4.5–v4.11 落在 10-21。
 日期以 commit 上的为准：`ca6c40547`(v4.4)=10-20 17:47，`ec3e90089`(v4.5)=10-21 09:33 ⇒ 已过零点）。
 所有结论来自当日的三路只读调研 + 逐条读码复核，附文件与行号。
 标注「推论」的地方是代码读出来但未实测的判断，不当事实用。
+
+**v4.11 的变化**：**第 0 步第二刀——L0-4 依赖格：每个直接依赖声明都要有一个读者**（用户定形"按定形清单全删"）。
+
+对 :227 那条"28 个零 import"的登记做了逐条实测复验（42→43→现存 23 条声明的账全部重对），删掉 **19 条声明**：
+· **14 条从此不再装进环境**（minio、transformers、onnxruntime、numpy、llama-cpp-python、huggingface-hub、
+  networkx、qrcode、e2b-code-interpreter、python-socketio、pytz、aiofiles、ujson、email-validator）；
+· **5 条收敛为传递依赖/extras**（requests→stripe/alipay/wechatpay 的 SDK；cryptography→`python-jose[cryptography]`；
+  uvloop/httptools/websockets→`uvicorn[standard]`）——包还在环境里，撤的是"直接声明"这第二产地。
+site-packages 实测 **630M → 324M**。🔴 **修正本文一条被实测推翻的归因**：:230 曾写这格连着
+"产物体积（现测 193MB 那个数）"——**PyInstaller 按 import graph 收包**，零 import 的大件从来没进过产物，
+193MB 的主体是 Electron；真正省下的是环境体积、镜像、安装时间与攻击面（第八条：先怀疑测量与归因）。
+
+两条判据（Q 组）各钉一个方向，**两次"差点误删真通路"的实测都长在了形状里**：
+· `test_the_withdrawn_dependencies_do_not_grow_back`：19 条点名禁令（同 v4.5 撤通路的钉法）。
+  真要接本地模型/对象存储那天：**声明、代码、映射表、撤名单一次做齐**，不许"先装上再说"。
+· `test_every_direct_dependency_declares_a_reader`：现存每条声明的读者要可对账——
+  ① import 映射表（**缺项报"这张表不全"，不报绿**——jsonpath-ng 的 import 名是 `jsonpath_ng`，
+  探测第一版按包名猜，把它错报成零读者）；② 机制豁免各带 (机制说明, 证据文件, 证据正则)——
+  证据是盘上的字符串形状（`postgresql://`、`schemes=["argon2"]`、`File(...)`），不是注释散文
+  （**python-multipart 是全套测试抓回来的**：fastapi 在解析 `UploadFile = File(...)` 依赖那一刻
+  就要它，仓内没有一行 import——"读者 ≠ import 行"）；③ extras 宿主对账打在**解析后的声明行**上——
+  q05 变异当场抓出我 grep 整个 pyproject 会被**自己文件头注释里的宿主名**蒙混（N03 的产地蒙混同族、方向相反）。
+**变异 6 条全杀 + 1 条射程边界如实登记**（`/tmp/mutate_q_v411.py`；q06：把 psycopg2-binary 的声明**删掉**
+判据不红——Q 组管"声明要有读者"，不管"该在的声明别丢"，后者属 docker 部署链的实测格，不伪装覆盖）。
 
 **v4.10 的变化**：**按决策⑥次序动第 0 步的第一刀——交付通道的"产物名/目录/版本要有产地"**（`L0-4` 那一格 ☑）。
 摸底不是读代码读出来的，是拿 `ls -laR dist-electron` 与 `git log -S` 对出来的四个事实：
@@ -224,14 +248,16 @@ langsmith 的唯一读者：app/core/langsmith_config.py —— 而它靠 get_cu
   先改对外清单——真接上运行时是好事，偷偷接上才是谎。
 
 ☐ **本轮撞出来但没动的**：
-① **43 个直接依赖里 28 个在后端零 import**（实测；含 `minio`、`qrcode`、`networkx`、`requests`、
+① ~~**43 个直接依赖里 28 个在后端零 import**（实测；含 `minio`、`qrcode`、`networkx`、`requests`、
   `websockets`、`python-socketio`、`e2b-code-interpreter`、`transformers`、`numpy`、`onnxruntime`、
   `huggingface-hub`、`llama-cpp-python` 这些大件）。⇒ 这不是 LangSmith 一条的问题，而是一整格：
-  **产物体积（现测 193MB 那个数）与攻击面的一整块来源**。判据形状得先想清楚再长——
-  "包名 → 模块名"这张映射表本身就是一张会漂的产地表（`pillow`→`PIL`、`python-socketio`→`socketio`、
-  `alipay-sdk-python`→`alipay`……），照 v4.2 那条"钉产地数量而不是钉值"的教训，
-  这一格该钉的是**"每个直接依赖都要有一个读者"**，映射缺失时宁可报"这张表不全"也不要报绿。
-  登记为 L0-4 交付面的一格（下一刀候选之一）。
+  **产物体积（现测 193MB 那个数）与攻击面的一整块来源**~~
+  ⇒ **v4.11 交付（归因修正见文首 v4.11 段：体积账记在环境与镜像，不在产物）**：
+  逐条复验后删 19 条声明（14 条不再装进环境 + 5 条收敛为传递依赖/extras），
+  site-packages 630M → 324M；"每个直接依赖要有读者"照当时的判断长成了 Q 组——
+  **映射表缺项报"这张表不全"而不报绿**这一条尺子，被 jsonpath-ng（import 名 ≠ 包名）与
+  python-multipart（读者是 fastapi 的 `File(...)` 机制，不是 import 行）两次实测证明不是洁癖。
+  判据与变异明细见文首 v4.11 段。
 ② 政策第 10 节那份清单**今天仍是我手抄进测试表的**（`POLICY_THIRD_PARTIES`）——
   它能抓住"清单与代码漂开"，抓不住"我一开始就把产地抄错了"。要真闭合得从代码侧生成清单，
   那是 L0-2/L0-6 网关那一格的射程。
@@ -2087,6 +2113,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
  api 层 9 个零读者 export），登记在本格末尾。
 **本机（Intel/x64）端到端已跑通**：打包 ⇒ 产物 ⇒ `.app` 起得来 ⇒ 包内后端应答 `/health`。
 剩下的格都因决策⑤改了形状：**发布通道（产物名/目录/版本要有产地）☑（v4.10，见下文那一格）**、
+**依赖格（每个直接依赖声明要有读者）☑（v4.11，19 条声明撤掉、site-packages 630M→324M，见文首段）**、
 **dmg 已从通道撤出**——经本沙箱它从未跑通过一次（原文在上），要加回来须由用户在终端放开
 `/Volumes` 跑一次 `bash scripts/build-electron.sh` 验证；
 **签名/自动更新按"不做"处理**（"怎么把未签名包装开"那句**等有真包可交时**写到位——页面今天没有产物链接，先写就是替不存在的通路背书）。

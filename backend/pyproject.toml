@@ -4,76 +4,71 @@ version = "0.1.0"
 description = "AI Novel Creation Assistant Backend"
 readme = "README.md"
 requires-python = ">=3.12"
+# 每一行都要有一个读者（L0-4 依赖格，v4.11）。读者的三种形状，各在行上点名：
+# ① 仓内代码 import；② 别包在运行时按机制拉它（URL 串、schemes、File(...)、extras）；③ CLI 被脚本调用。
+# **v4.11 删掉了 19 条既没有读者、也没有机制来源的声明**：
+# · 从此不再装进环境的 14 条（minio、transformers、onnxruntime、numpy、llama-cpp-python、
+#   huggingface-hub、networkx、qrcode、e2b-code-interpreter、python-socketio、pytz、aiofiles、
+#   ujson、email-validator）；
+# · 仍作为**别包的传递依赖/extras** 在环境里、但"直接声明"属于第二产地的 5 条
+#   （requests→stripe/alipay/wechatpay SDK；cryptography→python-jose[cryptography]；
+#   uvloop/httptools/websockets→uvicorn[standard]）。
+# site-packages 实测 630M → 324M。"撤掉的不许长回来"与"每个声明要有读者"由
+# `backend/tests/test_release_gate.py` Q 组钉着——python-multipart 与 jsonpath-ng 是本格
+# 两次"静态 grep 看不见机制读者"的实证（差点误删真通路），判据的映射/豁免表缺一律报红。
 dependencies = [
     # 核心依赖
     "fastapi>=0.109.0",
+    # uvicorn[standard] 的 extras 带入 uvloop / httptools / websockets / python-dotenv——
+    # ws_agent.py 需要的 WebSocket 实现从这里来，别再单独声明一遍（那是第二产地）。
     "uvicorn[standard]>=0.26.0",
     "pydantic>=2.5.3",
     "sqlalchemy>=2.0.27",
-    # SQLAlchemy 的导入路径就会拉 greenlet（util/_concurrency_py3k.py: from greenlet import getcurrent），
+    # 读者形状②：SQLAlchemy 的导入路径就会拉 greenlet（util/_concurrency_py3k.py: from greenlet import getcurrent），
     # 但它在 SQLAlchemy 那边是**按平台条件成立**的可选依赖，`uv sync` 会把它当多余包卸掉，
     # 应用随即 ImportError。声明在这里才是根治：以前的做法是每次启动从源码重编译一遍，
     # 那既没解决"被卸掉"，也解决不了别的（实测官方 universal2 二进制在 arm64 上就能用）。
     "greenlet>=3.0.0",
+    # 读者形状③：`alembic upgrade` 是迁移的命令行走法（backend/alembic/env.py 另有一个代码 import）。
     "alembic>=1.13.1",
-    "python-multipart>=0.0.6",
+    # 读者形状③：开发/打包脚本以 `dotenv` 读 .env（app/core/settings.py:6 也有代码 import）。
     "python-dotenv>=1.1.0",
-    "email-validator>=2.1.0",
-    # 数据库驱动
+    # 读者形状②（v4.11 差点误删的实证）：project.py:2160/2198 两个文件上传端点
+    # （`UploadFile = File(...)` + chardet 判编码）。fastapi 在**解析依赖那一刻**就要
+    # python-multipart——缺了它，整棵 app 在 import 路由时 RuntimeError，20 个测试文件连收集都过不去。
+    "python-multipart>=0.0.6",
+    # 数据库驱动——读者形状②：settings.py:237 拼出 `postgresql://…` 的连接串，
+    # SQLAlchemy 在运行时按 URL 字符串 import 驱动（docker 那三套 compose 都指向 postgres）。
+    # 桌面端用 sqlite 走不到这行，但**服务器端部署一断，整个 /docker 那条链当场瘫**。
     "psycopg2-binary>=2.9.6; platform_system != 'Windows'",
     "psycopg2>=2.9.6; platform_system == 'Windows'",
     # 身份验证和安全
+    # cryptography 由这个 extras 带进来（HS256 本身用 stdlib）——别再单独声明一遍。
     "python-jose[cryptography]>=3.3.0",
-    "cryptography>=41.0.0", # RSA密钥对支持（RS256算法）
+    # 读者形状②：security.py:19 `CryptContext(schemes=["argon2"])`，passlib 在运行时
+    # import argon2 才认这个 scheme。撤掉这行不是省一个包，是**登录口令哈希当场起不来**。
     "passlib[bcrypt,argon2]>=1.7.4",
     "argon2-cffi>=23.1.0",
-    "pytz>=2023.3",
-    # 性能优化
-    "uvloop>=0.17.0; platform_system != 'Windows'",
-    "httptools>=0.5.0",
-    "ujson>=5.7.0",
-    # 工具依赖
+    # 模板/渲染：prompt_registry/renderer.py 用 Jinja2 沙箱渲染提示词。
     "jinja2>=3.1.2",
-    "aiofiles>=23.2.1",
+    # 读者在 **scripts/make_icons.py:28**（发布链路的图标管线，L0-4 第一格），不在后端代码里。
     "pillow>=10.2.0",
-    # 支付相关依赖
+    # 支付相关依赖——三个 provider 都住在 app/payment/providers/ 且被 payment 路由 import；
+    # requests 是它们 SDK 的传递依赖（旧版本把它声明成直接依赖 = 第二产地，v4.11 撤）。
     "alipay-sdk-python>=3.7.0",
     "wechatpay-py>=0.0.1",
-    # 二维码生成
-    "qrcode[pil]>=7.4.2",
-    # 其他依赖
-    "minio==7.2.15",
-    "httpx>=0.25.0",
-    "requests>=2.32.5",
-    "loguru>=0.7.3",
     "stripe>=13.2.0",
-    # Redis 客户端（桌面端不需要,已使用内存缓存）
-    # "redis>=5.0.0",
-    # langsmith：v4.6 删除。全仓没有一个 langchain/langgraph 的 import（agent 是自研的），
-    # 它唯一的读者 `core/langsmith_config.py` 已随之一整条删掉 ⇒ 这个包没有任何可追踪的东西，
-    # 却一直在启动时打印"✅ 追踪已启用"。装着一个纯装饰的依赖，代价是产物体积 + 一句
-    # 让人以为有可观测性的假话（上一轮它甚至被写进了隐私政策的第三方清单）。
-    "websockets>=15.0.1",
-    "python-socketio>=5.14.3",
-    # Code Interpreter
-    "e2b-code-interpreter>=1.0.4",
-    # Search Services (桌面端使用FAISS,不需要Elasticsearch和Qdrant)
-    # "elasticsearch==8.11.0",
-    # "qdrant-client>=1.7.0",
-    # faiss-cpu：随 L1 实体向量库一起删除（那套库从没写进过一条数据）
-    # Text Processing
+    # HTTP 客户端（现役只有 httpx：inference / name_generator 等直接 import）。
+    "httpx>=0.25.0",
+    "loguru>=0.7.3",
+    # 编码探测：project.py 导入 chardet 判上传文件的字符集。
     "chardet>=5.0.0",
-    # Graph Database
-    "networkx>=3.2.1",
-    # kuzu：随图谱改造一起删除。图谱现在是 L1 的只读投影（app/services/graph/projection.py），
-    # 不再另存一份图；嵌入式图库还带文件写锁，第二个进程打不开。
-    "llama-cpp-python>=0.3.16",
-    "huggingface-hub>=0.36.0",
-    "transformers>=4.55.4",
-    "onnxruntime>=1.22.1",
-    "numpy>=2.3.4",
+    # token 计数：app/llm/tokenizer_utils.py 有 tiktoken + 字符估算**双轨**，
+    # 撤掉 tiktoken 不会崩，但计数会静默变粗——那是对外数字的精度问题，不在本格射程。
     "tiktoken>=0.12.0",
-    # JSON 精准编辑（json_edit_tool，对齐 trae-agent）
+    # JSON 精准编辑（app/tools/atomic/json_edit_tool.py 在函数里 `from jsonpath_ng import parse`）。
+    # ⚠️ **distribution 名是 jsonpath-ng，import 名是 jsonpath_ng**——v4.11 的依赖探测第一版
+    # 就是没映射这一格，把它错报成零读者。判据的映射表缺项时宁可报"这张表不全"。
     "jsonpath-ng>=1.7.0",
 ]
 

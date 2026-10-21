@@ -53,6 +53,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import List, Tuple
 
@@ -2185,3 +2186,196 @@ def test_the_installer_suffix_whitelist_matches_the_declared_targets() -> None:
         "报告射程里有这些扩展名，而配置没有任何 target 能产出它们（替没人走的通路背书）：\n  "
         + "\n  ".join(unbacked)
     )
+
+
+# ═══════════════════════════════════════════════════════════
+# Q 组（v4.11）：L0-4 依赖格——每个直接依赖声明都要有一个读者
+# ═══════════════════════════════════════════════════════════
+
+PYPROJECT = ROOT / "backend" / "pyproject.toml"
+
+#: v4.11 撤掉的 19 条声明（14 条从此不再装进环境 + 5 条靠别包传递/extra 仍在、
+#: 但"直接声明"属于第二产地）。放回 pyproject 就红——实测依据与两次"差点误删"的反例
+#: （python-multipart 被 `File(...)` 机制吃、jsonpath-ng 的 import 名 ≠ distribution 名）
+#: 记在 docs/launch-checklist.md 文首 v4.11 段与 `backend/pyproject.toml` 文件头。
+WITHDRAWN_DEPENDENCIES = (
+    "minio", "transformers", "onnxruntime", "numpy", "llama-cpp-python",
+    "huggingface-hub", "networkx", "qrcode", "e2b-code-interpreter",
+    "python-socketio", "pytz", "aiofiles", "ujson", "email-validator",
+    "requests", "cryptography", "uvloop", "httptools", "websockets",
+)
+
+#: distribution 名 → 仓内 import 的候选模块名。**映射表缺项 ⇒ 报"这张表不全"，不报绿**
+#: （launch-checklist :232 定的尺子）。`jsonpath-ng → jsonpath_ng` 是实测撞出来的：
+#: 探测第一版按发行名猜 import 名，把一个有读者的包错报成零读者。
+_DISTRIBUTION_TO_IMPORTS = {
+    "fastapi": ("fastapi",),
+    "uvicorn": ("uvicorn",),
+    "pydantic": ("pydantic",),
+    "sqlalchemy": ("sqlalchemy",),
+    "alembic": ("alembic",),
+    "python-dotenv": ("dotenv",),
+    "python-jose": ("jose",),
+    "passlib": ("passlib",),
+    "jinja2": ("jinja2",),
+    "pillow": ("PIL",),
+    "alipay-sdk-python": ("alipay",),
+    "wechatpay-py": ("wechatpay",),
+    "stripe": ("stripe",),
+    "httpx": ("httpx",),
+    "loguru": ("loguru",),
+    "chardet": ("chardet",),
+    "tiktoken": ("tiktoken",),
+    "jsonpath-ng": ("jsonpath_ng",),
+}
+
+#: 读者**不是仓内 import** 的声明：机制豁免。每条必须给
+#: (人类可读的机制说明, 仓内证据文件, 证据正则)——证据落在盘上，不是注释里的散文。
+#: v4.11 实测的三种机制形状：SQLAlchemy 按 URL 串拉驱动、passlib 按 schemes 拉后端、
+#: fastapi 解析 `File(...)` 依赖时拉 multipart；extras 带进来的（cryptography、
+#: uvloop/httptools/websockets）按声明本身对账。
+_MECHANISM_READERS = {
+    "greenlet": (
+        "SQLAlchemy 运行时 import greenlet（它是 SQLAlchemy 按平台可选的依赖，"
+        "不声明会被 uv sync 剪掉，应用随即 ImportError）",
+        "backend/app/api/deps.py", r"^\s*from sqlalchemy\b",
+    ),
+    "psycopg2-binary": (
+        "SQLAlchemy 按 settings.py 拼出的 postgresql:// 连接串在运行时 import 驱动"
+        "（docker 三套 compose 都指向 postgres，桌面端 sqlite 走不到）",
+        "backend/app/core/settings.py", r"postgresql\+psycopg2|postgresql://",
+    ),
+    "psycopg2": (
+        "同上（Windows 平台条件的那一条声明）",
+        "backend/app/core/settings.py", r"postgresql\+psycopg2|postgresql://",
+    ),
+    "argon2-cffi": (
+        "passlib 的 CryptContext(schemes=[\"argon2\"]) 运行时 import argon2 才认这个 scheme"
+        "——撤掉它不是省一个包，是登录口令哈希当场起不来",
+        "backend/app/services/auth/security.py", r'schemes=\["argon2"\]',
+    ),
+    "python-multipart": (
+        "fastapi 在**解析依赖那一刻**要求它：project.py 的 UploadFile = File(...) 上传端点"
+        "（v4.11 差点按 grep 误删它——整棵 app import 路由时 RuntimeError）",
+        "backend/app/api/endpoints/project.py", r"\bFile\(\.\.\.\)",
+    ),
+}
+
+#: 靠 extras 带进来的三条：对账对象是 pyproject 自己的声明行。
+_EXTRAS_BACKED = {
+    "cryptography": r"python-jose\[cryptography\]",
+    "uvloop": r"uvicorn\[standard\]",
+    "httptools": r"uvicorn\[standard\]",
+    "websockets": r"uvicorn\[standard\]",
+}
+
+#: 直接读者的扫描面（生产代码 + 发布脚本 + 迁移 + docker）。**tests/ 不在内**——
+#: "只有测试在读"按零读者算（harness-alignment §125 的既有口径：测试会替死码陪葬）。
+_DEPENDENCY_SCAN_ROOTS = (
+    "backend/app", "backend/scripts", "scripts", "backend/alembic", "backend/docker",
+)
+
+
+def _declared_dependencies() -> dict:
+    """pyproject `[project].dependencies` → {distribution 名: 原始声明串}。
+
+    只管 [project]，不管 dependency-groups.dev：dev 工具（pytest/ruff/pyinstaller）的
+    读者是脚本与命令行走法，那是另一格的射程——本格管的是**发布产物的运行时声明**。
+    """
+    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    out: dict = {}
+    for spec in data["project"]["dependencies"]:
+        match = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
+        assert match, f"读不出依赖名的声明行：{spec!r}"
+        out[match.group(1)] = spec
+    assert out, "pyproject 里 [project].dependencies 是空的：扫描面坏了，不是「没问题」"
+    return out
+
+
+def _import_hits(module: str) -> List[str]:
+    """仓内（生产扫描面）对这个 import 名的命中行。"""
+    pattern = re.compile(rf"^\s*(?:from|import)\s+{re.escape(module)}\b", re.M)
+    hits: List[str] = []
+    scanned = 0
+    for rel in _DEPENDENCY_SCAN_ROOTS:
+        root = ROOT / rel
+        assert root.is_dir(), f"扫描根不存在：{rel}（依赖判据看不见代码了，这比红更糟）"
+        for py in sorted(root.rglob("*.py")):
+            scanned += 1
+            found = pattern.search(py.read_text(encoding="utf-8", errors="ignore"))
+            if found:
+                hits.append(f"{py.relative_to(ROOT)}:{found.group(0).strip()}")
+    assert scanned > 50, f"扫描面只剩 {scanned} 个文件：路径漂了，先修扫描根"
+    return hits
+
+
+def test_the_withdrawn_dependencies_do_not_grow_back() -> None:
+    """v4.11 撤掉的 19 条声明不许回 pyproject（点名禁令，同 v4.5 撤通路的钉法）。
+
+    最像"顺手加回来"的时刻是下次有人说"我们做本地 embedding / 离线模型 / 对象存储吧"——
+    真要接的时候是**同一批改动里声明、代码、判据一起加**（映射表补条目 + 读者命中），
+    而不是先把包装进环境再等某个 import 悄悄出现。装饰性依赖的代价实测记在
+    checklist v4.6（langsmith）与 v4.11 两段里：环境体积、镜像、攻击面、和一句
+    "看起来有这能力"的暗示。
+    """
+    back = sorted(set(_declared_dependencies()) & set(WITHDRAWN_DEPENDENCIES))
+    assert not back, (
+        "这些依赖的声明回到了 pyproject，而它没有任何可登记的读者（v4.11 撤掉、实测零用）：\n  "
+        + "\n  ".join(back)
+        + "\n  真要接上运行时：代码 import、映射表补条目、撤名单删名字，一次做齐。"
+    )
+
+
+def test_every_direct_dependency_declares_a_reader() -> None:
+    """留下的每一条直接声明都要有读者，读者的形状要**在盘上可对账**。
+
+    三种形状（pyproject 文件头同款分类）：
+    ① 生产代码里的 `import`（按 `_DISTRIBUTION_TO_IMPORTS` 映射找——**表缺项报"这张表不全"，
+       不报绿**：jsonpath-ng 的 import 名是 `jsonpath_ng`，按包名猜会把有读者的包判成零读者）；
+    ② 机制读者（`_MECHANISM_READERS`）：每条带 (机制说明, 证据文件, 证据正则)，
+       证据是**代码里的字符串形状**（URL 前缀、schemes=["argon2"]、File(...)），不是注释散文——
+       注释会漂，机制读者的代码事实不漂（O 组"登记册取代散文"的同一条律）；
+    ③ extras 带入（`_EXTRAS_BACKED`）：这四条**不在 declared 里**（v4.11 撤了声明，
+       放回会被 Q1 拦住），它们的对账是独立方向——宿主声明（带 extras 的那一行）必须在。
+       ⚠️ 变异 q05 实测抓出过形状错误：把这条挂在 declared 循环的 else 分支里，
+       cryptography 根本不在 declared，检查一次都没跑——"该在的宿主别丢"要单独一轮才对账。
+    新增依赖而三处都没登记 ⇒ 红（"偷偷接上才是谎"的依赖版，v4.6 的封条形状复用）。
+    """
+    declared = _declared_dependencies()
+    unmapped = sorted(
+        d for d in declared
+        if d not in _DISTRIBUTION_TO_IMPORTS
+        and d not in _MECHANISM_READERS
+        and d not in _EXTRAS_BACKED
+    )
+    assert not unmapped, (
+        "这张表不全：这些声明既不在 import 映射、也没有机制豁免/extras 来源，"
+        "判据无法回答「谁在读它」：\n  "
+        + "\n  ".join(f"{d}（{declared[d]}）" for d in unmapped)
+    )
+
+    specs = list(_declared_dependencies().values())
+    for dist, host_re in sorted(_EXTRAS_BACKED.items()):
+        assert any(re.search(host_re, s) for s in specs), (
+            f"{dist} 全靠宿主声明（{host_re}）带进环境——宿主把 extras 摘了它就从产物里消失，"
+            "而这类断链不会有任何 import 报错替你喊（它压根不是被 import 的）。"
+            "⚠️ 对账打在**解析后的声明行**上：pyproject 文件头注释里也写着这些宿主名，"
+            "grep 整个文件会被注释蒙混（v4.11 的 q05 变异实测就是这个形状）"
+        )
+
+    for dist in sorted(declared):
+        if dist in _DISTRIBUTION_TO_IMPORTS:
+            modules = _DISTRIBUTION_TO_IMPORTS[dist]
+            hits = [h for mod in modules for h in _import_hits(mod)]
+            assert hits, (
+                f"{dist} 声称由代码 import（候选 {modules}），但生产扫描面里一处都没有——"
+                "要么接上真读者，要么按 v4.11 撤掉，不许挂着"
+            )
+        elif dist in _MECHANISM_READERS:
+            reason, evidence_rel, evidence_re = _MECHANISM_READERS[dist]
+            evidence = ROOT / evidence_rel
+            assert evidence.is_file(), f"{dist} 的证据文件不存在：{evidence_rel}"
+            assert re.search(evidence_re, evidence.read_text(encoding="utf-8", errors="ignore"), re.M), (
+                f"{dist} 的机制豁免失效：判据说「{reason}」，但 {evidence_rel} 里已经找不到 "
+                f"`{evidence_re}`——机制没了就撤声明，别留一条对着空气的豁免"
+            )
