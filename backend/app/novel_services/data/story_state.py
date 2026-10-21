@@ -585,10 +585,10 @@ async def _ensure_l1(
         entry = chapter_utils.get_chapter(project_path, chapter_no)
         extractor = UnifiedIndexExtractor(project_path, max_concurrency=1)
         return await extractor.extract_chapter_l1(
-            chapter_num=chapter_no,
             chapter_id=chapter_id,
+            chapter_text=chapter_content,
             chapter_title=(entry.display_label if entry else format_id(chapter_no)),
-            content=chapter_content,
+            chapter_order=chapter_no,
         )
     except MissingModelKey as e:
         # 这不是"暂时失败"：本机还没配这个 provider 的 key，重试也不会好。只留一行 warning 的话，
@@ -610,6 +610,21 @@ async def _ensure_l1(
         return None
     except Exception as e:  # noqa: BLE001
         logger.warning(f"⚠️ L1 提取失败 chapter_no={chapter_no}: {e}")
+        # 失败也要看得见，理由与上面 MissingModelKey 那一支相同：这条边"没跟上"只有作者看得见才算数。
+        # L0-7 那条 TypeError 就是这样静默了一整个版本——调用方给的形参名与提取器签名不一致，
+        # **每次调用必然抛**，而日志里"必然抛"与"偶尔抛"长得一模一样（L0-1 的教训）。
+        # 带上异常类型名：它是这条边唯一还能区分"没配 key"与"代码写错"的信息。
+        from app.langgraph_agent.notices import append_notice
+
+        append_notice(
+            project_path,
+            op="index_failed",
+            relpath="chapters/",
+            summary=(
+                f"{chapter_id} 的索引刷新失败（{type(e).__name__}）："
+                "账本与图谱还没跟上这一章的正文。"
+            ),
+        )
         return None
 
 

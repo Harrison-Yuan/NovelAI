@@ -439,10 +439,13 @@ def test_configuring_the_key_lets_the_same_text_catch_up(
 def test_an_ordinary_failure_is_not_reported_as_a_missing_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, desktop_role: None
 ) -> None:
-    """别的异常**不许**写成"缺模型 key"那条 notice。
+    """别的异常**不许**写成"缺模型 key"那条 notice——但**必须**留一条自己的 notice。
 
     认领得精确，那句"配好 key 就会跟上"才是真话；否则一次解析器 bug 会把作者支去重粘 key，
     而真正坏的是别的地方——这正是"缺哪个点哪个"反过来也成立的那一半。
+    ⚠️ **v4.9 改了这里的断言**：原先断的是 `_notices(...) == []`，即"普通失败什么都不说"。
+    那正是 L0-7 静默一整个版本的机制（调用方形参名与签名不一致，**每次必然抛**，
+    而日志里"必然抛"与"偶尔抛"长得一模一样）。⇒ 现在要求它说，且说对的那一句（`index_failed`）。
     """
     from app.services.summary import unified_index_extractor as uie
 
@@ -454,7 +457,14 @@ def test_an_ordinary_failure_is_not_reported_as_a_missing_key(
 
     asyncio.run(story_state._consume_pending(key))
 
-    assert _notices(tmp_path) == [], "非缺 key 的失败不该占用这条通道"
+    notices = _notices(tmp_path)
+    assert [n.get("op") for n in notices] == ["index_failed"], (
+        f"普通失败要走 index_failed 这一条（不许冒充 index_blocked，也不许静默），实得 {notices}"
+    )
+    assert "RuntimeError" in notices[0]["summary"], (
+        f"通知里要带异常类型名——它是这条边唯一还能区分『代码写错』与『环境问题』的信息："
+        f"{notices[0]['summary']}"
+    )
     assert key not in story_state._recorded_hash
 
 
