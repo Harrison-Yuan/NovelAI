@@ -438,19 +438,23 @@ export function VersionHistoryBar({
     }
   }
 
-  // 来源标签（取值集合与后端 save_version 的 source 一致）
+  // 来源标签。取值产地是后端的 `chapter_version_manager.VERSION_SOURCES`，
+  // 两侧必须逐个对上（判据：test_release_gate.py::test_the_chapter_version_source_labels_reconcile_both_ways）
+  // ⇒ 新增一档要同批改那一份元组与此处；只改一边都红。
   const sourceLabel = (source: string) => {
     const labels: Record<string, { text: string; color: string }> = {
       pre_write_backup: { text: 'AI写入前', color: 'text-purple-500' },
       pre_edit_backup: { text: 'AI编辑前', color: 'text-purple-500' },
       pre_accept: { text: '采纳AI前', color: 'text-purple-500' },
+      created: { text: '新建时', color: 'text-indigo-500' },
       manual_save: { text: '手动保存', color: 'text-blue-500' },
       user_edit: { text: '自动保存', color: 'text-gray-400' },
       rename: { text: '改名前', color: 'text-cyan-600' },
       pre_rollback: { text: '退回前', color: 'text-amber-500' },
-      pre_polish: { text: '润色前', color: 'text-green-500' },
       finalized: { text: '定稿', color: 'text-emerald-600' },
     }
+    // 兜底不是装饰：登记过但标签漏了的一档，印出英文代码名至少不撒谎；
+    // 判据红的时候指的就是这一格该补。
     return labels[source] || { text: source || '未知', color: 'text-gray-400' }
   }
 

@@ -1875,3 +1875,144 @@ def test_no_borrowed_feature_name_survives_in_the_ui_or_the_website() -> None:
         f"撤掉旧名之后没有给新名：工具条上找不到 {_OWN_ASSISTANT_NAME} 这一档的 label"
         "（面板不许空着一个 label，也不许退回别人的名字）"
     )
+
+
+# ═══════════════════════════════════════════════════════════
+# O · 章节版本来源标签：两侧取值集合必须逐个对上（v4.9 · L1-9 的标签那一半）
+# ═══════════════════════════════════════════════════════════
+
+VERSION_MANAGER = ROOT / "backend/app/novel_services/data/chapter_version_manager.py"
+HISTORY_BAR = ROOT / "frontend-electron/src/components/editor/VersionHistoryBar.tsx"
+
+
+def _version_source_registry() -> Tuple[set, str]:
+    """取出 `VERSION_SOURCES` 那份元组，同时返回它**在源码里的那一段文本**（第三方向要减掉它自己）。
+
+    走 AST 而不是文本正则：这份元组的成员里既有字面量也有常量名（`SOURCE_CREATED`），
+    按文本抓会把 `SOURCE_CREATED,` 抓成一个"值叫 SOURCE_CREATED"的档。
+    """
+    text = VERSION_MANAGER.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    consts = {
+        node.targets[0].id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    }
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "VERSION_SOURCES"
+            and isinstance(node.value, (ast.Tuple, ast.List))
+        ):
+            values = set()
+            for elt in node.value.elts:
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                    values.add(elt.value)
+                elif isinstance(elt, ast.Name) and elt.id in consts:
+                    values.add(consts[elt.id])
+            block = "\n".join(text.splitlines()[node.lineno - 1 : node.end_lineno])
+            return values, block
+    raise AssertionError(
+        "读不到 `VERSION_SOURCES` 那份元组——它换了形状（改名、拆成多份、挪进函数里），"
+        "这条判据就看不见取值集合了。要改判据的形状，不要悄悄让它空转。"
+    )
+
+
+def _label_table_keys() -> set:
+    """取出桌面端 `sourceLabel` 那张表的键（只认 `key: { text:` 这个形状）。"""
+    text = HISTORY_BAR.read_text(encoding="utf-8")
+    start = text.find("const labels: Record<string, { text: string; color: string }> = {")
+    assert start >= 0, (
+        "桌面端找不到那张来源标签表——它换了形状，这条判据看不见界面在显示什么"
+    )
+    body = text[start : text.find("\n    }", start)]
+    keys = set(re.findall(r"^\s*([a-z_][a-z0-9_]*)\s*:\s*\{\s*text:", body, re.M))
+    assert keys, "标签表解析出来是空的：不许「取不到所以全绿」"
+    return keys
+
+
+def _sources_handed_to_the_saver() -> set:
+    """后端**真的传进** `save_version` / `save_content` 的 `source` 取值（AST，不靠文本猜）。
+
+    只认调用点上的字面量与 `SOURCE_*` 常量名；`chapter_store` 里那两个由
+    `force_version` 推出来的默认值不在这里（所以第三方向不用这份集合去判尸体）。
+    """
+    backend = ROOT / "backend/app"
+    consts: dict = {}
+    for py in sorted(backend.rglob("*.py")):
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+        except SyntaxError:  # pragma: no cover - 语法错的包进不了门禁
+            continue
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id.startswith("SOURCE_")
+                and isinstance(node.value, ast.Constant)
+            ):
+                consts[node.targets[0].id] = node.value.value
+
+    handed: set = set()
+    for py in sorted(backend.rglob("*.py")):
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+        except SyntaxError:  # pragma: no cover
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fname = getattr(node.func, "attr", None) or getattr(node.func, "id", "")
+            if fname not in {"save_version", "save_content"}:
+                continue
+            for kw in node.keywords:
+                if kw.arg not in {"source", "version_source"}:
+                    continue
+                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    handed.add(kw.value.value)
+                elif isinstance(kw.value, ast.Name) and kw.value.id in consts:
+                    handed.add(consts[kw.value.id])
+    return handed
+
+
+def test_the_chapter_version_source_labels_reconcile_both_ways() -> None:
+    """版本来源的三头必须对上：谁产出它 ↔ 登记册 ↔ 界面上那句人话。
+
+    v3.9 的实测形状是两侧各列一遍然后漂开：标签表**缺 `created`**（面板把英文代码名直接印给作者），
+    又多一档 `pre_polish`（后端零产地，那一档永远不会出现）。
+    · 方向一：登记册 ↔ 标签表，多一少一都红（这一条管住了"改一边忘了另一边"）。
+    · 方向二：真的传进 save_version 的每一档都必须在登记册里（新增一档忘了登记 ⇒ 红）。
+    · 方向三：登记册里不许攒尸体——每一档的值还得在后端代码里活着。
+      比对时要**减掉登记册自己那几行**，否则它永远自证（每个值都写在那份元组里）。
+    """
+    registry, block = _version_source_registry()
+    labels = _label_table_keys()
+
+    missing_ui = sorted(registry - labels)
+    dead_ui = sorted(labels - registry)
+    assert not missing_ui, (
+        "后端登记了这一档来源，界面上却没有对应的标签（面板会直接印英文代码名）：\n  "
+        + "\n  ".join(missing_ui)
+    )
+    assert not dead_ui, (
+        "标签表里留着一档后端从不产出的来源（`pre_polish` 就是这种死标签）：\n  "
+        + "\n  ".join(dead_ui)
+    )
+
+    handed = _sources_handed_to_the_saver()
+    assert handed, "后端一处都没把 source 传给 save_version/save_content：这条判据看不见产出，先怀疑自己"
+    unregistered = sorted(handed - registry)
+    assert not unregistered, (
+        "产出了一档没登记、也没标签的来源（先登记，再让界面说话）：\n  " + "\n  ".join(unregistered)
+    )
+
+    haystack = _backend_source().replace(block, "", 1)
+    unproduced = sorted(v for v in registry if f'"{v}"' not in haystack)
+    assert not unproduced, (
+        "登记册里攒了尸体：这些值除了登记本身，后端代码里已经没有任何地方再写它：\n  "
+        + "\n  ".join(unproduced)
+    )

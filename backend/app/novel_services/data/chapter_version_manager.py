@@ -45,6 +45,25 @@ _EDITOR_SOURCES = frozenset({"user_edit", "manual_save"})
 SOURCE_CREATED = "created"
 SOURCE_PRE_ROLLBACK = "pre_rollback"
 
+#: **章节版本 `source` 的全部取值**（与下面 `save_version` 的 docstring 那份清单同源）。
+#: 之所以要从"清单"升级成"元组"：桌面端那张标签表（`VersionHistoryBar.tsx::sourceLabel`）
+#: 与这里是两侧，两侧各列一遍就迟早漂开——v3.9 实测到的正是这件事：
+#: 标签表里**缺 `created`**（⇒ 面板直接把英文代码名印给作者看），
+#: 又多一个 `pre_polish`（⇒ 后端零产地，那一档永远不会出现，是个死标签）。
+#: 判据：`backend/tests/test_release_gate.py::test_the_chapter_version_source_labels_reconcile_both_ways`
+#: ⇒ 新增一档要**同批**改这里与标签表；只改一边都红。
+VERSION_SOURCES: tuple[str, ...] = (
+    "user_edit",
+    "manual_save",
+    SOURCE_CREATED,
+    "rename",
+    "pre_write_backup",
+    "pre_edit_backup",
+    "pre_accept",
+    SOURCE_PRE_ROLLBACK,
+    "finalized",
+)
+
 #: 快照文件名的形状：`v{版本号:03d}_{秒级时间戳}.md`（在 save_version 里生成）。
 #: 它自己就带着账本需要的两样事实，所以账本读不懂时能拿它重算，而不是当没历史。
 #: 位数写死成"至少三位"是因为写侧就是 `%03d`：`v00_1.md` 这种名字不是这套东西产出的，

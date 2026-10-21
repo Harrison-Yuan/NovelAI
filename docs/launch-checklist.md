@@ -24,6 +24,12 @@ v3.6–v3.8 落在 10-16，v3.9 落在 10-19，v4.0–v4.4 落在 10-20，v4.5�
 "封条无牙"。撤守卫的正确形状是删掉那半句守卫本身。⇒ **报存活之前先确认变异打的是那半句，
 而不是整条**（第八条用在测量工具身上，形状又新了一种）。
 
+第 1 步的后半也在这版里闭合：`L1-9` 的**标签那一半**——来源取值从"两侧各列一遍"收成一份登记册
+（`chapter_version_manager.VERSION_SOURCES`），界面上补 `created`、删零产地的 `pre_polish`，
+判据做**三头对账**（谁产出 ↔ 登记册 ↔ 界面那句人话）。变异 6 条全杀（`/tmp/mutate_labels_v49.py`），
+其中 o04 必须两段串联才打得到"攒尸体"那一条：只加登记不配标签，先被方向一拦住，
+那条红不属于第三方向。
+
 **v4.8 的变化**：**钉下第 6 条前提决策——盈利模式：卖「可核验性」，不卖产能**。
 
 这一条不是从我们想要什么出发，是从两边的实测出发：
@@ -2581,7 +2587,7 @@ got an unexpected keyword argument 'chapter_num'`，随后 `:618` 打 `⚠️ L1
 | L1-6 ☐ | **审计日志零产出**：`request.state.user` 全仓**只有 1 个读取点、0 个赋值点** ⇒ `audit_middleware.py:103-105` 每个请求都早退 ⇒ `audit_logs` 表恒空。三重死锁另加两条：正则写 `/api/v1/*` 而真实前缀是 `/api`；依赖的 `RequestBodyMiddleware` 已被停用 | 内测无纠纷 | 出纠纷时才发现没有取证面，代价不可逆 ⇒ **建议不要拖** |
 | L1-7 ☐ | **配置模板失真**：`backend/.env.example` 六个键名与代码所读不一致（`DATABASE_URL`↔`AINOVEL_SECRET_KEY` 一类）⇒ 照抄即静默降级；`docker/.env.auth.example:29` 填的是**真实微信 AppID**、`:43` 是真实个人邮箱（还被 `deploy-auth.sh:152` 写成默认值）；`docker-compose.prod.yml` 指向不存在的 `frontend/` 与 `nginx/`、并把零消费者的 MinIO 健康检查设成后端启动前置（`pyproject.toml:45` 仍锁 `minio==7.2.15`，`app/` 内 grep minio **零命中**） | 内测走现成的 `deploy-auth.sh` | 任何一次"照文档部署"都会踩 |
 | L1-8 ☐ | **S23 外部编辑器改动不产生快照**（`watch_service.py` 只广播不 `save_version`）⇒ 作者在 VSCode 改的那一版不在历史里，回退时消失 | 已登记 P4，桌面单机低频 | **内测者里有人用外部编辑器 ⇒ 立即升档**（这是静默丢稿，正是本项目判据第 1 条的形状） |
-| L1-9 ☐ | 前端三个"知情不报"的小钉：`UserMenu.tsx:112` "设置"按钮按下只关菜单（`// TODO: 打开设置页面`，是**全仓唯一一个死按钮**）；`VersionHistoryBar.tsx:450` 的 `pre_polish` 标签后端无产地；`ForeshadowingPanel.tsx:287` 把不可变 `chapter_no` 渲染成"第 N 章"（删过章的书里是错的）。➕ **v3.9 补一条同族**：标签表里**缺 `created`** 这一档（后端每次 AI 建章都会产出它）⇒ 面板上直接印出英文代码名 `created`，而 `pre_polish` 却是一档永远不会出现的标签：**两侧取值集合没对过账**。（`source=""` 有兜底显示"未知"，v3.9 账本重建那条路靠的就是它，这一档是对的） | 不阻断主链 | 有非技术内测者时（设置入口尤其：他要配网关地址） |
+| L1-9 ◐ | 前端三个"知情不报"的小钉，**标签那一半已闭合**：✅ `VersionHistoryBar.tsx` 的 `pre_polish`（后端零产地的死标签）已删、缺的 `created` 已补，来源取值从此有一个登记册（`chapter_version_manager.VERSION_SOURCES`）并由 `test_release_gate.py::test_the_chapter_version_source_labels_reconcile_both_ways` **三头对账**——谁产出 ↔ 登记册 ↔ 界面那句人话，多一少一都红，登记册攒尸体也红（变异 6 条全杀，`/tmp/mutate_labels_v49.py`）。⚠️ 边界：第二方向只认**关键字**传参，把 `source` 用位置参数塞进 `save_version` 会绕过它（那是评审/ruff 的射程，不是这条的）。仍开着的两颗：`UserMenu.tsx:112` "设置"按钮按下只关菜单（`// TODO: 打开设置页面`，**全仓唯一一个死按钮**）；`ForeshadowingPanel.tsx:287` 把不可变 `chapter_no` 渲染成"第 N 章"（删过章的书里是错的）。（`source=""` 有兜底显示"未知"，v3.9 账本重建那条路靠的就是它，这一档是对的） | 不阻断主链 | 有非技术内测者时（设置入口尤其：他要配网关地址） |
 | L1-10 ☐ | **对外门面文档错位**：根 `README.md` 宣传 8 atomic tools / LangGraph 2 nodes / `ask_user` via `interrupt()` / Writing Rule Engine / `context_assembler.py`——这些全在 `backend-guardrails.md` 的"已消失机制（禁止再写入代码与文档）"清单里 | 内测用户不看 README | 官网或发布页对外可见时 |
 | L1-11 ☐ | **整本导出**（把稿子交出去：发给编辑、留一份人质、投稿格式）——原 L0-5 第三条的一半，v4.0 按"三问"降档。实测：后端零链路、`app/api/` 无端点、**界面上也没有导出按钮** ⇒ 它不是"静默错误"，也没有不可逆损失（保住稿子的路已实测：拷走作品目录 / 一次 Git 提交带走正文 + 顺序表 + 版本历史）| 作者自己拷目录就能保住字，交付需求内测期可手工（Markdown 本来就是普通文件） | **作者提出"我要一份能直接交给别人的成品"**，或做对外发布/投稿流程时。届时的形状 = **作者选落点**（Electron 保存对话框），不是 `.novelai/exports/`——那个预留目录连同另六个无主定位器已在 v4.0 撤掉 |
 
