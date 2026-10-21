@@ -12,6 +12,7 @@ from app.api.endpoints import (
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
     bible_candidates,  # 📚 L1 → 圣经候选（采纳/忽略）
     community,  # 📢 圈子（创作者社区：交流/反馈/建议）
+    license_status,  # 🪪 本机档位与落回 FREE 的原因（判定点的元信息端点，见文件 docstring）
 )
 from app.core.gateway import INFERENCE_PREFIX
 
@@ -67,6 +68,10 @@ api_router.include_router(bible_candidates.router, prefix="/bible", tags=["world
 
 # 📢 圈子（创作者社区）
 api_router.include_router(community.router, prefix="/community", tags=["community"])
+
+# 🪪 本机许可状态（`GET /api/license`）——判定点的元信息，按档位拦它是循环定义，
+# 所以它不挂 require_feature，也不进网关白名单（桌面本地事实，网关那侧没有"本机许可"）。
+api_router.include_router(license_status.router, tags=["license"])
 
 
 # ═══════════════════════════════════════════════════════════

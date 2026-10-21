@@ -2535,3 +2535,115 @@ def test_the_plan_provider_takes_no_client_supplied_answer() -> None:
             f"current_plan 的实现里出现了 {forbidden!r}——档位不许取自请求或进程环境；"
             "第 3 步的合法形状是验签过的许可证文件（见 docs/launch-checklist.md 决策⑥连带后果②）"
         )
+
+
+# ═══════════════════════════════════════════════════════════
+# S 组（v4.13）：L0-6/决策⑥后果② 离线许可的非对称通路——"撤 HS256 自签"钉成机器检查
+# ═══════════════════════════════════════════════════════════
+
+LICENSE_MODULE = ROOT / "backend" / "app" / "core" / "license.py"
+LICENSE_SIGN_SCRIPT = ROOT / "backend" / "scripts" / "sign_license.py"
+
+
+def _license_ast() -> ast.Module:
+    assert LICENSE_MODULE.is_file(), "许可模块不存在：这条判据在空转，先问它该不该跟着搬走"
+    return ast.parse(LICENSE_MODULE.read_text(encoding="utf-8"))
+
+
+def test_the_license_public_key_has_exactly_one_origin() -> None:
+    """公钥常量在 `license.py` 里**恰好一次赋值**，非空时必须是合法的 Ed25519 公钥形状。
+
+    公钥随包、私钥只在运营侧——"随包"若出现第二处（比如某个兜底公钥、或测试私钥混进生产常量），
+    换钥匙那天一处一处漂，最后是一台机器认证、另一台不认。今天允许留空（空 = 机制未启用，
+    provider 对任何文件判 FREE 并说明原因）；**不许**趁留空"先塞一把测试钥匙进来"——
+    非空必须 32 字节 base64，形状不对当场红。
+    """
+    assigns = []
+    for node in ast.walk(_license_ast()):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            names = (
+                [node.target] if isinstance(node, ast.AnnAssign) else node.targets
+            )
+            if any(isinstance(n, ast.Name) and n.id == "LICENSE_PUBLIC_KEY_B64" for n in names):
+                assigns.append(node)
+    assert len(assigns) == 1, (
+        f"LICENSE_PUBLIC_KEY_B64 的赋值点有 {len(assigns)} 处——公钥的产地只许有一个"
+    )
+    import base64
+
+    value = _entitlement_module_value("LICENSE_PUBLIC_KEY_B64")
+    if value:
+        try:
+            raw = base64.b64decode(value, validate=True)
+        except Exception as exc:  # noqa: BLE001
+            raise AssertionError(f"公钥常量不是合法 base64：{exc}") from exc
+        assert len(raw) == 32, "Ed25519 公钥应是 32 字节原始密钥的 base64（gen_license_keys.py 打印的形状）"
+
+
+def _entitlement_module_value(const_name: str) -> str:
+    """取 license.py 顶层字符串常量的值（测试用；找不到返回空串）。"""
+    for node in ast.walk(_license_ast()):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            names = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
+            if any(isinstance(n, ast.Name) and n.id == const_name for n in names):
+                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    return node.value.value
+    return ""
+
+
+def test_the_license_path_never_borrows_the_symmetric_key() -> None:
+    """许可通路**不许借用登录侧的对称钥匙**——"撤掉 HS256 自签通路"从散文变成机器检查。
+
+    决策⑥连带后果②的原话：客户端能验签 = 客户端能签发，同一把对称钥匙做不了收费。
+    登录 JWT 继续用 HS256/`SECRET_KEY`（本地认证，自己签给自己用，合法）；
+    但许可的两个文件（`license.py`、`entitlements.py`）与签发脚本里：
+    · 不许 import `jose`；
+    · 不许出现 `SECRET_KEY` 这个名字（读取）；
+    · 不许把 `"HS256"` 当值传给任何调用。
+    ⚠️ 扫的是 **AST 使用点**，不是文件文本——这几个文件的 docstring 里**必须**写着
+    SECRET_KEY/HS256 来解释禁令（N03 的教训反过来用：解释禁令的散文不许被当成违规）。
+    """
+    files = [LICENSE_MODULE, ROOT / "backend" / "app" / "core" / "entitlements.py", LICENSE_SIGN_SCRIPT]
+    for f in files:
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("jose"), (
+                    f"{f.name} 从 jose 拿东西来验/签许可——对称通路不许回来"
+                )
+            if isinstance(node, ast.Name):
+                assert node.id != "SECRET_KEY", f"{f.name} 读取了 SECRET_KEY——许可不许共用登录钥匙"
+            if isinstance(node, ast.Attribute):
+                assert node.attr != "SECRET_KEY", f"{f.name} 经 settings.SECRET_KEY 拿对称钥匙"
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert node.value.strip() != "HS256", (
+                    f"{f.name} 出现了值 'HS256' 的用法——许可的算法只许 Ed25519"
+                )
+
+
+def test_the_canonical_bytes_have_one_origin_and_the_provider_is_plugged_in() -> None:
+    """两个"只有一处"：签名字节的定义只许一个产地；`current_plan` 必须真在调许可 provider。
+
+    · `canonical_payload_bytes` 全仓只许 `license.py` 定义一次——签发与验签各写一遍
+      json.dumps 参数 = 同一张证一台机器成立、另一台落回 FREE，那种 bug 只在作者电脑上发生；
+    · `current_plan` 的函数体里必须出现 `plan_from_license`：今天公钥未配置，它的可观察
+      行为恒等 FREE——不钉这条，"接了许可"与"没接"在测试上分不清（R4 拦不住退化回常量）。
+    """
+    found = []
+    for py in sorted((ROOT / "backend" / "app").rglob("*.py")) + [
+        ROOT / "backend" / "scripts" / "sign_license.py"
+    ]:
+        tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "canonical_payload_bytes":
+                found.append(py.relative_to(ROOT))
+    assert len(found) == 1, (
+        f"canonical_payload_bytes 的定义有 {len(found)} 处（{[str(p) for p in found]}）——"
+        "签名字节的产地只许一个，签发与验签必须共用它"
+    )
+
+    provider = _entitlement_registry()["provider"]
+    assert "plan_from_license" in provider["body"], (
+        "current_plan 的函数体不再调用许可 provider——判定点从许可通路拔线了；"
+        "今天它恒等 FREE 的**唯一合法原因**是公钥未配置，不是没接"
+    )

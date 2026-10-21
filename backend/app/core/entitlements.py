@@ -58,15 +58,18 @@ FEATURE_PLAN: Dict[str, SubscriptionPlan] = {
 
 
 def current_plan() -> SubscriptionPlan:
-    """当前账号的档位。今天只有一个诚实答案：FREE。
+    """当前账号的档位 = 许可证验证的结果（第 3 步已落地：`app.core.license`）。
 
-    ⚠️ 这里是第 3 步（Ed25519 离线许可）的插槽：届时的形状是"读许可证 → 验签（私钥只在运营侧）
-    → 校 (账号, 设备) → 取出档位"，**验不过就落回 FREE**，而不是抛错把整个应用拦在门外——
-    判定点不许升级成"没许可证就什么都别想用"的自锁（那是拿作者的手稿当抵押）。
-    今天不许在这里发明任何"读环境变量给 pro"的旁路：没有签发方，能给自己发 pro 的东西
-    就等于没有收费点（HS256 那条自签通路就是这形状，见决策⑥连带后果②）。
+    形状纪律（判据 R4 + S2 各钉一头）：
+    · **零参数**——档位不许来自调用方（客户端递一个 "pro" 就是 `/payment?amount=0.01` 的同族病）；
+    · 读的是**本机许可证文件 + Ed25519 验签**，不是请求头、不是环境变量（"能给自己发 pro 的
+      东西等于没有收费点"——HS256 对称钥匙就是这形状，见决策⑥连带后果②）；
+    · **任何验不过都落回 FREE**（附原因，经 `GET /api/license` 说给界面）——判定点不许升级成
+      "没许可证就什么都别想用"的自锁，那等于拿作者的手稿当抵押。
     """
-    return SubscriptionPlan.FREE
+    from app.core.license import plan_from_license  # 延迟 import：许可验证读盘，别拖住模块加载
+
+    return plan_from_license()[0]
 
 
 def feature_allowed(feature: str, plan: SubscriptionPlan) -> bool:

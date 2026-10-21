@@ -43,7 +43,11 @@ dependencies = [
     "psycopg2-binary>=2.9.6; platform_system != 'Windows'",
     "psycopg2>=2.9.6; platform_system == 'Windows'",
     # 身份验证和安全
-    # cryptography 由这个 extras 带进来（HS256 本身用 stdlib）——别再单独声明一遍。
+    # cryptography 由这个 extras 带进来（HS256 本身用 stdlib）。
+    # ⚠️ v4.13 起它有了直接消费者：app/core/license.py 验离线许可的 Ed25519 签名（函数内
+    # 延迟 import）。直接声明**依然不开**——供给仍只有这一个产地（extras），把 `[cryptography]`
+    # 从 jose 那行摘走会让许可验证静默崩，而 Q 组的宿主对账（_EXTRAS_BACKED）正是拦这一刀的：
+    # 宿主没了当天红。别用"加一条直接声明"去修它，那会造出第二个产地。
     "python-jose[cryptography]>=3.3.0",
     # 读者形状②：security.py:19 `CryptContext(schemes=["argon2"])`，passlib 在运行时
     # import argon2 才认这个 scheme。撤掉这行不是省一个包，是**登录口令哈希当场起不来**。
