@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel
 
 from app.api.deps import get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
@@ -46,7 +47,8 @@ class LocationCreateRequest(BaseModel):
 @router.get("")
 async def get_worldbuilding(
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("世界观与力量体系")),
 ):
     """获取世界设定"""
     try:
@@ -68,7 +70,8 @@ async def get_worldbuilding(
 async def update_worldbuilding(
     project_path: str = Query(..., description="项目路径"),
     worldbuilding_data: dict = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("世界观与力量体系")),
 ):
     """更新世界设定（整体）"""
     try:
@@ -99,7 +102,8 @@ async def update_worldbuilding(
 @router.get("/power-systems")
 async def get_power_systems(
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("世界观与力量体系")),
 ):
     """获取力量体系列表"""
     try:
@@ -121,7 +125,8 @@ async def get_power_systems(
 async def create_power_system(
     project_path: str = Query(..., description="项目路径"),
     power_system_data: PowerSystemCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("世界观与力量体系")),
 ):
     """创建力量体系"""
     try:
@@ -150,7 +155,8 @@ async def create_power_system(
 @router.get("/locations")
 async def get_locations(
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("世界观与力量体系")),
 ):
     """获取地点列表"""
     try:
@@ -172,7 +178,8 @@ async def get_locations(
 async def create_location(
     project_path: str = Query(..., description="项目路径"),
     location_data: LocationCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("世界观与力量体系")),
 ):
     """创建地点"""
     try:

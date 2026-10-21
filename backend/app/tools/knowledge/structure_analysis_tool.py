@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from typing import Optional, Dict, List
 from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
+from app.core.entitlements import check_feature
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import format_id
 from app.services.summary.storage_config import StorageConfig
@@ -324,6 +325,10 @@ async def analyze_structure(
     Returns:
         ToolResult 包含多维度结构分析报告
     """
+    # 进程内挂点（L1-1）：这项能力没有独立 HTTP 端点，它由 agent 调用，
+    # 判定点在函数体第一行、try 之外——被拦时不许落到下面那个兜底 except 变成一句
+    # "聚合分析失败"（那会把"档位没解锁"伪装成故障）。
+    check_feature("结构与节奏分析")
     try:
         from app.langgraph_agent.run_context import current_project_path
         pp = current_project_path()

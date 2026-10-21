@@ -12,6 +12,7 @@ from datetime import datetime
 import uuid
 
 from app.api.deps import get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
@@ -51,7 +52,8 @@ class ConflictUpdateRequest(BaseModel):
 async def get_conflicts(
     project_path: str = Query(..., description="项目路径"),
     status_filter: Optional[str] = Query(None, description="过滤状态: planning/ongoing/escalating/resolved"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """获取矛盾列表"""
     try:
@@ -82,7 +84,8 @@ async def get_conflicts(
 async def get_conflict(
     conflict_id: str,
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """获取矛盾详情"""
     try:
@@ -117,7 +120,8 @@ async def get_conflict(
 async def create_conflict(
     project_path: str = Query(..., description="项目路径"),
     conflict_data: ConflictCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """创建矛盾"""
     try:
@@ -178,7 +182,8 @@ async def update_conflict(
     conflict_id: str,
     project_path: str = Query(..., description="项目路径"),
     conflict_data: ConflictUpdateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """更新矛盾"""
     try:
@@ -234,7 +239,8 @@ async def update_conflict(
 async def delete_conflict(
     conflict_id: str,
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """删除矛盾"""
     try:

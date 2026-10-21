@@ -18,6 +18,7 @@ from datetime import datetime
 import uuid
 
 from app.api.deps import get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
@@ -155,7 +156,8 @@ def _ensure_default_categories(wb) -> bool:
 
 @router.get("/categories/list")
 async def list_categories(
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """获取角色分类列表（读时自愈：补齐默认分类、合并同名重复）"""
     try:
@@ -187,7 +189,8 @@ async def list_categories(
 async def create_category(
     name: str = Query(...),
     order: Optional[int] = Query(None),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """创建角色分类（同名幂等：已存在则原样返回，不产生第二条）"""
     try:
@@ -228,7 +231,8 @@ async def create_category(
 async def update_category(
     category_id: str,
     name: str = Query(...),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """更新角色分类名称"""
     try:
@@ -250,7 +254,8 @@ async def update_category(
 @router.delete("/categories/{category_id}")
 async def delete_category(
     category_id: str,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """删除角色分类"""
     try:
@@ -272,7 +277,8 @@ async def delete_category(
 
 @router.get("/list")
 async def list_characters(
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """获取角色列表"""
     try:
@@ -295,7 +301,8 @@ async def list_characters(
 @router.post("/create")
 async def create_character(
     request: CharacterCreateRequest,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """创建角色"""
     try:
@@ -331,7 +338,8 @@ async def update_character_field(
     character_id: str,
     field: str = Query(...),
     value: str = Query(...),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """更新角色单个字段（自动保存）"""
     try:
@@ -392,7 +400,8 @@ class RelationshipsRequest(BaseModel):
 
 @router.get("/relationships/list")
 async def list_relationships(
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """全书手填的角色关系（图谱上 origin=user 的那批边就是这里的数据）。
 
@@ -425,7 +434,8 @@ async def list_relationships(
 async def save_character_relationships(
     character_id: str,
     request: RelationshipsRequest,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """整份覆盖一个角色的手填关系（自动保存）"""
     try:
@@ -470,7 +480,8 @@ async def save_character_relationships(
 @router.get("/{character_id}/chapters")
 async def get_character_chapters(
     character_id: str,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """角色出现的章节：直接读条目的 origin_chapters（采纳候选时写入的出处）。
 
@@ -503,7 +514,8 @@ async def get_character_chapters(
 @router.get("/{character_id}")
 async def get_character(
     character_id: str,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """获取角色详情"""
     try:
@@ -522,7 +534,8 @@ async def get_character(
 @router.delete("/{character_id}")
 async def delete_character(
     character_id: str,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("角色与设定管理")),
 ):
     """删除角色"""
     try:

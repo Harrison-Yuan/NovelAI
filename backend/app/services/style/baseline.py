@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
+from app.core.entitlements import check_feature
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_text import (
     body_of,
@@ -350,6 +351,8 @@ def style_snapshot(
 ) -> StyleBaseline:
     """最近 (sample + tail) 章现量一遍。读不到正文的章跳过 —— 基线不许因为一个坏文件
     对整个作者失声。"""
+    check_feature("文风基线测量")
+
     from app.services.chapter.chapter_identity import parse_id
     from app.services.summary.l1_coverage import list_chapter_files
 

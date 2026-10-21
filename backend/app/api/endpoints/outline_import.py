@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -29,7 +30,8 @@ class YuewenTemplateImportRequest(BaseModel):
 async def import_yuewen_template(
     request: YuewenTemplateImportRequest,
     db: Session = Depends(get_db),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """
     从在线平台平台导入思维导图模板

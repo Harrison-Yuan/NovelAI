@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import List, Optional
 from app.api.deps import get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.config.name_config import get_surnames, get_category_config
 import httpx
 import logging
@@ -44,7 +45,8 @@ class RandomSurnameResponse(BaseModel):
 @router.post("/generate", response_model=NameGenerateResponse)
 async def generate_names(
     request: NameGenerateRequest,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("快速起名")),
 ):
     """生成名字"""
     try:
@@ -268,7 +270,8 @@ async def generate_names(
 @router.post("/random-surname", response_model=RandomSurnameResponse)
 async def get_random_surname(
     request: RandomSurnameRequest,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("快速起名")),
 ):
     """获取随机姓氏"""
     try:

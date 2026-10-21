@@ -16,6 +16,7 @@ from app.core.logging_config import get_logger
 from app.services.chapter.chapter_store import VersionBackupFailed
 from app.services.summary.storage_config import StorageConfig
 from app.api.deps import get_db, get_current_user, get_optional_current_user
+from app.core.entitlements import require_feature
 from app.models import User, UserLocalProject
 
 logger = get_logger(__name__)
@@ -158,7 +159,7 @@ def _under_projects_root(path: Path) -> bool:
 
 
 @router.get("/root")
-async def get_projects_root():
+async def get_projects_root(_: None = Depends(require_feature("本地作品存储"))):
     """作品库根目录。
 
     存在的意义只有一个：让"打开项目"的目录选择框开在它里面。
@@ -178,6 +179,7 @@ class IngestProjectRequest(BaseModel):
 async def ingest_project(
     request: IngestProjectRequest,
     db: Session = Depends(get_db),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """把一个外部作品目录收进唯一根，返回它的新路径。
 
@@ -260,6 +262,7 @@ async def open_project(
     request: OpenProjectRequest,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """
     打开项目（本地优先：未登录也可打开；已登录时自动绑定到账号）
@@ -368,6 +371,7 @@ async def open_project(
 async def get_current_project(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """
     获取当前打开的项目（按账号校验：未登录或项目不属于该账号时返回 None）
@@ -416,6 +420,7 @@ async def get_current_project(
 def list_user_projects(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """
     获取当前账号绑定的本地项目列表
@@ -567,7 +572,10 @@ async def get_chapter(chapter_id: str):
 # ==================== 章节版本历史 API ====================
 
 @router.get("/chapter/versions")
-async def get_chapter_versions(chapter_id: str):
+async def get_chapter_versions(
+    chapter_id: str,
+    _: None = Depends(require_feature("章节版本历史与回退")),
+):
     """
     获取章节的版本历史列表
     
@@ -601,7 +609,11 @@ async def get_chapter_versions(chapter_id: str):
 
 
 @router.get("/chapter/version-content")
-async def get_chapter_version_content(chapter_id: str, version: int):
+async def get_chapter_version_content(
+    chapter_id: str,
+    version: int,
+    _: None = Depends(require_feature("章节版本历史与回退")),
+):
     """
     获取章节某个版本的完整内容
     
@@ -646,7 +658,11 @@ async def get_chapter_version_content(chapter_id: str, version: int):
 
 
 @router.get("/chapter/version-diff")
-async def get_chapter_version_diff(chapter_id: str, version: int):
+async def get_chapter_version_diff(
+    chapter_id: str,
+    version: int,
+    _: None = Depends(require_feature("章节版本历史与回退")),
+):
     """
     章节某版本相对上一版本的差异（两版快照现算，不落盘）
 
@@ -693,7 +709,10 @@ class DiffVsContentRequest(BaseModel):
 
 
 @router.post("/chapter/diff-vs-content")
-async def post_chapter_diff_vs_content(request: DiffVsContentRequest):
+async def post_chapter_diff_vs_content(
+    request: DiffVsContentRequest,
+    _: None = Depends(require_feature("章节版本历史与回退")),
+):
     """
     指定版本与传入正文的差异 —— 算法只在后端一处，前端不再自己实现一遍 diff
 
@@ -745,7 +764,10 @@ class ChapterRollbackRequest(BaseModel):
 
 
 @router.post("/chapter/rollback")
-async def post_chapter_rollback(request: ChapterRollbackRequest):
+async def post_chapter_rollback(
+    request: ChapterRollbackRequest,
+    _: None = Depends(require_feature("章节版本历史与回退")),
+):
     """把某一版的正文写回章节 —— 作者的回撤出口。
 
     顺序是这套设计的全部要点：
@@ -847,7 +869,10 @@ class ChapterVersionAnnotateRequest(BaseModel):
 
 
 @router.put("/chapter/version-annotate")
-async def put_chapter_version_annotate(request: ChapterVersionAnnotateRequest):
+async def put_chapter_version_annotate(
+    request: ChapterVersionAnnotateRequest,
+    _: None = Depends(require_feature("章节版本历史与回退")),
+):
     """标注一个版本 —— 补上 git 用 commit message 解决的那件事。
 
     一版只有"时间 + 来源 + 字数"，作者三天后回来面对二十行"自动保存 14:32 3,102 字"
@@ -920,7 +945,10 @@ class ChapterFinalizeRequest(BaseModel):
 
 
 @router.post("/chapter/finalize")
-async def post_chapter_finalize(request: ChapterFinalizeRequest):
+async def post_chapter_finalize(
+    request: ChapterFinalizeRequest,
+    _: None = Depends(require_feature("章节版本历史与回退")),
+):
     """作者点头："这一版我认了，别把它弄丢。"
 
     与"保存"的区别就是钉住与否：保存只是写盘，快照仍会随时间衰减、被后来的改动挤出
@@ -1925,7 +1953,7 @@ async def move_chapter_order(request: MoveChapterRequest):
 
 
 @router.post("/close")
-async def close_project():
+async def close_project(_: None = Depends(require_feature("本地作品存储"))):
     """
     关闭当前项目
     
@@ -1955,6 +1983,7 @@ async def create_empty_project(
     request: CreateProjectRequest,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """
     新建空白作品（标准目录树 + 一个空第一章，创建后直接打开）
@@ -2039,6 +2068,7 @@ async def rename_work(
     request: RenameWorkRequest,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """
     重命名当前作品：改 project.json 的 work_name，再把所有持有旧名的地方刷新一遍。
@@ -2158,6 +2188,7 @@ import chardet
 @router.post("/preview-txt")
 async def preview_txt_file(
     file: UploadFile = File(...),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """
     预览TXT文件章节结构（不导入）
@@ -2201,6 +2232,7 @@ async def import_txt_file(
     chapters: str = Form(default=""),
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
+    _: None = Depends(require_feature("本地作品存储")),
 ):
     """
     导入TXT文件并创建本地项目（SSE 流式响应，实时推送进度）

@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.core.logging_config import get_logger
 from app.novel_services import chapter_utils
 from app.services.chapter.chapter_identity import format_id, parse_id
@@ -296,7 +297,8 @@ def _strength(sentiment: float) -> int:
 @router.get("/works/{work_id}/chapters-with-graph", response_model=ApiResponse)
 async def get_chapters_with_graph(
     work_id: str,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("人物关系图谱")),
 ):
     """有事件节点的章节列表（按章节号升序），给时间轴滑块用。
 
@@ -339,7 +341,8 @@ async def get_graph_relationships(
     max_nodes: int = Query(50, description="不限定章节时的节点上限", ge=10, le=500),
     max_edges: int = Query(100, description="边数量上限", ge=10, le=1000),
     sort_by: str = Query("importance", description="不限定章节时的取点方式: importance / chapter"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("人物关系图谱")),
 ):
     """关系图谱数据（前端 G6 直接可用的 nodes/edges）"""
     path = _require_open_work(work_id)

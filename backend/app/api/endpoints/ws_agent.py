@@ -15,6 +15,7 @@ from datetime import datetime
 from app.services.project.project_context import project_context
 
 from app.api.deps import get_db, get_current_user, get_optional_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -30,7 +31,8 @@ async def get_chat_history(
     work_id: str = Query(None, description="作品ID（可选，当前实现未使用）"),
     session_id: str = Query(None, description="会话ID（可选）"),
     limit: int = Query(20, description="返回消息数量"),
-    current_user: Optional[TokenUser] = Depends(get_optional_current_user)
+    current_user: Optional[TokenUser] = Depends(get_optional_current_user),
+    _: None = Depends(require_feature("AI 写作助手")),
 ):
     """
     获取对话历史（使用项目本地存储）
@@ -313,7 +315,8 @@ async def sse_event_generator(
 async def chat_with_agent(
     request: Request,
     current_user: TokenUser = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: None = Depends(require_feature("AI 写作助手")),
 ):
     """
     Chat with Agent (SSE 流式响应 - 完全异步版本)

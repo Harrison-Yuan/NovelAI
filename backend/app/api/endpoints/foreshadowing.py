@@ -12,6 +12,7 @@ from datetime import datetime
 import uuid
 
 from app.api.deps import get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
@@ -60,7 +61,8 @@ class HintAddRequest(BaseModel):
 async def get_foreshadowing(
     project_path: str = Query(..., description="项目路径"),
     status_filter: Optional[str] = Query(None, description="过滤状态: active/resolved/abandoned"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """获取伏笔列表"""
     try:
@@ -91,7 +93,8 @@ async def get_foreshadowing(
 async def get_foreshadowing_detail(
     foreshadowing_id: str,
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """获取伏笔详情"""
     try:
@@ -126,7 +129,8 @@ async def get_foreshadowing_detail(
 async def create_foreshadowing(
     project_path: str = Query(..., description="项目路径"),
     foreshadowing_data: ForeshadowingCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """创建伏笔"""
     try:
@@ -187,7 +191,8 @@ async def update_foreshadowing(
     foreshadowing_id: str,
     project_path: str = Query(..., description="项目路径"),
     foreshadowing_data: ForeshadowingUpdateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """更新伏笔"""
     try:
@@ -245,7 +250,8 @@ async def update_foreshadowing(
 async def delete_foreshadowing(
     foreshadowing_id: str,
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """删除伏笔"""
     try:
@@ -292,7 +298,8 @@ async def add_hint(
     foreshadowing_id: str,
     project_path: str = Query(..., description="项目路径"),
     hint_data: HintAddRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """添加提示"""
     try:
@@ -329,7 +336,8 @@ async def add_hint(
 async def get_hints(
     foreshadowing_id: str,
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("伏笔与冲突追踪")),
 ):
     """获取提示列表"""
     try:

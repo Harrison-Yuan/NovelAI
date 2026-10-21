@@ -2379,3 +2379,159 @@ def test_every_direct_dependency_declares_a_reader() -> None:
                 f"{dist} 的机制豁免失效：判据说「{reason}」，但 {evidence_rel} 里已经找不到 "
                 f"`{evidence_re}`——机制没了就撤声明，别留一条对着空气的豁免"
             )
+
+
+# ═══════════════════════════════════════════════════════════
+# R 组（v4.12）：L1-1 权益判定点——登记表 ↔ 挂点 ↔ 对外那句话，三方对账
+# ═══════════════════════════════════════════════════════════
+
+ENTITLEMENTS = ROOT / "backend" / "app" / "core" / "entitlements.py"
+
+
+def _entitlement_registry() -> dict:
+    """读 `FEATURE_PLAN`（能力名 → 最低档位）与 `current_plan` 的源码。
+
+    用 AST 而不是 import：这条判据要在**没有 fastapi/app 依赖上下文**的收集期也能跑，
+    而一个语法坏的登记册正是要在这里红，不是到 import 时才炸。
+    值是 `SubscriptionPlan.X` 的 Attribute 表达式——取最后那段成员名当档位名。
+    """
+    tree = ast.parse(ENTITLEMENTS.read_text(encoding="utf-8"))
+    registry: dict = {}
+    provider_src: dict = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "current_plan":
+            provider_src["args"] = [a.arg for a in node.args.args]
+            # docstring 不进对账体：它是给人读的，将来出现 "request" 这类词是叙述不是通路
+            statements = node.body
+            if (
+                statements
+                and isinstance(statements[0], ast.Expr)
+                and isinstance(statements[0].value, ast.Constant)
+                and isinstance(statements[0].value.value, str)
+            ):
+                statements = statements[1:]
+            provider_src["body"] = "\n".join(ast.unparse(s) for s in statements)
+            continue
+        target = node.target if isinstance(node, ast.AnnAssign) else (
+            node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None
+        )
+        value = getattr(node, "value", None)
+        if isinstance(target, ast.Name) and target.id == "FEATURE_PLAN" and isinstance(value, ast.Dict):
+            for key, v in zip(value.keys, value.values):
+                assert isinstance(key, ast.Constant) and isinstance(key.value, str), (
+                    f"FEATURE_PLAN 的键必须是中文字面量（对账尺子见 {ENTITLEMENTS} 的 docstring）"
+                )
+                parts = ast.unparse(v).split(".")
+                registry[key.value] = parts[-1]
+    assert registry, f"读不出 FEATURE_PLAN：{ENTITLEMENTS} 的形状变了，这条判据在空转"
+    assert provider_src, "读不出 current_plan：provider 这一头没了，档位从哪来？"
+    return {"plan": registry, "provider": provider_src}
+
+
+def _feature_gate_call_sites() -> dict:
+    """扫描 `app/` 全树，收 `require_feature("…")` / `check_feature("…")` 的字符串实参。
+
+    返回 {能力名: [挂点数]}。只认字面量实参——把能力名拼成变量再传进来，判据看不见就等于没挂。
+    """
+    app_root = ROOT / "backend" / "app"
+    counters: dict = {}
+    for py in sorted(app_root.rglob("*.py")):
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
+        except SyntaxError:  # pragma: no cover - 语法错的包进不了门禁
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fname = getattr(node.func, "attr", None) or getattr(node.func, "id", "")
+            if fname not in {"require_feature", "check_feature"}:
+                continue
+            if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                counters.setdefault(node.args[0].value, []).append(py.relative_to(ROOT))
+    return counters
+
+
+def test_the_feature_registry_and_the_pricing_capability_table_are_the_same_list() -> None:
+    """档位登记册与对外能力表**必须是一份名单**（两个方向，多一少一都红）。
+
+    决策⑥说"档位解锁的是功能开关"——开关的名字就是官网对用户说的那句话
+    （`PRICING_CAPABILITIES` 的键，v4.7 起每项有代码产地）。另起一套英文代号 = 第二份真相：
+    文案改了、判定点锁的还是旧名字，用户在界面里点一句不存在的能力（O 组登记册同律）。
+    """
+    registry = _entitlement_registry()["plan"]
+    promised = set(PRICING_CAPABILITIES)
+    gated = set(registry)
+
+    only_registry = sorted(gated - promised)
+    only_pricing = sorted(promised - gated)
+    assert not only_registry, (
+        "判定点登记了官网从不宣传的能力（先回答这句对外话在哪，再登记）：\n  " + "\n  ".join(only_registry)
+    )
+    assert not only_pricing, (
+        "官网上有这句能力话，判定点却不认识它（档位表管不住它 = 又一个不按档位办事的开关）：\n  "
+        + "\n  ".join(only_pricing)
+    )
+
+
+def test_every_gated_feature_has_a_real_call_site_and_no_site_invents_names() -> None:
+    """每项登记的能力都要有**真挂点**，挂点也不许用没登记的名字——两个方向。
+
+    "登记了但没挂"的判定点就是 v4.7 撤掉那批卖点的复发病：`get_active_subscription` 躺了
+    半年零调用方，形状与此完全相同。方向二反过来防：挂点写了个拼错的能力名，
+    `feature_allowed` 会对它抛 KeyError（运行时炸），但**判据不许等运行时**——静态先拦住。
+    """
+    registry = _entitlement_registry()["plan"]
+    sites = _feature_gate_call_sites()
+
+    unhooked = sorted(f for f in registry if f not in sites)
+    assert not unhooked, (
+        "这些能力登记在 FEATURE_PLAN 里，但 app/ 全树没有一个 require_feature/check_feature 挂点"
+        "（判定点没挂 = 表是装饰品）：\n  " + "\n  ".join(unhooked)
+    )
+    invented = sorted(f for f in sites if f not in registry)
+    assert not invented, (
+        "这些挂点用了登记册没有的名字（运行时第一次命中就 KeyError，别等那一刻）：\n  "
+        + "\n  ".join(f"{f}（{len(sites[f])} 处挂点，如 {sites[f][0]}）" for f in invented)
+    )
+
+
+def test_a_locked_feature_is_not_promised_as_everyone_capability() -> None:
+    """任何被登记成非 free 的能力，不许继续躺在官网"所有账号共用"那份清单里。
+
+    今天 FEATURE_PLAN 全 free，这条平凡地绿——**它是为放开那天提前钉死的**：
+    翻某一行的动作 = 开始收费，改一行数据而不改对外那句话，就是 v4.7 撤掉的那类打脸
+    （"三档今天给的是同一套能力"那句还在页面上，档位表却已不这么认为）。
+    这条判据让那一天必须**同时**改两份东西。
+    """
+    registry = _entitlement_registry()["plan"]
+    locked = sorted(f for f, plan in registry.items() if plan != "FREE")
+    listed = _pricing_capability_list()
+    offenders = sorted(
+        f for f in locked
+        if any(item.startswith(f) or f.startswith(item) for item in listed)
+    )
+    assert not offenders, (
+        "这些能力已被档位锁住，官网却仍把它们列进所有账号共用的能力清单：\n  "
+        + "\n  ".join(offenders)
+        + "\n  要么撤出那份清单并按档重列（先读 docs/launch-checklist.md v4.7 段），要么这一行别翻。"
+    )
+
+
+def test_the_plan_provider_takes_no_client_supplied_answer() -> None:
+    """档位必须来自 provider 自己的判定，**不许是客户端递上来的答案**。
+
+    涉钱的形状里这条最便宜也最致命：`current_plan` 一旦接受 request/参数，
+    客户端就能自选档位（`/payment?amount=0.01` 的同族病，v4.2 实测过结局）。
+    第 3 步（Ed25519 许可）会把 provider 换成"读许可证文件、验签"——那仍然不是
+    "从请求里取"。这条判据今天钉住"函数零参数、体内不摸 request/env"。
+    """
+    provider = _entitlement_registry()["provider"]
+    assert provider["args"] == [], (
+        f"current_plan 开始收参数了（{provider['args']}）：档位若来自调用方，判定点即告失效"
+    )
+    body = provider["body"]
+    for forbidden in ("request", "environ", "headers", "query", "cookie"):
+        assert forbidden not in body.lower(), (
+            f"current_plan 的实现里出现了 {forbidden!r}——档位不许取自请求或进程环境；"
+            "第 3 步的合法形状是验签过的许可证文件（见 docs/launch-checklist.md 决策⑥连带后果②）"
+        )

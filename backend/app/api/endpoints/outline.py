@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel
 
 from app.api.deps import get_current_user, TokenUser
+from app.core.entitlements import require_feature
 from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
@@ -63,7 +64,8 @@ class PlotPointUpdateRequest(BaseModel):
 @router.get("")
 async def get_outline(
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """获取大纲"""
     try:
@@ -85,7 +87,8 @@ async def get_outline(
 async def update_outline(
     project_path: str = Query(..., description="项目路径"),
     outline_data: dict = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """更新大纲（整体）"""
     try:
@@ -118,7 +121,8 @@ async def update_outline(
 async def create_arc(
     project_path: str = Query(..., description="项目路径"),
     arc_data: ArcCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """创建篇章"""
     try:
@@ -160,7 +164,8 @@ async def update_arc(
     arc_id: str,
     project_path: str = Query(..., description="项目路径"),
     arc_data: ArcUpdateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """更新篇章"""
     try:
@@ -198,7 +203,8 @@ async def update_arc(
 async def delete_arc(
     arc_id: str,
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """删除篇章"""
     try:
@@ -232,7 +238,8 @@ async def delete_arc(
 async def create_plot_point(
     project_path: str = Query(..., description="项目路径"),
     plot_point_data: PlotPointCreateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """创建情节点"""
     try:
@@ -276,7 +283,8 @@ async def update_plot_point(
     plot_point_id: str,
     project_path: str = Query(..., description="项目路径"),
     plot_point_data: PlotPointUpdateRequest = ...,
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """更新情节点"""
     try:
@@ -319,7 +327,8 @@ async def update_plot_point(
 async def delete_plot_point(
     plot_point_id: str,
     project_path: str = Query(..., description="项目路径"),
-    current_user: TokenUser = Depends(get_current_user)
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """删除情节点"""
     try:
@@ -355,6 +364,7 @@ async def delete_plot_point(
 @router.get("/templates")
 async def get_outline_templates(
     category: Optional[str] = Query(None, description="分类过滤"),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """获取大纲模板列表"""
     try:
@@ -384,6 +394,7 @@ async def get_outline_templates(
 @router.get("/templates/{template_id}")
 async def get_outline_template_detail(
     template_id: str,
+    _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """获取单个大纲模板详情"""
     try:
