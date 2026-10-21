@@ -143,266 +143,22 @@ export const logout = async () => {
   }
 };
 
-/**
- * 忘记密码 - 发送重置密码验证码
- * @param email - 用户邮箱
- * @returns 发送结果
- */
-export const forgotPassword = async (email: string) => {
-  // 直接调用 auth-service
-  return authFetchApi.post<ApiResponse>('/users/forgot-password', {
-    email
-  });
-};
+// 这里原先有 `forgotPassword` / `resetPassword` 两个函数，打的是 `/users/forgot-password`
+// 与 `/users/reset-password`：实测后端路由表里**没有 `/users` 这个前缀**（一条 users 路由都没挂），
+// 服务端也没有任何发信能力。⇒ 这两个函数唯一的"成功"路径是把一句谎念给用户听
+// （"已向您邮箱发送重置链接"）。通路整个撤掉：找回密码这条路今天不存在，就不写它。
+// 要加回来需要先有：users 路由 + 令牌落库 + 一条真能发出邮件的 SMTP 配置（三者都缺）。
 
-/**
- * 重置密码
- * @param email - 用户邮箱
- * @param code - 验证码
- * @param password - 新密码
- * @returns 重置结果
- */
-export const resetPassword = async (email: string, code: string, password: string) => {
-  // 直接调用 auth-service
-  return authFetchApi.post<ApiResponse>('/users/reset-password', {
-    email,
-    code,
-    password
-  });
-};
-
-// ======================== 第三方登录相关API ========================
-
-/**
- * 第三方登录提供商枚举
- */
-export enum ThirdPartyProvider {
-  WECHAT = 'wechat',
-  QQ = 'qq'
-}
-
-/**
- * 微信和QQ登录平台配置
- */
-export const THIRD_PARTY_PLATFORMS = {
-  wechat: {
-    name: '微信',
-    color: '#07C160',
-    icon: 'https://res.wx.qq.com/wxdoc/dist/assets/img/apidocs/wechat_login_button.png',
-    description: '微信扫码登录'
-  },
-  qq: {
-    name: 'QQ',
-    color: '#12B7F5', 
-    icon: 'https://qzonestyle.gtimg.cn/qzone/openapi/images/icons/login_44.png',
-    description: 'QQ扫码登录'
-  }
-};
-
-/**
- * 第三方登录参数
- */
-export interface ThirdPartyLoginParams {
-  provider: ThirdPartyProvider;
-  code?: string;
-  access_token?: string;
-  id_token?: string;
-  state?: string;
-  redirect_uri?: string;
-  [key: string]: any;
-}
-
-/**
- * 第三方登录响应
- */
-export interface ThirdPartyLoginResponse extends ApiResponse<TokenResponse> {
-  data?: TokenResponse & {
-    is_new_user?: boolean; // 是否是新用户
-    user_info?: UserInfo;  // 用户信息
-  };
-}
-
-/**
- * 获取第三方登录授权URL
- * @param provider - 登录提供商
- * @param redirect_uri - 回调地址（可选）
- * @returns 授权URL
- */
-export const getThirdPartyAuthUrl = async (
-  provider: ThirdPartyProvider,
-  redirect_uri?: string
-): Promise<ApiResponse<{ auth_url: string; state?: string }>> => {
-  try {
-    const params: any = { provider };
-    if (redirect_uri) {
-      params.redirect_uri = redirect_uri;
-    }
-    
-    // 直接调用 auth-service
-    const response = await authFetchApi.get<{ auth_url: string; state?: string }>('/auth/oauth/url', {
-      params
-    });
-    
-    return response;
-  } catch (error) {
-    console.error(`获取${provider}授权URL失败:`, error);
-    throw error;
-  }
-};
-
-/**
- * 第三方登录
- * @param params - 第三方登录参数
- * @returns 登录结果
- */
-export const thirdPartyLogin = async (params: ThirdPartyLoginParams): Promise<ThirdPartyLoginResponse> => {
-  try {
-    // 直接调用 auth-service
-    const response = await authFetchApi.post<TokenResponse & {
-      is_new_user?: boolean;
-      user_info?: UserInfo;
-    }>('/auth/oauth/login', params);
-    
-    // 登录成功，保存token
-    if (response.success && response.data) {
-      localStorage.setItem('token', response.data.access_token);
-      if (response.data.refresh_token) {
-        localStorage.setItem('refresh_token', response.data.refresh_token);
-      }
-      
-      // 如果是新用户，可能需要额外处理
-      if (response.data.is_new_user) {
-        console.log('新用户第三方登录成功');
-      }
-    }
-    
-    return response;
-  } catch (error: any) {
-    console.error(`${params.provider}登录失败:`, error);
-    throw error;
-  }
-};
-
-/**
- * 微信扫码登录
- */
-export const wechatLogin = async () => {
-  try {
-    const redirectUri = `${window.location.origin}/auth/callback/wechat`;
-    const response = await getThirdPartyAuthUrl(ThirdPartyProvider.WECHAT, redirectUri);
-    
-    if (response.success && response.data?.auth_url) {
-      window.location.href = response.data.auth_url;
-    } else {
-      throw new Error('获取微信授权URL失败');
-    }
-  } catch (error: any) {
-    throw new Error(error.message || '微信登录失败');
-  }
-};
-
-/**
- * QQ扫码登录
- */
-export const qqLogin = async () => {
-  try {
-    const redirectUri = `${window.location.origin}/auth/callback/qq`;
-    const response = await getThirdPartyAuthUrl(ThirdPartyProvider.QQ, redirectUri);
-    
-    if (response.success && response.data?.auth_url) {
-      window.location.href = response.data.auth_url;
-    } else {
-      throw new Error('获取QQ授权URL失败');
-    }
-  } catch (error: any) {
-    throw new Error(error.message || 'QQ登录失败');
-  }
-};
-
-/**
- * 处理第三方登录回调
- * 在回调页面中使用，处理授权码并完成登录
- * @param provider - 登录提供商
- * @param code - 授权码
- * @param state - 状态参数
- * @returns 登录结果
- */
-export const handleThirdPartyCallback = async (
-  provider: ThirdPartyProvider,
-  code: string,
-  state?: string
-): Promise<ThirdPartyLoginResponse> => {
-  return thirdPartyLogin({
-    provider,
-    code,
-    state,
-    redirect_uri: window.location.origin + `/auth/callback/${provider}`
-  });
-};
-
-/**
- * 绑定第三方账号
- * 已登录用户绑定第三方账号
- * @param params - 第三方登录参数
- * @returns 绑定结果
- */
-export const bindThirdPartyAccount = async (params: ThirdPartyLoginParams): Promise<ApiResponse> => {
-  try {
-    // 直接调用 auth-service
-    const response = await authFetchApi.post<any>('/auth/oauth/bind', params);
-    return response;
-  } catch (error: any) {
-    console.error(`绑定${params.provider}账号失败:`, error);
-    throw error;
-  }
-};
-
-/**
- * 解绑第三方账号
- * @param provider - 登录提供商
- * @returns 解绑结果
- */
-export const unbindThirdPartyAccount = async (provider: ThirdPartyProvider): Promise<ApiResponse> => {
-  try {
-    // 直接调用 auth-service
-    const response = await authFetchApi.delete<any>(`/auth/oauth/unbind/${provider}`);
-    return response;
-  } catch (error: any) {
-    console.error(`解绑${provider}账号失败:`, error);
-    throw error;
-  }
-};
-
-/**
- * 获取用户已绑定的第三方账号列表
- * @returns 已绑定的账号列表
- */
-export const getBindThirdPartyAccounts = async (): Promise<ApiResponse<{
-  bindings: Array<{
-    provider: ThirdPartyProvider;
-    provider_user_id: string;
-    provider_username?: string;
-    bound_at: string;
-  }>;
-}>> => {
-  try {
-    // 直接调用 auth-service
-    const response = await authFetchApi.get<{
-      bindings: Array<{
-        provider: ThirdPartyProvider;
-        provider_user_id: string;
-        provider_username?: string;
-        bound_at: string;
-      }>;
-    }>('/auth/oauth/bindings');
-    return response;
-  } catch (error: any) {
-    console.error('获取绑定账号列表失败:', error);
-    throw error;
-  }
-};
-
-// ======================== 微信扫码登录（自建后端）=======================
+// ======================== 第三方登录：只剩真活着的那一条 ========================
+//
+// 这里原先有**两套**第三方登录通路，而其中一套后端根本不存在：
+//   死的：/auth/oauth/url、/auth/oauth/login、/auth/oauth/bind、/auth/oauth/unbind/{provider}、
+//         /auth/oauth/bindings  ← 实测 `app.routes` 里一条都没有
+//   活的：/auth/wechat/qrcode、/auth/wechat/status/{session_id}、/auth/wechat/bind/qrcode
+// 死的那套带着 `wechatLogin()` / `qqLogin()` / `handleThirdPartyCallback()` 与
+// `ThirdPartyCallbackPage.tsx`（页面会把 `is_new_user` 念成"🎉 账号创建成功"）——
+// 整条链走到 404 再被 catch 兜住，界面上除了转圈以外看不出它坏在哪。
+// 今天保留的只有下面这三个函数 + 轮询，它们对应的端点是实测存在的；QQ 登录全仓没有入口。
 
 /**
  * 微信扫码登录 - 创建二维码会话
@@ -449,6 +205,10 @@ export const createWechatBindQRCode = async (): Promise<ApiResponse<WechatQRCode
 /**
  * 微信扫码绑定 - 轮询绑定状态
  * status: pending（待扫码）/ success（绑定成功）/ expired（已过期）
+ * ⚠️ 它与 `getWechatLoginStatus` 打的是**同一个端点**（`/auth/wechat/status/{session_id}`），
+ *    差别只在注释；`WeChatLoginDialog` 两种模式下用的都是 `getWechatLoginStatus`。
+ *    这条属"零读者通路"，本轮没动它（它指向的端点是活的，不构成对外谎）——
+ *    登记在上线清单里，与 api 层其余零读者一起按"死码整条删"处理。
  */
 export const getWechatBindStatus = async (
   sessionId: string

@@ -2,8 +2,6 @@ import { createBrowserRouter, Outlet } from "react-router-dom";
 import MainLayout from "@/layouts/MainLayout";
 import LoginPage from "@/pages/auth/LoginPage";
 import RegisterPage from "@/pages/auth/RegisterPage";
-import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
-import ResetPasswordPage from "@/pages/auth/ResetPasswordPage";
 import HomePage from "@/pages/HomePage";
 import PricingPage from "@/pages/PricingPage";
 import FeaturesPage from "@/pages/FeaturesPage";
@@ -14,7 +12,6 @@ import DownloadPage from "@/pages/DownloadPage";
 import PrivacyPage from "@/pages/PrivacyPage";
 import TermsPage from "@/pages/TermsPage";
 import HeaderBar from "@/layouts/HeaderBar";
-import ThirdPartyCallbackPage from "@/pages/auth/ThirdPartyCallbackPage";
 import DeviceAuthorizePage from "@/pages/auth/DeviceAuthorizePage";
 
 // 根布局组件，包含HeaderBar
@@ -111,19 +108,14 @@ export const router = createBrowserRouter([
         path: "register",
         element: <RegisterPage />,
       },
-      {
-        path: "forgot-password",
-        element: <ForgotPasswordPage />,
-      },
-      {
-        path: "reset-password",
-        element: <ResetPasswordPage />,
-      },
-      // 第三方登录回调路由
-      {
-        path: "callback/:provider",
-        element: <ThirdPartyCallbackPage />,
-      },
+      // 没有 forgot-password / reset-password 这两条路由：后端不存在任何密码重置通路
+      // （`/users/*` 这整个前缀都不在路由表里），此前的页面是一个填了邮箱就告诉你
+      // "邮件已发送"的**假表单**——找回密码这条路今天不存在，就不该有一个看起来能用的入口。
+      // 这里原先还有一条 `callback/:provider`（第三方登录回调页）：它调的是
+      // `/auth/oauth/login`，而后端没有 `/auth/oauth/*` 这组路由 ⇒ 页面永远停在"登录失败"，
+      // 新用户那句"🎉 账号创建成功"是它**打算**说的话，不是它做得到做的事。
+      // 真在跑的微信登录走的是官网登录框里的二维码 + 轮询（`/auth/wechat/*`，后端确实存在），
+      // 它不需要这条路由。⇒ 撤页、撤路由，不留一条通向 404 的地址。
     ],
   },
 ]);

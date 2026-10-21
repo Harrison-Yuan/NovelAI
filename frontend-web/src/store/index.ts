@@ -7,8 +7,7 @@ import {
   initAuth,
   login,
   register,
-  logout,
-  resetPass
+  logout
 } from './authStore';
 import { atom } from 'jotai';
 
@@ -24,7 +23,7 @@ export const useInitAuth = () => useSetAtom(initAuth);
 export const useLogin = () => useSetAtom(login);
 export const useRegister = () => useSetAtom(register);
 export const useLogout = () => useSetAtom(logout);
-export const useResetPassword = () => useSetAtom(resetPass);
+// useResetPassword 这条钩子随 `resetPass` 一起删了（它零调用，往下打的是不存在的 `/users/*`）。
 
 // 导出直接使用atoms的hooks
 export const useUser = () => useAtom(userAtom);

@@ -5,8 +5,7 @@ import {
   login as loginApi, 
   register as registerApi, 
   getCurrentUser, 
-  logout as logoutApi,
-  resetPassword
+  logout as logoutApi
 } from '@/api/auth';
 
 // 存储用户信息的atom
@@ -150,23 +149,7 @@ export const logout = atom(
   }
 );
 
-// 重置密码（验证码功能待后端实现）
-export const resetPass = atom(
-  null,
-  async (_get, _set, { 
-    email, 
-    code, 
-    password 
-  }: { 
-    email: string; 
-    code: string;
-    password: string;
-  }) => {
-    try {
-      const response = await resetPassword(email, code, password);
-      return response;
-    } catch (err: any) {
-      throw new Error(err.message || '重置密码失败');
-    }
-  }
-);
+// 「重置密码」这条链整条删掉了：`resetPass` 这个 atom 的消费者是 `store/index.ts` 里
+// 一句 `useResetPassword`，而那句话在全仓**零调用**；它往下的 `resetPassword()` 打的是
+// `/users/reset-password`，而后端没有 `/users` 这个前缀。
+// 三层里每一层都只在往上转述下一层，没有任何一层被走到——留着读起来像"有找回密码能力"。

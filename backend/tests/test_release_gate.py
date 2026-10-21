@@ -1347,10 +1347,12 @@ def test_the_shipped_site_has_no_unrouted_internal_links() -> None:
 
     路由条数的下限也钉在这里（而不是门禁里）：**今天有多少条路由是仓库的事实**，
     写进门禁会让"合法地少一条"变成与断链无关的红。
+    ⚠️ v4.5 撤掉三条假通路（找回密码两页 + 第三方回调页）之后真仓是 15 条；下限按 12 留余量——
+    它的职责只是"解析器别空转"，不是"路由数别变少"。
     """
     routes = set(gate.declared_routes(ROUTER))
-    assert len(routes) >= 15, f"路由表比实测的还少，解析器大概空转了：{sorted(routes)}"
-    assert {"/privacy", "/terms", "/payment/callback", "/auth/callback/:provider"} <= routes, routes
+    assert len(routes) >= 12, f"路由表比实测的还少，解析器大概空转了：{sorted(routes)}"
+    assert {"/privacy", "/terms", "/payment/callback", "/auth/login"} <= routes, routes
     assert gate.web_route_link_gaps(WEB_ROOT / "src", ROUTER) == [], (
         "官网写着作者点得出去、却哪也不去的地址"
     )
@@ -1401,3 +1403,91 @@ def test_the_filing_number_has_one_origin() -> None:
             if any(needle in line for needle in needles):
                 hits.append(rel)
     assert set(hits) == {"legal/siteLegal.ts"}, f"法律标识出现了第二个产地：{sorted(set(hits))}"
+
+
+# ═══════════════════════════════════════════════════════════
+# L · 对外文本的渲染面 + 撤掉的假通路不许回来（v4.5）
+# ═══════════════════════════════════════════════════════════
+
+#: `LegalShell` 把 `paragraphs` 当**纯文本**渲染（一个段落一个 `<p>`），没有 markdown 解析器。
+LEGAL_PAGES = ("pages/PrivacyPage.tsx", "pages/TermsPage.tsx")
+
+#: 段落字符串的形状（缩进 + 双引号 + 行尾逗号）——与 `declared_routes` 同一取舍：
+#: 引一套 TS 解析等于再造一台构建工具（第二套真相），而这些行有稳定形状。
+_PARAGRAPH_RE = re.compile(r'^\s{4,}"(.+)",?\s*$', re.M)
+
+#: 渲染面不许出现的记号：它们在源码里是强调，在浏览器里是**字面的星号和反引号**。
+#: ⚠️ 这里**不**管箭头、引号风格这类"不好看"的东西——判据只钉真坏掉的东西（宁缺勿假）。
+RENDER_FORBIDDEN = (
+    (r"\*\*|(?<!\w)__(?!\w)", "markdown 强调记号"),
+    (r"`", "反引号"),
+    (r"^\s*[-*]\s", "markdown 列表符号"),
+    (r"\[[^]]+\]\([^)]+\)", "markdown 链接"),
+)
+
+
+def _rendered_paragraphs(rel: str) -> List[str]:
+    text = (WEB_ROOT / "src" / rel).read_text(encoding="utf-8")
+    #: 找不到 `paragraphs` 就报可读的红，不许抛 ValueError：这条判据最坏的失效方式是
+    #: "正文换了个形状，于是它扫不到东西，于是它报没问题"。
+    assert "paragraphs" in text, f"{rel} 里已经没有 `paragraphs` 这个形状，渲染面判据无从下手"
+    return _PARAGRAPH_RE.findall(text[text.index("paragraphs"):])
+
+
+def test_the_legal_render_scan_area_is_not_empty() -> None:
+    """扫描面自证（这条判据的"扫错地方就报绿"那一半）。
+
+    实测读数：隐私政策 31 段、服务条款 32 段。下限按 20 留余量——
+    真有人删掉几段散文不该红，**解析不出东西**才该红。
+    """
+    for rel in LEGAL_PAGES:
+        got = _rendered_paragraphs(rel)
+        assert len(got) >= 20, f"{rel} 只解析出 {len(got)} 段渲染文本：判据在空转"
+
+
+def test_legal_pages_render_as_plain_prose() -> None:
+    """这一条是本轮真摔出来的：v4.4 我在**对外正文**里写了 `**没有到期自动扣款**` 这类 markdown。
+
+    `LegalShell` 不解析 markdown ⇒ 读者看到的就是一串星号。一句对外承诺的载体坏成这样，
+    内容再对也打了折；而修它只需要改文本。
+    写第一版政策时没想到的东西，正是"没有测试走过的链，就等于没有那条链"的字面形状：
+    页面存在、路由存在、构建通过、门禁全绿，而正文里全是渲染不出来的记号。
+    """
+    offenders: List[str] = []
+    for rel in LEGAL_PAGES:
+        for paragraph in _rendered_paragraphs(rel):
+            for pattern, why in RENDER_FORBIDDEN:
+                if re.search(pattern, paragraph):
+                    offenders.append(f"{rel}: {why} → {paragraph[:48]}")
+    assert not offenders, "对外正文里出现了纯文本渲染不出来的记号：\n" + "\n".join(offenders)
+
+
+def test_the_withdrawn_fake_paths_are_not_coming_back() -> None:
+    """v4.5 撤掉的三条假通路不许改名回来（与 `get_subscription_plans` 那条同形）。
+
+    钉的是**形状**：
+    · 页面文件不在（换名 `RetrievePasswordPage.tsx` 也算回来 ⇒ 逐条点名今天的三个名字）；
+    · 路由表里不算出这几条绝对路径（用 `declared_routes` 而不是文本搜，绕开注释里的历史记述）；
+    · 后端不存在的两个前缀 `/users/`、`/auth/oauth/` 不许再出现在任何**代码行**里
+      （整行注释里原样记着这次撤掉的那几条地址，那些不是通路——与站内链接判据同一约定）。
+    """
+    for page in (
+        "ForgotPasswordPage.tsx", "ResetPasswordPage.tsx", "ThirdPartyCallbackPage.tsx"
+    ):
+        assert not (WEB_ROOT / "src" / "pages" / "auth" / page).exists(), f"{page} 又回来了"
+    routes = set(gate.declared_routes(ROUTER))
+    for gone in ("/auth/forgot-password", "/auth/reset-password"):
+        assert gone not in routes, f"路由表里又有 {gone}：那条通路后面什么都没有"
+    assert not any(r.startswith("/auth/callback/") for r in routes), (
+        "第三方回调路由又回来了——它打的是不存在的 /auth/oauth/login"
+    )
+    offenders: List[str] = []
+    for dead_prefix in ("/users/", "/auth/oauth/"):
+        for ts in sorted(list((WEB_ROOT / "src").rglob("*.ts")) + list((WEB_ROOT / "src").rglob("*.tsx"))):
+            rel = str(ts.relative_to(WEB_ROOT / "src"))
+            for lineno, line in enumerate(ts.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if gate.is_comment_line(line):
+                    continue
+                if dead_prefix in line:
+                    offenders.append(f"{rel}:{lineno} {line.strip()[:70]}")
+    assert not offenders, f"前端又在打一条后端没有的通路：{offenders}"
