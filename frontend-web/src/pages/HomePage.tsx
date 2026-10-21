@@ -23,6 +23,7 @@ import {
   MonitorSmartphone,
 } from "lucide-react";
 import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
+import { RELEASE_STATUS } from "@/legal/siteLegal";
 
 // 渐变容器（品牌光晕 + 细腻网格纹理）
 const GradientContainer = ({ className }: { className?: string }) => (
@@ -32,7 +33,7 @@ const GradientContainer = ({ className }: { className?: string }) => (
     transition={{ duration: 0.3 }}
     className={cn(
       "absolute inset-0 pointer-events-none overflow-hidden",
-      className
+      className,
     )}
   >
     {/* 顶部点阵网格（径向渐隐） */}
@@ -118,13 +119,11 @@ const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const { isAuthenticated } = useAuthState();
 
-  // 处理"开始创作"按钮点击事件（网页端无作品功能，引导登录后使用桌面应用）
+  // "开始创作"按下去必须真到得了那件事。实测网页端没有任何作品功能，桌面端还没有安装包：
+  // 未登录就去注册（这一步今天真能完成），已登录就去下载页看桌面端状态。
+  // 原先已登录分支的 `navigate("/")` 是停在本页的空转按钮——点了什么都没发生。
   const handleStartCreating = () => {
-    if (isAuthenticated) {
-      navigate("/");
-    } else {
-      navigate("/auth/login");
-    }
+    navigate(isAuthenticated ? "/download" : "/auth/register");
   };
 
   return (
@@ -166,14 +165,14 @@ const HomePage: React.FC = () => {
               onClick={handleStartCreating}
               className="group rounded-full w-full sm:w-auto px-8"
             >
-              开始创作
+              {isAuthenticated ? "看桌面端状态" : "免费注册账号"}
               <ChevronRight className="ml-2 h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
             </Button>
             <Button
               variant="outline"
               size="xl"
               className="rounded-full border-line-2 text-white hover:bg-surface-3 hover:text-white w-full sm:w-auto px-8"
-              onClick={() => navigate('/pricing')}
+              onClick={() => navigate("/pricing")}
             >
               查看价格
             </Button>
@@ -183,12 +182,29 @@ const HomePage: React.FC = () => {
 
       {/* 波浪分隔 */}
       <div className="relative h-24 md:h-32">
-        <svg className="absolute w-full h-full" preserveAspectRatio="none" viewBox="0 0 1440 74" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M0 74L60 67.8333C120 61.6667 240 49.3333 360 44.4C480 39.4667 600 41.9333 720 51.8333C840 61.7333 960 79.0667 1080 72.3333C1200 65.6 1320 34.8 1380 19.4L1440 4V0H1380C1320 0 1200 0 1080 0C960 0 840 0 720 0C600 0 480 0 360 0C240 0 120 0 60 0H0V74Z" fill="url(#paint0_linear)" fillOpacity="0.1"/>
+        <svg
+          className="absolute w-full h-full"
+          preserveAspectRatio="none"
+          viewBox="0 0 1440 74"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M0 74L60 67.8333C120 61.6667 240 49.3333 360 44.4C480 39.4667 600 41.9333 720 51.8333C840 61.7333 960 79.0667 1080 72.3333C1200 65.6 1320 34.8 1380 19.4L1440 4V0H1380C1320 0 1200 0 1080 0C960 0 840 0 720 0C600 0 480 0 360 0C240 0 120 0 60 0H0V74Z"
+            fill="url(#paint0_linear)"
+            fillOpacity="0.1"
+          />
           <defs>
-            <linearGradient id="paint0_linear" x1="720" y1="0" x2="720" y2="74" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#6366F1"/>
-              <stop offset="1" stopColor="#6366F1" stopOpacity="0"/>
+            <linearGradient
+              id="paint0_linear"
+              x1="720"
+              y1="0"
+              x2="720"
+              y2="74"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop stopColor="#6366F1" />
+              <stop offset="1" stopColor="#6366F1" stopOpacity="0" />
             </linearGradient>
           </defs>
         </svg>
@@ -199,10 +215,26 @@ const HomePage: React.FC = () => {
         <div className="container mx-auto px-4">
           <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-0 sm:divide-x divide-line-1">
             {[
-              { icon: <ShieldCheck className="h-5 w-5 text-brand-400" />, title: "本地优先存储", desc: "作品数据不出本机" },
-              { icon: <History className="h-5 w-5 text-brand-400" />, title: "版本历史留痕", desc: "每一稿都可追溯" },
-              { icon: <Coins className="h-5 w-5 text-brand-400" />, title: "Token 智能节省", desc: "长文创作更经济" },
-              { icon: <MonitorSmartphone className="h-5 w-5 text-brand-400" />, title: "桌面原生体验", desc: "离线开箱即用" },
+              {
+                icon: <ShieldCheck className="h-5 w-5 text-brand-400" />,
+                title: "本地优先存储",
+                desc: "作品文件存在你自己的电脑上",
+              },
+              {
+                icon: <History className="h-5 w-5 text-brand-400" />,
+                title: "版本历史留痕",
+                desc: "每一稿都可追溯",
+              },
+              {
+                icon: <Coins className="h-5 w-5 text-brand-400" />,
+                title: "上下文压缩与缓存",
+                desc: "长篇创作更省 token",
+              },
+              {
+                icon: <MonitorSmartphone className="h-5 w-5 text-brand-400" />,
+                title: "桌面端授权登录",
+                desc: "与网页端同一个账号",
+              },
             ].map((item, index) => (
               <motion.div
                 key={item.title}
@@ -217,8 +249,12 @@ const HomePage: React.FC = () => {
                   {item.icon}
                 </div>
                 <div>
-                  <div className="text-sm font-medium text-ink-primary">{item.title}</div>
-                  <div className="text-xs text-ink-secondary mt-0.5">{item.desc}</div>
+                  <div className="text-sm font-medium text-ink-primary">
+                    {item.title}
+                  </div>
+                  <div className="text-xs text-ink-secondary mt-0.5">
+                    {item.desc}
+                  </div>
                 </div>
               </motion.div>
             ))}
@@ -295,18 +331,18 @@ const HomePage: React.FC = () => {
               {
                 number: "01",
                 title: "创建作品",
-                description: "设定基本信息，确定创作方向和目标"
+                description: "设定基本信息，确定创作方向和目标",
               },
               {
                 number: "02",
                 title: "构建世界观",
-                description: "设计角色、场景和世界规则"
+                description: "设计角色、场景和世界规则",
               },
               {
                 number: "03",
                 title: "开始创作",
-                description: "利用AI辅助，将您的创意转化为精彩内容"
-              }
+                description: "利用AI辅助，将您的创意转化为精彩内容",
+              },
             ].map((step, index) => (
               <motion.div
                 key={step.number}
@@ -320,7 +356,9 @@ const HomePage: React.FC = () => {
                 <div className="text-6xl md:text-7xl font-semibold tracking-tight bg-gradient-to-b from-white/20 to-white/[0.02] bg-clip-text text-transparent">
                   {step.number}
                 </div>
-                <h3 className="mt-4 text-xl font-semibold text-ink-primary">{step.title}</h3>
+                <h3 className="mt-4 text-xl font-semibold text-ink-primary">
+                  {step.title}
+                </h3>
                 <p className="mt-2 text-ink-secondary">{step.description}</p>
                 {index < 2 && (
                   <ChevronRight
@@ -351,13 +389,13 @@ const HomePage: React.FC = () => {
                 开启您的创作之旅
               </h2>
               <p className="text-lg text-ink-secondary mb-10">
-                立即注册，体验AI辅助创作的魅力
+                {RELEASE_STATUS.createNote}
               </p>
               <Button
                 variant="gradient"
                 size="xl"
                 className="rounded-full min-w-[200px]"
-                onClick={() => navigate('/auth/register')}
+                onClick={() => navigate("/auth/register")}
               >
                 免费注册
               </Button>

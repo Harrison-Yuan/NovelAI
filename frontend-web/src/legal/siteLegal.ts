@@ -37,3 +37,26 @@ export const LEGAL_ROUTES = {
   privacy: "/privacy",
   terms: "/terms",
 } as const;
+
+/**
+ * 对外**可用性状态**的唯一产地（v4.7）。
+ *
+ * "今天能不能用上这款产品"是一句对外承诺，而它原先在四页里各写各的：
+ * 下载页自己写着"桌面端尚未公开发布"（v4.2 那次撤掉三个 404 下载按钮留下的），
+ * Features 页却写"免费注册，即刻体验完整的 AI 创作工作流"，Home 页写"立即注册，体验
+ * AI 辅助创作的魅力"、"离线开箱即用"——实测：网页端没有任何作品功能（`HomePage.tsx`
+ * 那句注释自己承认），桌面端没有任何安装包（`public/` 不存在、版本库 0 个
+ * `.dmg/.exe/.zip`）。⇒ 同一件事两种说法，正是门禁抓的那类互相打脸。
+ *
+ * 形状沿用下载页已有的那份：`available: false` 是事实位，文案是它的展示。
+ * ⚠️ 开放注册以外的形态（网页端工作区、可下载的包）时改这一处，各页跟着走；
+ *    有判据钉着：`test_release_gate.py::test_the_availability_story_has_exactly_one_origin`。
+ */
+export const RELEASE_STATUS = {
+  /** 桌面上今天有没有可自助获取的安装包；网页端有没有创作工作区 */
+  available: false,
+  /** 下载页：安装包这一件事 */
+  downloadNote: "桌面端尚未公开发布，官网不提供下载",
+  /** 各页 CTA：注册这一步现在真能完成，创作要等安装包交付 */
+  createNote: "账号现在就能注册；创作在桌面端进行，安装包发布后即可登录使用",
+} as const;

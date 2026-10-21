@@ -16,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
 
 /**
- * 发布状态：桌面端**今天没有可自助下载的安装包**。
+ * 发布状态：桌面端**今天没有可自助下载的安装包**。那句话住在
+ * `@/legal/siteLegal` 的 `RELEASE_STATUS` 里（v4.7 收成一个产地），这里只是展示它。
  *
  * 这一页曾把 `/downloads/AINovelEditor-1.0.0-arm64.dmg` 一类路径写死在按钮上，实测：
  * `frontend-web/public/` 这个目录**根本不存在**，整个版本库里 0 个 `.dmg/.exe/.zip`
@@ -25,14 +26,11 @@ import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
  * 原先那句注释"把构建产物放进 public/downloads/ 即可生效"**也不是接线说明而是错的形状**：
  * 没有 Developer ID 签名与公证的包本来就不该由官网自助分发（macOS 会被 Gatekeeper 拦住），
  * 真要开放自助下载，先定的是签名与托管，不是往 public/ 里塞文件。
- * ⇒ 这里只如实说明状态。开放下载时要改的是这一段，同时门禁
+ * ⇒ 这里只如实说明状态。开放下载时要改的是 `RELEASE_STATUS`，同时门禁
  * `scripts/release_gate.py::web_artifact_link_gaps` 会验：**页面上每个安装包链接都必须有产地**
  * （动态拼接出来的链接也算没有产地——验不了就等于没有）。
  */
-const RELEASE: { available: false; note: string } = {
-  available: false,
-  note: "桌面端尚未公开发布，官网不提供下载",
-};
+import { RELEASE_STATUS } from "@/legal/siteLegal";
 
 type PlatformKey = "mac" | "windows";
 
@@ -116,7 +114,7 @@ export default function DownloadPage() {
             custom={2}
             className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
           >
-            桌面端尚未公开发布，官网暂不提供下载。 已为您识别当前系统为
+            {RELEASE_STATUS.downloadNote}。已为您识别当前系统为
             <span className="text-ink-primary font-medium">
               {recommended === "mac" ? " macOS" : " Windows"}
             </span>
@@ -165,7 +163,7 @@ export default function DownloadPage() {
                   {/* 状态而不是按钮：按钮按下去必须真拿得到东西（原来三个链接全指向
                       不存在的文件，作者点下去是 404，而页面一声不响） */}
                   <div className="mt-8 w-full rounded-full border border-line-2 bg-surface-2 px-4 py-3 text-center text-sm text-ink-secondary">
-                    {RELEASE.note}
+                    {RELEASE_STATUS.downloadNote}
                   </div>
                 </motion.div>
               );
@@ -205,7 +203,7 @@ export default function DownloadPage() {
               {
                 icon: <BrainCircuit className="h-5 w-5 text-brand-300" />,
                 title: "AI 写作助手",
-                desc: "流式对话续写、章节草稿、分析报告与一致性检查",
+                desc: "流式对话续写、写新章与改稿、结构与节奏分析",
               },
               {
                 icon: <Feather className="h-5 w-5 text-brand-300" />,
@@ -215,12 +213,12 @@ export default function DownloadPage() {
               {
                 icon: <BookOpen className="h-5 w-5 text-brand-300" />,
                 title: "大纲与思维导图",
-                desc: "章节细纲、模板与可视化导图高效规划",
+                desc: "故事弧与情节点、模板导入、可视化导图",
               },
               {
                 icon: <ShieldCheck className="h-5 w-5 text-brand-300" />,
                 title: "本地优先存储",
-                desc: "数据不出本机，版本历史每一稿都可追溯",
+                desc: "作品文件存在你自己的电脑上，每一稿都留版本可追溯",
               },
             ].map((item, index) => (
               <motion.div
@@ -313,7 +311,7 @@ export default function DownloadPage() {
               先把账号建好
             </h2>
             <p className="text-lg text-ink-secondary mb-10 max-w-xl mx-auto">
-              注册现在就能完成；桌面端开放下载后，登录这个账号即可使用完整的创作工作流。
+              {RELEASE_STATUS.createNote}
             </p>
             <Button
               variant="gradient"

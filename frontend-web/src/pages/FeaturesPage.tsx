@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
+import { RELEASE_STATUS } from "@/legal/siteLegal";
 
 /* ==================== 眉题（eyebrow） ==================== */
 const Eyebrow = ({ children }: { children: React.ReactNode }) => (
@@ -102,7 +103,10 @@ const HeroFeature = ({
       </div>
       <ul className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-3">
         {points.map((point) => (
-          <li key={point} className="flex items-center gap-2.5 text-sm md:text-[15px] text-ink-secondary">
+          <li
+            key={point}
+            className="flex items-center gap-2.5 text-sm md:text-[15px] text-ink-secondary"
+          >
             <span className="w-1 h-1 rounded-full bg-brand-400 flex-shrink-0" />
             {point}
           </li>
@@ -123,25 +127,26 @@ const heroFeatures = [
   },
   {
     icon: <BrainCircuit size={26} className="text-brand-300" />,
-    title: "角色塑造系统",
+    title: "角色与关系",
     description:
-      "七步框架深度刻画角色：身份、渴望、能力与行动冲突，AI 辅助让每个角色拥有独立人格与成长弧线。",
-    points: ["七步角色塑造框架", "AI 生成性格特征", "角色一致性检测"],
+      "角色卡、分类与关系由你自己维护；需要时 AI 按内置的角色设计方法论帮你补性格、语言风格与对话区分度。",
+    points: ["角色卡与分类管理", "关系逐条落到图谱", "角色现状从章节现算"],
   },
   {
     icon: <BookOpen size={26} className="text-brand-300" />,
-    title: "情节规划引擎",
+    title: "情节规划",
     description:
-      "从宏观故事弧到章节细纲，智能分析结构节奏与冲突张力，让每一章都紧扣主线、层层递进。",
-    points: ["多叙事结构模板", "章节细纲自动生成", "冲突与张力分析"],
+      "故事弧与情节点由你落笔，成体系的结构模板可以整份导入；梳理时 AI 会拆步骤做跨章分析，给出节奏与情绪曲线。",
+    points: ["多叙事结构模板", "故事弧与情节点", "结构与节奏分析"],
   },
 ];
 
 const gridFeatures = [
   {
     icon: <Globe size={22} className="text-brand-300" />,
-    title: "世界观构建",
-    description: "环境、社会、规则与历史体系化设计，AI 校验一致性，让世界真实可信。",
+    title: "世界观圣经",
+    description:
+      "环境、社会、规则与历史逐条登记；AI 从已写章节里提炼设定候选，你确认后才入库。",
   },
   {
     icon: <Network size={22} className="text-brand-300" />,
@@ -150,30 +155,44 @@ const gridFeatures = [
   },
   {
     icon: <FileText size={22} className="text-brand-300" />,
-    title: "章节细纲生成",
-    description: "场景、人物、情节、冲突逐层细化，创作前胸有成竹。",
+    title: "大纲与导图",
+    description: "大纲按层级组织，可视化导图展开看，模板整份导入后逐条改。",
   },
   {
     icon: <Zap size={22} className="text-brand-300" />,
-    title: "AI 内容生成",
-    description: "基于细纲生成正文，多风格、多语言，显著提升创作效率。",
+    title: "AI 成文与改稿",
+    description:
+      "在对话里让它写新章、改某一段；每改一稿都存版本，动过的地方能逐行回看。",
   },
   {
     icon: <Swords size={22} className="text-brand-300" />,
-    title: "矛盾体系构建",
-    description: "主次冲突、情感线索多层次设计，确保戏剧张力持续在线。",
+    title: "冲突体系",
+    description: "主次冲突与情感线索分层设计，逐条登记冲突的来龙去脉。",
   },
   {
     icon: <ShieldCheck size={22} className="text-brand-300" />,
-    title: "一致性检查",
-    description: "AI 自动发现情节漏洞与前后矛盾，给出专业修改建议，保证作品质量。",
+    title: "故事状态账本",
+    description:
+      "角色、地点、物品、势力的现状与未回收伏笔，从章节索引现算；写新章前先对照它。",
   },
 ];
 
 const steps = [
-  { number: "01", title: "创建作品", description: "设定类型与风格，明确创作方向" },
-  { number: "02", title: "构建世界", description: "设计世界观、角色与故事结构" },
-  { number: "03", title: "AI 创作", description: "借助 AI 将创意转化为精彩内容" },
+  {
+    number: "01",
+    title: "创建作品",
+    description: "设定类型与风格，明确创作方向",
+  },
+  {
+    number: "02",
+    title: "构建世界",
+    description: "设计世界观、角色与故事结构",
+  },
+  {
+    number: "03",
+    title: "AI 创作",
+    description: "借助 AI 将创意转化为精彩内容",
+  },
 ];
 
 /* ==================== 页面 ==================== */
@@ -219,8 +238,8 @@ export default function FeaturesPage() {
               custom={2}
               className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
             >
-              从世界观构建、角色塑造到章节生成与逻辑校验，
-              一站式 AI 创作工具，陪你完成从构想到成稿的每一程。
+              从世界观登记、角色管理到章节成文与状态账本， 一站式 AI
+              创作工具，陪你完成从构想到成稿的每一程。
             </motion.p>
             <motion.div
               variants={fadeUp}
@@ -233,7 +252,7 @@ export default function FeaturesPage() {
                 onClick={() => navigate("/auth/register")}
                 className="rounded-full w-full sm:w-auto px-8"
               >
-                免费开始创作
+                免费注册账号
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
               <Button
@@ -320,7 +339,9 @@ export default function FeaturesPage() {
                   <div className="text-6xl md:text-7xl font-semibold tracking-tight bg-gradient-to-b from-white/20 to-white/[0.02] bg-clip-text text-transparent">
                     {step.number}
                   </div>
-                  <h3 className="mt-4 text-xl font-semibold text-ink-primary">{step.title}</h3>
+                  <h3 className="mt-4 text-xl font-semibold text-ink-primary">
+                    {step.title}
+                  </h3>
                   <p className="mt-2 text-ink-secondary">{step.description}</p>
                   {index < steps.length - 1 && (
                     <ChevronRight
@@ -349,7 +370,7 @@ export default function FeaturesPage() {
                 现在，开始你的下一部作品
               </h2>
               <p className="mt-6 text-lg text-ink-secondary max-w-xl mx-auto">
-                免费注册，即刻体验完整的 AI 创作工作流。
+                {RELEASE_STATUS.createNote}
               </p>
               <div className="mt-10 flex flex-col sm:flex-row gap-4 justify-center">
                 <Button
@@ -364,10 +385,10 @@ export default function FeaturesPage() {
                 <Button
                   variant="outline"
                   size="xl"
-                  onClick={() => navigate("/features")}
+                  onClick={() => navigate("/download")}
                   className="rounded-full border-line-2 text-white hover:bg-surface-3 hover:text-white w-full sm:w-auto"
                 >
-                  了解全部功能
+                  看桌面端状态
                 </Button>
               </div>
             </div>

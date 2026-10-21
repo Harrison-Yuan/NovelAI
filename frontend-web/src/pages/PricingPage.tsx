@@ -1,105 +1,113 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { PricingCard, type PricingPlan } from "@/components/ui/pricing-card";
 import { fadeUp, VIEWPORT_ONCE } from "@/lib/motion";
 import { getPlanPrices } from "@/api/payment";
+import { Check } from "lucide-react";
 
 /**
- * 页面上的**文案**（标题、描述、功能清单、按钮）住在这里；
- * **价格不住在这里**（v4.2）：以前这里硬编码了一份 49/39、199/159，
- * 付款页又硬编码了 49/468、199/1908，后端 `PLAN_PRICES` 是第三份 39.99/399.99
- * ⇒ 三个产地，而最终收多少钱由 URL 上的 `?amount=` 说了算。
+ * 页面上的**文案**（标题、说明、按钮）住在这里；**价格不住在这里**（v4.2）：
+ * 以前这里硬编码了一份 49/39、199/159，付款页又硬编码了 49/468、199/1908，
+ * 后端 `PLAN_PRICES` 是第三份 39.99/399.99 ⇒ 三个产地，而最终收多少钱由 URL 上的 `?amount=` 说了算。
  * 现在金额只有一个产地：`GET /payment/plans`。取不到价格就宁可空着，不"先写一个数"。
- * ⚠️ 下面那份 features 清单里的额度/知识图谱/团队协作等**还没有对应实现**，
- * 属上线清单 L1-1"把卖点定真"那一格——本轮只统一价格产地，文案没动。
+ *
+ * 🔴 v4.7 撤掉了这里卖的**能力**。原先每张卡片列着"每月5000字AI写作额度""知识图谱"
+ * "自定义类型与文风""AI 一致性检查"，下面是四条 FAQ（随时升降级、可购买额外额度、
+ * 在账单页面申请发票）——实测结果（逐项读码，不是推测）：
+ * · 字数额度/配额闸门：全后端**零判定点**，5000/50000/200000 这三个数字在代码里不存在；
+ * · 档位与功能绑定：没有 `has_feature`/`require_plan` 这类东西，`get_active_subscription` 零调用方
+ *   ⇒ 付费不解锁任何能力；
+ * · 发票入口 / 账单页 / 升降级通路：路由表里没有 `billing`、没有 `subscription`，后端无对应端点；
+ * · 场景管理、自定义类型与文风（只有零消费者的字段与 Schema）、AI 一致性检查：无实现产地。
+ * ⇒ 那些不是"卖点写得激进"，是**对外谎**，而且与刚写下的服务条款第 6 节直接互相打脸
+ *   （条款承认"档位还不与任何功能限制绑定"）。
+ * ⇒ 现在这里只列**全站已实现的能力**（不按档分配，因为今天什么都不按档分配），
+ *   每一项都能在代码里指出产地——封条是 `test_every_pricing_capability_has_a_code_origin`，
+ *   写不出产地的那一项就不要往这里加。
+ * ⇒ **支付引导一并撤掉**（同一刀的后半）：两张付费卡的按钮原本直连 `/payment` 下单，
+ *   而下单改变的只有账单——收钱买一个今天兑现不了的差异是不可逆损失。按钮换成一句状态
+ *   （`pricing-card.tsx::UPGRADE_UNAVAILABLE`），`action: "pay"` 整条删掉。
+ *   `/payment`、`/payment/callback` 路由与后端支付通路**保留**：将来判定点做出来，
+ *   接回来的是那个按钮，不是这句话。
  */
 interface PlanCopy {
   id: string;
   title: string;
   description: string;
-  features: string[];
-  buttonText: string;
-  action: "register" | "pay";
+  /**
+   * 这一档**今天实际给到什么**——不是卖点清单。
+   * v4.7 撤掉了原先的 `features`：那些条目（每月 N 字额度、无限角色、知识图谱、
+   * 自定义类型与文风、AI 一致性检查）在后端找不到任何判定点或实现产地，
+   * 而按档位列本身就假设"档位会解锁不同的东西"——那件事不存在（服务条款第 6 节承认了）。
+   */
+  status: string;
+  /** 只有 `action === "register"` 会用上这句（付费两档展示的是状态，不是按钮）。 */
+  buttonText?: string;
+  /** 与 `PricingPlan.action` 同一套取值；v4.7 撤掉了 `"pay"`。 */
+  action: "register" | "unavailable";
   buttonVariant: "default" | "outline" | "gradient";
   highlighted?: boolean;
 }
+
+/**
+ * 全站已实现的能力。⚠️ **不按档分配**：后端没有任何"按套餐解锁功能"的判定点
+ * （没有 `has_feature`/`require_plan` 一类东西，`get_active_subscription` 零调用方），
+ * 所以今天三档用的是同一套能力。等卖点定真（L1-1）+ 额度闸门做出来（L0-6）之后，
+ * 这份清单才可以按档拆——而拆的前提是先有那个判定点，不是先写文案。
+ *
+ * 每一项都必须能在代码里指出产地，产地表住在
+ * `backend/tests/test_release_gate.py::PRICING_CAPABILITIES`，判据三个方向都钉：
+ * 这里多写一项（表里认领不上、代码里找不到产地）红，表里有而这里不列了红，
+ * 代码里那个产地被删/改名而这里还列着也红。
+ */
+const IMPLEMENTED_CAPABILITIES = [
+  "本地作品存储：正文与历史版本都在你自己电脑上",
+  "角色与设定管理",
+  "伏笔与冲突追踪",
+  "世界观与力量体系",
+  "章节版本历史与回退",
+  "人物关系图谱",
+  "快速起名",
+  "结构与节奏分析",
+  "文风基线测量",
+  "大纲管理与模板导入",
+  "AI 写作助手（妙笔）",
+];
 
 const planCopy: PlanCopy[] = [
   {
     id: "free",
     title: "免费版",
     description: "适合个人尝试和轻度使用",
-    features: [
-      "每月5000字AI写作额度",
-      "基础写作建议",
-      "角色与场景管理",
-      "伏笔与冲突管理",
-      "本地项目存储",
-    ],
-    buttonText: "开始使用",
+    status: "包含下面全部已实现能力（所有账号同一套）",
+    buttonText: "免费注册账号",
     action: "register",
     buttonVariant: "outline",
   },
   {
     id: "pro",
     title: "专业版",
-    description: "适合专业作家和创作团队",
-    features: [
-      "每月50000字AI写作额度",
-      "高级写作建议与分析",
-      "无限角色、伏笔、冲突与世界观",
-      "大纲生成与思维导图",
-      "版本历史管理",
-      "知识图谱",
-      "快速起名工具",
-    ],
-    buttonText: "升级专业版",
-    action: "pay",
+    description: "适合长期写作的个人作者",
+    status: "与免费版同一套能力，付费不额外解锁功能",
+    // v4.7 撤掉支付引导：这一档原先的按钮直连 `/payment` 下单，而实测付费不解锁任何东西
+    // （没有按套餐解锁的判定点、没有额度闸门）——收钱买一个今天不存在的差异，
+    // 是不可逆损失加静默错误。要做成真的是先写那个判定点（L0-6），不是先摆按钮。
+    action: "unavailable",
     buttonVariant: "gradient",
     highlighted: true,
   },
   {
     id: "enterprise",
     title: "企业版",
-    description: "适合出版社和大型创作团队",
-    features: [
-      "每月200000字AI写作额度",
-      "专业版全部功能",
-      "深度数据分析报告",
-      "自定义类型与文风",
-      "AI 一致性检查",
-    ],
-    // 原先这一档的按钮写着"联系我们"、跳 /contact——那条路由不存在，于是"企业版"唯一
-    // 的对外通路是一个断链。企业版有服务端定价，所以按钮改成真能走的那条：下单。
-    // 要做销售洽谈，得先有一个真的受理渠道（邮箱/表单），那之前不摆一个点了什么都没发生的按钮。
-    buttonText: "升级企业版",
-    action: "pay",
+    description: "适合工作室与出版机构",
+    status: "与免费版同一套能力；批量席位与协作还没做",
+    // 这一档原先的按钮经历"联系我们→/contact 断链→下单"三次改口；现在三档统一：
+    // 没有真通路就只说状态。要做销售洽谈，得先有一个真的受理渠道（邮箱/表单）。
+    action: "unavailable",
     buttonVariant: "outline",
-  },
-];
-
-const faqItems = [
-  {
-    question: "如何选择合适的方案？",
-    answer:
-      "根据您的创作需求和使用频率选择。如果您是初次尝试，可以先使用免费版；对于经常创作的用户，推荐选择专业版以获得更多功能和配额。",
-  },
-  {
-    question: "可以随时更改方案吗？",
-    answer:
-      "是的，您可以随时升级或降级您的方案。升级后立即生效，降级将在当前计费周期结束后生效。",
-  },
-  {
-    question: "超出写作额度怎么办？",
-    answer:
-      "您可以选择购买额外的写作额度，或者等待下个月额度重置。我们也提供自定义企业方案，可以根据您的需求调整额度。",
-  },
-  {
-    question: "如何获取发票？",
-    answer:
-      "专业版和企业版用户可以在账单页面申请开具发票。我们支持增值税专用发票和普通发票，一般在申请后3个工作日内开具。",
   },
 ];
 
@@ -179,8 +187,8 @@ export default function PricingPage() {
             custom={1}
             className="mt-8 text-lg md:text-2xl text-ink-secondary leading-relaxed max-w-2xl mx-auto"
           >
-            我们提供灵活的定价方案，满足不同创作者的需求。
-            从个人创作到企业团队，总有一款适合您。
+            三档定价，今天给到的是同一套能力，因此暂不开放升级。
+            把「哪一档给什么」写在卡片上会是不实陈述——后端还没有「按套餐解锁功能」这件事。
           </motion.p>
 
           {/* 计费方式切换 */}
@@ -233,43 +241,65 @@ export default function PricingPage() {
         </div>
       </section>
 
-      {/* 常见问题区域 */}
-      <section className="relative px-6 pb-28 md:pb-40">
+      {/* 已实现能力（全站一份，不按档分配） */}
+      <section className="relative px-6 pb-20 md:pb-28">
         <div className="max-w-5xl mx-auto pt-12 border-t border-line-1">
           <motion.div
             initial="hidden"
             whileInView="visible"
             viewport={VIEWPORT_ONCE}
-            className="text-center mb-16"
+            className="mb-12"
           >
             <motion.h2
               variants={fadeUp}
               custom={0}
               className="text-section font-semibold tracking-tight bg-brand-gradient bg-clip-text text-transparent"
             >
-              常见问题
+              今天已经实现的能力
             </motion.h2>
+            <motion.p
+              variants={fadeUp}
+              custom={1}
+              className="mt-4 text-sm md:text-base text-ink-secondary leading-relaxed max-w-3xl"
+            >
+              下面这一份是所有账号共用的清单。它不按档分配，因为后端还没有
+              「按套餐解锁功能」这件事——一份按档位拆开的能力表，会是在卖不存在的东西。
+            </motion.p>
           </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
-            {faqItems.map((item, index) => (
-              <motion.div
-                key={item.question}
+          <ul className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3">
+            {IMPLEMENTED_CAPABILITIES.map((capability, index) => (
+              <motion.li
+                key={capability}
                 initial="hidden"
                 whileInView="visible"
                 viewport={VIEWPORT_ONCE}
                 variants={fadeUp}
                 custom={index}
-                className="rounded-apple border border-line-1 bg-surface-1 p-7 md:p-8 transition-all duration-300 hover:border-line-2 hover:bg-surface-2"
+                className="flex items-start"
               >
-                <h3 className="text-lg font-semibold tracking-tight text-ink-primary mb-2">
-                  {item.question}
-                </h3>
-                <p className="text-sm text-ink-secondary leading-relaxed">
-                  {item.answer}
-                </p>
-              </motion.div>
+                <Check className="h-5 w-5 text-brand-400 mr-2 mt-0.5 flex-shrink-0" />
+                <span className="text-ink-secondary text-sm">{capability}</span>
+              </motion.li>
             ))}
+          </ul>
+
+          {/*
+            原先这里是四条「常见问题」：随时升降级、超额可购买额外额度、在账单页面申请发票。
+            实测：升降级没有任何通路（路由表里没有 billing/subscription，后端没有变更端点）、
+            字数额度连闸门都不存在（L0-6）、发票入口不存在（服务条款第 6 节自己承认了）。
+            ⇒ 撤掉整块，不逐条改措辞：一段以「答疑」为形式的功能介绍，
+               每条都在替不存在的东西背书。要讲的规定都在服务条款里，那里只有一个产地。
+          */}
+          <div className="mt-14 pt-8 border-t border-line-1">
+            <p className="text-sm text-ink-secondary leading-relaxed max-w-3xl">
+              付费档位与功能/用量的绑定还没实现，所以这一页当前不开放升级：没有判定点之前收钱，
+              收到的是一个今天兑现不了的差异。计费周期、退款、发票这些当前版本实际能做到什么，写在
+              <Link to="/terms" className="text-ink-primary underline mx-1">
+                服务条款第 6 节与第 8 节
+              </Link>
+              ——那些话只在那里写一次，这里不再复述一遍（两处散文迟早漂开，而漂开的那一处照样对外生效）。
+            </p>
           </div>
         </div>
       </section>

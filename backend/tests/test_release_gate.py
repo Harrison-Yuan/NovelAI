@@ -1632,3 +1632,212 @@ def test_the_policy_date_moves_with_the_policy_text() -> None:
     assert declared >= latest, (
         f"对外文本最后一次改动在 {latest}，而页首日期还写着 {declared} ⇒ 改了正文没改日期"
     )
+
+
+# ═══════════════════════════════════════════════════════════
+# N · 定价页卖的每一项能力，代码里都得有实现产地（v4.7）
+# ═══════════════════════════════════════════════════════════
+
+#: 定价页"今天已经实现的能力"那一份清单 → 它在代码里的产地符号。
+#: 这张表是 v4.7 那批对外谎的固化：原先三张卡片按档列着"每月5000字AI写作额度"
+#: "无限角色、伏笔、冲突与世界观""自定义类型与文风""AI 一致性检查"，而实测：
+#: 全后端零 entitlement 判定点（付费不解锁任何东西）、零字数闸门（那三个数字在代码里不存在）、
+#: 一致性检查的枚举值因"从未有检查函数产出"被删过（`services/quality/types.py` 里还写着这段自证）。
+#: ⚠️ 符号要挑**会被执行的那一处**（端点函数名、模型类名、工具变量名），别挑同名的注释或字符串。
+PRICING_CAPABILITIES = {
+    "本地作品存储": "PROJECTS_ROOT",
+    "角色与设定管理": "create_character",
+    "伏笔与冲突追踪": "Foreshadowing",
+    "世界观与力量体系": "power_systems",
+    "章节版本历史与回退": "save_version",
+    "人物关系图谱": "get_graph_relationships",
+    "快速起名": "generate_names",
+    "结构与节奏分析": "analyze_structure_tool",
+    "文风基线测量": "StyleFeatures",
+    "大纲管理与模板导入": "LocalTemplateService",
+    "AI 写作助手": "ws_agent",
+}
+
+#: 撤掉的那批卖点：它们没有产地，所以不许回到任何一页的文案里（额度类尤其——它直接连着收多少钱）。
+#: v4.7 首跑这条判据就外溢抓到 Features/Download/Home 三页还在卖同一批话，于是把撤掉的措辞逐条登记：
+#: · 一致性检查/一致性检测/逻辑校验 —— `services/quality/debt.py` 与 `types.py` 里自证着"评估逻辑
+#:   一致性"那条链已删（判据把模型的沉默当有问题），跨章一致性从来不是一个检查函数。
+#: · 章节细纲自动生成/细纲 —— 后端零"生成"端点；`schemas/outline.py` 里的 `OutlineGeneration*`
+#:   三个类只有彼此引用、无任何消费者（L0-4 待删），原先那句卖点信的就是这份看起来存在的形状。
+#: · 分析报告 —— `analyze_structure` 是 agent 调用的工具，产出进对话，没有任何"报告"产物与页面。
+#: · 七步 —— 内置《角色设计方法论》写的是"角色设计三步"（`writing_references/character-design.md`）。
+#: · 多语言 —— 全站没有 i18n，输出语言不是产品能力。
+#: · 数据不出本机 —— 与隐私政策第 3 节直接打脸：正文与设定要发给模型服务商才生成得出来。
+#: ⚠️ 射程边界：这张表认字面。改个说法（"AI 帮你把关逻辑"）它就看不见——语义对账要靠人读。
+RETIRED_SELLING_POINTS = (
+    "写作额度",  # 覆盖"AI写作额度"
+    "一致性检查",
+    "一致性检测",
+    "逻辑校验",
+    "自定义类型与文风",
+    "分析报告",  # 覆盖"深度数据分析报告"
+    "细纲",
+    "七步",
+    "多语言",
+    "数据不出本机",
+    "场景管理",
+    "无限角色",
+)
+
+_CAPABILITY_ARRAY_RE = re.compile(
+    r"const IMPLEMENTED_CAPABILITIES\s*=\s*\[(.*?)\];", re.S
+)
+
+
+def _pricing_capability_list() -> List[str]:
+    """取出定价页那份能力清单（按字符串字面量逐条）。"""
+    text = (WEB_ROOT / "src" / "pages" / "PricingPage.tsx").read_text(encoding="utf-8")
+    match = _CAPABILITY_ARRAY_RE.search(text)
+    assert match, (
+        "定价页里找不到 `IMPLEMENTED_CAPABILITIES` 这份清单——"
+        "它换了形状或整块删了，这条判据看不见卖点在说什么"
+    )
+    items = re.findall(r'"([^"]+)"', match.group(1))
+    assert items, "能力清单是空的：要么页面不再宣传任何能力（那这条判据该跟着改），要么解析失败"
+    return items
+
+
+def _web_code_lines() -> List[tuple]:
+    """官网源码（`frontend-web/src`）里每一个 `(相对路径, 行号, 代码行)`，整行注释已去掉。
+
+    N02 与 N03 扫的是同一个面、同一套注释约定；各写一份循环，漂开的那一份照样在判。
+    """
+    scan = WEB_ROOT / "src"
+    rows: List[tuple] = []
+    for ts in sorted(list(scan.rglob("*.ts")) + list(scan.rglob("*.tsx"))):
+        rel = str(ts.relative_to(scan))
+        for lineno, line in enumerate(ts.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if gate.is_comment_line(line):
+                continue
+            rows.append((rel, lineno, line))
+    return rows
+
+
+def _frontend_electron_source() -> str:
+    electron = ROOT / "frontend-electron" / "src"
+    return "\n".join(
+        "\n".join(_code_lines(p.read_text(encoding="utf-8", errors="ignore")))
+        for p in sorted(list(electron.rglob("*.ts")) + list(electron.rglob("*.tsx")))
+    )
+
+
+def test_every_pricing_capability_has_a_code_origin() -> None:
+    """定价页写的每一项能力，都能在前后端源码里指出一个真存在的符号（双向对账）。
+
+    方向一（这里多写一项）：新增卖点而代码里找不到产地 ⇒ 红。本轮的额度/一致性检查就是这种。
+    方向二（表里有而页面不列）：能力被撤下而产地表没跟着删 ⇒ 也红（那张表不许攒尸体）。
+    方向三（页面列了而表里根本没这项）：也红。v4.7 变异验证先打出这个洞——原先两向都是
+    **从表出发**去查页面，于是"往页面加一条表里没有的新卖点"打得是空气：判据看不见它，
+    也就无从判断它有没有产地。每一项都必须能在表里认领一项，认领不上就是没有产地。
+    """
+    listing = _pricing_capability_list()
+    haystack = _backend_source() + "\n" + _frontend_electron_source()
+
+    unbacked = [
+        f"{name}（要求符号 {symbol!r}）"
+        for name, symbol in PRICING_CAPABILITIES.items()
+        if not any(name in item for item in listing)
+    ] + [
+        f"页面写着 {item!r}，而产地表里没有这一项（新卖点必须先有产地，不是先有文案）"
+        for item in listing
+        if not any(name in item for name in PRICING_CAPABILITIES)
+    ] + [
+        f"{name}（页面列了，要求符号 {symbol!r} 在代码里找不到）"
+        for name, symbol in PRICING_CAPABILITIES.items()
+        if any(name in item for item in listing) and symbol not in haystack
+    ]
+    assert not unbacked, "定价页的能力清单与代码对不上：\n  " + "\n  ".join(unbacked)
+
+
+def test_the_website_no_longer_sells_unbacked_capabilities() -> None:
+    """撤掉的那批卖点不许回来（含"额度"这类直接连着收钱的词）。
+
+    扫的是整个官网源码，不只是定价页——下一个页面也可能顺手写一句"每月 N 字"。
+    整行注释不算（这里原样记着撤掉了什么，那些不是对外承诺）。
+    """
+    offenders = [
+        f"{rel}:{lineno} {[w for w in RETIRED_SELLING_POINTS if w in line]} → {line.strip()[:60]}"
+        for rel, lineno, line in _web_code_lines()
+        if any(word in line for word in RETIRED_SELLING_POINTS)
+    ]
+    assert not offenders, (
+        "官网又在卖没有产地的能力（要做成真的是先写判定点，不是先写文案）：\n  "
+        + "\n  ".join(offenders)
+    )
+
+
+#: 讲"今天能不能用上这款产品"的那句话，产地只有一个：`src/legal/siteLegal.ts::RELEASE_STATUS`。
+#: v4.7 实测：网页端没有任何作品功能（`HomePage` 那句注释自己写着）、桌面端没有任何安装包
+#: （`public/` 不存在、版本库里 0 个 `.dmg/.exe/.zip`），而这件事原先在四处各写各的：
+#: Features 写"免费注册，即刻体验完整的 AI 创作工作流"、Home 写"立即注册，体验AI辅助创作的魅力"
+#: 和"离线开箱即用"、下载页写"尚未公开发布"、支付回调页写"现在可以享受全部高级功能了"。
+#: ⇒ 同一句对外承诺散在多处，改一处忘一处就是互相打脸（安装包那条 v4.2 已经收过一次）。
+#: ⚠️ 射程：认字面。换一种说法（"现在就能开始写"）它看不见；但改口必须从那一处改，
+#:    一处改口与四处各自改口，可控性不是一个量级。
+AVAILABILITY_CLAIMS = (
+    "即刻体验",
+    "即可体验",
+    "开箱即用",
+    "离线",
+    "享受全部高级功能",
+    "尚未公开发布",
+    "不提供下载",
+)
+
+_AVAILABILITY_ORIGIN = "legal/siteLegal.ts"
+#: 讲可用性的三页（定价页讲的是档位，不在这一件事里）
+_AVAILABILITY_PAGES = ("pages/HomePage.tsx", "pages/FeaturesPage.tsx", "pages/DownloadPage.tsx")
+#: 状态位只认行首：产地文件的说明文字里也写着 `available: false`，那一句不是字段
+_AVAILABLE_RE = re.compile(r"^\s*available:\s*(true|false)\s*,")
+
+
+def test_the_availability_story_has_exactly_one_origin() -> None:
+    """可用性那句话只许住在 `RELEASE_STATUS` 里，用它的那几页必须从这个产地取。
+
+    三个方向都钉：别处自己写一句（红）、页面绕开产地硬写（红）、
+    产地把状态位翻成"已发布"而盘上没有交付物（红）。
+    """
+    rows = _web_code_lines()
+
+    elsewhere = [
+        f"{rel}:{lineno} {line.strip()[:60]}"
+        for rel, lineno, line in rows
+        if rel != _AVAILABILITY_ORIGIN and any(word in line for word in AVAILABILITY_CLAIMS)
+    ]
+    assert not elsewhere, (
+        "这句话又出现在产地之外了（四处各写一次，就会有一处忘了改）：\n  " + "\n  ".join(elsewhere)
+    )
+
+    per_file: dict = {}
+    for rel, _, line in rows:
+        per_file.setdefault(rel, []).append(line)
+    not_wired = [
+        page
+        for page in _AVAILABILITY_PAGES
+        if not any("RELEASE_STATUS." in line for line in per_file.get(page, []))
+    ]
+    assert not not_wired, "这几页不再从 RELEASE_STATUS 取那句话了：\n  " + "\n  ".join(not_wired)
+
+    # 第三个方向：状态位与交付物对齐。取它要用**行首锚定**——产地那段说明文字里也写着
+    # `available: false`，用全文 `in` 判断会在字段被删掉时照样"读得到"（测量工具先怀疑自己）。
+    flags = [
+        match.group(1)
+        for rel, _, line in rows
+        if rel == _AVAILABILITY_ORIGIN and (match := _AVAILABLE_RE.match(line))
+    ]
+    assert len(flags) == 1, (
+        f"`{_AVAILABILITY_ORIGIN}` 里的 available 这一位取到 {len(flags)} 个（要正好 1 个）："
+        "字段改名、复制成两份或被注释掉，这条判据就看不见状态位了"
+    )
+    if flags == ["true"]:
+        packs_dir = WEB_ROOT / "public" / "downloads"
+        packs = list(packs_dir.glob("*")) if packs_dir.is_dir() else []
+        assert packs, (
+            "RELEASE_STATUS.available 被翻成 true，而 public/downloads/ 里没有任何交付物"
+            " ⇒ 状态位在替不存在的东西背书（先有包与签名，再翻这一位）"
+        )

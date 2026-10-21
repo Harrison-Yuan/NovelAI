@@ -1,6 +1,5 @@
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import { Check } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -21,14 +20,32 @@ export interface PricingPlan {
   /** 价格来自服务端 `GET /payment/plans`；**取不到就是 null**（页面宁可空着，不写一个猜的数）。 */
   price: Record<string, number> | null;
   description: string;
-  features: string[];
-  buttonText: string;
-  /** 按钮按下真的去做什么。原先这里靠 `buttonText === "联系我们"` 这类**文案匹配**决定跳哪，
-   *  改一个字就换一条通路（而那条通路可以是根本不存在的页面）⇒ 动作是行为，不是文案。 */
-  action: "register" | "pay";
+  /**
+   * 这一档今天实际给到什么——一句实话，不是卖点清单。
+   * v4.7 撤掉了原先的 `features: string[]`：那张表按档列着"每月 N 字额度""无限角色"
+   * "AI 一致性检查"，而这些在后端**没有判定点也没有实现**（付费不解锁任何东西）。
+   * 能力清单搬到了定价页正文里，全站一份；判据要求每一项都能在代码里指出产地
+   * （`tests/test_release_gate.py::test_every_pricing_capability_has_a_code_origin`）。
+   */
+  status: string;
+  /** 只有 `action === "register"` 会真画一个按钮，那时这句才用得上。 */
+  buttonText?: string;
+  /**
+   * 这一档今天按下去真能完成的那一步。原先这里是 `"pay"` —— 按钮直连 `/payment` 下单，
+   * 而实测付费不解锁任何能力（没有按套餐解锁的判定点、没有额度闸门）：
+   * v4.7 撤掉支付引导，`"pay"` 整条删掉。开放升级时先做那个判定点，再把这一位改回去。
+   */
+  action: "register" | "unavailable";
   buttonVariant: "default" | "outline" | "gradient";
   highlighted?: boolean;
 }
+
+/**
+ * 不开放升级时展示的那句状态（两个付费档共用一个产地）。
+ * 形状沿用下载页：按钮按下去必须真拿得到东西，拿不到就只如实说明状态。
+ */
+const UPGRADE_UNAVAILABLE =
+  "当前不开放升级：付费还不解锁任何能力（见服务条款第 6 节）";
 
 interface PricingCardProps {
   plan: PricingPlan;
@@ -40,11 +57,7 @@ export function PricingCard({ plan, yearly, index }: PricingCardProps) {
   const navigate = useNavigate();
 
   const handleClick = () => {
-    if (plan.action === "register") {
-      navigate("/auth/register");
-      return;
-    }
-    navigate(`/payment?plan=${plan.id}&cycle=${yearly ? "yearly" : "monthly"}`);
+    navigate("/auth/register");
   };
 
   return (
@@ -98,33 +111,39 @@ export function PricingCard({ plan, yearly, index }: PricingCardProps) {
             )}
           </div>
 
-          <ul className="space-y-3 mb-6">
-            {plan.features.map((feature) => (
-              <li key={feature} className="flex items-start">
-                <Check className="h-5 w-5 text-brand-400 mr-2 mt-0.5 flex-shrink-0" />
-                <span className="text-ink-secondary text-sm">{feature}</span>
-              </li>
-            ))}
-          </ul>
+          {/*
+            一句"这一档今天实际给到什么"。原先这里渲染的是一张带 ✓ 的 features 表，
+            按档列着不存在的额度与能力——✓ 号会把一句话变成"已交付"的样子。
+          */}
+          <p className="text-sm text-ink-tertiary leading-relaxed mb-6 text-center">
+            {plan.status}
+          </p>
         </CardContent>
         <CardFooter>
-          <Button
-            onClick={handleClick}
-            variant={
-              plan.buttonVariant === "gradient"
-                ? "gradient"
-                : plan.buttonVariant === "outline"
-                  ? "outline"
-                  : "default"
-            }
-            className={cn(
-              "w-full rounded-full",
-              plan.buttonVariant === "outline" &&
-                "border-line-2 text-white hover:bg-surface-3 hover:text-white",
-            )}
-          >
-            {plan.buttonText}
-          </Button>
+          {plan.action === "register" ? (
+            <Button
+              onClick={handleClick}
+              variant={
+                plan.buttonVariant === "gradient"
+                  ? "gradient"
+                  : plan.buttonVariant === "outline"
+                    ? "outline"
+                    : "default"
+              }
+              className={cn(
+                "w-full rounded-full",
+                plan.buttonVariant === "outline" &&
+                  "border-line-2 text-white hover:bg-surface-3 hover:text-white",
+              )}
+            >
+              {plan.buttonText}
+            </Button>
+          ) : (
+            // 状态而不是按钮：付费今天还不解锁任何东西，那就不能摆一个会把人带去下单的按钮
+            <div className="w-full rounded-full border border-line-2 bg-surface-2 px-4 py-3 text-center text-sm text-ink-secondary">
+              {UPGRADE_UNAVAILABLE}
+            </div>
+          )}
         </CardFooter>
       </Card>
     </motion.div>

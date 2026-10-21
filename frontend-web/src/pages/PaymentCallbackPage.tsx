@@ -1,15 +1,31 @@
 import { useState, useEffect } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { CheckCircle2, XCircle, Loader2, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { scaleIn } from "@/lib/motion";
-import { getPaymentStatus, PaymentStatus as ApiPaymentStatus } from "../api/payment";
+import {
+  getPaymentStatus,
+  PaymentStatus as ApiPaymentStatus,
+} from "../api/payment";
+import { LEGAL_ROUTES } from "@/legal/siteLegal";
+
+/**
+ * 支付回调页的三个状态语。v4.7 改口（原先这里也是对外谎的一处）：
+ * · 成功那句写着"现在可以享受全部高级功能了！"——付费不解锁任何东西（没有按套餐解锁的判定点），
+ *   那句话是在替不存在的东西背书；现在只陈述"这笔订单已记录"，能做什么交回服务条款第 6 节。
+ * · 失败那句写着"联系客服获取帮助"——当前版本没有在线客服、工单或已公布的受理邮箱
+ *   （服务条款第 8 节自己承认了），所以不指一条不存在的通路。
+ * · 成功后的按钮原先写着"开始创作"并 `navigate("/")`：网页端没有创作工作区，
+ *   那句话按下去到不了那件事。现在按钮只做它真能做的事：回到首页。
+ */
 
 export default function PaymentCallbackPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [status, setStatus] = useState<"success" | "pending" | "failed" | "loading">("loading");
+  const [status, setStatus] = useState<
+    "success" | "pending" | "failed" | "loading"
+  >("loading");
   const [orderId, setOrderId] = useState("");
 
   // 从URL中获取支付相关参数
@@ -58,10 +74,10 @@ export default function PaymentCallbackPage() {
               status === "success"
                 ? "rgba(34, 197, 94, 0.08)"
                 : status === "pending"
-                ? "rgba(250, 204, 21, 0.08)"
-                : status === "failed"
-                ? "rgba(239, 68, 68, 0.08)"
-                : "rgba(99, 102, 241, 0.08)",
+                  ? "rgba(250, 204, 21, 0.08)"
+                  : status === "failed"
+                    ? "rgba(239, 68, 68, 0.08)"
+                    : "rgba(99, 102, 241, 0.08)",
           }}
         />
       </div>
@@ -96,9 +112,19 @@ export default function PaymentCallbackPage() {
         </h1>
 
         <p className="text-sm text-ink-secondary leading-relaxed mb-8">
-          {status === "success" && "您的订阅已经生效，现在可以享受全部高级功能了！"}
-          {status === "pending" && "我们正在确认您的支付状态，这可能需要一点时间..."}
-          {status === "failed" && "很抱歉，支付过程中出现了问题。请重新尝试或联系客服获取帮助。"}
+          {status === "success" && (
+            <>
+              支付已完成，这笔订单我们已经记录。这一档当前能做什么、计费与退款怎么处理，写在
+              <Link to={LEGAL_ROUTES.terms} className="underline mx-1">
+                服务条款第 6 节
+              </Link>
+              ，这里不复述。
+            </>
+          )}
+          {status === "pending" &&
+            "我们正在确认您的支付状态，这可能需要一点时间..."}
+          {status === "failed" &&
+            "支付未完成，我们没有收到这笔款项。可以稍后重新尝试；当前版本没有在线客服或工单，因此这里不承诺任何响应时限。"}
           {status === "loading" && "请稍候..."}
         </p>
 
@@ -111,7 +137,7 @@ export default function PaymentCallbackPage() {
               className="w-full rounded-full"
               onClick={() => navigate("/")}
             >
-              开始创作
+              回到首页
             </Button>
           )}
 
@@ -149,9 +175,7 @@ export default function PaymentCallbackPage() {
         {/* 订单信息 */}
         {orderId && (status === "success" || status === "pending") && (
           <div className="mt-6 pt-5 border-t border-line-1">
-            <p className="text-xs text-ink-tertiary">
-              订单号: {orderId}
-            </p>
+            <p className="text-xs text-ink-tertiary">订单号: {orderId}</p>
           </div>
         )}
       </motion.div>
