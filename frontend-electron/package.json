@@ -81,6 +81,7 @@
   "build": {
     "appId": "com.ainovel.editor",
     "productName": "AINovel Editor",
+    "artifactName": "AINovelEditor-${version}-${arch}.${ext}",
     "directories": {
       "output": "dist-electron"
     },
@@ -101,7 +102,6 @@
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
-        "dmg",
         "zip"
       ],
       "icon": "resources/icon.icns"

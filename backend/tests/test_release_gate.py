@@ -39,6 +39,13 @@
    同一族已经咬过一次（`4f3f69ade` 给 `frontend-electron/src/lib` 加了反向豁免，病根留着）。
    ⇒ 两条判据：**源码根里不许存在被忽略且未跟踪的文件**（`ignored_source_gaps`），
    以及**打包前工作区必须干净**（`uncommitted_changes`——它同时回答"这个包对应哪个 commit"）。
+
+⑩ **产物名/目录/版本的产地**（v4.10，P 组）：打包脚本对成功的判定是"输出目录存在"、
+   对结果的报告是对目录做无条件 glob——目录被历次残留撑着（盘上实测躺着 10-15 与 10-16 两个
+   zip），于是"本次打包结果"念出来的是分不清新旧的清单。⇒ 判定必须立在**本次进程产出的**
+   东西上（时间戳），文件名/版本/目录必须在仓内声明并由脚本**从同一产地读**，
+   报告的扩展名射程必须与配置声明的 target 对账（`dmg` 在 target 里躺了 11 个月、
+   盘上 0 个实测产物，就是这条判据要拦的形状）。
 """
 
 import ast
@@ -2015,4 +2022,166 @@ def test_the_chapter_version_source_labels_reconcile_both_ways() -> None:
     assert not unproduced, (
         "登记册里攒了尸体：这些值除了登记本身，后端代码里已经没有任何地方再写它：\n  "
         + "\n  ".join(unproduced)
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# P 组（v4.10）：交付通道的"产物名 / 目录 / 版本要有产地"（L0-4）
+# ═══════════════════════════════════════════════════════════
+
+PACKAGE_JSON = ROOT / "frontend-electron" / "package.json"
+
+#: electron-builder 的 target 名 → 它真正会产出的安装包扩展名。
+#: 这是**外部机制的知识**，钉在这里等于由人来声明；target 里出现没点名的名字就
+#: fail fast——表里没有不等于没有，"静默地少对账一个目标"正是这组判据要拦的形状。
+_TARGET_TO_EXT = {
+    "zip": "zip",
+    "dmg": "dmg",
+    "nsis": "exe",
+    "portable": "exe",
+    "msi": "msi",
+    "pkg": "pkg",
+    "7z": "7z",
+    "tar.gz": "tar.gz",
+    "AppImage": "AppImage",
+    "deb": "deb",
+    "rpm": "rpm",
+    "snap": "snap",
+}
+
+
+def _electron_build_config() -> dict:
+    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8")).get("build") or {}
+    assert cfg, "frontend-electron/package.json 没有 build 段：electron-builder 的配置产地没了"
+    return cfg
+
+
+def _build_script_code() -> str:
+    """打包脚本去掉整行注释后的代码部分。
+
+    注释里装着实测教训（含被删掉的旧形状的引用），判据管的是**会执行的那一半**——
+    与 `is_comment_line` 那族约定同律。扫描面为空 ⇒ 报错而不是报绿。
+    """
+    text = BUILD_SCRIPT.read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("#"))
+    assert code.strip(), "打包脚本读不出代码：扫描面坏了，不是「没问题」"
+    return code
+
+
+def test_the_build_script_judges_success_by_fresh_artifacts_not_existing_dirs() -> None:
+    """成功判定与结果报告必须立在"**本次**产出的东西"上（盘上实测 2026-10-21）。
+
+    旧形状有两处，各模拟一种真实回归：
+    · `build_electron` 判 `if [ -d 输出目录 ]`——目录被历次残留撑着，**恒真**；
+      electron-builder 退出码 0 但目标没落文件（dmg 躺了 11 个月的那个形状）时它照样报成功。
+    · `show_results` 对目录做按扩展名的无条件 glob——10-15 与 10-16 两个 zip 都被念成
+      "本次打包结果"，交包的人分不清哪个是新打的。
+    ⇒ 新形状：一个 `mktemp` 时间基准，安装包用 `find … -newer`、后端二进制用 `-nt`，
+      本次没产出 ⇒ 红着退出。
+    ⚠️ `build_electron` 里 `[ ! -d backend/dist/novelai-backend ]` 是**输入的**检查
+      （后端没打包就别往下走），它不是成功判定，所以旧形状的禁令不碰带 `!` 的那一条。
+    """
+    code = _build_script_code()
+
+    assert 'build_stamp="$(mktemp)"' in code, (
+        "打包脚本丢了「本次」的时间基准：没有它，判定和报告都只能靠目录里有没有文件猜"
+    )
+    assert '-newer "$build_stamp"' in code, (
+        "安装包的筛选不再与时间基准比较 ⇒ glob 会把历次残留一起报成本次产物"
+    )
+    assert '-nt "$build_stamp"' in code, (
+        "后端二进制用了另一套新旧口径：同一条通路上的两种口径，下一个人还是会拿残留念成新产物"
+    )
+
+    # 「输出目录存在就算成功」的旧字面形状由 P02 那条**目录字面量禁令**管（两个判据
+    # 不许抢同一件事）；这一条管的是新鲜度的**链条**：判定与报告必须同源地消费
+    # 同一份"本次产出"清单——报告念的必须正是判定数过的那些文件。
+    assert "<(find_fresh_installers" in code, (
+        "成功判定不再消费「本次产出」清单：链条断了，判的又成了目录里有没有东西"
+    )
+    assert 'for file in "${ELECTRON_ARTIFACTS[@]}"' in code, (
+        "报告不读判定手里的同一份清单了——判定与报告各算各的，漂开只是时间问题"
+    )
+    assert re.search(r'if\s+\[ -d "[^"]*backend/dist/novelai-backend" \]', code) is None, (
+        "后端又用「目录存在」判成功了——要判的是**本次产出的**可执行文件"
+    )
+    assert re.search(r'ls\s+"\$', code) is None, (
+        "报告里出现了 `ls 「$…」/*.ext` 形状的无条件 glob——那五段分支正是把陈年残留"
+        "也报成打包结果的地方，删掉后不许长回来"
+    )
+
+
+def test_the_artifact_file_name_version_and_output_dir_have_a_declared_origin() -> None:
+    """产物文件名、版本号、输出目录：**产地必须在仓内声明，脚本从同一产地读**。
+
+    起因（实测）：`build.artifactName` 原先没写 ⇒ 产物名来自 electron-builder 的
+    **默认模板**（仓外行为），文件名里带着 `AINovel Editor` 的空格（`AINovel Editor-1.0.0-mac.zip`），
+    而官网下载链接将来要对账的是一个静态文件名；同时打包脚本在 bash 里手写死
+    `frontend-electron/dist-electron`——配置改了目录，脚本报告的就是一个猜出来的地方。
+    · `artifactName` 必须含 `${version}`（版本号产地=package.json，改版本当天产物名跟着走）、
+      `${arch}`（v3.5 的发布机架构缺陷要靠名字辨认）、`${ext}`，且**不许有空格**；
+    · 脚本必须 `require("./package.json")` 读输出目录与版本，而不是在 bash 里写第二遍
+      ——出现第二份真相的那天，两份就会漂开。
+    """
+    cfg = _electron_build_config()
+    name = cfg.get("artifactName") or ""
+    assert name, (
+        "build.artifactName 没有声明：产物名的产地落在 electron-builder 的默认模板上（仓外），"
+        "产品名带空格混进文件名，官网链接无从对账"
+    )
+    assert " " not in name, f"artifactName 里有空格（{name}）：作者点出去的地址带不上空格"
+    for token in ("${version}", "${arch}", "${ext}"):
+        assert token in name, f"artifactName 少了 {token}：版本/架构/扩展名有一个不再是产地插值"
+
+    output = (cfg.get("directories") or {}).get("output") or ""
+    assert output, "build.directories.output 没有声明：产物目录没有产地"
+
+    code = _build_script_code()
+    assert 'require("./package.json").build.directories.output' in code, (
+        "打包脚本不再从 package.json 读输出目录——它手里那份是第二真相"
+    )
+    assert 'require("./package.json").version' in code, (
+        "报告里的版本号不是从产地读的（写死一个数字的那天，它就开始说谎）"
+    )
+    assert output not in code, (
+        f"脚本代码里又把产物目录字面量 `{output}` 写了一遍：两处产地必漂开（读上面那条 require）"
+    )
+
+
+def test_the_installer_suffix_whitelist_matches_the_declared_targets() -> None:
+    """报告射程与配置声明的 target **两个方向对账，多一少一都红**。
+
+    这是 N01 那条洞在打包通路上的一次即时兑现（两个方向都从一侧出发，就永远看不见
+    另一侧的孤儿）：
+    · 配置里有、白名单没有（变异形状：`mac.target` 加回 `dmg`）⇒ 报告对一种它造得出来的
+      安装包**一声不响**——dmg 就是这么在 target 里躺了 11 个月、盘上 0 个实测产物没人喊的；
+    · 白名单里有、配置没有（变异形状：白名单加 `deb`）⇒ 报告替一条**没有产地的通路**背书，
+      正是 `096103de6` 撤掉 Linux 之后 `.AppImage/.deb` 分支还躺在 show_results 里的形状。
+    """
+    cfg = _electron_build_config()
+    declared: set = set()
+    for platform in ("mac", "win"):
+        for target in (cfg.get(platform) or {}).get("target", []) or []:
+            name = target if isinstance(target, str) else target.get("target", "")
+            assert name in _TARGET_TO_EXT, (
+                f"{platform}.target 出现没点名的 `{name}`：映射表静默放行一个目标，"
+                "对账就少一个——补表（并确认真实扩展名），别跳过"
+            )
+            declared.add(_TARGET_TO_EXT[name])
+    assert declared, "mac/win 的 target 一个安装包都不产出：这条交付通道是空的"
+
+    code = _build_script_code()
+    match = re.search(r"INSTALLER_SUFFIXES=\(([^)]*)\)", code)
+    assert match, "打包脚本丢了 INSTALLER_SUFFIXES：报告的射程不再是仓内声明的数据"
+    listed = set(re.findall(r'"([^"]+)"', match.group(1)))
+
+    silent = sorted(declared - listed)
+    unbacked = sorted(listed - declared)
+    assert not silent, (
+        "配置声明了这些安装包目标，报告却不认识这种扩展名（造出来也没人念给你听）：\n  "
+        + "\n  ".join(silent)
+    )
+    assert not unbacked, (
+        "报告射程里有这些扩展名，而配置没有任何 target 能产出它们（替没人走的通路背书）：\n  "
+        + "\n  ".join(unbacked)
     )
