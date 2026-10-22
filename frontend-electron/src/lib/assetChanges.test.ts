@@ -19,6 +19,7 @@ import { describe, test } from 'node:test'
 import {
   assetReasonLine,
   assetRowExpandable,
+  assetRowHint,
   assetRowLine,
   assetSummaryLine,
   turnMayTouchAssets,
@@ -80,6 +81,26 @@ describe('一行怎么说', () => {
     assert.equal(assetRowExpandable(row({ baseline: null })), false)
     assert.equal(assetRowExpandable(row({})), true)
   })
+
+  test('早于留档机制的那几笔，不许说成「本轮新建」', () => {
+    // 只读终验在作者真实作品上抓到的形状：那部书里 8/8 条资产写入都没有 baseline 键。
+    // 把它们并进 no_before，界面就会在一份早就存在的大纲上写一句「本轮新建」。
+    const line = assetRowLine(row({ net: 'unrecorded', baseline: null, writes: 6 }))
+    assert.doesNotMatch(line, /新建/, '没有坐标 ≠ 本轮新建：这句是在替 AI 领功')
+    assert.match(line, /写了 6 次/, '写了几次是数得出的事实，照说')
+    assert.match(line, /没有动手前那一版/, '说不出改前是哪一版，也要照说')
+  })
+
+  test('三种下落的悬停说明互不相同', () => {
+    const hints = [
+      assetRowHint(row({})),
+      assetRowHint(row({ net: 'no_before', baseline: null })),
+      assetRowHint(row({ net: 'unrecorded', baseline: null })),
+    ]
+    for (const h of hints) assert.ok(h.length > 0, '有一种下落没说话')
+    assert.equal(new Set(hints).size, 3, '两种不同的事实共用了同一句话')
+    assert.doesNotMatch(hints[2], /新建/)
+  })
 })
 
 describe('总结句：空清单不许画一张空卡', () => {
@@ -96,6 +117,16 @@ describe('总结句：空清单不许画一张空卡', () => {
     assert.match(line, /新建了 人物/)
     assert.match(line, /2 份作者资产/)
   })
+
+  test('没有留档的那一行不许混进「改了」那一桶', () => {
+    // 「不是新建就算改了」是这句总结原来的写法：它把 unrecorded 划进"改了"，
+    // 于是这一句声称系统知道改了什么 —— 而这一行恰恰说不出改前是哪一版。
+    const line = assetSummaryLine([row({ net: 'unrecorded', baseline: null, label: '大纲' })])
+    assert.doesNotMatch(line, /改了 大纲/)
+    assert.doesNotMatch(line, /新建了 大纲/)
+    assert.match(line, /留档/)
+    assert.match(line, /1 份作者资产/)
+  })
 })
 
 describe('几种"没有可比的那一版"各说各的话', () => {
@@ -110,6 +141,15 @@ describe('几种"没有可比的那一版"各说各的话', () => {
 
   test('确有差异时返回空串（正常画 diff）', () => {
     assert.equal(assetReasonLine({ success: true, module: 'outline', diff: '@@ -1 +1 @@' }), '')
+  })
+
+  test('「没有基线」只说机制之内的事', () => {
+    // 作者书里早于留档机制的改动本来就没档（v5.4 只读终验：真实作品 8/8 条如此）。
+    // 一句"它从没被改过"会被他自己的事件流推翻 —— 这一格说谎比缺这一格更坏。
+    assert.match(lines[0], /留档机制启用以来/)
+    for (const forbidden of ['从没被改过', '从来没改过', '什么都没改']) {
+      assert.ok(!lines[0].includes(forbidden), lines[0])
+    }
   })
 
   test('只有真的两版相同才允许出现"一字不差"', () => {

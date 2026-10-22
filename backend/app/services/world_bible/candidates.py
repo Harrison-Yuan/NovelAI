@@ -274,7 +274,11 @@ def load_ignored(project_path: Path) -> List[str]:
 
 
 def _save_ignored(project_path: Path, keys: List[str]) -> None:
-    _ignored_path(project_path).write_text(
+    path = _ignored_path(project_path)
+    # 建目录是写侧的事：`WorldBibleStorage` 构造时不再顺手建（只读方不许改变作品形状），
+    # 所以真要把名单落下去的这一处自己确保父目录在。
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
         json.dumps({"keys": keys}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 

@@ -31,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 
@@ -39,16 +39,18 @@ from .assets import ASSET_LABELS, module_from_relative_path
 
 logger = get_logger(__name__)
 
-#: 净改动的两种下落。`no_before` 不是"改动的一种"，是"没有改前可比"这件事本身：
-#: 分开命名，界面上才不会把新建那一行画成一句"改了什么"。
+#: 净改动的三种下落。后两种都不是"改动的一种"，是"没有改前可比"这件事本身，
+#: 而**这件事有两种成因**（v5.4 只读终验在作者真实作品上抓出来的，见 `_coordinate_of`）：
+#: 分开命名，界面上才不会把"新建"与"说不出改前是哪一版"画成同一句话。
 #:
-#: ⚠️ 这个值**刻意不叫 `"created"`**：那条字面量在章侧已经有主
+#: ⚠️ `no_before` 这个值**刻意不叫 `"created"`**：那条字面量在章侧已经有主
 #: （`ChapterVersionManager.VERSION_SOURCES` 里的"本章是本任务新建的"，
 #: 由 `test_attribution_has_exactly_one_reader` 封着它只许住在那张注册表里）。
 #: 一个词服务两种判定，正是那条封条要防的病 —— 而两侧的修法不同：
 #: 章侧"created"意味着撤回=删整章，资产侧"没有改前"连撤回的对象都不存在。
 NET_MODIFIED = "modified"
 NET_NO_BEFORE = "no_before"
+NET_UNRECORDED = "unrecorded"
 
 
 @dataclass(frozen=True)
@@ -64,8 +66,8 @@ class AssetChange:
     label: str          # 对作者说话的名字（唯一产地：`assets.py::ASSET_LABELS`）
     path: str           # 作品内相对路径 —— 原始事实，卡上以次要文字给出真实落点
     writes: int         # 这一轮对它写了几次（覆盖与局部改都算）
-    baseline: Optional[str]   # 本轮第一次落下的那份 = 净改动的基准；None = 没有改前
-    net: str            # NET_MODIFIED / NET_NO_BEFORE
+    baseline: Optional[str]   # 本轮第一次落下的那份 = 净改动的基准；None = 拿不到改前
+    net: str            # NET_MODIFIED / NET_NO_BEFORE / NET_UNRECORDED（成因不同，见 `_coordinate_of`）
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -97,6 +99,25 @@ class AssetChangeReport:
 def _turn_of(data: Dict[str, Any]) -> Optional[int]:
     turn = data.get("turn")
     return int(turn) if isinstance(turn, int) and turn > 0 else None
+
+
+def _coordinate_of(data: Dict[str, Any]) -> Tuple[Optional[str], str]:
+    """这一笔写入留下的"动手前那一版"在哪 —— 以及它属于三种下落的哪一种。
+
+    `baseline` 这个键**在而值空** 与 **整条事件没有这个键**，是两件不同的事实。
+    写侧的承诺只覆盖前者（`record_nonchapter_write`：空串 = 不是作者资产 / 是新建，
+    而"基线存不下"那种覆盖根本不会有事件）。但事件流是**盘上的历史**，它不会跟着
+    新版本一起重写：v5.4 的只读终验在作者真实作品上数到 8/8 条资产写入都没有这个键
+    （它们落下来那天还没有留档机制）。
+
+    把第三种并进 `no_before`，界面上就是一句「大纲 · 本轮新建」——替 AI 在一份
+    早就存在的大纲上宣称它是这次新写的。这一格存在的理由正是"作者分不清哪份是新东西"，
+    所以它说错一次，整格就变成误导的来源（判据宁缺勿假）。
+    """
+    if "baseline" not in data:
+        return None, NET_UNRECORDED
+    name = str(data.get("baseline") or "")
+    return (name, NET_MODIFIED) if name else (None, NET_NO_BEFORE)
 
 
 def describe_asset_changes(
@@ -132,7 +153,7 @@ def describe_asset_changes(
         if module is None:
             continue        # 账本、配置、索引：不是作者资产，这张卡不承诺能看见它们
 
-        baseline = str(data.get("baseline") or "") or None
+        baseline, net = _coordinate_of(data)
         row = rows.get(module)
         if row is None:
             rows[module] = AssetChange(
@@ -141,12 +162,12 @@ def describe_asset_changes(
                 path=path,
                 writes=1,
                 baseline=baseline,
-                net=NET_MODIFIED if baseline else NET_NO_BEFORE,
+                net=net,
             )
             order.append(module)
             continue
-        # 同一个文件被写第二次：净基准**不跟着换**（作者要看的是"这一轮动手之前那一版"
-        # 到"现在"的差，不是最后两次之间的差）；第一次没有基线则整份是本轮新建的。
+        # 同一个文件被写第二次：净基准与它那一档下落**都不跟着换**（作者要看的是
+        # "这一轮动手之前那一版"到"现在"的差，不是最后两次之间的差）。
         rows[module] = AssetChange(
             module=row.module, label=row.label, path=row.path, writes=row.writes + 1,
             baseline=row.baseline, net=row.net,
@@ -165,5 +186,6 @@ __all__ = [
     "AssetChangeReport",
     "NET_NO_BEFORE",
     "NET_MODIFIED",
+    "NET_UNRECORDED",
     "describe_asset_changes",
 ]

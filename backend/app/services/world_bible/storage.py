@@ -26,16 +26,25 @@ logger = get_logger(__name__)
 
 
 class WorldBibleStorage:
-    """世界圣经存储服务"""
-    
+    """世界圣经存储服务
+
+    ⚠️ **构造它不等于建目录**。这里曾无条件 `mkdir(wb_dir)` 与 `mkdir(history_dir)`，
+    于是每一次"只读"都会改变作品的形状：作者点开改动卡那一格、模型被问"你改了什么"
+    而走 `baseline_diff`，都在一部从没被整份盖写过设定的书里凭空建出 `.history/`。
+    v5.4 的只读终验抓到的正是这个（`.history` 已存在的那两部真作品让它隐形，
+    封条的 fixture 也恰好先写过一次基线 —— 一条没人走的路等于没有那条路）。
+    目录改由六个 `save_*` 与 `baseline_before_overwrite` 各自确保：谁落盘谁建，
+    与 `get_project_config_path(create=False)` 那条老判据同一条立场。
+    """
+
     def __init__(self, project_path: Path):
         self.project_path = Path(project_path) if isinstance(project_path, str) else project_path
         self.wb_dir = self._get_wb_dir()
         self.history_dir = self.wb_dir / ".history"
-        
-        # 确保目录存在
+
+    def _ensure_wb_dir(self) -> None:
+        """只有真的要往这一层落盘的人才调它。"""
         self.wb_dir.mkdir(parents=True, exist_ok=True)
-        self.history_dir.mkdir(parents=True, exist_ok=True)
     
     def _get_wb_dir(self) -> Path:
         """世界圣经目录。
@@ -73,6 +82,7 @@ class WorldBibleStorage:
     def save_meta(self, meta: WorldBibleMeta):
         """保存元数据"""
         meta_file = self.wb_dir / "meta.json"
+        self._ensure_wb_dir()
         
         try:
             meta.updated_at = datetime.now()
@@ -105,6 +115,7 @@ class WorldBibleStorage:
     def save_outline(self, outline: Outline, create_version: bool = True):
         """保存大纲"""
         outline_file = self.wb_dir / "outline.json"
+        self._ensure_wb_dir()
         
         try:
             # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
@@ -142,6 +153,7 @@ class WorldBibleStorage:
         """保存角色
         """
         characters_file = self.wb_dir / "characters.json"
+        self._ensure_wb_dir()
         
         try:
             # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
@@ -179,6 +191,7 @@ class WorldBibleStorage:
         """保存矛盾
         """
         conflicts_file = self.wb_dir / "conflicts.json"
+        self._ensure_wb_dir()
         
         try:
             # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
@@ -216,6 +229,7 @@ class WorldBibleStorage:
         """保存伏笔
         """
         foreshadowing_file = self.wb_dir / "foreshadowing.json"
+        self._ensure_wb_dir()
         
         try:
             # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
@@ -253,6 +267,7 @@ class WorldBibleStorage:
         """保存设定
         """
         worldbuilding_file = self.wb_dir / "worldbuilding.json"
+        self._ensure_wb_dir()
         
         try:
             # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
@@ -331,7 +346,9 @@ class WorldBibleStorage:
 
         `reason` 各族说的是**不同的事实**，混成一格就是骗（章侧 `read_diff` 同一条纪律）：
         · `unknown_module`  —— 这个名字不在作者资产的射程里（判据产地：`assets.py`）；
-        · `no_baselines`    —— 这个模块从来没有基线：谁都没盖过它，谈不上一版；
+        · `no_baselines`    —— 这套机制没给这个模块落过任何基线。**只说机制之内的事**：
+          基线是刀 1 才开始落的，作者书里更早的改动本来就没有档，所以这句不等于"它从没被改过"
+          （v5.4 只读终验：真实作品 8/8 条资产写入都早于这套机制）。
         · `baseline_missing`—— 指名那一份读不回来：被 10 个名额淘汰了，或名字不成形；
         · `current_missing` —— 资产本体不在盘上了（外部删的；今天没有删资产的工具）。
         两份一字不差时 `reason=unchanged`，与"没有可比的那一版"绝不共用一句话。

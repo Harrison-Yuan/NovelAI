@@ -234,14 +234,22 @@ export interface AssetChange {
     path: string
     /** 这一轮对它写了几次（覆盖与局部改都算） */
     writes: number
-    /** 本轮动手之前那一版的基线文件名；null = 这一份是本轮新建的，没有改前 */
+    /** 本轮动手之前那一版的基线文件名；null = 拿不到改前的那一版 */
     baseline: string | null
     /**
+     * 三种下落，后端 `changes.py` 是唯一产地（界面不许自己数 baseline 空不空）：
+     * `modified` 有改前可比 / `no_before` 这一份是本轮新建的 / `unrecorded` 这几笔
+     * 写入早于留档机制，系统说不出改前是哪一版。
+     *
+     * 后两种都不许画成一句"改了什么"，更**不许互相冒充**：把 `unrecorded` 说成
+     * "本轮新建"，就是替 AI 在一份早就存在的大纲上宣称它是这次新写的
+     * （v5.4 只读终验在真实作品上抓到过的那个形状）。
+     *
      * `no_before` 刻意不叫 `created`：那个词在章侧已经有主
      * （版本来源注册表里的"本章是本任务新建的"，有封条守着它只许住在一处）。
      * 一个词服务两种判定 = 两处迟早各判各的。
      */
-    net: 'modified' | 'no_before'
+    net: 'modified' | 'no_before' | 'unrecorded'
 }
 
 export interface AssetChangeReport {
@@ -255,7 +263,7 @@ export interface AssetChangeReport {
 /**
  * 「某一版 ↔ 现在这一版」的逐行差异（后端现算，永不截断）。
  * `reason` 非空 = 这一格没有可展示的差异，而**几种"没有"是不同的事实**：
- * 这份资产从没被盖过 / 那一版已被淘汰 / 本体不在盘上了 / 两版一字不差。
+ * 这套留档机制里没有它的基线 / 那一版已被淘汰 / 本体不在盘上了 / 两版一字不差。
  * 把它们并成一句「没有改动」就是替 AI 向作者保证什么都没改。
  */
 export interface AssetDiffResult {

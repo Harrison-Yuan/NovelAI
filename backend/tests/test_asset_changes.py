@@ -43,6 +43,7 @@ from app.services.world_bible.assets import (
 from app.services.world_bible.changes import (
     NET_MODIFIED,
     NET_NO_BEFORE,
+    NET_UNRECORDED,
     describe_asset_changes,
 )
 from app.services.world_bible.storage import WorldBibleStorage
@@ -235,6 +236,50 @@ def test_a_brand_new_asset_is_listed_as_created(work):
     assert (row.net, row.baseline, row.label) == (NET_NO_BEFORE, None, "人物")
 
 
+def test_a_write_recorded_before_the_defense_is_not_claimed_as_created(work):
+    """**没有 `baseline` 这个键** ≠ 本轮新建 —— 这条是只读终验在作者真实作品上抓的。
+
+    那部书里 8/8 条资产写入都没有这个键（它们落下来那天刀 1 还没开工）。
+    并成一格之后，卡上会在一份作者攒了三年的大纲上写一句「本轮新建」——
+    这一格存在的理由正是"作者分不清哪份是新东西"，它自己说一次假话比缺这一格更坏。
+    """
+    _author_outline(work)
+    log = _log(work)
+    log.record_turn_start("（升级之前的那一轮）")
+    log.append(EventType.NONCHAPTER_WRITE, {
+        "path": f"{WB}/outline.json", "tool": "write_file", "operation": "",
+        "turn": 1, "step": 1,                       # 键整个不存在，不是空串
+    })
+
+    row = describe_asset_changes(work, SESSION, [1]).changes[0]
+    assert (row.net, row.baseline, row.writes) == (NET_UNRECORDED, None, 1)
+    assert row.net != NET_NO_BEFORE, "说不出改前是哪一版，不许冒充「知道它是本轮新写的」"
+    # 写了几次是数得出的事实，这一格不许因为拿不到坐标就连它一起不说
+    assert row.path == f"{WB}/outline.json"
+
+
+def test_the_first_write_of_the_turn_sets_the_verdict_for_all_of_them(work):
+    """一笔写入拿不拿得到坐标，与它是本轮第几笔无关 —— **以第一笔为准**，两个方向都锁。
+
+    后一笔有基线不许把这一行升级成"可比"：那等于拿"第二次写入之前那一版"冒充
+    "这一轮动手之前那一版"（上一条 `test_the_net_baseline_is_the_one_this_turn_started_from`
+    讲的是同一个毛病的另一个方向）。
+    """
+    log = _log(work)
+    log.record_turn_start("同一轮里两次写入")
+    log.append(EventType.NONCHAPTER_WRITE, {
+        "path": f"{WB}/outline.json", "tool": "write_file", "operation": "",
+        "baseline": "outline_a_agent_write.json", "turn": 1, "step": 1,
+    })
+    log.append(EventType.NONCHAPTER_WRITE, {
+        "path": f"{WB}/outline.json", "tool": "json_edit", "operation": "set",
+        "turn": 1, "step": 2,                        # 这一笔没有坐标
+    })
+
+    row = describe_asset_changes(work, SESSION, [1]).changes[0]
+    assert (row.net, row.baseline, row.writes) == (NET_MODIFIED, "outline_a_agent_write.json", 2)
+
+
 def test_ledger_files_are_out_of_the_card(work):
     """agent 自己的账本与配置不进这张卡：卡答的是"我的大纲/设定怎么了"。"""
     log = _log(work)
@@ -328,6 +373,25 @@ def test_reading_the_card_changes_nothing(work):
     assert _tree_digest(work) == before, "读一张卡改变了作品"
 
 
+def test_a_read_never_creates_the_history_it_is_about_to_call_missing(tmp_path):
+    """上面那条挡不住的情形：**什么都没建过的一部书**。这是 v5.4 只读终验补的洞。
+
+    `WorldBibleStorage.__init__` 曾无条件 mkdir `world_bible/` 与 `.history/`。真实作品
+    恰好都已经有 `.history`（终验在盘上看不出来），而上一条的 fixture 又恰好先落过一版
+    基线 —— 于是这条读路带着副作用却两侧全绿。没有测试走过的链，就等于没有那条链。
+    """
+    book = tmp_path / "fresh"
+    book.mkdir()
+    before = _tree_digest(book)
+
+    assert describe_asset_changes(book, SESSION, [1]).changes == []
+    assert WorldBibleStorage(book).baseline_diff("outline")["reason"] == "no_baselines"
+    assert WorldBibleStorage(book).fingerprint("outline") is None
+
+    assert _tree_digest(book) == before, "一次只读改变了作品的形状"
+    assert not (book / WB).exists(), "读一次就把目录建出来了"
+
+
 def test_reading_a_dead_stream_does_not_repair_it(work):
     """一条没收尾的会话（崩溃留下的孤儿流）读起来也不许被补写。
 
@@ -378,7 +442,7 @@ def test_the_model_lane_reads_the_same_answer_as_the_card(work):
 def test_the_model_lane_never_blends_the_kinds_of_nothing(work):
     """工具给模型的那几句"没有差异"也不许混：**混一次就会替 AI 作保**。
 
-    模型是照着这句话向作者转述的。把"从没被盖过"说成"没有改动"，
+    模型是照着这句话向作者转述的。把"这一格里没有基线"说成"没有改动"，
     作者听到的是"AI 什么也没做"，而真相是"AI 做的那一次被防线中止了"。
     """
     from app.tools.atomic.asset_diff_tool import _read_asset_version_diff_fn
@@ -387,7 +451,11 @@ def test_the_model_lane_never_blends_the_kinds_of_nothing(work):
     assert not wrong.success and "outline" in wrong.error, wrong.error
 
     empty = asyncio.run(_read_asset_version_diff_fn(module="outline"))
-    assert empty.success and "从来没有过基线" in empty.message, empty.message
+    assert empty.success and "在这套留档机制里没有基线" in empty.message, empty.message
+    # 只许说**机制之内**的事：作者书里那些早于刀 1 的改动本来就没档，
+    # 一句"谁都没盖过它"会被他自己的事件流推翻（v5.4 只读终验：真实作品 8/8 条如此）。
+    assert "自机制启用以来" in empty.message, empty.message
+    assert "谁都没盖过它" not in empty.message, empty.message
 
     _author_outline(work)
     _overwrite(work, _dump(AGENT_DOC), start_turn=True)
@@ -395,7 +463,7 @@ def test_the_model_lane_never_blends_the_kinds_of_nothing(work):
         module="outline", baseline="outline_2020_2020_000000_agent_write.json"))
     assert gone.success and "淘汰" in gone.message, gone.message
     assert "一字不差" not in gone.message
-    assert "从来没有过基线" not in gone.message
+    assert "在这套留档机制里没有基线" not in gone.message
 
 
 def test_the_projection_count_and_the_card_agree_on_the_range(work):
@@ -507,3 +575,17 @@ def test_the_frontend_mirror_matches_the_report_fields(work):
     row = AssetChange(module="outline", label="大纲", path=f"{WB}/outline.json",
                       writes=1, baseline="outline_x_agent_write.json", net=NET_MODIFIED)
     assert set(row.to_dict()) == mirror("AssetChange"), (row.to_dict(), mirror("AssetChange"))
+
+
+def test_the_net_domain_is_the_same_on_both_sides():
+    """字段名对得上还不够：`net` 的**取值集合**两侧必须逐字相同。
+
+    后端多一档而前端那份 union 里没登记时，界面那一行会落进最后的 fallback
+    （"与动手前那一版对比"）——它说的恰好是这一格最不该断言的事，而 TS 编译不报错、
+    Python 侧一切正常。值只改一边比字段只改一边更静。
+    """
+    ts = (FRONTEND / "api" / "project.api.ts").read_text(encoding="utf-8")
+    lines = [ln for ln in ts.splitlines() if re.match(r"^\s+net: '", ln)]
+    assert len(lines) == 1, f"`net` 的取值域在前端只该有一处产地：{lines}"
+    values = set(re.findall(r"'([^']*)'", lines[0]))
+    assert values == {NET_MODIFIED, NET_NO_BEFORE, NET_UNRECORDED}, values

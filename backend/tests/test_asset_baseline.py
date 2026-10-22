@@ -242,6 +242,7 @@ def test_retention_keeps_the_newest_even_when_its_content_is_old(tmp_path):
     排时**刚落的基线排在最旧**，被清理掉 —— 覆盖照样成功，历史静默没了。
     """
     storage = WorldBibleStorage(tmp_path)
+    storage.wb_dir.mkdir(parents=True, exist_ok=True)   # 构造 storage 不再顺手建目录（只读方不许改作品形状）
     source = storage.wb_dir / "outline.json"
     names = []
     for i in range(11):
@@ -267,6 +268,7 @@ def test_pruning_never_touches_a_backup_this_defense_did_not_take(tmp_path):
     它防的正是不可逆损失。
     """
     storage = WorldBibleStorage(tmp_path)
+    storage.history_dir.mkdir(parents=True, exist_ok=True)   # 作者既有历史：由"外部"落进来的，这道防线不参与
     legacy = storage.history_dir / "characters_20260907_103226.json"
     legacy.write_text('{"characters": []}', "utf-8")
     source = storage.wb_dir / "characters.json"

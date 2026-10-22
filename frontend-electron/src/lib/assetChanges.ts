@@ -11,11 +11,14 @@
  *    这里读的是它算好的两个结果：`counts.asset_writes`（要不要画这张卡）与
  *    `changes`（画哪几行）。前端再拼一遍 `world_bible/outline.json` 这种字符串，
  *    就会有两把尺子迟早各判各的——而这两处判错的方向相反：一处漏画卡，一处凭空画卡。
- * 2. **几种"没有差异"是不同的事实，各说各的话。** 把 `no_baselines`（这份资产从没被盖过）
- *    或 `baseline_missing`（那一版已被淘汰）说成"没有改动"，等于替 AI 向作者保证
- *    "这一版什么都没改"——这正是这一格要回答的问题本身，骗一次就整格作废。
- * 3. **本轮新建的那一行不给"看改了什么"。** 它没有改前可比；画一个点了开不出东西的按钮，
- *    比不画更糟（作者会以为系统坏了，而真相是"这份是这次新写的"）。
+ * 2. **几种"没有差异"是不同的事实，各说各的话。** 把 `no_baselines`（这套留档机制里
+ *    没有它的基线）或 `baseline_missing`（那一版已被淘汰）说成"没有改动"，等于替 AI 向作者
+ *    保证"这一版什么都没改"——这正是这一格要回答的问题本身，骗一次就整格作废。
+ *    `no_baselines` 尤其只许说**机制之内**的事：刀 1 之前那些改动本来就没有档。
+ * 3. **没有改前的两档各说各话。** 本轮新建的那一行不给"看改了什么"（它没有改前可比）；
+ *    早于留档机制的那几笔也不给，但它**不许被说成"新建"** —— 那句是在一份早就存在的
+ *    大纲上替 AI 领功，而这一格的存在理由正是别这么干。画一个点了开不出东西的按钮，
+ *    比不画更糟（作者会以为系统坏了）。
  *
  * 数据形状的唯一权威在后端 `app/services/world_bible/changes.py`（AssetChange /
  * AssetChangeReport），字段改一处两边要一起动（有跨语言封条实抓字段名）。
@@ -39,6 +42,11 @@ export function assetRowLine(change: AssetChange): string {
   if (change.net === 'no_before') {
     return `${change.label} · 本轮新建，没有改前可比`
   }
+  // 早于留档机制的那几笔：说得出"写了几次"，说不出"改前是哪一版"。
+  // 这一行**不许**长成上面那句（"新建"）——那是在已有的大纲上替 AI 领功。
+  if (change.net === 'unrecorded') {
+    return `${change.label} · 本轮写了 ${change.writes} 次，但系统里没有动手前那一版`
+  }
   if (change.writes > 1) {
     return `${change.label} · 本轮写了 ${change.writes} 次，对比的是动手前那一版`
   }
@@ -51,17 +59,37 @@ export function assetRowExpandable(change: AssetChange): boolean {
 }
 
 /**
+ * 那一行的悬停说明（有/没有可展开内容，各自一句）。
+ *
+ * 它原来是一句写死在组件里的"这一份是本轮新建的"——那是第四处判 `net` 的地方，
+ * 而它恰好把 `unrecorded` 也说成了"新建"。文案的产地必须与行内容的产地在同一处，
+ * 否则改状态的人看不到这句、说假话的人以为自己没改代码。
+ */
+export function assetRowHint(change: AssetChange): string {
+  if (assetRowExpandable(change)) return '展开看与动手前那一版的逐行差异'
+  if (change.net === 'no_before') {
+    return '这一份是本轮新建的，没有改前可比 · 内容在它自己的面板里'
+  }
+  return '这几笔写入没有留下动手前那一版（留档机制之后才开始记） · 内容在它自己的面板里'
+}
+
+/**
  * 卡顶那句总结。空串 = 什么都没记到，界面该整张不画（不是画一张"没有改动"的卡：
  * 出现判据已经说了"这一轮动过作者资产"，再说一句"什么都没改"是自相矛盾的假话，
  * 而矛盾一定被作者读成 bug）。
+ *
+ * 三档各归各桶，用的是**逐值相等**而不是"不是新建就算改了"：
+ * 后者会把 `unrecorded` 塞进"改了"那一桶，等于把一句没有依据的话混进有依据的那句里。
  */
 export function assetSummaryLine(changes: AssetChange[]): string {
   if (!changes.length) return ''
   const created = changes.filter((c) => c.net === 'no_before').map((c) => c.label)
-  const modified = changes.filter((c) => c.net !== 'no_before').map((c) => c.label)
+  const modified = changes.filter((c) => c.net === 'modified').map((c) => c.label)
+  const unrecorded = changes.filter((c) => c.net === 'unrecorded').map((c) => c.label)
   const parts: string[] = []
   if (modified.length) parts.push(`改了 ${modified.join('、')}`)
   if (created.length) parts.push(`新建了 ${created.join('、')}`)
+  if (unrecorded.length) parts.push(`改过但改前没有留档的 ${unrecorded.join('、')}`)
   return `这次任务动了 ${changes.length} 份作者资产：${parts.join('，')}`
 }
 
@@ -72,8 +100,9 @@ export function assetSummaryLine(changes: AssetChange[]): string {
 export function assetReasonLine(result: AssetDiffResult): string {
   switch (result.reason) {
     case 'no_baselines':
-      // 与写侧防线同一件事：存不下基线的那次覆盖会被中止，所以"从没被盖过"是真的没被盖过
-      return '这份资产没有更早的版本可比：它从没被整份盖写过。'
+      // 这句话只说机制之内的事：基线是刀 1 才开始落的，作者书里更早的改动本来就没有档。
+      // 说成「它从没被改过」就是一句盘上数据反得了的谎（v5.4 只读终验抓到的形状）。
+      return '这份资产没有留下可对照的旧版：留档机制启用以来它没被整份盖写过（更早的改动不留档，不等于没改过）。'
     case 'baseline_missing':
       return '要看的那一版已经不在历史里了（每份资产只保留最近 10 版基线）。'
     case 'current_missing':

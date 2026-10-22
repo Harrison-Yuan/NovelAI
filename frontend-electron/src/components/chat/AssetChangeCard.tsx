@@ -17,15 +17,12 @@
  */
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, FileClock, Loader2 } from 'lucide-react'
-import {
-  projectApi,
-  type AssetChange,
-  type AssetDiffResult,
-} from '@/api/project.api'
+import { projectApi, type AssetChange, type AssetDiffResult } from '@/api/project.api'
 import { DiffViewer } from '@/components/editor/DiffViewer'
 import {
   assetReasonLine,
   assetRowExpandable,
+  assetRowHint,
   assetRowLine,
   assetSummaryLine,
   turnMayTouchAssets,
@@ -81,7 +78,10 @@ export function AssetChangeCard({ sessionId, turn, settled }: AssetChangeCardPro
       .getAssetChangeDiff(row.module, row.baseline ?? '')
       .catch(() => null)
     // 拉不到也要留一句话：这一格不能因为一次请求失败就变成"没有改动"
-    setDiffs((prev) => ({ ...prev, [row.module]: result ?? { success: false, module: row.module } }))
+    setDiffs((prev) => ({
+      ...prev,
+      [row.module]: result ?? { success: false, module: row.module },
+    }))
   }
 
   return (
@@ -129,11 +129,7 @@ export function AssetChangeCard({ sessionId, turn, settled }: AssetChangeCardPro
                     <button
                       onClick={() => toggleRow(row)}
                       disabled={!expandable}
-                      title={
-                        expandable
-                          ? '展开看与动手前那一版的逐行差异'
-                          : '这一份是本轮新建的，没有改前可比 · 内容在它自己的面板里'
-                      }
+                      title={assetRowHint(row)}
                       className={`w-full flex items-center justify-between gap-2 px-2 py-1 text-[11px] text-left ${
                         expandable
                           ? 'text-ink-secondary hover:bg-surface-2 rounded'
