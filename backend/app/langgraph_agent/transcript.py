@@ -465,7 +465,26 @@ class Projector:
                 "_seq": seq,
             }
             b.nodes.append(node)
-            return self._patch(b, seq, touched=[node])
+            extra: Dict[str, Any] = {}
+            if (
+                node["kind"] == "failure"
+                and raw_turn is not None
+                and self._pending_user_text is not None
+            ):
+                # **带盖章轮号的失败 notice 就是那句悬着的话的下场**：轮没开起来，但系统
+                # 当时已经把这轮判死并把原因写进流。不认领会让作者两头落空——时间线上
+                # 看不见自己那句话（盘上实测 2026-10-14：缺网关配置的执行失败 1.1 秒后落
+                # notice，那句话 7 天后以 unattached_user_message 弹回作者面前，而它其实
+                # 早就有了回答）。认领 = 把话挂进它死掉的那轮并标 failed：账目原地成立，
+                # 全局诊断不再重复报同一件事（两个判据不许抢同一件事）。
+                # 边界两条，都朝保守侧：① 只认 failure——info 不是下场，真回答随后就到，
+                # 提前认领会把话从回答者手里偷走；② 只认**事件自带 turn** 的——坐标缺失
+                # 时 `turn` 回退成"当前轮"，拿别人的轮次认领悬句就是错配。
+                b.user_text = self._pending_user_text
+                b.status = "failed"
+                extra = {"user_text": self._pending_user_text, "status": "failed"}
+                self._pending_user_text = None
+            return self._patch(b, seq, touched=[node], **extra)
 
         if etype == EventType.ASSISTANT_ATTEMPT:
             b = self._builder(turn)

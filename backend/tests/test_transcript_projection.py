@@ -554,6 +554,79 @@ def test_user_message_without_a_turn_is_reported_not_dropped():
     assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
 
 
+def test_a_failure_notice_answers_its_own_user_message():
+    """带盖章轮号的失败 notice **是**那句话的回答——不能再报"没人认领"。
+
+    盘上实测形状（2026-10-14，session_1…_fork seq 1210/1211）：作者问"总结一下大纲和
+    世界观"，缺 `AINOVEL_GATEWAY_URL` 的执行失败 1.1 秒后落成 notice(turn=25)。
+    轮没开起来，但那句话有了下场。不认领的后果是双重的：时间线上看不见自己说过这句
+    （要重发都没对象），而 7 天后一条无动作的旧闻以全局通知弹回脸上——"真而不值"的
+    提示消耗的是所有真警报的可信度。
+    """
+    ask = "总结一下当前的大纲和世界观"
+    events = [
+        _ev(1, EventType.USER_MESSAGE, "t1", {"content": ask}),
+        _ev(2, EventType.NOTICE, "t2", {
+            "kind": "failure", "text": "执行失败: 缺 AINOVEL_GATEWAY_URL", "turn": 25, "step": None}),
+    ]
+    tr = fold(events)
+    assert tr.diagnostics == (), "失败 notice 已回答这句话，不该再有 unattached 诊断"
+    t = tr.turns[0]
+    assert t.turn == 25 and t.user_text == ask
+    assert t.status == "failed"
+    notices = [n for n in t.nodes if isinstance(n, NoticeNode)]
+    assert len(notices) == 1 and notices[0].kind == "failure"
+
+
+def test_an_info_notice_does_not_claim_a_pending_message():
+    """只认 failure 当认领：info 通知不是那句话的下场。
+
+    真回答（turn/start）可能就在下一条——提前认领等于把话从回答者手里偷走，
+    挂到一个只会显示"⏳"的轮上。认领条件宁缺勿假，与整仓的判据同一条尺子。
+    """
+    events = [
+        _ev(1, EventType.USER_MESSAGE, "t1", {"content": "在吗？"}),
+        _ev(2, EventType.NOTICE, "t2", {"kind": "info", "text": "⏳ 剩余 3 轮", "turn": 3, "step": None}),
+    ]
+    tr = fold(events)
+    assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
+    assert tr.turns[0].user_text == "", "info 通知不该把话认领进它的轮"
+
+
+def test_a_failure_notice_without_a_stamped_turn_does_not_guess():
+    """认领只认**事件自带轮号**的失败 notice。
+
+    缺 `turn` 时投影把坐标回退成"当前轮"（旧事件兼容）——悬着的话与当前轮之间没有
+    任何证据说它们是一对；猜一个下场就是把话钉错地方，比留一条诊断更糟。
+    """
+    events = [
+        _ev(1, EventType.USER_MESSAGE, "t1", {"content": "在吗？"}),
+        _ev(2, EventType.NOTICE, "t2", {"kind": "failure", "text": "炸了", "step": None}),
+    ]
+    tr = fold(events)
+    assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
+
+
+def test_the_real_reinstall_sequence_from_disk():
+    """盘上那个 fork 会话的完整形状：旧句死在 turn 25，几天后 retry 活在 turn 26。
+
+    两条都有头有尾：作者往回翻，看得见"我说过这句 → 当时失败了（原因）"和
+    "retry → 完成"。没有任何一句悬着，全局诊断条零条目。
+    """
+    events = [
+        _ev(1210, EventType.USER_MESSAGE, "t", {"content": "总结一下"}),
+        _ev(1211, EventType.NOTICE, "t", {"kind": "failure", "text": "缺网关", "turn": 25, "step": None}),
+        _ev(1212, EventType.USER_MESSAGE, "t", {"content": "retry"}),
+        _ev(1213, EventType.TURN_START, "t", {"turn": 26, "user_input": "retry"}),
+        _ev(1214, EventType.TURN_END, "t", {"turn": 26, "status": "completed"}),
+    ]
+    tr = fold(events)
+    assert tr.diagnostics == ()
+    assert [t.turn for t in tr.turns] == [25, 26]
+    assert tr.turns[0].user_text == "总结一下" and tr.turns[0].status == "failed"
+    assert tr.turns[1].user_text == "retry" and tr.turns[1].status == "completed"
+
+
 def test_the_frontend_merge_is_a_translation_not_a_second_design():
     """前端那份合并（`src/lib/transcriptStore.ts`）必须只并同一组字段、只做那三条规则。
 

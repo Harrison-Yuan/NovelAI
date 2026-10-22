@@ -575,7 +575,7 @@ class TranscriptDelta:
     diagnostics: tuple[dict, ...]   # 坏行 / 未配对 / 未知事件类型
 ```
 
-### 7.1 三个必须显式的设计点
+### 7.1 四个必须显式的设计点
 
 1. **`state:"lost"`**：有 `tool/call` 无对应 `tool/result`，且 `turn/end` 已落（或 repair
    已合成 closer）→ 画成"派发后未完成"，对齐 harness「坏数据可见但不导航」。
@@ -585,6 +585,24 @@ class TranscriptDelta:
    这正是我们并行多角色场景里最容易犯的错。
 3. **`diagnostics` 是输出的一等字段**，不是日志。前端必须能画出"这里少一条"，
    否则重放正确性无法被用户发现。
+4. **悬着的 `user/message` 由「带盖章轮号的 `failure` notice」认领**（2026-10-22 落地，
+   来龙去脉见 launch-checklist 文首 v5.0 段）。
+   轮在 `turn/start` **之前**就死掉时（盘上实测到的产地：`desktop` 角色缺
+   `AINOVEL_GATEWAY_URL`，2026-10-14 seq 1210/1211 相隔 1.1 秒），那句话没有任何轮次会读到 ——
+   它只能以 `unattached_user_message` 挂在全局诊断上，几天后弹回作者面前。系统当时**已经给了
+   下场**，只是那个回答不长成轮次的形状，于是投影认不出它是回答。
+   认领 = 把话挂进它死掉的那一轮并标 `status="failed"`，同时清掉悬句（不清就是时间线与全局
+   通知双表达 —— 两个判据不许抢同一件事）。
+   边界两条，都朝保守侧：① **只认 `failure`** —— `info` 不是下场，真回答随后就到，提前认领
+   等于把话从回答者手里偷走；② **只认事件自带 `turn` 盖章的** —— 坐标缺失时 `turn` 回退成
+   "当前轮"，拿别人的轮次认领悬句就是把话钉错地方。
+   钉住它的四条测试（`tests/test_transcript_projection.py`）：
+   `test_a_failure_notice_answers_its_own_user_message`（认领成立 + 诊断零条）、
+   `test_an_info_notice_does_not_claim_a_pending_message` 与
+   `test_a_failure_notice_without_a_stamped_turn_does_not_guess`（两条边界各自**仍报**
+   `unattached_user_message`，即不许过头认领）、
+   `test_the_real_reinstall_sequence_from_disk`（盘上 1210–1214 整段：turn 25 `failed`
+   挂着那句话、turn 26 `completed`、诊断零条）。
 
 ### 7.2 与现状的替换关系
 
