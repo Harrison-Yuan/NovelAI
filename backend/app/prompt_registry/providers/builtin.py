@@ -8,6 +8,16 @@
 - 纯函数：输入 state，输出字符串
 - 惰性加载：内部 import，不污染模块命名空间
 - 降级容错：异常时返回空字符串
+- **"读不懂"不许演成"没有"**：读盘三下落（不存在 / 读不懂 / 读成功）由
+  `services/world_bible/storage.py::_read_partition` 一处持有。本文件里唯一还自己读盘判
+  "有没有大纲"的是 `outline_context_section`（它 `json.loads` 原始 JSON，不问存储层）。
+  ⚠️ 但**不要以为它把读不懂的大纲演成了"有"**——实测（2026-10-22，
+  `/tmp/probe_outline_segment.py`，只读成立）那部 6 卷的书这一段渲染出 **0 字符**：
+  这一格的射程**只有情节点那一层**（`volumes → arcs → plot_points` 三层里只产第三层的行，
+  `len(lines) == 1` 就整段撤回），所以"有卷、没篇章"的书在提示词里与"没大纲"长得一模一样，
+  **不管它读不读得懂**。⇒ 两条不同的债，都登记在 launch-checklist 的"创作流程层"那一格，
+  阶段 1 一起还：①这一格改问存储层；②卷/篇章两层要不要进提示词得先有判据。
+  已做到的一半：大纲文件的**路径**只有 `StorageConfig.get_world_bible_dir` 一个产地。
 """
 
 
@@ -309,7 +319,15 @@ def outline_context_section(state: dict) -> str:
         if not project_path:
             return ""
 
-        outline_file = project_path / ".novelai" / "world_bible" / "outline.json"
+        # 大纲在哪儿只有一个产地（`StorageConfig.get_world_bible_dir`）。这里曾自己拼
+        # `project_path / ".novelai" / "world_bible" / "outline.json"`：getter 改了锚法时，
+        # 模型那一侧会读到一份**不存在**的大纲而界面照常显示有 —— 同一条路径判据在
+        # `world_bible/storage.py` 与本段各认一个地方，是 `data-sources.md` 早登记过的老病。
+        from app.services.summary.storage_config import StorageConfig
+
+        outline_file = StorageConfig.get_world_bible_dir(
+            project_path, create=False
+        ) / "outline.json"
         if not outline_file.exists():
             return ""
 

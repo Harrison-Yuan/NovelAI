@@ -565,3 +565,115 @@ def test_the_owner_scan_roots_are_the_whole_place_a_caller_can_live():
     for root in OWNER_SCAN_ROOTS:
         assert root.is_dir(), f"扫描根不存在，这条封条读的是空气：{root}"
 
+
+# ═══════════════ 地基缺口判据不许有第二个家（2026-10-22 删 detect_gaps） ═══════════════
+#
+# `tracking_state.detect_gaps` 是本仓"判据比手上的数据跑得远"的标本：三条判据全绿躺着，
+# 而在作者真实作品上每一条都报错（当日读数 `/tmp/probe_detect_gaps.py`，只读成立）：
+# ①数"设定文件"用 `world_bible.rglob("*.json")`，把 `.history/` 里的基线一起算进去
+#   （那部书 20 个里 15 个是基线）；刀 1 之后每次覆盖都多落一份，这个分母只会更虚高。
+# ②"有正文但缺大纲"与 v5.7 抢同一件事而量的是另一个东西（文件里有 `volumes` 键 ≠ 作者用得上）。
+# ③"伏笔状态异常"在零章新书上也报：它 grep markdown 表格行，header 与空行都算异常。
+# 三条都有病、唯一读者又是压缩路径里那一格，于是整条删掉。
+#
+# 删除本身不产生封条，**防复活**才需要。这里钉三条机械的：名字不许回来、
+# 大纲文件名与圣经目录段各只有一个产地、那两个产地都必须问 getter。
+
+def _string_constants_equal(source: str, needle: str) -> int:
+    """这份源码里**值恰为** `needle` 的字符串常量个数（docstring 不算）。
+
+    为什么排除 docstring：这些文件里"world_bible / outline.json"字样在散文里出现几十次
+    （`/tmp/probe_seal_scan.py` 第一版就是这么扫的，一整屏散文冒充成命中）。
+    判据只数**代码里真的拿去用的那个值**，否则封条会把每一次解释都当成一次违规。
+    """
+    tree = ast.parse(source)
+    docs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            first = node.body[0] if node.body else None
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                docs.add(id(first.value))
+    return sum(
+        1 for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value == needle
+        and id(node) not in docs
+    )
+
+
+def test_the_foundation_gap_judgement_has_no_second_home():
+    """`detect_gaps` 不许以任何形式回来；「地基缺什么」的家在创作流程层，不在这里。"""
+    defs, calls = set(), set()
+    for py in sorted(APP_ROOT.rglob("*.py")):
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+        rel = py.relative_to(APP_ROOT).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "detect_gaps":
+                defs.add(rel)
+            if isinstance(node, ast.Call):
+                who = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(
+                    node.func, "id", None)
+                if who == "detect_gaps":
+                    calls.add(rel)
+    assert not defs and not calls, (
+        f"缺口判据又长回来了：定义={sorted(defs)} 调用={sorted(calls)}。"
+        "要判「作者还缺什么、该问谁」，那是 `readiness` 判据的活"
+        "（launch-checklist 的创作流程层那一格），不许在 watcher / 压缩路径里再搭一条私有的"
+    )
+
+
+def _hand_spelled_segments_in_outline_paths(source: str) -> list:
+    """算出 `outline.json` 那个表达式里，混进去的**手拼路径段**。
+
+    为什么需要这一层（不是锦上添花）：只钉"文件名的常量在哪些文件"+ "该文件提过 getter"
+    有一条实测出来的洞 —— 变异 v06 把 `builtin.py` 改成
+    `project_path / ".novelai" / "creation" / "outline.json"` 时，文件集合没变、
+    `get_world_bible_dir` 这个词也还在源码里，两条判据全绿，而它已经指向**另一个目录**：
+    正是 v5.7 那一族（判据看着 A，读盘读的是 B，静默读到一份不存在的大纲）。
+    所以这里不看词，看**那条除法表达式本身**：左枝里不许出现任何路径段常量。
+    合法的两种左枝是 `self.wb_dir`（存储层）与 `StorageConfig.get_world_bible_dir(...)`
+    （别的读者）—— 两者的左枝里都没有字符串常量。
+    """
+    bad = []
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
+            continue
+        right = node.right
+        if not (isinstance(right, ast.Constant) and right.value == "outline.json"):
+            continue
+        for inner in ast.walk(node.left):
+            if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
+                bad.append(inner.value)
+    return bad
+
+
+def test_the_outline_lives_in_exactly_one_place():
+    """「大纲在哪儿」只有一个产地；两处读者算路径时不许自己拼目录段。
+
+    这条是 `detect_gaps` ②的另一半：以前 `builtin.py` 自己拼 `.novelai/world_bible/outline.json`，
+    getter 挪一次，模型那一侧就静默读到一份不存在的大纲（`data-sources.md` 早登记过这一族）。
+    """
+    readers = {"services/world_bible/storage.py",          # 存储层（wb_dir 来自 getter）
+               "prompt_registry/providers/builtin.py"}     # 上下文段（直接问 getter）
+    for needle, allowed in (
+        ("world_bible", {"services/summary/storage_config.py"}),   # 目录段：只有产地手拼
+        ("outline.json", readers),                                 # 文件名：只有这两处读者
+    ):
+        homes = {
+            py.relative_to(APP_ROOT).as_posix()
+            for py in sorted(APP_ROOT.rglob("*.py"))
+            if _string_constants_equal(py.read_text(encoding="utf-8"), needle)
+        }
+        assert homes == allowed, f"{needle!r} 的产地从 {sorted(allowed)} 变成 {sorted(homes)}"
+
+    for rel in readers:
+        source = (APP_ROOT / rel).read_text(encoding="utf-8")
+        assert "get_world_bible_dir" in source or rel.endswith("storage.py"), (
+            f"{rel} 算大纲路径时既没问 getter 也不是存储层本身"
+        )
+        hand_spelled = _hand_spelled_segments_in_outline_paths(source)
+        assert not hand_spelled, (
+            f"{rel} 用 {sorted(set(hand_spelled))} 手拼出大纲路径 —— 路径判据看着 A、读盘读的是 B"
+        )
+

@@ -50,7 +50,6 @@
     "ruff:backend/app/api/endpoints/project.py|E402": 3,
     "ruff:backend/app/core/http_client.py|F841": 1,
     "ruff:backend/app/core/settings.py|E721": 5,
-    "ruff:backend/app/langgraph_agent/tracking_state.py|E741": 1,
     "ruff:backend/app/main.py|F841": 1,
     "ruff:backend/app/middlewares/audit_middleware.py|E722": 2,
     "ruff:backend/app/models/__init__.py|E402": 1,

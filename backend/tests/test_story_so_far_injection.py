@@ -10,7 +10,12 @@
   last_seen 降序兜底 + 上限 8（绝不按名字序，那会让退场角色常驻）。
 · D1：六段经 _build_dynamic_context 同轮出现，且锚点仍只出现一次
   （test_dynamic_context.py 的不变量在新段落列表下继续成立）。
-· G1：detect_gaps 大纲检查改读真实位置（§八.1 恒定误报的修复钉住）。
+（原来这里还有一组 G1，测 `detect_gaps` 的"有没有大纲"。该方法 2026-10-22 整条删除——
+ 三条判据在作者真实作品上都有病（读数与理由见 `tracking_state.build_context_summary`
+ 的 docstring）。**这组测试随之删除，没有改成"断言它不再报错"**：它三条断言里有一条是
+ "读不出按没大纲处理，宁多勿漏"，而那正是 v5.7 刚判死的形状——给一个已删的判据留一条
+ 反向断言，等于把它的可能复活写进台账。不许再长回来的封条在
+ `test_project_structure.py::test_the_foundation_gap_judgement_has_no_second_home`。）
 """
 import asyncio
 import json
@@ -19,7 +24,6 @@ import sys
 sys.path.insert(0, '.')
 
 from app.langgraph_agent.nodes.agent_node import _build_dynamic_context
-from app.langgraph_agent.tracking_state import TrackingStateService
 from app.novel_services.data import story_state
 from app.prompt_registry.providers.builtin import (
     STORY_SO_FAR_TOP_CHARS,
@@ -281,29 +285,3 @@ def test_dynamic_context_carries_skeleton_arcs_characters_outline(monkeypatch, t
     assert "FLOW-1-12" in text and "主角" in text and "受伤未愈" in text
     assert "张三" not in text
     assert text.count("用户当前打开的章节") == 1
-
-
-# ==================== G：detect_gaps 大纲误报（§八.1） ====================
-
-
-def test_detect_gaps_reads_real_outline_source(monkeypatch, tmp_path):
-    """大纲的真实产地是 world_bible/outline.json 的 volumes。
-    旧实现查 .novelai/outline/ 目录（零写入方）⇒ 有正文就恒定误报。"""
-    _make_chapter(tmp_path, 1)
-    _make_chapter(tmp_path, 2)
-    svc = TrackingStateService(tmp_path)
-    wb_dir = tmp_path / ".novelai" / "world_bible"
-    wb_dir.mkdir(parents=True, exist_ok=True)
-    outline_file = wb_dir / "outline.json"
-
-    outline_file.write_text(
-        json.dumps({"volumes": [{"title": "第一卷", "arcs": []}]}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    assert "缺少大纲" not in svc.detect_gaps(), "有真实大纲还警告=假警报，每轮都在教模型怀疑作者"
-
-    outline_file.write_text(json.dumps({"volumes": []}), encoding="utf-8")
-    assert "缺少大纲" in svc.detect_gaps(), "文件在但 volumes 为空=确实没大纲，警告依旧成立"
-
-    outline_file.write_text("{坏文件", encoding="utf-8")
-    assert "缺少大纲" in svc.detect_gaps(), "读不出按没大纲处理，宁多勿漏"

@@ -179,58 +179,7 @@ class TrackingStateService:
         logger.info(f"⏱️ 时间线已更新: {format_id(chapter_no)} {chapter_title}")
     
     # ─── 压缩恢复用 ───
-    
-    def detect_gaps(self) -> str:
-        """检测项目结构缺口（对标 oh-story detect-story-gaps.sh）
-        
-        检查项:
-        1. 正文多但设定少 (>10章且 <3 设定文件)
-        2. 大纲缺失 (有正文但无大纲)
-        3. 伏笔异常 (过期或异常状态)
-        
-        Returns:
-            空字符串表示无问题，否则返回警告文本
-        """
-        warnings = []
-        project_path = self._base.parent.parent  # tracking/ → .novelai/ → project root
-        
-        # 1. 正文多但设定少（章数问索引：glob 目录会把认不出编号的文件也算成一章）
-        from app.novel_services import chapter_utils
 
-        world_bible_dir = project_path / ".novelai" / "world_bible"
-        chapter_count = chapter_utils.total_chapters(project_path)
-        setting_count = len(list(world_bible_dir.rglob("*.json"))) if world_bible_dir.exists() else 0
-        if chapter_count > 10 and setting_count < 3:
-            warnings.append(f"正文 {chapter_count} 章但设定文件仅 {setting_count} 个，建议补充角色/世界观设定")
-        
-        # 2. 大纲缺失 —— 真实位置是 world_bible/outline.json（§八.1 修掉的那条：
-        #    以前查的是 .novelai/outline/ 目录，全仓零写入方，只要有正文就恒定误报；
-        #    "建议先建大纲"的假警告每轮都在教模型怀疑一本其实有大纲的书）。
-        #    文件在但 volumes 为空 = 确实没有大纲，警告依旧成立。
-        outline_file = world_bible_dir / "outline.json"
-        has_outline = False
-        if outline_file.exists():
-            try:
-                import json as _json
-
-                outline_data = _json.loads(outline_file.read_text(encoding="utf-8"))
-                has_outline = bool(outline_data.get("volumes"))
-            except Exception:  # noqa: BLE001 —— 读不出就按"没有大纲"处理，警告宁多勿漏
-                has_outline = False
-        if chapter_count > 0 and not has_outline:
-            warnings.append("已有正文但缺少大纲，建议先建立卷纲和细纲")
-        
-        # 3. 伏笔异常
-        if self.foreshadowing_file.exists():
-            content = self.foreshadowing_file.read_text(encoding="utf-8")
-            # 检测异常状态（非"未埋/已埋/已回收"的状态）
-            abnormal = [l for l in content.split("\n") 
-                       if "|" in l and not any(s in l for s in ["未埋", "已埋", "已回收", "状态", "---", "内容"])]
-            if abnormal and len(abnormal) > 1:  # >1 因为 header 行也算
-                warnings.append("伏笔追踪中存在异常状态条目，建议审查")
-        
-        return " | ".join(warnings) if warnings else ""
-    
     def build_context_summary(self) -> str:
         """构建压缩后的上下文摘要（供 L2 压缩/Handoff 时注入）
 
@@ -242,6 +191,18 @@ class TrackingStateService:
         markdown → 再从 markdown 里解析回状态。中间那一步一旦渲染格式改动（比如换掉
         🔴 这个标记），"活跃伏笔"就静默变成 0 条，模型以为这本书没有坑要填。
         现在渲染只保留一个方向：账本 → md 给作者看。
+
+        ⚠️ 同一格里的「## ⚠️ 项目缺口」（`detect_gaps`）已于 2026-10-22 整条删除，三条判据
+        在作者真实作品上都不成立（当日读数，`/tmp/probe_detect_gaps.py`，只读成立）：
+        ①"正文多设定少"用 `world_bible.rglob("*.json")` 数设定文件，把 `.history/` 里的
+        **基线一起算进去**（那部书数出 20 个，真分区只有 5 个），而刀 1 之后每次覆盖都多落一份
+        基线 ⇒ 分母只会更虚高，这条警告从此不会触发；
+        ②"有正文但缺大纲"与 v5.7 确认的事实抢同一件事：那部书 `outline.json` 有 6 个 volumes，
+        它判"有大纲"，而模型读不懂、面板显示空态 —— 判据量的是"文件里有这个键"，
+        作者要的是"这份大纲我用得上"；
+        ③"伏笔状态异常"在**零章**新书上也报（它 grep markdown 表格行，header 与空行都算异常），
+        而且它正是上面那段话批评过的"从派生视图反解状态"。
+        判"地基缺什么、该问作者补什么"归下一层（创作流程层的 `readiness` 判据），这里不留空壳。
         """
         from app.novel_services.data import story_state
 
@@ -289,10 +250,8 @@ class TrackingStateService:
             more = f"\n...（另有 {len(open_fs) - 10} 条）" if len(open_fs) > 10 else ""
             parts.append(f"## 活跃伏笔 ({len(open_fs)}条)\n" + "\n".join(lines) + more)
 
-        # 🔥 项目缺口检测（对标 oh-story detect-story-gaps.sh）
-        gaps = self.detect_gaps()
-        if gaps:
-            parts.append(f"## ⚠️ 项目缺口\n{gaps}")
+        # 「## ⚠️ 项目缺口」这一格已删（三条判据的读数与理由见本方法 docstring）。
+        # 封条：`test_project_structure.py::test_the_foundation_gap_judgement_has_no_second_home`。
 
         return "\n\n".join(parts) if parts else "（无追踪数据）"
 
