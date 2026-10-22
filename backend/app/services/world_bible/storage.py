@@ -1,16 +1,18 @@
 """
 世界圣经存储服务
 
-JSON 文件的读写，外加每次覆盖写之前的一份 .history 备份。
+JSON 文件的读写，外加每次覆盖写之前的一份 .history 基线（防线，见下面"版本控制"那一节）。
 """
 
 from pathlib import Path
 import json
 import shutil
 from datetime import datetime
+from typing import Optional
 
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
+from .assets import ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
 from .models import (
     WorldBibleMeta,
     Outline,
@@ -36,9 +38,16 @@ class WorldBibleStorage:
         self.history_dir.mkdir(parents=True, exist_ok=True)
     
     def _get_wb_dir(self) -> Path:
-        """获取世界圣经目录"""
-        storage_dir = StorageConfig.get_project_storage_dir(self.project_path)
-        return storage_dir / "world_bible"
+        """世界圣经目录。
+
+        路径的权威定义只有一处（`StorageConfig.get_world_bible_dir`）；这里曾自己拼
+        `storage_dir / "world_bible"`，与 `builtin.py`、`tracking_state.py`、
+        `watch_service.py` 各拼各的（`data-sources.md` 早把这一族登记成"早晚会有一处写错"）。
+        新增的判据方（`world_bible/assets.py`）也走同一个 getter —— 两边认的路径必须同源，
+        否则"AI 改了大纲却没留基线"会以一种谁也看不见的方式发生：判据看着 A 目录，
+        写盘写的是 B 目录。
+        """
+        return StorageConfig.get_world_bible_dir(self.project_path, create=False)
     
     # ==================== 元数据 ====================
     
@@ -98,9 +107,9 @@ class WorldBibleStorage:
         outline_file = self.wb_dir / "outline.json"
         
         try:
-            # 创建版本备份
-            if create_version and outline_file.exists():
-                self._create_version("outline")
+            # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
+            if create_version:
+                self.baseline_before_overwrite("outline", origin=ORIGIN_USER_SAVE)
             
             outline.updated_at = datetime.now()
             
@@ -135,9 +144,9 @@ class WorldBibleStorage:
         characters_file = self.wb_dir / "characters.json"
         
         try:
-            # 创建版本备份
-            if create_version and characters_file.exists():
-                self._create_version("characters")
+            # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
+            if create_version:
+                self.baseline_before_overwrite("characters", origin=ORIGIN_USER_SAVE)
             
             characters.updated_at = datetime.now()
             
@@ -172,9 +181,9 @@ class WorldBibleStorage:
         conflicts_file = self.wb_dir / "conflicts.json"
         
         try:
-            # 创建版本备份
-            if create_version and conflicts_file.exists():
-                self._create_version("conflicts")
+            # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
+            if create_version:
+                self.baseline_before_overwrite("conflicts", origin=ORIGIN_USER_SAVE)
             
             conflicts.updated_at = datetime.now()
             
@@ -209,9 +218,9 @@ class WorldBibleStorage:
         foreshadowing_file = self.wb_dir / "foreshadowing.json"
         
         try:
-            # 创建版本备份
-            if create_version and foreshadowing_file.exists():
-                self._create_version("foreshadowing")
+            # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
+            if create_version:
+                self.baseline_before_overwrite("foreshadowing", origin=ORIGIN_USER_SAVE)
             
             foreshadowing.updated_at = datetime.now()
             
@@ -246,9 +255,9 @@ class WorldBibleStorage:
         worldbuilding_file = self.wb_dir / "worldbuilding.json"
         
         try:
-            # 创建版本备份
-            if create_version and worldbuilding_file.exists():
-                self._create_version("worldbuilding")
+            # 覆盖之前先落基线（存不下就中止这次保存，见下面"版本控制"那一节）
+            if create_version:
+                self.baseline_before_overwrite("worldbuilding", origin=ORIGIN_USER_SAVE)
             
             worldbuilding.updated_at = datetime.now()
             
@@ -262,48 +271,89 @@ class WorldBibleStorage:
     
     # ==================== 版本控制 ====================
     #
-    # .history 只写不读：它是误操作时的手工救命稻草（每模块留最近 10 份，
-    # 文件就是普通 JSON，需要时直接拷回去）。以前这里还有 list_versions /
-    # rollback / backup / restore 四个方法，全仓零调用方，等于"声称能回滚
-    # 但没有任何入口能用到它"，一并删掉；要做版本历史 UI 时连测试一起接。
+    # 每一次覆盖写之前，盘上那一份先变成一个**有坐标的基线**。
+    #
+    # 这一节以前叫"只写不读的手工救命稻草"（`list_versions/rollback/backup/restore`
+    # 四个方法因零调用方被删）。它升格成防线的原因在 launch-checklist 的 L0-8：
+    # AI 用 `write_file` 整份盖掉 `outline.json` 时，改前那份**从来没有被存过**，
+    # 于是"作者不知道新的大纲是什么、也退不回去"是全链路无解的——不是 UI 少一个按钮。
+    #
+    # 这里刻意**不**提供"列版本 / 读某一版 / 算 diff"的方法：那些要等它们的读者
+    # （交付卡）一起进来（本仓的老账：`conversation_history` 那四个视图就是
+    # "读者只有自己的测试"而被撤的）。基线的名字进 `nonchapter/write` 事件，
+    # 坐标即产物。
 
-    def _create_version(self, module: str):
-        """创建版本备份"""
+    def fingerprint(self, module: str) -> Optional[tuple]:
+        """盘上这一版的身高体重（size, mtime_ns）。文件不存在 → None。
+
+        它是"内存里那份是从哪一版盘上内容读来的"的唯一证据（`manager.py` 拿它做
+        陈旧判定），所以**不许**在这上面加缓存：一次调用一次 `stat`，
+        2000 章的书在这里也只是几次 stat（与 `l1_coverage` 同一把尺子）。
+        """
+        target = self.wb_dir / f"{module}.json"
         try:
-            source_file = self.wb_dir / f"{module}.json"
-            
-            if not source_file.exists():
-                return
-            
-            # 生成版本文件名
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            version_file = self.history_dir / f"{module}_{timestamp}.json"
-            
-            # 复制文件
-            shutil.copy2(source_file, version_file)
-            
-            # 清理旧版本（保留最近10个）
-            self._cleanup_old_versions(module, keep=10)
-            
-            logger.debug(f"创建版本备份: {version_file}")
-        except Exception as e:
-            logger.warning(f"创建版本备份失败: {e}")
-    
+            stat = target.stat()
+        except OSError:
+            return None
+        return (stat.st_size, stat.st_mtime_ns)
+
+    def baseline_before_overwrite(self, module: str, origin: str) -> Optional[str]:
+        """把盘上那一份存成基线，返回它的文件名；文件不存在（新建）返回 None。
+
+        存不下就抛 —— 让调用方中止那次覆盖。"写成功但历史没了"正是这条防线要防的事，
+        所以它不许降级成 warning（`_create_version` 当年就是吞在 except 里，
+        于是"有备份"这件事在失败的时候与成功的时候长得一模一样）。
+        """
+        source_file = self.wb_dir / f"{module}.json"
+        if not source_file.exists():
+            return None
+
+        self.history_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        version_file = self.history_dir / f"{module}_{stamp}_{origin}.json"
+        # 同微秒再撞名就加序号：基线被同名覆盖 = 这一份历史静默消失，
+        # 而这次覆盖照样成功 —— 那正是我们要杜绝的形状。
+        serial = 1
+        while version_file.exists():
+            version_file = self.history_dir / f"{module}_{stamp}_{origin}_{serial}.json"
+            serial += 1
+
+        shutil.copy2(source_file, version_file)      # 连原始 mtime 一起留下（那一版是什么时候写的）
+        self._cleanup_old_versions(module, keep=10)
+        logger.debug(f"作者资产基线: {version_file.name}")
+        return version_file.name
+
     def _cleanup_old_versions(self, module: str, keep: int = 10):
-        """清理旧版本"""
+        """清理旧基线：**只清这套机制自己落下的那些**，按文件名排。
+
+        两个方向各有一条实测理由：
+        · **按 `st_mtime` 排是错的** —— `copy2` 会把来源文件的 mtime 一起带过来，于是排的是
+          "那一版内容是什么时候被编辑的"，不是"基线是什么时候落的"。作者从外部恢复一份旧版
+          那一次，刚落的基线排在最旧、被删掉，而覆盖照样成功。
+        · **把旧格式的备份算进射程同样是错的** —— 真实作品的 `.history` 里躺着
+          `characters_20260907_103226.json` 这种没有 origin 的旧文件（2026-10-22 只读终验：
+          一部作品 8 个 characters + 2 个 foreshadowing，另一部 6 个 characters）。
+          这道防线从今天起每次 AI 覆盖都会落一份，名额很快就会轮到它们 ⇒
+          **这条防线不许成为"删掉作者既有历史"的起因**（它防的正是不可逆损失）。
+          旧格式不再有新的产地，留在盘上就是一份有限的存量，不占这个名额。
+        """
         try:
-            # 获取所有版本文件
-            pattern = f"{module}_*.json"
             version_files = sorted(
-                self.history_dir.glob(pattern),
-                key=lambda f: f.stat().st_mtime,
-                reverse=True
+                (f for f in self.history_dir.glob(f"{module}_*.json") if self._ours(f.name, module)),
+                key=lambda f: f.name,
+                reverse=True,
             )
-            
-            # 删除多余的版本
             for old_file in version_files[keep:]:
                 old_file.unlink()
                 logger.debug(f"删除旧版本: {old_file}")
         except Exception as e:
             logger.warning(f"清理旧版本失败: {e}")
+
+    @staticmethod
+    def _ours(name: str, module: str) -> bool:
+        """这个文件是 `baseline_before_overwrite` 落的吗？（认名字里的 origin，不做模糊匹配）"""
+        if not name.startswith(f"{module}_") or not name.endswith(".json"):
+            return False
+        stem = name[: -len(".json")]
+        return any(f"_{origin}" in stem for origin in (ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE))
 

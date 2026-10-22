@@ -578,6 +578,7 @@ class SessionEventLog:
         path: str,
         tool: str,
         operation: str = "",
+        baseline: str = "",
         turn: Optional[int] = None,
         step: Optional[int] = None,
     ) -> int:
@@ -587,12 +588,19 @@ class SessionEventLog:
         "这是人设还是索引"是派生量，算它的那一处（`services/analytics/decisions.py`）
         才是唯一判据；把标签写进事件里，日后改目录口径就得回头改历史。
 
+        `baseline` 是**可复原的落点**：改前那一份在 `world_bible/.history/` 里的文件名。
+        它是坐标不是内容 —— 差异是两份快照的派生值，谁要展示谁现算（与章节侧同一条规矩）。
+        空串把两种情况并成一格，而且这一格不需要区分它们：「这个文件不是作者资产（没有
+        基线这回事）」与「这是新建，没有改前可言」对读者都只意味着"没有改前可看"。
+        **但空串永远不会意味着"基线没存下"** —— 那种覆盖在落盘前就被中止了，根本不会有事件。
+
         没有"是否被采纳"这种字段：这一类写入今天根本不进闸门，改就是改了。
         """
         return self.append(EventType.NONCHAPTER_WRITE, {
             "path": path,
             "tool": tool,
             "operation": operation,
+            "baseline": baseline,
             "turn": self._turn if turn is None else turn,
             "step": self._round if step is None else step,
         })
@@ -1199,7 +1207,8 @@ def get_current_event_log() -> Optional[SessionEventLog]:
 
 
 def note_nonchapter_write(
-    project_path: Path, target: Path, tool: str, operation: str = ""
+    project_path: Path, target: Path, tool: str, operation: str = "",
+    baseline: str = "",
 ) -> Optional[int]:
     """记一笔「AI 改了非章节的记账文件」。不在任何轮次之内（没有当前事件流）就什么都不做。
 
@@ -1208,6 +1217,7 @@ def note_nonchapter_write(
     · **不许伪造归属** —— 只写当前运行的那一条流。绝不为了"总得有个 session_id"
       去新开一条会话流，也不在端点里现读轮次（`current_attribution()` 的明令同理）；
     · **不许存派生标签** —— 落的是相对路径这个原始事实，"这是人设还是索引"由统计侧现算。
+      `baseline` 不是标签而是坐标（改前那一份落在哪个文件里），所以它可以进事件。
     """
     try:
         log = get_current_event_log()
@@ -1216,7 +1226,7 @@ def note_nonchapter_write(
         root = Path(project_path).resolve()
         relative = Path(target).resolve().relative_to(root).as_posix()
         return log.record_nonchapter_write(
-            path=relative, tool=tool, operation=operation
+            path=relative, tool=tool, operation=operation, baseline=baseline
         )
     except Exception as e:
         logger.debug(f"非章节写入埋点失败（不影响这次写入）: {e}")

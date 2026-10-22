@@ -412,7 +412,7 @@ turn/voided     {turn, reason}            ← ✅ v1.6（R7 第三层）。作�
                                           一个字不藏），`context_messages()` 据它按 seq
                                           区间剔除。指向不存在轮号时不造空轮，
                                           报 `void_without_a_turn` 诊断。
-nonchapter/write {turn, step, path, tool, operation}
+nonchapter/write {turn, step, path, tool, operation, baseline}
                                           ← ✅ v1.13。AI 改了一个**非章节的记账文件**
                                           （设定 / 大纲 / 账本 / 追踪；章节正文不走这条道）。
                                           **刻意登记在 `_SILENT_EVENTS`**：投影不画节点，
@@ -420,6 +420,13 @@ nonchapter/write {turn, step, path, tool, operation}
                                           那次决策，不该由投影顺手加一层。
                                           字段里没有分类："这是人设还是索引"是派生量，
                                           判据唯一在 `services/analytics/decisions.py::bucket_of`。
+                                          `baseline`（✅ v5.3）是**坐标不是内容**：改前那一份
+                                          落在 `world_bible/.history/` 的哪个文件里，产地是
+                                          `services/world_bible/assets.py` 那道防线；空串 = 没有
+                                          改前可看（不是资产 / 新建），而"该有却没有"这一格不存在——
+                                          基线存不下时那次覆盖在落盘前就被中止了，根本没有事件。
+                                          diff 不进事件：它是两份快照的派生值，谁要展示谁现算
+                                          （读者是刀 2 的交付卡，今天还没有读者）。
 ```
 
 **kind 记"这件事是什么"，不记"听起来多严重"**（写实现时把设计初稿的

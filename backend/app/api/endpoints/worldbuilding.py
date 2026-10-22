@@ -89,6 +89,10 @@ async def update_worldbuilding(
             success=True,
             message="更新世界设定成功"
         )
+    except HTTPException:
+        # 陈旧副本那一次拒绝（409）原样回到作者面前：它要说的是"先刷新"，
+        # 被下面那条揉成 500 就变成"服务器坏了，再试一次"——正好是会让人重复盖掉的那句话。
+        raise
     except Exception as e:
         logger.error(f"更新世界设定失败: {e}")
         raise HTTPException(

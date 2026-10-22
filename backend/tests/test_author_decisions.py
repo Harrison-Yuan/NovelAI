@@ -516,7 +516,12 @@ def test_the_instrumentation_has_exactly_one_producer():
 
 def test_the_event_carries_exactly_the_declared_fields():
     """字段清单只有一处定义（`record_nonchapter_write`）；加一个键要在这里一起加，
-    否则统计侧读不到、写侧却以为报了。"""
+    否则统计侧读不到、写侧却以为报了。
+
+    `baseline` 是**坐标**不是标签：改前那份落在 `.history/` 的哪个文件里（空串 = 没有改前
+    可看）。它的产地是 `services/world_bible/assets.py` 那道防线，存不下就中止覆盖，
+    所以这一格永远不会以"该有却没有"的形态出现 —— 判据见 `tests/test_asset_baseline.py`。
+    """
     with pytest.MonkeyPatch.context() as mp:
         from app.langgraph_agent import event_log as el
 
@@ -531,7 +536,9 @@ def test_the_event_carries_exactly_the_declared_fields():
         log = el.SessionEventLog(Path("/tmp/does-not-matter.jsonl"), "s")
         log.record_nonchapter_write(path="a/b.json", tool="json_edit", operation="set")
     assert captured["type"] == EventType.NONCHAPTER_WRITE
-    assert set(captured["data"]) == {"path", "tool", "operation", "turn", "step"}
+    assert set(captured["data"]) == {
+        "path", "tool", "operation", "baseline", "turn", "step",
+    }
 
 
 # ═══════════════════════ S：统计层只读 ═══════════════════════════════════════════════

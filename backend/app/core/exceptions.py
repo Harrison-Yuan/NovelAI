@@ -14,6 +14,29 @@ from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+
+class AuthorAssetOutOfDate(HTTPException):
+    """内存里那份作者资产（大纲/人物/矛盾/伏笔/设定）已经不是盘上内容的投影 —— 保存止步。
+
+    为什么必须有这一格：`WorldBible` 按项目长期缓存，Agent 用 `write_file` / `json_edit`
+    直接改掉 `outline.json` 之后，面板拿着改前那一份点"保存"就会把 Agent 的成果整份盖回去，
+    而这件事既不报错也不留痕（launch-checklist 的 L0-8）。基线防线（`world_bible/assets.py`）
+    让这次覆盖至少可复原；这一格让它在发生之前止步 —— 两条管的是不同的事，不互相替代。
+
+    409 而不是 500：改动没有执行，也不是服务端的故障；客户端该做的是一次刷新，
+    而不是把它当成崩溃、更不该照着 5xx 的惯例自动重试（重试只会再撞一次）。
+    """
+
+    def __init__(self, label: str):
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{label}已经被其他途径改掉（AI 或另一个窗口），你手上这一份是旧的。"
+                "为了不把它整份盖回新版本上，这次保存没有执行 —— "
+                "请刷新后在最新内容上重做这次修改。"
+            ),
+        )
+
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """
     全局异常处理器 - 处理所有未被其他处理器捕获的异常

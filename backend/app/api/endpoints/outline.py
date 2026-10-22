@@ -106,6 +106,10 @@ async def update_outline(
             success=True,
             message="更新大纲成功"
         )
+    except HTTPException:
+        # 陈旧副本那一次拒绝（409）必须原样回到作者面前，不许被下面那条揉成 500 ——
+        # "服务器内部错误"会让人以为可以再试一次，而它真正要说的是"先刷新"。
+        raise
     except Exception as e:
         logger.error(f"更新大纲失败: {e}")
         raise HTTPException(

@@ -17,6 +17,16 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+class BaselineUnavailable(RuntimeError):
+    """作者资产的「改前那一份」存不下来 —— 这次覆盖必须中止。
+
+    为什么不把它吞成一句 warning 然后照样写：那样"有备份"这件事在失败时与成功时
+    长得一模一样，而丢掉的是不可逆的损失（上线三问第一条）。模型收到一句实话、
+    这次改动没发生，好过改动成功而历史没了。定义放在这里（不是 `assets.py`），
+    因为它是**写盘工具之间**的约定：`json_edit` 也抛同一个类型，三处写盘点一套话术。
+    """
+
+
 def _chapter_no_of(resolved: Path) -> Optional[int]:
     """是章节文件就返回它的 chapter_no，否则返回 None。
 
@@ -149,6 +159,37 @@ def _register_chapter(project_path: Path, resolved: Path, chapter_no: int) -> No
         logger.warning(f"⚠️ 章节登记失败（正文已写入）: {resolved.name}, {e}")
 
 
+def _asset_baseline_before_overwrite(
+    project_path: Path, resolved: Path, display: str
+) -> str:
+    """AI 要覆盖**作者资产**（大纲/人物/矛盾/伏笔/设定）时，先把盘上那一份存成基线。
+
+    返回基线文件名；不是作者资产、或没有"改前"可言（新建）→ 空串，调用方照常落盘。
+    存不下 → 抛 `BaselineUnavailable`，这次覆盖必须中止。
+
+    为什么这条防线只圈作者资产，而章节另有两道（审阅闸门 + 版本快照）：非章节文件
+    今天根本不进闸门，改就是改了；一旦盖掉，作者既看不出改了什么也退不回去。
+    "什么算作者资产"的判据不在这里（`services/world_bible/assets.py` 是唯一产地），
+    三个写盘点共用一条判据，才不会有一处认得 outline.json 而另一处不认得。
+    """
+    from app.services.world_bible.assets import (
+        ORIGIN_AGENT_WRITE,
+        baseline_before_overwrite,
+    )
+
+    try:
+        name = baseline_before_overwrite(
+            project_path, resolved, origin=ORIGIN_AGENT_WRITE
+        )
+    except OSError as e:
+        raise BaselineUnavailable(
+            f"未改动 {display}：它是作者资产，而覆盖之前那一份基线存不下（{e}）。"
+            "作者的原稿只有一次，不能在没有退路时被整份盖掉 —— "
+            "请先确认磁盘可写，再重试这次修改。"
+        ) from e
+    return name or ""
+
+
 def _note_nonchapter_change(
     project_path: Path,
     target: Path,
@@ -157,6 +198,7 @@ def _note_nonchapter_change(
     old_content: str,
     new_content: str,
     source_tool: str,
+    baseline: str = "",
 ) -> None:
     """**落盘成功之后**记一笔「AI 改了非章节的记账文件」（护栏的前置数据，§6.6 R5）。
 
@@ -174,7 +216,7 @@ def _note_nonchapter_change(
         return
     from app.langgraph_agent.event_log import note_nonchapter_write
 
-    note_nonchapter_write(project_path, target, source_tool)
+    note_nonchapter_write(project_path, target, source_tool, baseline=baseline)
 
 
 # ==================== 审阅闸门 ====================
@@ -906,6 +948,16 @@ async def _write_file_fn(
                 turn_seq=turn_seq,
             )
 
+        # 🔥 作者资产基线：AI 整份盖掉大纲/设定之前，盘上那一份先变成可复原的基线。
+        # 位置在审阅闸门之后（被拒绝的改动不该吃掉一个基线名额）、原子写入之前
+        # （存不下就中止这次覆盖 —— 与章节侧对 save_version 同一立场）。
+        try:
+            baseline = _asset_baseline_before_overwrite(
+                project_path, resolved, file_path
+            )
+        except BaselineUnavailable as e:
+            return ToolResult(success=False, error=str(e))
+
         # 🔥 原子写入：先写临时文件再 os.replace，防止写一半崩溃损坏文件
         fd, tmp_path = tempfile.mkstemp(suffix=".tmp", dir=resolved.parent)
         try:
@@ -919,7 +971,8 @@ async def _write_file_fn(
 
         # 落盘成功之后才记账（判据与审阅闸门同源，收在 `_note_nonchapter_change`）
         _note_nonchapter_change(
-            project_path, resolved, chapter_no, existed, old_content, content, "write_file"
+            project_path, resolved, chapter_no, existed, old_content, content,
+            "write_file", baseline=baseline,
         )
 
         if chapter_no is not None:
@@ -934,8 +987,9 @@ async def _write_file_fn(
         except Exception as e:
             logger.warning(f"⚠️ 索引刷新调度失败（不影响写入）: {e}")
 
-        # 不在这里产出 diff：写入前的原文已由 save_version 落成快照，
-        # 差异是"两份快照的派生值"，谁要看谁现算（见 chapter_version_manager.read_diff）。
+        # 不在这里产出 diff：改前的原文已经落成快照（章节走 save_version，
+        # 作者资产走上面的基线），差异是"两份快照的派生值"，谁要看谁现算
+        # （章节侧见 chapter_version_manager.read_diff）。
         # 曾经这里算一份 unified diff 塞进 ToolResult.metadata 再写进会话事件流，
         # 全仓零读者 —— 只写不读的派生物正是我们一直在清理的那一类东西。
         return ToolResult(
@@ -1254,6 +1308,15 @@ async def _apply_edit(
             turn_seq=turn_seq,
         )
 
+    # 🔥 作者资产基线：局部编辑同样会把盘上那一份换掉，落盘前先存基线。
+    # 存不下就中止这次编辑（与 write_file、章节侧对 save_version 同一立场）。
+    try:
+        baseline = _asset_baseline_before_overwrite(
+            project_path, resolved, file_path
+        )
+    except BaselineUnavailable as e:
+        return ToolResult(success=False, error=str(e))
+
     # 原子写入
     fd, tmp_path = tempfile.mkstemp(suffix=".tmp", dir=resolved.parent)
     try:
@@ -1267,7 +1330,8 @@ async def _apply_edit(
 
     # 落盘成功之后才记账（这里改的都是已存在的文件，内容没变就不算一次改动）
     _note_nonchapter_change(
-        project_path, resolved, chapter_no, True, original_content, new_content, "edit_file"
+        project_path, resolved, chapter_no, True, original_content, new_content,
+        "edit_file", baseline=baseline,
     )
 
     if chapter_no is not None:
@@ -1289,8 +1353,8 @@ async def _apply_edit(
     except Exception as e:
         logger.warning(f"⚠️ 索引刷新调度失败（不影响编辑）: {e}")
 
-    # 差异不在此产出：original_content 已作为 pre_edit_backup 快照落盘，
-    # 要看改动就去读两份快照现算（read_chapter_version_diff / version-diff 端点）。
+    # 差异不在此产出：改前的那份已经落成快照（章节是 pre_edit_backup，作者资产是基线），
+    # 要看改动就去读两份快照现算（章节侧：read_chapter_version_diff / version-diff 端点）。
     return ToolResult(
         success=True,
         data={

@@ -20,7 +20,9 @@ from app.tools.base import (
     RiskLevel, ok, fail,
 )
 from app.tools.base import ErrorCode
-from app.tools.atomic.file_tools import _get_project_path, _resolve_safe_path
+from app.tools.atomic.file_tools import (
+    BaselineUnavailable, _get_project_path, _resolve_safe_path,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -99,8 +101,20 @@ def _save_json(resolved, data, pretty_print: bool, operation: str = "") -> None:
     每一次落盘**天然就是**一次非章节写入（设定 / 大纲 / 账本 / 候选…）。
     先记不拦（§6.6 R5）：护栏该不该上、圈住哪几个目录，依据得是这份流量。
 
-    埋点在写盘**之后**：一次失败的写入不该留下一条"AI 改过设定"的假事实。
+    两件先后有序的事：
+    · **落盘之前**给作者资产存基线（`json_edit` 常整份重写 `outline.json` 这类文件）。
+      基线存不下就抛 `BaselineUnavailable` —— 这次落盘根本不发生，调用方把实话回给模型。
+      与 `file_tools.write_file/edit_file` 同一道防线、同一个判据产地。
+    · **落盘之后**埋点：一次失败的写入不该留下一条"AI 改过设定"的假事实。
     """
+    from app.tools.atomic.file_tools import (
+        _asset_baseline_before_overwrite, _display_rel_path,
+    )
+
+    project_path = _get_project_path()
+    baseline = _asset_baseline_before_overwrite(
+        project_path, resolved, _display_rel_path(project_path, resolved)
+    )
     resolved.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) if pretty_print
         else json.dumps(data, ensure_ascii=False),
@@ -109,7 +123,8 @@ def _save_json(resolved, data, pretty_print: bool, operation: str = "") -> None:
     from app.langgraph_agent.event_log import note_nonchapter_write
 
     note_nonchapter_write(
-        _get_project_path(), resolved, "json_edit", operation=operation
+        project_path, resolved, "json_edit",
+        operation=operation, baseline=baseline,
     )
 
 
@@ -250,6 +265,9 @@ async def _json_edit_fn(
             return ok(data={"removed": count}, message=f"已删除 {count} 处: {json_path}")
 
         return fail(f"未知操作: {operation}（支持 view/set/add/remove）", ErrorCode.INVALID_INPUT)
+    except BaselineUnavailable as e:
+        # 改前那一份存不下来 ⇒ 这次落盘根本没发生。回一句实话，别让模型以为改成了。
+        return fail(str(e), ErrorCode.INTERNAL)
     except ValueError as e:
         return fail(str(e), ErrorCode.INVALID_INPUT)
     except Exception as e:
