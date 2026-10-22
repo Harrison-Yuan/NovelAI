@@ -283,8 +283,10 @@ R1 已经替我们记了一套账；让模型再讲一遍等于手工制造第�
 "我依次写过的历史" —— **直接污染一致性依据**，正是 harness-alignment 否决理由 1 的失效形态。
 
 而且候选机制早已存在，在**提案层**：`ChapterProposalStore.list_pending(chapter_no)`
-天然 N 份、带 `baseline_hash` 漂移检测、带采纳/放弃/可编辑、带
-`count_pending_by_chapter`。[pending_review_note](file:///Users/bq_yuan/myDocument/novel/backend/app/services/chapter/chapter_proposal.py#L600-L631)
+天然 N 份、带**逐处可适用性判据**（`hunk_is_applicable`：拿这一处 `{old,new,after}` 在
+**当前正文**上单独试一遍，定位不上即失效——不存在"整章指纹/baseline_hash 漂移检测"这个字段，
+它存在过且用法是错的，理由记在 `chapter_proposal.py` 模块开头）、带采纳/放弃/可编辑、带
+`count_pending_by_chapter`。[pending_review_note](file:///Users/bq_yuan/myDocument/novel/backend/app/services/chapter/chapter_proposal.py)
 存在的目的**就是**防"模型看不见待审稿而重提同一处改动"—— 而 `answer_anchors[]`
 会亲手造成那个失效。
 
@@ -1411,7 +1413,7 @@ M6 缺凭据不喊、M7 猜配旁路回来、M8 前端重新自己造号。
 按"是否牺牲核心能力"评审，结论是**会**：跨轮上下文走 `conversation_history()` 只取
 `role`/`content`，一个 turn 携带 N 份候选答复会让模型把备选稿读成"我依次写过的历史"，
 直接污染一致性依据。而候选语义提案层已全额提供（`list_pending` 天然 N 份、
-`baseline_hash` 漂移检测、采纳/放弃/可编辑），`pending_review_note` 的存在目的就是防
+逐处可适用性判据、采纳/放弃/可编辑），`pending_review_note` 的存在目的就是防
 "模型看不见待审稿而重提同一处改动"—— 加 `answer_anchors[]` 恰好会造成那个失效。
 
 **定案：1 份叙述 + N 个提案引用。** 若将来确有"同屏比较 N 份完整候选稿"的产品需求，
