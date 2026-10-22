@@ -19,8 +19,10 @@
 """
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
+
+from app.services.summary.storage_config import StorageConfig
 
 #: 作者资产的五个模块（文件名去掉 `.json` 就是模块名）。
 #: 加一个要同时加 `ASSET_LABELS` 与 `WorldBibleStorage` 的 load/save 一对，缺一不可。
@@ -49,28 +51,54 @@ ASSET_LABELS: dict[str, str] = {
 ORIGIN_AGENT_WRITE = "agent_write"
 ORIGIN_USER_SAVE = "user_save"
 
+#: 作者资产在**作品内**的相对落点前缀。这个形状从权威产地推导，不在这里手写
+#: `.novelai/world_bible`：喂 `Path(".")` 给 getter 要的是它的路径结构而不是某个具体
+#: 项目的位置（`Path(".").parts` 为空，所以 `.relative_to(Path("."))` 得回纯相对形状）。
+#: 这条推导由 `test_the_relative_prefix_is_the_real_getters_shape` 钉着 ——
+#: StorageConfig 哪天改了锚法，这里当场红，而不是让写侧与投影两侧安静地认成两个地方。
+_RELATIVE_WB = StorageConfig.get_world_bible_dir(Path("."), create=False).relative_to(
+    Path(".")
+)
+
+
+def module_from_relative_path(relative: str) -> Optional[str]:
+    """作品内那条相对路径是不是作者资产？是 → 模块名；不是 → None。
+
+    **判据本体只有这一处**。它只吃相对路径，所以既服务拿得到绝对路径的写盘工具
+    （经 `asset_module_for` 换算），也服务只认识相对路径的事实源消费方
+    （`nonchapter/write` 事件里存的就是相对路径，投影与改动卡读的是它）。
+
+    认的是**精确落点**（这一层、这个后缀、名字在这五个里），不做"含 outline 字样就算"
+    的模糊匹配：`outline_notes.md`、`refs/outline.json`、同目录里的 `outline_v2.json`
+    这类同名异物一旦被抓进来，作者就会看见一堆根本没有发生的"改动防线"（误报的代价
+    与漏报不同样，但同样会让下一次真警报没人信）；`.history/` 里的副本也不是资产本体。
+    """
+    parts = PurePosixPath(str(relative)).parts
+    prefix = _RELATIVE_WB.parts
+    if parts[: len(prefix)] != prefix:
+        return None
+    rest = parts[len(prefix):]
+    if len(rest) != 1:                    # 只认这一层里的文件，子目录放什么都不进射程
+        return None
+    name = rest[0]
+    if not name.endswith(".json"):
+        return None
+    module = name[: -len(".json")]
+    return module if module in ASSET_MODULES else None
+
 
 def asset_module_for(project_path: Path, resolved: Path) -> Optional[str]:
-    """这个路径是不是作者资产？是 → 模块名；不是 → None。
+    """绝对路径入口：换算成作品内相对路径，再走那一条判据本体。
 
-    认的是**作品内那条相对路径的精确落点**（`.novelai/world_bible/<module>.json`），
-    不做"包含 outline 字样就算"的模糊匹配：`outline_notes.md`、`refs/outline.json`
-    这类同名异物一旦被抓进来，作者就会看见一堆根本没有发生的"改动防线"。
-    路径只问不建（`create=False`）—— 一条判据不许顺手建目录，
-    那是 `test_project_structure` 钉过的旧病；`.history/` 里的副本也不是资产本体。
+    路径只问不建（`create=False`）—— 一条判据不许顺手建目录，那是 `test_project_structure`
+    钉过的旧病。换算失败（这个文件根本不在这个作品里）→ 不是资产。
     """
-    from app.services.summary.storage_config import StorageConfig
-
-    wb_dir = StorageConfig.get_world_bible_dir(project_path, create=False).resolve()
-    target = Path(resolved).resolve()
+    wb_dir = StorageConfig.get_world_bible_dir(project_path, create=False)
     try:
-        relative = target.relative_to(wb_dir)
+        relative = Path(resolved).resolve().relative_to(wb_dir.resolve())
     except ValueError:
         return None
-    if relative.parent != Path(".") or relative.suffix != ".json":
-        return None          # 只认这一层里的 JSON，子目录里放什么都不进射程
-    module = relative.stem
-    return module if module in ASSET_MODULES else None
+    return module_from_relative_path(str(_RELATIVE_WB / relative))
 
 
 def baseline_before_overwrite(

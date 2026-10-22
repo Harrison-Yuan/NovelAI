@@ -21,6 +21,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
 import { TaskChangeCard } from './TaskChangeCard'
+import { AssetChangeCard } from './AssetChangeCard'
 import { cn } from '@/lib/utils'
 import { planUnsentRestore, streamBreakNotice } from '@/lib/unsentInput'
 import { useToast } from '@/hooks/use-toast'
@@ -487,6 +488,14 @@ export function ChatPanel() {
                   turn={turn}
                   settled={!isStreaming && SETTLED.has(turn.status ?? '')}
                   hydrate={hydrate}
+                />
+                {/* 作者资产改动卡：这一轮改过大纲/设定才出现（L0-8）。它只回答"改了哪几份、
+                    与动手前差在哪"，**没有撤回按钮** —— 回退一次资产覆盖本身是一次覆盖，
+                    语义要等刀 3 定形。出现判据读投影现数好的计数，零请求；清单点开才查。 */}
+                <AssetChangeCard
+                  sessionId={currentSessionId ?? ''}
+                  turn={turn}
+                  settled={!isStreaming && SETTLED.has(turn.status ?? '')}
                 />
               </div>
             ))}

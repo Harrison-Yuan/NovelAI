@@ -241,6 +241,10 @@ class _Builder:
     started_ts: str = ""
     ended_ts: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # 这一轮改了几次**作者资产**（大纲/人物/矛盾/伏笔/设定）。它不画节点，
+    # 但界面那张改动卡的出现判据读它（见 `_fold_event` 的 NONCHAPTER_WRITE 分支）；
+    # 出口是 `counts["asset_writes"]`，不在 wire 上另开一个字段。
+    asset_writes: int = 0
 
 
 class Projector:
@@ -645,6 +649,21 @@ class Projector:
             b.voided = True
             return self._patch(b, seq, voided=True)
 
+        if etype == EventType.NONCHAPTER_WRITE:
+            # 不画节点：一次任务改七八个记账文件是常态，逐条铺成流水账会把对话冲走。
+            # 但它**不再是全沉默的事件** —— 这一格给本轮留一个数 `asset_writes`，
+            # 读者是界面那张「作者资产改动卡」的出现判据（作者报的"看不出改了大纲"，
+            # L0-8）。数的是**作者资产**的写入次数，不是所有非章节写入：只算 tracking
+            # 那种 agent 自己的账本会让每张卡都出现、又多数是空的 —— 空卡教会人的是
+            # "这格不用看"，那比没有这格更坏。
+            # 射程判据不在这里写第二遍：产地是 `world_bible/assets.py`（写侧防线与
+            # 改动卡读的是同一条），这里只是它的一个消费方。
+            from app.services.world_bible.assets import module_from_relative_path
+
+            if module_from_relative_path(str(data.get("path") or "")) is not None:
+                self._builder(turn).asset_writes += 1
+            return None
+
         if etype in _SILENT_EVENTS:
             return None
 
@@ -741,9 +760,9 @@ _SILENT_EVENTS = frozenset({
     # 归到 unknown —— 未知事件类型必须报警，已知的沉默事件不该天天报警。
     EventType.SESSION_CREATED, EventType.SESSION_END_SEED, EventType.SESSION_TITLE,
     EventType.LLM_REQUEST, EventType.LLM_RESPONSE,
-    # 先记不拦（R5 的第一份数据）：今天它只被统计投影读，界面上一格都不画。
-    # 真要播报，那是"护栏"那次决策（§6.6 非章节写侧护栏），不是这里顺手加个节点。
-    EventType.NONCHAPTER_WRITE,
+    # `nonchapter/write` 曾在这一格里（v1.13 的"先记不拦"：只喂统计，界面一格不画）。
+    # v5.4 起它有显式分支：仍不画节点，但它喂给本轮一个 `counts.asset_writes`，
+    # 读者是界面的「作者资产改动卡」。判据的理由也换了位置 —— 见那条分支的注释。
 })
 
 
@@ -786,6 +805,9 @@ def _counts(b: _Builder) -> Dict[str, int]:
     return {
         "tool_calls": sum(1 for n in tools if n.get("kind") != KIND_PLAN),
         "notices": sum(1 for n in b.nodes if n.get("_type") == _NOTICE),
+        # 作者资产被改了几次（射程判据在 `world_bible/assets.py`，不是这里）。
+        # 读者：界面的「作者资产改动卡」——它决定这张卡出不出现，零请求。
+        "asset_writes": b.asset_writes,
     }
 
 

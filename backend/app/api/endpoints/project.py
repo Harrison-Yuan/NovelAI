@@ -1518,6 +1518,32 @@ class TaskRollbackRequest(TaskScope):
     void_conversation: bool = True
 
 
+def _collect_turns(turn: Optional[int], turns: Optional[str], no_turn_reason: str) -> List[int]:
+    """`?turn=3` / `?turns=3,5` 这一对参数的唯一解析处。
+
+    为什么收成一处：这条边界要说的是"**没有轮次就没有落点**"——章侧按最早同标快照算落点，
+    作者资产侧按本轮第一次写入的基线算改前那一版，两侧同一条前提。三个端点各写一遍
+    拆分与校验，迟早有一处忘了拒绝空轮次，而那一处就会把**整条会话**的改动混成一张卡
+    （那不是"少一个过滤"，那是答错问题）。
+    """
+    collected: List[int] = []
+    if turn is not None:
+        collected.append(turn)
+    if turns:
+        for piece in str(turns).split(","):
+            piece = piece.strip()
+            if piece:
+                try:
+                    collected.append(int(piece))
+                except ValueError:
+                    raise HTTPException(
+                        status_code=400, detail=f"turns 必须是逗号分隔的整数: {turns!r}"
+                    )
+    if not [t for t in collected if isinstance(t, int) and t > 0]:
+        raise HTTPException(status_code=400, detail=f"必须给 turn 或 turns：{no_turn_reason}")
+    return collected
+
+
 @router.get("/chapters/changes/by-task")
 async def get_changes_by_task(session_id: str, turn: Optional[int] = None,
                               turns: Optional[str] = None):
@@ -1536,21 +1562,7 @@ async def get_changes_by_task(session_id: str, turn: Optional[int] = None,
     """
     try:
         project_path = _require_project_path()
-        collected: List[int] = []
-        if turn is not None:
-            collected.append(turn)
-        if turns:
-            for piece in str(turns).split(","):
-                piece = piece.strip()
-                if piece:
-                    try:
-                        collected.append(int(piece))
-                    except ValueError:
-                        raise HTTPException(
-                            status_code=400, detail=f"turns 必须是逗号分隔的整数: {turns!r}"
-                        )
-        if not [t for t in collected if isinstance(t, int) and t > 0]:
-            raise HTTPException(status_code=400, detail="必须给 turn 或 turns：没有轮次就没有落点")
+        collected = _collect_turns(turn, turns, "没有轮次就没有落点")
 
         from app.services.chapter.change_task import describe_task
 
@@ -1584,21 +1596,7 @@ async def get_changes_flow(session_id: str, turn: Optional[int] = None,
     """
     try:
         project_path = _require_project_path()
-        collected: List[int] = []
-        if turn is not None:
-            collected.append(turn)
-        if turns:
-            for piece in str(turns).split(","):
-                piece = piece.strip()
-                if piece:
-                    try:
-                        collected.append(int(piece))
-                    except ValueError:
-                        raise HTTPException(
-                            status_code=400, detail=f"turns 必须是逗号分隔的整数: {turns!r}"
-                        )
-        if not [t for t in collected if isinstance(t, int) and t > 0]:
-            raise HTTPException(status_code=400, detail="必须给 turn 或 turns：没有轮次就没有落点")
+        collected = _collect_turns(turn, turns, "没有轮次就没有落点")
 
         from app.services.chapter.change_task import task_change_detail
 
@@ -1613,6 +1611,83 @@ async def get_changes_flow(session_id: str, turn: Optional[int] = None,
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"查询任务改动内容失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/world-bible/changes/by-task")
+async def get_asset_changes_by_task(session_id: str, turn: Optional[int] = None,
+                                    turns: Optional[str] = None):
+    """这一轮 AI 改了哪几份**作者资产**（大纲/人物/矛盾/伏笔/设定）——L0-8 那一格的读数口。
+
+    与章侧 `/chapters/changes/by-task` 的分工照同一族纪律：这里只答"动了哪几份、
+    各自动了几次、净改动从哪一版起算"，**逐行差异不在这里算**（那是点开那一格时
+    `/world-bible/changes/diff` 现算的事）。
+
+    纯读投影：原料是 `nonchapter/write` 事件 + 盘上的基线，一张卡查完作品目录里
+    必须一个字节都没多（有封条实扫盘面）。射程判据取自 `world_bible/assets.py`，
+    与刀 1 的写侧防线、投影里那个 `counts.asset_writes` 是同一条 —— 不在这里拼第二遍。
+
+    Returns:
+        AssetChangeReport.to_dict()：{"session_id","turns","generated_at","changes"}
+        没有有效轮次 → 400（没有轮次就没有"改前那一版"，绝不把整条会话混成一张卡）。
+    """
+    try:
+        project_path = _require_project_path()
+        collected = _collect_turns(turn, turns, "没有轮次就没有改前的那一版")
+
+        from app.services.world_bible.changes import describe_asset_changes
+
+        return {
+            "success": True,
+            **describe_asset_changes(
+                project_path, session_id=session_id, turns=collected
+            ).to_dict(),
+        }
+
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"查询作者资产改动失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/world-bible/changes/diff")
+async def get_asset_change_diff(module: str, baseline: Optional[str] = None):
+    """某一版基线与现在这份的逐行差异（现算，不落盘）。
+
+    读者是改动卡上"看改了什么"那一次展开，以及模型侧的 `read_asset_version_diff`
+    （同一个 `WorldBibleStorage.baseline_diff`，两个车道共用一个取数口）。
+
+    `baseline` 省略 = 取**最近落下的那一份**：作者问"大纲被改成什么样了"的时候，
+    模型手上只有那份文件、没有坐标，这一档让它不必猜。
+
+    Returns:
+        {"success", "module", "baseline"?, "diff"?, "stats"?, "reason"?}
+        `reason` 各族（no_baselines / baseline_missing / current_missing / unchanged）
+        说的是不同的事实，界面上必须各写各的一句话 —— 把"没有可比的那一版"说成
+        "没有变化"，等于替 AI 向作者保证"这一版什么都没改"。
+        **差异永不截断**：这里给的是答案本身，要控体积的是消费方（章侧同一条规矩）。
+    """
+    try:
+        project_path = _require_project_path()
+        from app.services.world_bible.assets import ASSET_MODULES
+        from app.services.world_bible.storage import WorldBibleStorage
+
+        if module not in ASSET_MODULES:
+            # 入口就拒：这不是"那一版读不回来"，是这个名字根本不在射程里（判据产地 assets.py）。
+            raise HTTPException(
+                status_code=400,
+                detail=f"module 必须是作者资产之一（{', '.join(ASSET_MODULES)}），收到: {module}",
+            )
+        result = WorldBibleStorage(project_path).baseline_diff(module, name=baseline)
+        return {"success": True, **result}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"查询作者资产版本差异失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

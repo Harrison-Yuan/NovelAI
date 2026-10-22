@@ -225,6 +225,48 @@ export interface TaskRollbackResult {
     note: string
 }
 
+export interface AssetChange {
+    /** 模块名（唯一产地：后端 `world_bible/assets.py::ASSET_MODULES`） */
+    module: string
+    /** 对作者说话的名字（同一产地 ASSET_LABELS）——界面说这个，不说 module */
+    label: string
+    /** 作品内相对路径（原始事实，前端不许据此再判一次射程） */
+    path: string
+    /** 这一轮对它写了几次（覆盖与局部改都算） */
+    writes: number
+    /** 本轮动手之前那一版的基线文件名；null = 这一份是本轮新建的，没有改前 */
+    baseline: string | null
+    /**
+     * `no_before` 刻意不叫 `created`：那个词在章侧已经有主
+     * （版本来源注册表里的"本章是本任务新建的"，有封条守着它只许住在一处）。
+     * 一个词服务两种判定 = 两处迟早各判各的。
+     */
+    net: 'modified' | 'no_before'
+}
+
+export interface AssetChangeReport {
+    success: boolean
+    session_id: string
+    turns: number[]
+    generated_at: string
+    changes: AssetChange[]
+}
+
+/**
+ * 「某一版 ↔ 现在这一版」的逐行差异（后端现算，永不截断）。
+ * `reason` 非空 = 这一格没有可展示的差异，而**几种"没有"是不同的事实**：
+ * 这份资产从没被盖过 / 那一版已被淘汰 / 本体不在盘上了 / 两版一字不差。
+ * 把它们并成一句「没有改动」就是替 AI 向作者保证什么都没改。
+ */
+export interface AssetDiffResult {
+    success: boolean
+    module: string
+    baseline?: string
+    diff?: string
+    stats?: { added: number; removed: number }
+    reason?: '' | 'no_baselines' | 'baseline_missing' | 'current_missing' | 'unchanged'
+}
+
 export const projectApi = {
     /**
      * 列出当前账号绑定的本地项目
@@ -617,6 +659,34 @@ export const projectApi = {
             params: { session_id: sessionId, turns: turns.join(',') }
         })
         return response.data as ChangeFlowReport
+    },
+
+    /**
+     * 这一轮 AI 改了哪几份**作者资产**（大纲/人物/矛盾/伏笔/设定）——L0-8 那一格。
+     *
+     * 章侧的卡答"要退哪几章"，这张卡今天只答"动了哪几份、从哪一版起算"：**没有撤回按钮**。
+     * 回退一次作者资产覆盖本身是一次新的覆盖，它得连"回退到哪、算不算作者的本意"
+     * 一起定形（刀 3）。宁可少画一个按钮，也不能画一个语义没定形的按钮。
+     */
+    getAssetChangesByTask: async (
+        sessionId: string,
+        turns: number[]
+    ): Promise<AssetChangeReport> => {
+        const response = await apiClient.get('/api/project/world-bible/changes/by-task', {
+            params: { session_id: sessionId, turns: turns.join(',') }
+        })
+        return response.data as AssetChangeReport
+    },
+
+    /**
+     * 某一版基线与现在这份的逐行差异（点开那一行才查；后端现算、永不截断）。
+     * 前端不许自己实现第二套 diff —— 与章侧同一条规矩（`app/tools/diff.py` 是唯一算法）。
+     */
+    getAssetChangeDiff: async (module: string, baseline: string): Promise<AssetDiffResult> => {
+        const response = await apiClient.get('/api/project/world-bible/changes/diff', {
+            params: { module, baseline }
+        })
+        return response.data as AssetDiffResult
     },
 
     /**

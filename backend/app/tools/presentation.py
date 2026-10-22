@@ -157,6 +157,18 @@ def _read_version_diff(args, result):
     return Presentation(KIND_READ, f"比对了 {what} 的历史版本差异", locs)
 
 
+def _read_asset_diff(args, result):
+    """作者资产的历史差异：那五份文件没有章号也没有文件名可跳，说对**它是什么**就行。
+
+    名字取 `ASSET_LABELS`（对作者说话的名字只有一个产地），不在这里再拼一遍中文；
+    取不到（模型给了个陌生 module）就说"作者资产"，不猜是大纲还是设定。
+    """
+    from app.services.world_bible.assets import ASSET_LABELS
+
+    label = ASSET_LABELS.get(str(args.get("module") or "")) or "作者资产"
+    return Presentation(KIND_READ, f"比对了 {label} 的历史版本差异")
+
+
 def _query_job(args, result):
     return Presentation(KIND_READ, "查了后台任务的进度")
 
@@ -287,6 +299,7 @@ PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "read_story_state": _read_story_state,
     "read_goal": _read_goal,
     "read_chapter_version_diff": _read_version_diff,
+    "read_asset_version_diff": _read_asset_diff,
     "query_job": _query_job,
     "grep": _grep,
     "glob": _glob,

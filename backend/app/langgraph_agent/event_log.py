@@ -1307,6 +1307,61 @@ def new_session_id(user_id: str = "") -> str:
     return f"session_{owner}_{stamp}" if owner else f"session_{stamp}"
 
 
+def session_event_log_path(project_path: Path, session_id: str, create: bool = False) -> Path:
+    """一条会话事件流的落点。**这条形状只有一个产地**（下面两个读口都走它）。
+
+    `create=False` 是默认：想读一条流的人不该顺手把目录建出来 ——
+    一次读取在作品里留下新东西，下次就说不清是谁写的（`test_project_structure` 钉过的旧病）。
+    """
+    from app.services.summary.storage_config import StorageConfig
+
+    if not is_valid_session_id(session_id):
+        # 不抛 HTTPException：这个模块不认识 HTTP。调用方（端点）负责翻译成 400
+        raise ValueError(f"非法的 session_id：{session_id!r}")
+    events_dir = StorageConfig.get_project_storage_dir(project_path, create=create) / "agent" / "events"
+    if create:
+        events_dir.mkdir(parents=True, exist_ok=True)
+    return events_dir / f"{session_id}.jsonl"
+
+
+def read_session_events(project_path: Path, session_id: str) -> List[Dict[str, Any]]:
+    """只读一个会话的事件流：**不修复、不建目录、不实例化写口、坏行跳过**。
+
+    与 `open_session_event_log` 的分工是**读者有没有权改事实源**：那个是运行中的写口，
+    附带崩溃修复（往事实源补写合成的 `turn/end` 与工具 `lost` 结果）；这个给"看一眼
+    这一轮改了什么"用（作者资产改动卡）。判据与统计层同一条：**一次读取绝不能改动任何
+    一条历史**，否则"作者看了改动卡"这件事本身会改变作者看的东西。
+
+    为什么这里不 `SessionEventLog(...)`：那个类的 `__init__` 会
+    `events_file.parent.mkdir(...)` —— 一次"读"在作品里建出 `agent/events/`，
+    下一次就说不清是谁写的（这条不是推论，是 `test_a_missing_stream_reads_empty` 实测抓的）。
+    与 `services/analytics/decisions.py::_read_jsonl` 是同族两份只读解析（解析规则一致），
+    没有收成一份是因为那边有条封条明令它保持**本地**解析
+    （`test_the_analytics_layer_never_writes`：统计层的读必须局部可证只读）。
+
+    文件不存在 → 空列表（这条会话还没落过事件，不是错误）。
+    """
+    path = session_event_log_path(project_path, session_id)
+    if not path.is_file():
+        return []
+    events: List[Dict[str, Any]] = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    parsed = json.loads(line)
+                except json.JSONDecodeError:
+                    continue        # 半行（崩溃留下的尾巴）跳过，不许让一次读整张卡失败
+                if isinstance(parsed, dict):
+                    events.append(parsed)
+    except OSError as e:
+        logger.debug(f"事件流读不出（这一格只说没读到）: {path.name}, {e}")
+    return events
+
+
 def open_session_event_log(project_path: Path, session_id: str) -> SessionEventLog:
     """按项目 + 会话打开（或创建）事件流
 
@@ -1320,14 +1375,12 @@ def open_session_event_log(project_path: Path, session_id: str) -> SessionEventL
     而这条流之后还要被同一个运行继续往下写，那些合成事件撤不回来。
     读一条活会话是正常需求（作者展开看子运行的实时过程、页面在跑着的时候刷新），
     所以这里必须区分"崩溃留下的孤儿流"与"还在写的那一份"。
+
+    ⚠️ 它是**写口**：会建目录、可能补写合成事件。只想读一条流的人走
+    `read_session_events`（同一个落点产地，不同的权利）。
     """
-    from app.services.summary.storage_config import StorageConfig
-    if not is_valid_session_id(session_id):
-        # 不抛 HTTPException：这个模块不认识 HTTP。调用方（端点）负责翻译成 400
-        raise ValueError(f"非法的 session_id：{session_id!r}")
-    events_dir = StorageConfig.get_project_storage_dir(project_path) / "agent" / "events"
-    events_dir.mkdir(parents=True, exist_ok=True)
-    log = SessionEventLog(events_dir / f"{session_id}.jsonl", session_id)
+    path = session_event_log_path(project_path, session_id, create=True)
+    log = SessionEventLog(path, session_id)
     if has_live_writer(session_id):
         return log
     try:

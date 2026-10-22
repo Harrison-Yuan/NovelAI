@@ -8,11 +8,11 @@ from pathlib import Path
 import json
 import shutil
 from datetime import datetime
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
-from .assets import ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
+from .assets import ASSET_MODULES, ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
 from .models import (
     WorldBibleMeta,
     Outline,
@@ -278,10 +278,10 @@ class WorldBibleStorage:
     # AI 用 `write_file` 整份盖掉 `outline.json` 时，改前那份**从来没有被存过**，
     # 于是"作者不知道新的大纲是什么、也退不回去"是全链路无解的——不是 UI 少一个按钮。
     #
-    # 这里刻意**不**提供"列版本 / 读某一版 / 算 diff"的方法：那些要等它们的读者
-    # （交付卡）一起进来（本仓的老账：`conversation_history` 那四个视图就是
-    # "读者只有自己的测试"而被撤的）。基线的名字进 `nonchapter/write` 事件，
-    # 坐标即产物。
+    # 这里只提供**一条**读回入口：`baseline_diff`。它的读者是作者资产改动卡（界面）与
+    # 模型侧的 `read_asset_version_diff`（同一份判据、同一个取数口）。
+    # "列版本 / 读某一版的原文"仍不提供：那要等它们的读者（历史面板）一起进来
+    # （本仓的老账：`conversation_history` 那四个视图就是"读者只有自己的测试"而被撤的）。
 
     def fingerprint(self, module: str) -> Optional[tuple]:
         """盘上这一版的身高体重（size, mtime_ns）。文件不存在 → None。
@@ -322,6 +322,59 @@ class WorldBibleStorage:
         self._cleanup_old_versions(module, keep=10)
         logger.debug(f"作者资产基线: {version_file.name}")
         return version_file.name
+
+    def baseline_diff(self, module: str, name: Optional[str] = None) -> Dict[str, Any]:
+        """某一版基线与盘上当前那一份，**现算** unified diff。差异从不落盘。
+
+        `name=None` 取**最近落下的那一份**（按文件名 = 按落下的先后）——模型侧被作者问
+        "你改了什么"时手上通常只有那个文件，没有坐标，这一档让它免猜就能答。
+
+        `reason` 各族说的是**不同的事实**，混成一格就是骗（章侧 `read_diff` 同一条纪律）：
+        · `unknown_module`  —— 这个名字不在作者资产的射程里（判据产地：`assets.py`）；
+        · `no_baselines`    —— 这个模块从来没有基线：谁都没盖过它，谈不上一版；
+        · `baseline_missing`—— 指名那一份读不回来：被 10 个名额淘汰了，或名字不成形；
+        · `current_missing` —— 资产本体不在盘上了（外部删的；今天没有删资产的工具）。
+        两份一字不差时 `reason=unchanged`，与"没有可比的那一版"绝不共用一句话。
+        """
+        if module not in ASSET_MODULES:
+            return {"reason": "unknown_module", "module": module}
+
+        candidates = sorted(
+            (f for f in self.history_dir.glob(f"{module}_*.json") if self._ours(f.name, module)),
+            key=lambda f: f.name,
+            reverse=True,
+        )
+        if name is None:
+            if not candidates:
+                return {"reason": "no_baselines", "module": module}
+            baseline_file = candidates[0]
+        else:
+            # 名字必须是这套机制自己落的形状，且在 `.history` 这一层里：
+            # 事件流是盘上数据，一条被改坏/伪造的 `baseline` 不该让这个读口走到别处去。
+            if Path(name).name != name or not self._ours(name, module):
+                return {"reason": "baseline_missing", "module": module, "baseline": name}
+            baseline_file = self.history_dir / name
+            if not baseline_file.is_file():
+                return {"reason": "baseline_missing", "module": module, "baseline": name}
+
+        current_file = self.wb_dir / f"{module}.json"
+        if not current_file.is_file():
+            return {"reason": "current_missing", "module": module, "baseline": baseline_file.name}
+
+        old_text = baseline_file.read_text(encoding="utf-8", errors="replace")
+        new_text = current_file.read_text(encoding="utf-8", errors="replace")
+        if old_text == new_text:
+            return {"reason": "unchanged", "module": module, "baseline": baseline_file.name}
+
+        from app.tools.diff import compute_unified_diff, diff_stats
+
+        diff = compute_unified_diff(old_text, new_text, label=f"{module}.json")
+        return {
+            "module": module,
+            "baseline": baseline_file.name,
+            "diff": diff,
+            "stats": diff_stats(diff),
+        }
 
     def _cleanup_old_versions(self, module: str, keep: int = 10):
         """清理旧基线：**只清这套机制自己落下的那些**，按文件名排。

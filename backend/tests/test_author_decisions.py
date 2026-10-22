@@ -484,12 +484,37 @@ def test_the_statistic_reads_the_same_names_the_log_writes():
     assert EventType.NONCHAPTER_WRITE == "nonchapter/write"
 
 
-def test_the_new_event_is_known_and_deliberately_silent():
-    """投影必须认得它（不认得 = 作者界面天天报"事件流对不上"），
-    而且它是**显式登记**为沉默事件，不是靠 default 分支兜住。"""
+def test_the_new_event_is_known_and_draws_no_node_but_it_is_not_silent():
+    """投影必须认得它（不认得 = 作者界面天天报"事件流对不上"），而且它**不画节点**。
+
+    v5.4 改判：这一条原来钉的是"它登记在 `_SILENT_EVENTS` 里、界面一格都不画"。
+    用途变了 —— 那条事件里的 `baseline` 从今天起有了生产读者（作者资产改动卡，L0-8），
+    "全沉默"就不再是它的性质。现在钉的是两件事：**不逐条画节点**（一次任务改七八个
+    记账文件是常态，铺成流水账会把对话冲走），**但它喂给本轮一个 `asset_writes`**。
+    两个方向都封：登记册不许把它收回去（那条分支会走到 default ⇒ 天天报未知事件），
+    也不许有人"顺手"给它加一个节点（那要重新回答"改一次画一行"该不该）。
+    """
     from app.langgraph_agent import transcript
 
-    assert EventType.NONCHAPTER_WRITE in transcript._SILENT_EVENTS
+    assert EventType.NONCHAPTER_WRITE not in transcript._SILENT_EVENTS
+
+    events = [
+        {"type": "turn/start", "data": {"turn": 1}, "seq": 1, "ts": "2026-10-22T10:00:00"},
+        {"type": EventType.NONCHAPTER_WRITE, "data": {
+            "turn": 1, "step": 2, "tool": "write_file", "operation": "",
+            "path": ".novelai/world_bible/outline.json", "baseline": "outline_x_agent_write.json"},
+         "seq": 2, "ts": "2026-10-22T10:00:01"},
+        {"type": EventType.NONCHAPTER_WRITE, "data": {
+            "turn": 1, "step": 3, "tool": "write_file", "operation": "",
+            "path": "追踪/上下文.md", "baseline": ""}, "seq": 3, "ts": "2026-10-22T10:00:02"},
+        {"type": "turn/end", "data": {"turn": 1, "status": "completed"}, "seq": 4,
+         "ts": "2026-10-22T10:00:03"},
+    ]
+    turn = transcript.fold(events).turns[0]
+    assert turn.nodes == (), "非章节写入今天仍不该逐条画进时间线"
+    assert turn.counts["asset_writes"] == 1, (
+        "作者资产算了 1、agent 自己的账本不算 —— 都算会让每张卡都出现又多数是空的"
+    )
 
 
 def test_the_instrumentation_has_exactly_one_producer():
