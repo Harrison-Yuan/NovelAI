@@ -31,6 +31,10 @@ class WorldBible:
     缓存的规矩只有一条：**内存里那一份必须是盘上内容的投影**。分区每次被读都带上
     盘上的指纹（`storage.fingerprint`），指纹对不上就先重读；保存时再对一次，
     对不上就止步（409）。原因见 `save_module` —— 这条链之前没人守，作者因此丢过整份大纲。
+
+    第二条规矩管这条规矩看不见的那种：读不懂的分区**不带指纹**（见 `_load`），
+    而任何一次覆盖之前先问盘（`save_module` 里的 `storage.read_error`）——
+    盘上那一份我们读不出来，就不许拿任何东西去换它。
     """
 
     def __init__(self, project_path: Path):
@@ -58,54 +62,79 @@ class WorldBible:
         """盘上那一份还是我们手里这一版的来源吗？"""
         return self._loaded_from.get(module) != self.storage.fingerprint(module)
 
+    def _load(self, module: str, loader):
+        """懒加载唯一的一次读盘：读进来 + 登记来源（六个 property 共用这一份判据）。
+
+        读不懂 → 记一条 WARNING，交回一份空模型，且**不登记指纹**（`_loaded_from` 里
+        没有这个键）。
+
+        ⚠️ 这是**故意的降级**，不是漏网，而且它的射程只到"读"：界面此刻仍然把读不懂
+        演成"这份资产是空的"（大纲面板显示「点新建开始规划」）。今天不在这里改口的原因：
+        读端点会把异常揉成一句 500，而面板对失败的处置是 `console.error` + 头部照显示
+        「✓ 已保存」（launch-checklist 登记的②）—— 把一个错消息换成另一个错消息不叫修好，
+        那一格要连界面一起做。
+
+        兜住不可逆损失的不是这里，是 `save_module` 里的 `storage.read_error`：它问的是
+        **盘**，所以读侧演成空态并不会让那次覆盖过得去。不登记指纹还有一个好处：
+        下一次读会再试一遍 —— 文件被修好之后界面自己就恢复了，不需要重启。
+        """
+        from app.core.exceptions import AuthorAssetUnreadable
+
+        try:
+            loaded = loader()
+        except AuthorAssetUnreadable as e:
+            logger.warning(f"作者资产读不懂，这一侧暂按空处理（写侧另有防线）: {e}")
+            self._loaded_from.pop(module, None)
+            return self.storage.empty_partition(module)
+        self._loaded_from[module] = self.storage.fingerprint(module)
+        return loaded
+
     # ==================== 懒加载 ====================
 
     @property
     def meta(self) -> WorldBibleMeta:
         """元数据（懒加载）"""
         if self._meta is None or self._disk_changed("meta"):
-            self._meta = self.storage.load_meta()
-            self._loaded_from["meta"] = self.storage.fingerprint("meta")
+            self._meta = self._load("meta", self.storage.load_meta)
         return self._meta
 
     @property
     def outline(self) -> Outline:
         """大纲（懒加载；盘上被别的途径改过就先重读，见类注释那条缓存规矩）"""
         if self._outline is None or self._disk_changed("outline"):
-            self._outline = self.storage.load_outline()
-            self._loaded_from["outline"] = self.storage.fingerprint("outline")
+            self._outline = self._load("outline", self.storage.load_outline)
         return self._outline
 
     @property
     def characters(self) -> Characters:
         """角色（懒加载）"""
         if self._characters is None or self._disk_changed("characters"):
-            self._characters = self.storage.load_characters()
-            self._loaded_from["characters"] = self.storage.fingerprint("characters")
+            self._characters = self._load("characters", self.storage.load_characters)
         return self._characters
 
     @property
     def conflicts(self) -> Conflicts:
         """矛盾（懒加载）"""
         if self._conflicts is None or self._disk_changed("conflicts"):
-            self._conflicts = self.storage.load_conflicts()
-            self._loaded_from["conflicts"] = self.storage.fingerprint("conflicts")
+            self._conflicts = self._load("conflicts", self.storage.load_conflicts)
         return self._conflicts
 
     @property
     def foreshadowing(self) -> ForeshadowingCollection:
         """伏笔（懒加载）"""
         if self._foreshadowing is None or self._disk_changed("foreshadowing"):
-            self._foreshadowing = self.storage.load_foreshadowing()
-            self._loaded_from["foreshadowing"] = self.storage.fingerprint("foreshadowing")
+            self._foreshadowing = self._load(
+                "foreshadowing", self.storage.load_foreshadowing
+            )
         return self._foreshadowing
 
     @property
     def worldbuilding(self) -> Worldbuilding:
         """设定（懒加载）"""
         if self._worldbuilding is None or self._disk_changed("worldbuilding"):
-            self._worldbuilding = self.storage.load_worldbuilding()
-            self._loaded_from["worldbuilding"] = self.storage.fingerprint("worldbuilding")
+            self._worldbuilding = self._load(
+                "worldbuilding", self.storage.load_worldbuilding
+            )
         return self._worldbuilding
 
     # ==================== 保存 ====================
@@ -113,14 +142,23 @@ class WorldBible:
     def save_module(self, module: str):
         """保存指定模块（只认已加载的那份，没加载就是没改过，不写盘）。
 
-        落盘之前对一次指纹：如果盘上那一份在我们手里这一版之后又被改过（Agent 直接
-        写文件、或另一个窗口保存），这里**止步并抛 409**。
-        为什么不能"照样写"：整份覆盖是单向的 —— 面板拿着改前的大纲点一次保存，
-        Agent 刚重设的那一版就没了，而作者看到的是"保存成功"。这一格把静默的覆盖
-        变成一次响亮的拒绝，代价只是一次刷新。
+        落盘之前问盘两件事，**顺序有讲究**：
 
-        唯一的盲区：这个实例从没读过该分区（`_loaded_from` 里没有键），就没有"我们
-        依据的是哪一版"可比 —— 端点整体 PUT 一份新文档正是这种情形，那份内容不是
+        1. **盘上那一份我们还读得出来吗**（`storage.read_error`）→ 读不懂就止步（409）。
+           这一条管的是指纹看不见的那种损失：读不懂时读侧会交回一份空模型
+           （`_load` 的故意降级）并且**不登记指纹**，于是"陈旧副本"那条判据根本不会触发 ——
+           盘上确实没人动过，是**我们自己没读进来**。作者在这个空态上点一次保存，
+           那 8205 字节 / 6 卷就被一个空对象换掉了，而且界面报"保存成功"。
+           基线（刀 1）能让这次覆盖可复原，但"可复原"永远不该是一次本来能避免的覆盖的理由。
+        2. **盘上那一份还是我们手里这一版的来源吗**（指纹）→ 不是就止步（409）。
+           面板拿着改前的大纲点一次保存，Agent 刚重设的那一版就没了，而作者看到的是"保存成功"。
+
+        为什么 1 在前：两条能同时成立的场景是"实例读过一次好的、之后 AI 把文件写坏了"。
+        那时 2 会叫作者"刷新后重做"，而刷新拿到的正是那份读不懂的东西（空态），
+        重做一次就撞上 1 —— 让作者先绕这一圈不如一次说清楚：**现在别存，先修文件**。
+
+        剩下的盲区：这个实例从没读过该分区（`_loaded_from` 里没有键）**而盘上那一份读得出来** ——
+        就没有"我们依据的是哪一版"可比。端点整体 PUT 一份新文档正是这种情形，那份内容不是
         缓存的投影，所以放行（写完之后指纹登记上，下一次起就受保护了）。
         曾经的后端重启会让面板手里那份失去来源记录，这种覆盖只能靠基线兜住。
         """
@@ -139,6 +177,12 @@ class WorldBible:
         if data is None:
             logger.warning(f"模块未加载，跳过保存: {module}")
             return
+        unreadable = self.storage.read_error(module)
+        if unreadable is not None:
+            from app.core.exceptions import unreadable_refusal
+            from .assets import ASSET_LABELS
+
+            raise unreadable_refusal(ASSET_LABELS.get(module, module), unreadable)
         if module in self._loaded_from and self._disk_changed(module):
             from app.core.exceptions import AuthorAssetOutOfDate
             from .assets import ASSET_LABELS

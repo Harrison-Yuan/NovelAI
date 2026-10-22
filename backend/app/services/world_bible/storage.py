@@ -10,6 +10,7 @@ import shutil
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from app.core.exceptions import AuthorAssetUnreadable
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
 from .assets import ASSET_MODULES, ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
@@ -58,26 +59,106 @@ class WorldBibleStorage:
         """
         return StorageConfig.get_world_bible_dir(self.project_path, create=False)
     
+    # ==================== 读盘（一份判据，六个分区共用） ====================
+
+    #: 分区 → 模型。**这张表是"哪个文件按哪个模型读"的唯一答案**：
+    #: `_read_partition`（真读）与 `read_error`（覆盖前问一句"这份读得出来吗"）共用它。
+    #: 两处各写一遍，迟早有一处认得 `outline.json` 而另一处不认得 —— 与
+    #: `assets.py::_RELATIVE_WB` 那条老病同族（判据看着 A、写盘写的是 B）。
+    _PARTITION_MODELS: Dict[str, type] = {
+        "meta": WorldBibleMeta,
+        "outline": Outline,
+        "characters": Characters,
+        "conflicts": Conflicts,
+        "foreshadowing": ForeshadowingCollection,
+        "worldbuilding": Worldbuilding,
+    }
+
+    def _read_partition(self, module: str):
+        """盘上那一份 → 模型。**"读不懂"与"没有"是两件事，不许并成一格**。
+
+        三条下落：
+        · 文件不存在 → 返回空模型（真的没有，这是合法状态）；
+        · 文件在，但读不出来 / 不是合法 JSON / 顶层不是对象 / 必填字段对不上 →
+          抛 `AuthorAssetUnreadable`，**不再** `except Exception: return cls()`。
+          旧写法把一次解析失败演成一次"这份资产是空的"：实测真实作品里 6 卷大纲
+          被读成空对象，面板显示「点新建开始规划」，作者在这个空态上点一次保存就把
+          那 6 卷整份覆盖掉（陈旧副本那道 409 拦不住 —— 盘上没人动过，是我们没读进来）。
+        · 读成功了也不等于无损：模型里没有的键会被 pydantic 静默丢掉，那是另一条判据
+          （见 launch-checklist v5.7 的"无损投影"那一格）。这里不掩盖它。
+
+        `except Exception` 一律不接：未知的错就该冒出去，它不是"这一份读不懂"，
+        而是"我们还没见过这种错"—— 后者要比前者更显眼。
+        """
+        from pydantic import ValidationError
+
+        cls = self._PARTITION_MODELS[module]
+        path = self.wb_dir / f"{module}.json"
+        if not path.exists():
+            return cls()
+
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as e:
+            raise AuthorAssetUnreadable(
+                module, f"读不出来（{e.strerror or e.__class__.__name__}）", str(path)
+            ) from e
+        except json.JSONDecodeError as e:
+            raise AuthorAssetUnreadable(
+                module, f"不是合法的 JSON（第 {e.lineno} 行：{e.msg}）", str(path)
+            ) from e
+
+        if not isinstance(raw, dict):
+            raise AuthorAssetUnreadable(
+                module, f"顶层应该是一个对象，实际是 {type(raw).__name__}", str(path)
+            )
+
+        try:
+            return cls(**raw)
+        except ValidationError as e:
+            n = len(e.errors())
+            raise AuthorAssetUnreadable(
+                module, f"结构对不上（{n} 处必填字段缺失或类型不符）", str(path)
+            ) from e
+
+    def read_error(self, module: str) -> Optional[AuthorAssetUnreadable]:
+        """覆盖之前问一句：盘上这一份我们读得出来吗？读得出来（含"根本没有"）→ None。
+
+        这一格存在的原因是 `save_module` 的指纹防线有个它自己在 docstring 里承认的盲区：
+        **这个实例从没读过该分区，就没有"我们依据的是哪一版"可比** —— 于是放行。
+        读不懂的那一份恰好走这条：懒加载交回一个空模型（见 `manager._load`），
+        作者在这个空态上点保存，指纹对得上，盘上那 8205 字节就被空对象换掉了。
+
+        所以这里问的是**盘**，不是"这个实例记不记得读过"：后端重启、面板换了实例、
+        实例从没碰过这个分区，都照样拦得住。至于拦不拦由调用方决定 —— 存储层只报事实。
+        """
+        try:
+            self._read_partition(module)
+        except AuthorAssetUnreadable as e:
+            return e
+        return None
+
+    def empty_partition(self, module: str):
+        """这一份的"空"长什么样（读侧降级时交回的那一份）。
+
+        模型表在存储层，所以"造一份空的"也只有这里能答 —— 缓存层自己再抄一张
+        模块 → 模型的表，就是 `assets.py::_RELATIVE_WB` 那条老病（两处表迟早认两个地方）。
+        """
+        return self._PARTITION_MODELS[module]()
+
     # ==================== 元数据 ====================
-    
+
     def load_meta(self) -> WorldBibleMeta:
-        """加载元数据"""
+        """加载元数据（读不懂时抛，不冒充一份空的 —— 见 `_read_partition`）"""
         meta_file = self.wb_dir / "meta.json"
-        
+
         if not meta_file.exists():
             # 创建默认元数据
             meta = WorldBibleMeta()
             self.save_meta(meta)
             return meta
-        
-        try:
-            with open(meta_file, "r", encoding='utf-8') as f:
-                data = json.load(f)
-                return WorldBibleMeta(**data)
-        except Exception as e:
-            logger.error(f"加载元数据失败: {e}")
-            # 返回默认元数据
-            return WorldBibleMeta()
+
+        return self._read_partition("meta")
     
     def save_meta(self, meta: WorldBibleMeta):
         """保存元数据"""
@@ -98,19 +179,8 @@ class WorldBibleStorage:
     # ==================== 大纲 ====================
     
     def load_outline(self) -> Outline:
-        """加载大纲"""
-        outline_file = self.wb_dir / "outline.json"
-        
-        if not outline_file.exists():
-            return Outline()
-        
-        try:
-            with open(outline_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return Outline(**data)
-        except Exception as e:
-            logger.error(f"加载大纲失败: {e}")
-            return Outline()
+        """加载大纲（读不懂时抛，不冒充一份空的 —— 见 `_read_partition`）"""
+        return self._read_partition("outline")
     
     def save_outline(self, outline: Outline, create_version: bool = True):
         """保存大纲"""
@@ -135,19 +205,8 @@ class WorldBibleStorage:
     # ==================== 角色 ====================
     
     def load_characters(self) -> Characters:
-        """加载角色"""
-        characters_file = self.wb_dir / "characters.json"
-        
-        if not characters_file.exists():
-            return Characters()
-        
-        try:
-            with open(characters_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return Characters(**data)
-        except Exception as e:
-            logger.error(f"加载角色失败: {e}")
-            return Characters()
+        """加载角色（读不懂时抛，不冒充一份空的 —— 见 `_read_partition`）"""
+        return self._read_partition("characters")
     
     def save_characters(self, characters: Characters, create_version: bool = True):
         """保存角色
@@ -173,19 +232,8 @@ class WorldBibleStorage:
     # ==================== 矛盾 ====================
     
     def load_conflicts(self) -> Conflicts:
-        """加载矛盾"""
-        conflicts_file = self.wb_dir / "conflicts.json"
-        
-        if not conflicts_file.exists():
-            return Conflicts()
-        
-        try:
-            with open(conflicts_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return Conflicts(**data)
-        except Exception as e:
-            logger.error(f"加载矛盾失败: {e}")
-            return Conflicts()
+        """加载矛盾（读不懂时抛，不冒充一份空的 —— 见 `_read_partition`）"""
+        return self._read_partition("conflicts")
     
     def save_conflicts(self, conflicts: Conflicts, create_version: bool = True):
         """保存矛盾
@@ -211,19 +259,8 @@ class WorldBibleStorage:
     # ==================== 伏笔 ====================
     
     def load_foreshadowing(self) -> ForeshadowingCollection:
-        """加载伏笔"""
-        foreshadowing_file = self.wb_dir / "foreshadowing.json"
-        
-        if not foreshadowing_file.exists():
-            return ForeshadowingCollection()
-        
-        try:
-            with open(foreshadowing_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return ForeshadowingCollection(**data)
-        except Exception as e:
-            logger.error(f"加载伏笔失败: {e}")
-            return ForeshadowingCollection()
+        """加载伏笔（读不懂时抛，不冒充一份空的 —— 见 `_read_partition`）"""
+        return self._read_partition("foreshadowing")
     
     def save_foreshadowing(self, foreshadowing: ForeshadowingCollection, create_version: bool = True):
         """保存伏笔
@@ -249,19 +286,8 @@ class WorldBibleStorage:
     # ==================== 设定 ====================
     
     def load_worldbuilding(self) -> Worldbuilding:
-        """加载设定"""
-        worldbuilding_file = self.wb_dir / "worldbuilding.json"
-        
-        if not worldbuilding_file.exists():
-            return Worldbuilding()
-        
-        try:
-            with open(worldbuilding_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return Worldbuilding(**data)
-        except Exception as e:
-            logger.error(f"加载设定失败: {e}")
-            return Worldbuilding()
+        """加载设定（读不懂时抛，不冒充一份空的 —— 见 `_read_partition`）"""
+        return self._read_partition("worldbuilding")
     
     def save_worldbuilding(self, worldbuilding: Worldbuilding, create_version: bool = True):
         """保存设定

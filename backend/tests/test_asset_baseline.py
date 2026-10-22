@@ -721,19 +721,23 @@ def test_every_endpoint_that_can_hit_the_refusal_passes_it_through():
 def test_the_refusal_has_exactly_one_producer_and_one_class():
     """上面那条判据的种子必须只有一个产地，否则它会在别处失灵。
 
-    "能走到 `save_module`" 之所以够用，是因为**写作者资产只有这一个入口**、
-    而这次拒绝只有 `AuthorAssetOutOfDate` 这一个类。多一个入口（比如有人新写一份
-    整份覆盖设定的方法）或多一个类（另一个 409 从别处冒出来），可达性判据就得重画。
+    "能走到 `save_module`" 之所以够用，是因为**写作者资产只有这一个入口**。
+    这个入口现在抛**两种** 409（陈旧副本 `AuthorAssetOutOfDate`、
+    读不懂 `unreadable_refusal`，见 v5.7 的 `test_asset_unreadable.py`），
+    可达性判据不受影响 —— 它认的是 `HTTPException` 这一层，两个类都从同一处冒出来。
+    真要红的是"多一个入口"（比如有人新写一份整份覆盖设定的方法），
+    或"同一个类从别处冒出来"（那时放行点就不止一处了）。
     """
     import ast
 
+    CLASSES = {"AuthorAssetOutOfDate", "unreadable_refusal"}
     defs, raises = set(), set()
     for py in sorted(APP.rglob("*.py")):
         for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "save_module":
                 defs.add(py.relative_to(APP).as_posix())
             if isinstance(node, ast.Raise) and any(
-                isinstance(t, ast.Name) and t.id == "AuthorAssetOutOfDate" for t in ast.walk(node)
+                isinstance(t, ast.Name) and t.id in CLASSES for t in ast.walk(node)
             ):
                 raises.add(py.relative_to(APP).as_posix())
     assert defs == {"services/world_bible/manager.py"}, defs

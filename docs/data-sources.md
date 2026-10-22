@@ -484,6 +484,13 @@ GET/工具 search_chapters(query, limit)
 - 存储：`app/services/world_bible/storage.py`；门面：`manager.py::WorldBible`
 - **圣经是用户资产**：条目只有两个来源——用户手填，或用户点"采纳"把 L1 候选写进来
 - L1 是派生缓存，永远不覆盖圣经（`app/services/world_bible/candidates.py`）
+- **这五份 JSON 的读法有三条下落**（`_read_partition`，六个分区共用）：文件不存在 → 空模型；
+  文件在但读不出来 / 非法 JSON / 顶层不是对象 / 字段对不上 → 抛 `AuthorAssetUnreadable`；
+  读成功 → **不等于无损**（模型没有的键被 pydantic 静默丢掉，实测《吞噬星空》
+  `worldbuilding.concepts` 的 27 条各丢 `properties` 与 `synced_from_l1`）。
+  第二条不许演成第三条那种"看着是空的"：`save_module` 在落盘前问一次盘（`read_error`），
+  读不懂就不许覆盖——与 §五 那条"账本读不懂绝不许当没历史"是同一条立场的两个消费者。
+  详见 `docs/launch-checklist.md` 的 v5.7 与 `tests/test_asset_unreadable.py`。
 
 ### 候选（candidate）的三个不变量
 

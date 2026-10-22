@@ -37,6 +37,56 @@ class AuthorAssetOutOfDate(HTTPException):
             ),
         )
 
+class AuthorAssetUnreadable(RuntimeError):
+    """盘上有这份作者资产，但我们的模型读不懂它 —— 这**不等于"这个文件没有内容"**。
+
+    触发它的是一次实测（2026-10-22，作者真实作品 `372bf698`）：那份 `outline.json`
+    里有 6 个 volumes（AI 按自己发明的一套结构写的：`no/name/what_happens/end_bet`），
+    `Outline(**raw)` 抛 12 个 ValidationError，而旧实现是
+    `except Exception: logger.error(...); return Outline()`。后果有两层，第二层才要命：
+
+    · 界面把"读不懂"演成"没有"：大纲面板显示「点击新建篇章开始规划你的故事结构」，
+      作者以为那 6 卷没了（L0-8 报的"看不出改了什么、新的是什么"的又一种形态）；
+    · 作者在这个空态上点一次保存，`save_module` 就拿着那个空对象把 6 卷**整份覆盖掉**。
+      陈旧副本那道 409 拦不住它 —— 盘上确实没人动过，是**我们自己没读进来**。
+      这条正是 `save_module` 自己在 docstring 里承认的盲区（"从没读过该分区就没有可比来源"）。
+
+    所以这里只登记事实（哪个模块、为什么读不懂、文件在哪儿），**不吞、不冒充空对象**；
+    要不要把这次保存拦下来由调用方决定（`world_bible/manager.py::save_module` 拦）。
+    基线（刀 1）让这种覆盖可复原，但"可复原"永远不该是一次本来能避免的覆盖的理由。
+    """
+
+    def __init__(self, module: str, reason: str, path: str = ""):
+        self.module = module
+        self.reason = reason
+        self.path = path
+        super().__init__(f"作者资产读不懂: {module}（{reason}）")
+
+
+def unreadable_refusal(label: str, e: AuthorAssetUnreadable) -> HTTPException:
+    """读不懂那份资产时，这次保存被拒要说的那句话（**唯一产地**，与 `_backup_refusal` 同族）。
+
+    三条都必须有，少一条作者就得不到可执行的下一步：
+    · 先说"内容一个字没动、还在盘上（哪儿）" —— 他这一刻唯一关心的是那份大纲还在不在；
+    · 再说为什么不写 —— 拿一个我们读不懂的东西覆盖盘上那一份，等于替他把文件清空；
+    · 不说"再试一次"：同一个文件再存一次还会撞上同一堵墙，那是一句假指引。
+    `reason` 是给客户端分支的代码名，永不上屏（`http_exception_handler::humanize_detail`）。
+    """
+    where = f"还在盘上：{e.path}。" if e.path else "还在盘上原样留着。"
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "reason": "asset_unreadable",
+            "module": e.module,
+            "message": (
+                f"{label}我读不懂（{e.reason}），所以面板上看着是空的。"
+                f"文件一个字没动，{where}"
+                "为了不把它整份抹掉，这次保存没有执行 —— 反复按保存不会让它变得能存。"
+            ),
+        },
+    )
+
+
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """
     全局异常处理器 - 处理所有未被其他处理器捕获的异常
