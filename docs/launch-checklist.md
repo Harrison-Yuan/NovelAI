@@ -17,7 +17,9 @@ v3.6–v3.8 落在 10-16，v3.9 落在 10-19，v4.0–v4.4 落在 10-20，v4.5�
 （`/tmp/probe_worldbible_read.py`，`USER_DATA_DIR` 在 import 之前指向临时目录、快照含目录项、
 只调 `load_*`；修完之后复跑：**新增 0 删除 0 变化 0 ⇒ 只读成立**）。读数：
 
-· `372bf698` 的 `outline.json`：盘上 **8205 字节 / 6 个 volumes**，是 AI 按**自己发明的一套结构**写的
+· `372bf698` 的 `outline.json`：盘上 **17997 字节 / 6 个 volumes**，是 AI 按**自己发明的一套结构**写的
+  （这个数字本段前一版写的是 8205 —— 那是 `json.dumps` **不带缩进的序列化长度**，我把它当成了盘上字节数；
+  阶段 0 的只读探测用 `st_size` 复量才露出来。**量一个文件的大小要问文件系统，不要问自己刚序列化出来的串**。）
   （顶层 `logline/theme/reveal_ladder/…` 13 个模型里没有的键，卷条目用 `no/name/what_happens/end_bet/…`，
   `version: "4.0"`）。`Outline(**raw)` 抛 **12 个 ValidationError**（6 卷 × 缺 `id`+`title`），
   而旧实现是 `except Exception: logger.error(...); return Outline()`。

@@ -1,7 +1,7 @@
 """读不懂的作者资产分区不许落盘 —— 刀 2 收尾之后紧接着长出来的那道防线（v5.7）。
 
 触发它的是一次实测（2026-10-22，作者真实作品 `372bf698` 的 `outline.json`）：
-盘上 8205 字节、6 个 volumes，是 AI 按**自己发明的一套结构**写的（顶层 `logline/theme/
+盘上 17997 字节、6 个 volumes，是 AI 按**自己发明的一套结构**写的（顶层 `logline/theme/
 reveal_ladder…`，卷条目用 `no/name/what_happens/end_bet`，`version: "4.0"`）。
 `Outline(**raw)` 抛 12 个 ValidationError，而旧实现是 `except Exception: return Outline()`。
 于是：
