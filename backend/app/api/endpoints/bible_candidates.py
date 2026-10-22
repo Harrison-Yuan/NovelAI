@@ -91,6 +91,11 @@ async def adopt(
     _check_kind(request.kind)
     try:
         result = adopt_candidates(path, request.kind, request.keys)
+    except HTTPException:
+        # 采纳走的是 `wb.save_module(...)`，那份资产陈旧时它抛 409。这一层若把它揉成 500，
+        # 作者读到的是"服务器坏了"，而他该做的是刷新——而且这次采纳**根本没写进去**，
+        # 界面却按 5xx 的惯例提示重试（重试只会再撞一次，或让人以为已经采纳成功）。
+        raise
     except Exception as e:
         logger.error(f"采纳候选失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))

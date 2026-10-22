@@ -149,6 +149,10 @@ async def create_power_system(
         wb.save_module("worldbuilding")
         
         return ApiResponse(success=True, data=new_power_system.dict())
+    except HTTPException:
+        # 与上面那条 PUT 同一件事：作者资产陈旧时 `save_module` 抛的 409 要说的是"先刷新"，
+        # 被下面那条揉成 500 就成了"服务器坏了，再试一次"——而那正是会重复盖掉的动作。
+        raise
     except Exception as e:
         logger.error(f"创建力量体系失败: {e}")
         raise HTTPException(500, str(e))
@@ -202,6 +206,9 @@ async def create_location(
         wb.save_module("worldbuilding")
         
         return ApiResponse(success=True, data=new_location.dict())
+    except HTTPException:
+        # 同上一条：409（作者资产已被其他途径改掉）不许在这层被揉成 500。
+        raise
     except Exception as e:
         logger.error(f"创建地点失败: {e}")
         raise HTTPException(500, str(e))

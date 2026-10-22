@@ -16,9 +16,10 @@
   指纹（对不上先重读），保存的时候再对一次（对不上就 409）。
   这一格与基线管的是不同的事：基线让覆盖可复原，这一格让覆盖不发生。
 
-钉四层：J 判据（射程只圈五个模块，不做模糊匹配、不顺手建目录）、
+钉六层：J 判据（射程只圈五个模块，不做模糊匹配、不顺手建目录）、
 W 三条工具链真调盘（每条都从工具入口走一遍 —— 没有测试走过的链就等于没有那条链）、
-E 事件坐标、C 陈旧副本。
+E 事件坐标、C 陈旧副本、D 这次拒绝出得了端点（不被包装层换个码）、
+F 可达性封条（这一族再长出来时当场红）。
 """
 
 import asyncio
@@ -471,3 +472,269 @@ def test_a_normal_save_is_never_flagged_as_stale(work):
     bible.save_module("outline")               # 紧接第二次：不许自冲突
     titles = [v.title for v in WorldBibleManager.get_instance(work).outline.volumes]
     assert titles == ["作者攒了三年的卷", "作者新加的一卷"], titles
+
+
+# ═══════════════════ D：拒绝出了防线之后，不许在端点层被换个码 ═══════════════════
+
+AUTHOR_WB_DOC = {"power_systems": [{"id": "ps1", "name": "作者攒的体系", "type": "灵气"}]}
+#: 故意多一条，盘上那一份的指纹（size + mtime_ns）必然变
+AGENT_WB_DOC = {"power_systems": [
+    {"id": "ps1", "name": "作者攒的体系", "type": "灵气"},
+    {"id": "ps2", "name": "AI 补的体系", "type": "星辰"},
+]}
+
+
+def _author_worldbuilding(root):
+    target = root / WB / "worldbuilding.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(_dump(AUTHOR_WB_DOC), "utf-8")
+    return target
+
+
+def test_the_refusal_reaches_the_author_as_409_through_the_endpoint(work):
+    """刀 1 在函数层验过这次拒绝；这一条验的是**它出得了端点**（真链，一环不 mock）。
+
+    次序是作者真实撞上的那一个：面板读过一次设定（实例登记了指纹）→ AI 直接改掉盘上那份
+    → 作者点保存。`except Exception` 把它揉成 500 之后，客户端读到的是"服务器坏了"，
+    于是按 5xx 的惯例重试（再撞一次）或以为已经存好 —— 而"先刷新"那句实话死在包装层里。
+    """
+    from fastapi import HTTPException
+
+    from app.api.endpoints.worldbuilding import update_worldbuilding
+    from app.services.world_bible.models import Worldbuilding
+
+    _author_worldbuilding(work)
+    wb = WorldBibleManager.get_instance(work)
+    panel_copy = Worldbuilding(**wb.worldbuilding.dict())      # 面板手上那一份（作者版）
+    asyncio.run(_write_file_fn(file_path=f"{WB}/worldbuilding.json", content=_dump(AGENT_WB_DOC)))
+
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(update_worldbuilding(
+            project_path=str(work), worldbuilding_data=panel_copy.dict(),
+            current_user=None, _=None,
+        ))
+    assert caught.value.status_code == 409, caught.value.status_code
+    assert "设定" in str(caught.value.detail), caught.value.detail
+
+    on_disk = json.loads((work / WB / "worldbuilding.json").read_text("utf-8"))
+    assert [p["name"] for p in on_disk["power_systems"]] == ["作者攒的体系", "AI 补的体系"], \
+        "端点说了拒绝却没拦住这次覆盖"
+
+
+def _raise_out_of_date(label):
+    """摆出防线**真抛的那一个**异常类（不是随便一个 409）来问包装层：它出去时还是 409 吗。"""
+    from app.core.exceptions import AuthorAssetOutOfDate
+
+    return AuthorAssetOutOfDate(label)
+
+
+def test_the_three_late_wrappers_pass_the_refusal_through(work, monkeypatch):
+    """三个补漏的端点（`create_power_system` / `create_location` / `adopt`）。
+
+    这里不重验防线本身（那由上面两条与刀 1 那组钉），只验包装层那三行。
+    为什么不能像上一条那样走真链：这两个 POST 先读一次分区（读的时候就把指纹刷成盘上最新），
+    要 409 就得让改盘正好落在"读完与保存之间"那个交错里 —— 函数层造不出那个时机，
+    而造时机要 mock 的恰恰是被验的那一格。所以把防线的那一句异常原样摆到端点面前。
+    """
+    from fastapi import HTTPException
+
+    from app.api.endpoints import bible_candidates, worldbuilding
+    from app.api.endpoints.bible_candidates import AdoptRequest
+    from app.api.endpoints.worldbuilding import LocationCreateRequest, PowerSystemCreateRequest
+    from app.services.world_bible.candidates import KINDS
+    from app.services.world_bible.manager import WorldBible
+
+    def boom(self, module):
+        raise _raise_out_of_date(ASSET_LABELS.get(module, module))
+
+    monkeypatch.setattr(WorldBible, "save_module", boom)
+    monkeypatch.setattr(
+        bible_candidates, "adopt_candidates",
+        lambda path, kind, keys: (_ for _ in ()).throw(_raise_out_of_date("人物")),
+    )
+
+    cases = {
+        "create_power_system": lambda: worldbuilding.create_power_system(
+            project_path=str(work),
+            power_system_data=PowerSystemCreateRequest(name="新体系", type="灵气", description=""),
+            current_user=None, _=None,
+        ),
+        "create_location": lambda: worldbuilding.create_location(
+            project_path=str(work),
+            location_data=LocationCreateRequest(name="新城", type="city", description="", parent=None),
+            current_user=None, _=None,
+        ),
+        "adopt": lambda: bible_candidates.adopt(
+            request=AdoptRequest(kind=KINDS[0], keys=["characters:某人"]),
+            current_user=None,
+        ),
+    }
+    for name, run in cases.items():
+        with pytest.raises(HTTPException) as caught:
+            asyncio.run(run())
+        assert caught.value.status_code == 409, f"{name} 把这次拒绝揉成了 {caught.value.status_code}"
+        assert "刷新" in str(caught.value.detail), f"{name} 出去的那句不是防线那句实话"
+
+
+def test_a_real_server_error_is_still_a_500_through_those_wrappers(work, monkeypatch):
+    """另一件事不许被上面那条顺手废掉：真的故障仍然要报 500。
+
+    两条判据各管一件事 —— 只放行 HTTPException、不放开其它，这正是那个分支的形状。
+    """
+    from fastapi import HTTPException
+
+    from app.api.endpoints.worldbuilding import PowerSystemCreateRequest, create_power_system
+    from app.services.world_bible.manager import WorldBible
+
+    def boom(self, module):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(WorldBible, "save_module", boom)
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(create_power_system(
+            project_path=str(work),
+            power_system_data=PowerSystemCreateRequest(name="新体系", type="灵气", description=""),
+            current_user=None, _=None,
+        ))
+    assert caught.value.status_code == 500, caught.value.status_code
+
+
+# ═══════════════════ F：这一族再长出来时当场红 ═══════════════════
+
+
+def _endpoints_that_can_reach_the_refusal():
+    """调用图能走到 `save_module`（409 的唯一产地）的端点函数：{(文件, 函数名, 那个 try 的行号)}。
+
+    判据是**可达性**，不是"哪些端点写了 broad except" —— 全 API 有 47 处 broad catch，
+    把它们一律要求放行 HTTPException 就是误报（误报会让这条机制在第三次被无视）。
+    图按名字近似（`Name.id` 与 `Attribute.attr` 都算），所以它可能**多算**而不会漏算：
+    成员数被钉在下面那条测试里，数字一动就当场红，由人裁决。
+    """
+    import ast
+    from collections import defaultdict, deque
+
+    calls_of, node_of = {}, {}
+    name_to_funcs = defaultdict(set)
+    producers = set()
+    for py in sorted(APP.rglob("*.py")):
+        key_prefix = py.relative_to(APP).as_posix()
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            key = (key_prefix, node.name)
+            names = set()
+            for call in ast.walk(node):
+                if isinstance(call, ast.Call):
+                    if isinstance(call.func, ast.Name):
+                        names.add(call.func.id)
+                    elif isinstance(call.func, ast.Attribute):
+                        names.add(call.func.attr)
+            calls_of[key], node_of[key] = names, node
+            name_to_funcs[node.name].add(key)
+            if "save_module" in names:
+                producers.add(key)
+
+    callers = defaultdict(set)
+    for key, names in calls_of.items():
+        for nm in names:
+            for target in name_to_funcs.get(nm, ()):
+                if target != key:
+                    callers[target].add(key)
+
+    reaching, queue = set(producers), deque(producers)
+    while queue:
+        cur = queue.popleft()
+        for up in callers.get(cur, ()):
+            if up not in reaching:
+                reaching.add(up)
+                queue.append(up)
+
+    #: `save_module` 自己是产地、不在 `reaching` 里（那张集合装的是"调用者"），
+    #: 但它是判据的种子 —— 少了它，端点里那 30 处直接调用一条也认不出来（实测踩过）。
+    reach_names = {k[1] for k in reaching} | {"save_module"}
+    out = []
+    for key in sorted(reaching):
+        if not key[0].startswith("api/endpoints/"):
+            continue
+        for node in ast.walk(node_of[key]):
+            if not isinstance(node, ast.Try):
+                continue
+            inner = set()
+            for stmt in node.body:
+                for call in ast.walk(stmt):
+                    if isinstance(call, ast.Call):
+                        if isinstance(call.func, ast.Name):
+                            inner.add(call.func.id)
+                        elif isinstance(call.func, ast.Attribute):
+                            inner.add(call.func.attr)
+            if inner & reach_names:
+                out.append((key[0], key[1], node.lineno, node))
+    return out
+
+
+def test_every_endpoint_that_can_hit_the_refusal_passes_it_through():
+    """能撞上这次拒绝的端点，那个把调用包住的 try 必须**认得** HTTPException。
+
+    这一条是机械的：新开一个写作者资产的端点而忘了放行，作者就会拿到一句 500，
+    而后端一切正常、没有任何一条别的测试会红（本仓清点过的最贵的一种静默）。
+
+    算"掩蔽"的前提是这个 try 里**真有一条接得住一切的分支** —— 只 `except ValueError`
+    的那种 try 根本接不住 409，异常自然往上冒，要求它加放行就是误报（误报会让这条机制
+    在第三次被无视）。
+    """
+    import ast
+
+    def except_types(handler):
+        t = handler.type
+        if t is None:                       # bare `except:` —— 什么都接
+            return {"__all__"}
+        return ({n.id for n in ast.walk(t) if isinstance(n, ast.Name)}
+                | {n.attr for n in ast.walk(t) if isinstance(n, ast.Attribute)})
+
+    BROAD = {"__all__", "Exception", "BaseException"}
+
+    def passes_through(handler):
+        """这个 handler 是**原样透传**吗：接的是 HTTPException，且最后一条语句是裸 `raise`。
+
+        只看"接的类型对不对"有个洞：`except HTTPException as e: raise HTTPException(500, str(e))`
+        也写着 HTTPException，而它恰恰就是把这次拒绝换个码的那一种（变异 m02 打的就是它）。
+        """
+        if "HTTPException" not in except_types(handler):
+            return False
+        last = handler.body[-1]
+        return isinstance(last, ast.Raise) and last.exc is None
+
+    rows = _endpoints_that_can_reach_the_refusal()
+    assert len(rows) == 30, (
+        f"能走到 save_module 的端点 try 容器从 30 变成 {len(rows)} —— "
+        f"有人新开或关掉了一条能整份盖写作者资产的路，这条判据要重新确认："
+        f"{[(f, n, ln) for f, n, ln, _ in rows]}"
+    )
+    masked = [
+        (f, name, ln) for f, name, ln, try_node in rows
+        if any(except_types(h) & BROAD for h in try_node.handlers)
+        and not any(passes_through(h) for h in try_node.handlers)
+    ]
+    assert masked == [], f"这些端点把 409 揉成了别的码：{masked}"
+
+
+def test_the_refusal_has_exactly_one_producer_and_one_class():
+    """上面那条判据的种子必须只有一个产地，否则它会在别处失灵。
+
+    "能走到 `save_module`" 之所以够用，是因为**写作者资产只有这一个入口**、
+    而这次拒绝只有 `AuthorAssetOutOfDate` 这一个类。多一个入口（比如有人新写一份
+    整份覆盖设定的方法）或多一个类（另一个 409 从别处冒出来），可达性判据就得重画。
+    """
+    import ast
+
+    defs, raises = set(), set()
+    for py in sorted(APP.rglob("*.py")):
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "save_module":
+                defs.add(py.relative_to(APP).as_posix())
+            if isinstance(node, ast.Raise) and any(
+                isinstance(t, ast.Name) and t.id == "AuthorAssetOutOfDate" for t in ast.walk(node)
+            ):
+                raises.add(py.relative_to(APP).as_posix())
+    assert defs == {"services/world_bible/manager.py"}, defs
+    assert raises == {"services/world_bible/manager.py"}, raises
