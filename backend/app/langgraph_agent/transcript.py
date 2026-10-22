@@ -167,6 +167,14 @@ class TurnProcess:
 class Transcript:
     turns: Tuple[TurnProcess, ...] = ()
     diagnostics: Tuple[Dict[str, Any], ...] = ()
+    # 作者说了、却没有任何一轮接住的话：既没有 `turn/start` 来认领，也没有带盖章轮号的
+    # 失败 notice 当它的下场（那条规则见 §7.1 第 4 条）。条目形状 `{seq, ts, text}`——
+    # **text 是原文不裁**（裁过的字拿去重发就是悄悄丢字），**seq 是那句话自己的**
+    # （不是"折叠走到哪儿了"：旧写法把被盖掉那句报在新事件的坐标上，指错了事件）。
+    #
+    # 它刻意**不**是 `diagnostics` 的一行：那条账记的是"过程记录缺了一格"，作者无从行动；
+    # 这笔账记的是"我有一句话没人在场接住"，而作者原地就能动作。两个判据不许抢同一件事。
+    unclaimed_user_messages: Tuple[Dict[str, Any], ...] = ()
     last_seq: int = 0
 
 
@@ -198,6 +206,10 @@ class TurnPatch:
     started_ts: Optional[str] = None
     ended_ts: Optional[str] = None
     diagnostics: Tuple[Dict[str, Any], ...] = ()
+    # 这一次新交出去的"没人接住的话"（**增量**，与 diagnostics 同一条合并规则：只追加，
+    # 谁都不许吞掉谁）。带它的那份补丁永远是 `turn=None`：这句话不属于任何一轮，
+    # 而那正是它要说的内容。
+    unclaimed_user_messages: Tuple[Dict[str, Any], ...] = ()
     # 本轮的 token / 成本记账（跟着答案一起从 assistant/message 来）。
     # 它曾在 SSE 里单独占一帧："content 帧，正文为空，只带 stats"。空正文的
     # 正文事件是一个反类型 —— 而这份账本来就长在答案那条消息上。
@@ -248,8 +260,15 @@ class Projector:
         # 绝不丢弃 —— 丢了就等于那段过程从没发生过。
         self._current_turn = 0
         # `user/message` 落在 `turn/start` **之前**（传输层先写用户消息，agent 后开
-        # 轮次），所以它得先挂着，等下一个轮次出生时认领。
+        # 轮次），所以它得先挂着，等下一个轮次出生时认领。挂着的是一件东西的三件属性：
+        # 字、它自己的 seq、它自己的 ts —— 少了后两件，交出去时只能说"折叠走到哪儿了"，
+        # 而那条坐标指的不是这句话（旧写法就这么把 #1210 报成了 #1212）。
         self._pending_user_text: Optional[str] = None
+        self._pending_user_seq: Optional[int] = None
+        self._pending_user_ts: str = ""
+        # 没有任何一轮接住的话（认领规则两条都没打上）。见 `Transcript` 上那段：
+        # 它是作者能行动的一等条目，不是"事件流对不上"的一行账。
+        self._unclaimed: List[Dict[str, Any]] = []
         # 已交出去的 diagnostics 条数（patch 只带增量的那一段）
         self._diag_cursor = 0
         self._flushed = False
@@ -272,6 +291,36 @@ class Projector:
         out = tuple(self._diagnostics[self._diag_cursor:])
         self._diag_cursor = len(self._diagnostics)
         return out
+
+    # 悬着的那句 user/message 只有一个入口（`_hold`）与两个去处：被认领（`_clear`），
+    # 或者交出去成为"没人接住的话"（`_take`）。三件属性必须同进同出 ——
+    # 少清一件，下一句就会带着上一句的坐标被交出去；少带 seq，交出去的话就指错事件。
+
+    def _hold_user_message(self, text: str, seq: Any, ts: str) -> None:
+        self._pending_user_text = text
+        self._pending_user_seq = seq if isinstance(seq, int) else None
+        self._pending_user_ts = ts
+
+    def _clear_pending_user_message(self) -> None:
+        self._pending_user_text = None
+        self._pending_user_seq = None
+        self._pending_user_ts = ""
+
+    def _take_pending_user_message(self) -> Dict[str, Any]:
+        """取下悬着的那句：它不会再被任何轮次读到了，记为"没人接住的话"。
+
+        丢是不得不丢（本轮的答案只对应最后一句），但必须**原样**留痕：
+        `text` 不裁（裁过的字拿去重发就是悄悄丢字），`seq`/`ts` 用那句话自己的
+        （作者据此知道它是哪一次、什么时候说的，界面也不必假装它是最新的一条）。
+        """
+        entry = {
+            "seq": self._pending_user_seq if self._pending_user_seq is not None else self._last_seq,
+            "ts": self._pending_user_ts,
+            "text": self._pending_user_text or "",
+        }
+        self._unclaimed.append(entry)
+        self._clear_pending_user_message()
+        return entry
 
     # ── 一条事件进，一次变化出 ──
 
@@ -310,15 +359,24 @@ class Projector:
 
         if etype == EventType.USER_MESSAGE:
             text = str(data.get("content") or "")
+            dropped = None
             if self._pending_user_text:
-                # 连续两句都没人认领（进程在两句之间被换过）：前一句不会有机会
-                # 再被任何轮次读到。丢是不得不丢（本轮的答案只对应最后一句），
-                # 但必须留痕 —— 否则作者看见的就是"我说过的那句话凭空没了"。
-                self._diagnostic(
-                    "unattached_user_message", seq, self._pending_user_text[:80]
-                )
-            self._pending_user_text = text
-            return None
+                # 连续两句都没人认领（进程在两句之间被换过）：前一句不会再有机会被任何
+                # 轮次读到。丢是不得不丢（本轮的答案只对应最后一句），但它必须**原样**
+                # 留在输出里 —— 否则作者看见的就是"我说过的那句话凭空没了"。
+                dropped = self._take_pending_user_message()
+            self._hold_user_message(text, seq, ts)
+            if dropped is None:
+                return None
+            # 这句话不属于任何一轮 ⇒ `turn=None`。它是**一等输出**而不是 diagnostics：
+            # 那条账记"过程记录缺了一格"（作者无从行动），这笔账记"我有一句悬着的话"
+            # （作者原地就能重发）。两个判据不许抢同一件事。
+            return TurnPatch(
+                turn=None,
+                seq=seq if isinstance(seq, int) else 0,
+                unclaimed_user_messages=(dropped,),
+                diagnostics=self._new_diagnostics(),
+            )
 
         if etype == EventType.TURN_START:
             self._current_turn = int(
@@ -330,7 +388,7 @@ class Projector:
             if self._pending_user_text is not None:
                 b.user_text = self._pending_user_text
                 user_text = self._pending_user_text
-                self._pending_user_text = None
+                self._clear_pending_user_message()
             return self._patch(b, seq, started_ts=ts, user_text=user_text)
 
         if etype == EventType.TURN_END:
@@ -474,16 +532,16 @@ class Projector:
                 # **带盖章轮号的失败 notice 就是那句悬着的话的下场**：轮没开起来，但系统
                 # 当时已经把这轮判死并把原因写进流。不认领会让作者两头落空——时间线上
                 # 看不见自己那句话（盘上实测 2026-10-14：缺网关配置的执行失败 1.1 秒后落
-                # notice，那句话 7 天后以 unattached_user_message 弹回作者面前，而它其实
-                # 早就有了回答）。认领 = 把话挂进它死掉的那轮并标 failed：账目原地成立，
-                # 全局诊断不再重复报同一件事（两个判据不许抢同一件事）。
+                # notice，那句话 7 天后以一条全局诊断弹回作者面前，而它其实早就有了回答）。
+                # 认领 = 把话挂进它死掉的那轮并标 failed：账目原地成立，那条诊断不再重复
+                # 报同一件事（两个判据不许抢同一件事）。
                 # 边界两条，都朝保守侧：① 只认 failure——info 不是下场，真回答随后就到，
                 # 提前认领会把话从回答者手里偷走；② 只认**事件自带 turn** 的——坐标缺失
                 # 时 `turn` 回退成"当前轮"，拿别人的轮次认领悬句就是错配。
                 b.user_text = self._pending_user_text
                 b.status = "failed"
                 extra = {"user_text": self._pending_user_text, "status": "failed"}
-                self._pending_user_text = None
+                self._clear_pending_user_message()
             return self._patch(b, seq, touched=[node], **extra)
 
         if etype == EventType.ASSISTANT_ATTEMPT:
@@ -619,7 +677,7 @@ class Projector:
     # ── 出口 ──
 
     def flush(self) -> Optional[TurnPatch]:
-        """流读完了：把"没人认领的那句话"作为最后一份补丁交出去（幂等）。
+        """流读完了：把"没人接住的那句话"作为最后一份补丁交出去（幂等）。
 
         为什么增量这一侧需要一个显式的收尾信号：全量折叠读完整个流，自然知道那句话
         没被任何轮次认领；增量方只看见"到目前为止的事件"，它**没有**"后面不会有了"
@@ -631,11 +689,12 @@ class Projector:
         self._flushed = True
         if not self._pending_user_text:
             return None
-        detail = self._pending_user_text[:80]
-        self._pending_user_text = None
-        self._diagnostic("unattached_user_message", self._last_seq, detail)
+        entry = self._take_pending_user_message()
         return TurnPatch(
-            turn=None, seq=self._last_seq, diagnostics=self._new_diagnostics()
+            turn=None,
+            seq=self._last_seq,
+            unclaimed_user_messages=(entry,),
+            diagnostics=self._new_diagnostics(),
         )
 
     def transcript(self) -> Transcript:
@@ -646,6 +705,7 @@ class Projector:
         return Transcript(
             turns=turns,
             diagnostics=tuple(self._diagnostics),
+            unclaimed_user_messages=tuple(self._unclaimed),
             last_seq=self._last_seq,
         )
 
@@ -744,12 +804,12 @@ def _finalize(b: _Builder) -> TurnProcess:
 
 
 def new_state() -> Dict[str, Any]:
-    """合并状态的空壳：{turns: {轮号: 轮状态}, diagnostics: [...]}。
+    """合并状态的空壳：{turns: {轮号: 轮状态}, diagnostics: [...], unclaimed: [...]}。
 
     为什么这个函数存在：接收方（前端）自己 `{}` 起步时，字段名一写错就是
     "静默丢掉一整轮"。这里给一个形状，测试也用同一个形状。
     """
-    return {"turns": {}, "diagnostics": []}
+    return {"turns": {}, "diagnostics": [], "unclaimed": []}
 
 
 def patch_scalar_fields() -> Tuple[str, ...]:
@@ -758,6 +818,9 @@ def patch_scalar_fields() -> Tuple[str, ...]:
     单独成一个函数只有一个原因：前端那份翻译（`src/lib/transcriptStore.ts`）必须
     并**同一组**字段。双路等值那条测试比的是这里的参考合并，前端少并一个字段时它是绿的，
     线上却照样丢数据 —— 于是这份清单成了两边对账的东西（见同名测试）。
+
+    悬句（`unclaimed_user_messages`）**不在这张表里**，与 `diagnostics` 同因：
+    它是"只追加"的一份账，不是"这一轮的这个字段现在长这样"。
     """
     return ("user_text", "goal", "answer", "answer_seq", "status",
             "voided",
@@ -772,7 +835,10 @@ def merge_patch(state: Dict[str, Any], patch: TurnPatch) -> Dict[str, Any]:
     而不是测试自己再发明一份规则 —— 那样测试是绿的、前端照旧可以是错的。
     前端那份是这段代码的翻译，不是另一套设计。
     """
+    # 两份"只追加"的账必须在 `turn is None` 那次早退**之前**并入：悬句与诊断恰恰都
+    # 是"不属于任何一轮"的那类东西，把它们放在早退之后就是让它们永远出不去。
     state["diagnostics"].extend(patch.diagnostics)
+    state["unclaimed"].extend(patch.unclaimed_user_messages)
     if patch.turn is None:
         return state
 
@@ -816,6 +882,7 @@ def state_to_transcript(state: Dict[str, Any], last_seq: int = 0) -> Transcript:
     return Transcript(
         turns=tuple(turns),
         diagnostics=tuple(state["diagnostics"]),
+        unclaimed_user_messages=tuple(state["unclaimed"]),
         last_seq=last_seq,
     )
 
@@ -863,6 +930,7 @@ def patch_to_dict(patch: TurnPatch) -> Dict[str, Any]:
         "ended_ts": patch.ended_ts,
         "metadata": patch.metadata,
         "diagnostics": list(patch.diagnostics),
+        "unclaimed_user_messages": list(patch.unclaimed_user_messages),
     }
 
 
@@ -877,6 +945,7 @@ def transcript_to_dict(transcript: Transcript) -> Dict[str, Any]:
         "last_seq": transcript.last_seq,
         "turns": [turn_to_dict(t) for t in transcript.turns],
         "diagnostics": list(transcript.diagnostics),
+        "unclaimed_user_messages": list(transcript.unclaimed_user_messages),
     }
 
 

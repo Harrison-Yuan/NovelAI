@@ -267,9 +267,11 @@ def test_the_child_stream_starts_with_the_task_it_was_given(tmp_path, monkeypatc
     kid_log = open_session_event_log(tmp_path, out.child_session_id)
     kid = fold_session(kid_log)
     assert kid.turns[0].user_text == task, "子那一轮得说得出自己领到了什么活"
-    kinds = [d["kind"] for d in kid.diagnostics]
-    assert "unattached_user_message" not in kinds, \
-        f"消息排在轮次后面的话，投影就是这么报的：{kid.diagnostics}"
+    # v5.2 之前这条查的是 `unattached_user_message` 诊断；悬句现在是一等字段，
+    # 查它才等价——留着按 kind 找的那句，它就永远为真，等于什么都没查（空转的判据）。
+    assert kid.unclaimed_user_messages == (), (
+        f"派给子的事排在轮次后面了，那句话没人接住：{kid.unclaimed_user_messages}"
+    )
 
     # 跨轮上下文与 `/history` 吃的是同一份事实源，那边也得有这条消息
     conversation = kid_log.conversation()

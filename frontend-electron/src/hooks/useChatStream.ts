@@ -452,6 +452,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     turns,
     transcript,
     diagnostics: transcript.diagnostics,
+    // 没有任何一轮接住的话（后端一等字段，不是诊断）：界面上要能原地把它放回输入框
+    unclaimed: transcript.unclaimed,
     childView,
     loadChild,
     activeTurn,

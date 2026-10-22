@@ -573,9 +573,11 @@ class TranscriptDelta:
     turn_process: TurnProcess | None
     progress: dict | None           # §4.2，缺数据即 None，不伪造
     diagnostics: tuple[dict, ...]   # 坏行 / 未配对 / 未知事件类型
+    unclaimed_user_messages: tuple[dict, ...]  # 「这句话没有任何一轮接住」——它不在
+                                    # diagnostics 里（§7.1 第 5 条：两笔账，两个判据）
 ```
 
-### 7.1 四个必须显式的设计点
+### 7.1 五个必须显式的设计点
 
 1. **`state:"lost"`**：有 `tool/call` 无对应 `tool/result`，且 `turn/end` 已落（或 repair
    已合成 closer）→ 画成"派发后未完成"，对齐 harness「坏数据可见但不导航」。
@@ -591,18 +593,40 @@ class TranscriptDelta:
    `AINOVEL_GATEWAY_URL`，2026-10-14 seq 1210/1211 相隔 1.1 秒），那句话没有任何轮次会读到 ——
    它只能以 `unattached_user_message` 挂在全局诊断上，几天后弹回作者面前。系统当时**已经给了
    下场**，只是那个回答不长成轮次的形状，于是投影认不出它是回答。
+   （`unattached_user_message` 这条 kind 已在 v5.2 撤掉 —— 见第 5 条。这条规则里"认领成功后
+   不再重复报同一件事"那一半没变，只是不再报的那一笔换了去处。）
    认领 = 把话挂进它死掉的那一轮并标 `status="failed"`，同时清掉悬句（不清就是时间线与全局
    通知双表达 —— 两个判据不许抢同一件事）。
    边界两条，都朝保守侧：① **只认 `failure`** —— `info` 不是下场，真回答随后就到，提前认领
    等于把话从回答者手里偷走；② **只认事件自带 `turn` 盖章的** —— 坐标缺失时 `turn` 回退成
    "当前轮"，拿别人的轮次认领悬句就是把话钉错地方。
    钉住它的四条测试（`tests/test_transcript_projection.py`）：
-   `test_a_failure_notice_answers_its_own_user_message`（认领成立 + 诊断零条）、
+   `test_a_failure_notice_answers_its_own_user_message`（认领成立 + 诊断零条 + 悬句零条）、
    `test_an_info_notice_does_not_claim_a_pending_message` 与
-   `test_a_failure_notice_without_a_stamped_turn_does_not_guess`（两条边界各自**仍报**
-   `unattached_user_message`，即不许过头认领）、
+   `test_a_failure_notice_without_a_stamped_turn_does_not_guess`（两条边界各自**不许过头认领**：
+   话不进去，但仍然原样交出去 —— v5.2 起断言写在 `unclaimed_user_messages` 上）、
    `test_the_real_reinstall_sequence_from_disk`（盘上 1210–1214 整段：turn 25 `failed`
    挂着那句话、turn 26 `completed`、诊断零条）。
+
+5. **"没有任何一轮接住的话"是一等输出，不是 `diagnostics` 的一行**（2026-10-22 落地，
+   来龙去脉见 launch-checklist 文首 v5.2 段）。
+   第 3 条要求的"少一条必须画得出来"管的是**过程记录缺格**：那种账作者只能知道、无法行动，
+   所以它留在诊断条里（第 4 条把能行动的那一半拿走之后，剩下的全是这一类）。
+   而"我有一句话没人接住"是另一件事：**接收人、现场、时效三件齐**（作者原地就能重发）。
+   把它写成一行 `unattached_user_message` 的代价实测过三样：
+   ① `detail` 为了塞进那一行被裁到 80 字，拿去重发就是**悄悄丢字**；
+   ② 那一行的 `seq` 用的是"当前这条事件"或"折叠走到哪儿"，于是 #1210 那句被报成 #1212，
+      作者照着号去找会找到另一件事；
+   ③ 它和能行动的东西挤在同一条横幅里，那横幅的音量对所有条目都一样。
+   现在的形状：`{seq, ts, text}` —— **原文不裁**、**坐标是那句话自己的**，
+   界面把它列在时间线之后并刻意**不声称位置**（每格带自己的号与时间），给一个
+   「放回输入框」的出口，不给警报色。
+   合并规则上它与 diagnostics 同一条：**只追加，不覆盖**，且必须在 `turn=None`
+   那次早退之前并入（前后端两份翻译同一条，`test_the_frontend_merge_is_a_translation_not_a_second_design`
+   里两份只追加的账都对账）。
+   撤掉的判据不许留空转：`test_subagent_spawn.py` 里原先那句
+   `assert "unattached_user_message" not in kinds` 改成了查 `unclaimed_user_messages == ()` ——
+   留着按 kind 找的那句，它永远为真，等于什么都没查。
 
 ### 7.2 与现状的替换关系
 

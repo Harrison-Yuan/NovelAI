@@ -4,7 +4,9 @@
  * 这是后端 `transcript.merge_patch()` 的 TypeScript 翻译，规则一样只有三条：
  * 1. 节点按 `node_id` 覆盖（不挪位置 —— 到达顺序就是显示顺序）；
  * 2. 轮次级标量按字段名覆盖（patch 里为 null/undefined 的字段表示"这次没变"）；
- * 3. diagnostics 追加，不覆盖（每条都在说"这里少了一点什么"，谁都不该吞掉谁）。
+ * 3. 只追加的那两份账不覆盖：`diagnostics`（"这里少一条"）与
+ *    `unclaimed_user_messages`（"这句没人接住"）各自都在说一件独立的事，谁都不该吞掉谁。
+ *    它们是**一条规则的两个读者**，不是第四条规则 —— 判据是"合并这件事只在这三条里"。
  *
  * 为什么单独成文件：这里是"实时看到的东西"与"刷新后看到的东西"唯一的交汇点。
  * 一旦它长出第四条规则（"按名字找最后一个工具"、"answer 为空就取最后一条正文"），
@@ -16,17 +18,20 @@ import type {
   TranscriptResponse,
   TurnPatch,
   TurnView,
+  UnclaimedUserMessage,
 } from '@/types/transcript.types'
 
 export interface TranscriptState {
   /** 轮号 → 轮视图 */
   turns: Map<number, TurnView>
   diagnostics: ProjectionDiagnostic[]
+  /** 没有任何一轮接住的话：作者原地能重发的那几句（判据与形状见类型定义） */
+  unclaimed: UnclaimedUserMessage[]
   lastSeq: number
 }
 
 export function emptyTranscript(): TranscriptState {
-  return { turns: new Map(), diagnostics: [], lastSeq: 0 }
+  return { turns: new Map(), diagnostics: [], unclaimed: [], lastSeq: 0 }
 }
 
 function blankTurn(turn: number): TurnView {
@@ -65,17 +70,29 @@ function indexOfNode(nodes: TranscriptNode[], nodeId: string): number {
 /**
  * 并入一份投影补丁。纯函数：返回新状态，React 才看得见变化。
  *
- * `turn === null` 的补丁只带 diagnostics（例如未知事件类型），它讲的是事件流自己的
- * 事，不属于任何一轮 —— 不能为了收它凭空造一张空轮卡。
+ * `turn === null` 的补丁只带那两份"只追加"的账（诊断、悬句），它们讲的是事件流自己的
+ * 事或作者没被接住的一句话，不属于任何一轮 —— 不能为了收它们凭空造一张空轮卡。
+ * 也正因为如此，两份追加必须发生在 `turn === null` 那次早退**之前**：
+ * 放在后面就等于让它们永远出不去（后端 `merge_patch` 同一条注释）。
  */
 export function applyPatch(state: TranscriptState, patch: TurnPatch): TranscriptState {
-  const withDiags: TranscriptState = patch.diagnostics?.length
-    ? { ...state, diagnostics: [...state.diagnostics, ...patch.diagnostics] }
-    : state
+  let withAppended: TranscriptState = state
+  if (patch.diagnostics?.length) {
+    withAppended = {
+      ...withAppended,
+      diagnostics: [...withAppended.diagnostics, ...patch.diagnostics],
+    }
+  }
+  if (patch.unclaimed_user_messages?.length) {
+    withAppended = {
+      ...withAppended,
+      unclaimed: [...withAppended.unclaimed, ...patch.unclaimed_user_messages],
+    }
+  }
   let next: TranscriptState = {
-    ...withDiags,
-    turns: new Map(withDiags.turns),
-    lastSeq: Math.max(withDiags.lastSeq, patch.seq || 0),
+    ...withAppended,
+    turns: new Map(withAppended.turns),
+    lastSeq: Math.max(withAppended.lastSeq, patch.seq || 0),
   }
   if (patch.turn === null || patch.turn === undefined) return next
 
@@ -159,7 +176,13 @@ export function fromTranscriptResponse(data: TranscriptResponse): TranscriptStat
   for (const t of data.turns || []) {
     turns.set(t.turn, { ...blankTurn(t.turn), ...t, nodes: t.nodes || [] })
   }
-  return { turns, diagnostics: data.diagnostics || [], lastSeq: data.last_seq || 0 }
+  return {
+    turns,
+    diagnostics: data.diagnostics || [],
+    // 历史那一路也必须带上悬句，否则"实时看得见自己那句、刷新后消失"就是 P12 反着长。
+    unclaimed: data.unclaimed_user_messages || [],
+    lastSeq: data.last_seq || 0,
+  }
 }
 
 /** 显示顺序：轮号升序。轮内的节点**不重排** —— 到达顺序就是发生顺序 */

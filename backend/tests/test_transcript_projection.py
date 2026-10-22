@@ -542,16 +542,82 @@ def test_user_text_is_the_message_not_the_turn_summary():
     assert t.user_text != long_ask[:500]
 
 
-def test_user_message_without_a_turn_is_reported_not_dropped():
-    """说了却没人认领的一句话（进程在 turn/start 前就断了）必须留痕。
+def test_a_user_message_that_no_turn_takes_is_delivered_not_dropped():
+    """说了却没有任何一轮接住的一句话（进程在 `turn/start` 之前就断了）必须**原样交出去**。
 
-    悄悄丢掉的后果是作者看见"我从没说过这句"，而事实源里明明写着 ——
-    那种时刻整块面板的可信度归零，比少画一个气泡严重得多。
+    悄悄丢掉的后果是作者看见"我从没说过这句"，而事实源里明明写着 —— 那种时刻整块面板的
+    可信度归零，比少画一个气泡严重得多。
+
+    它交出去的形状是**一等条目**，不是 diagnostics 的一行：这一条不是"过程记录缺了一格"
+    （作者无从行动），而是"我有一句话没人在场接住"（作者原地能重发）。
     """
-    events = [_ev(1, EventType.USER_MESSAGE, "t1", {"content": "在吗？"})]
+    events = [_ev(1, EventType.USER_MESSAGE, "2026-10-14T13:38:09", {"content": "在吗？"})]
     tr = fold(events)
     assert tr.turns == ()
-    assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
+    assert tr.diagnostics == (), (
+        "同一件事不许记进两笔账：悬句已经是作者能行动的一等条目，"
+        "再留一行「事件流对不上」就是把两条一起贬值"
+    )
+    assert tr.unclaimed_user_messages == (
+        {"seq": 1, "ts": "2026-10-14T13:38:09", "text": "在吗？"},
+    )
+
+
+def test_the_unclaimed_message_keeps_its_full_text():
+    """交出去的是**原文**，不是给诊断行准备的 80 字摘要。
+
+    旧写法 `[:80]` 在"留个痕"的用途下无害，而这一条的用途是**拿去重发**：
+    截过的字被作者当成完整的一句发出去，就是系统悄悄替他改了一遍稿子的指令。
+    界面自己会收着显示（CSS 折行），事实的这份不许裁 —— 与 `user_text` 同一条理由。
+    """
+    long_ask = "把第三卷的十章全部重排一遍，要求：" + "每一章都要有钩子；" * 40
+    assert len(long_ask) > 80
+    events = [_ev(7, EventType.USER_MESSAGE, "t", {"content": long_ask})]
+    tr = fold(events)
+    assert tr.unclaimed_user_messages[0]["text"] == long_ask, (
+        "悬句被裁过：作者照着它重发，发出去的是半句话"
+    )
+
+
+def test_the_unclaimed_coordinate_is_that_message_itself():
+    """被后一句盖掉的那句，交出去时带的是**它自己的** seq，不是盖它那条的 seq。
+
+    盘上实测（session_1…_fork：seq 1210 那句话 + 1211 失败 notice + 1212 "retry"）：
+    旧写法在 1212 到达时把 1210 那句报出去，号写的是 1212 —— 作者照着那个号去找，
+    找到的是另一句。一条关于某个事件的账不带它的坐标，指错就是必然。
+    """
+    events = [
+        _ev(1210, EventType.USER_MESSAGE, "t1", {"content": "总结一下当前的大纲和世界观"}),
+        _ev(1212, EventType.USER_MESSAGE, "t2", {"content": "retry"}),
+        _ev(1213, EventType.TURN_START, "t3", {"turn": 26, "user_input": "retry"}),
+    ]
+    tr = fold(events)
+    assert [m["seq"] for m in tr.unclaimed_user_messages] == [1210], (
+        "只有被盖掉那句该交出去（1212 那句被 26 轮认领了），"
+        "而它带的必须是自己的号——旧写法在这里写的是 1212"
+    )
+    assert tr.unclaimed_user_messages[0]["text"] == "总结一下当前的大纲和世界观"
+    assert tr.turns[-1].user_text == "retry"
+
+
+def test_every_unclaimed_line_carries_its_own_coordinate():
+    """连着三句都没人接住：交出去的每一句都带着**自己的** seq，不是同一个号。
+
+    `hold / take / clear` 三个动作管着悬句的三件属性（字、seq、ts），它们必须同进同出。
+    少更新一件，第二句就会带着第一句的坐标被交出去 —— 那种"指到别处去的号"比不带给
+    作者看更糟：他会照着那个号去查另一件事。
+    """
+    events = [
+        _ev(5, EventType.USER_MESSAGE, "2026-10-14T10:00:00", {"content": "第一句"}),
+        _ev(9, EventType.USER_MESSAGE, "2026-10-14T10:01:00", {"content": "第二句"}),
+        _ev(14, EventType.USER_MESSAGE, "2026-10-14T10:02:00", {"content": "第三句"}),
+    ]
+    tr = fold(events)
+    assert [m["seq"] for m in tr.unclaimed_user_messages] == [5, 9, 14], (
+        "三句各带自己的号：第二句带着第一句的坐标被交出去，"
+        "作者照着那个号去找会找到另一件事"
+    )
+    assert [m["text"] for m in tr.unclaimed_user_messages] == ["第一句", "第二句", "第三句"]
 
 
 def test_a_failure_notice_answers_its_own_user_message():
@@ -589,7 +655,9 @@ def test_an_info_notice_does_not_claim_a_pending_message():
         _ev(2, EventType.NOTICE, "t2", {"kind": "info", "text": "⏳ 剩余 3 轮", "turn": 3, "step": None}),
     ]
     tr = fold(events)
-    assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
+    assert tr.unclaimed_user_messages and tr.unclaimed_user_messages[0]["text"] == "在吗？", (
+        "info 不是下场：那句话还得留在作者手里，别让它悄悄消失"
+    )
     assert tr.turns[0].user_text == "", "info 通知不该把话认领进它的轮"
 
 
@@ -604,7 +672,11 @@ def test_a_failure_notice_without_a_stamped_turn_does_not_guess():
         _ev(2, EventType.NOTICE, "t2", {"kind": "failure", "text": "炸了", "step": None}),
     ]
     tr = fold(events)
-    assert [d["kind"] for d in tr.diagnostics] == ["unattached_user_message"]
+    assert [m["seq"] for m in tr.unclaimed_user_messages] == [1], (
+        "没盖章就不许猜配对：那句话仍归作者（交出去、能重发），"
+        "而不是被钉到别人的轮次上——钉错地方比留着更糟"
+    )
+    assert not any(t.user_text for t in tr.turns), "没有任何一轮拿到了这句猜来的话"
 
 
 def test_the_real_reinstall_sequence_from_disk():
@@ -658,6 +730,18 @@ def test_the_frontend_merge_is_a_translation_not_a_second_design():
     body = src.split("export function applyPatch")[1].split("export function")[0]
     assert "sort" not in body, "applyPatch 里不许重排"
 
+    # **两份"只追加"的账都得在翻译里**。上面的字段清单对账管不到它们（它们不是轮次级
+    # 标量），而少并一份的坏法正是 P12 反着长的样子：实时看得见自己那句话 / 那条诊断，
+    # 刷新后消失。这里认的是展开写法（`[...旧, ...新]`），不认变量名 —— 改名不算改规则。
+    for name, pattern in (
+        ("diagnostics", r"\[\s*\.\.\.\w*\.?diagnostics,\s*\.\.\.patch\.diagnostics\s*\]"),
+        ("unclaimed", r"\[\s*\.\.\.\w*\.?unclaimed,\s*\.\.\.patch\.unclaimed_user_messages\s*\]"),
+    ):
+        assert re.search(pattern, body), (
+            f"前端那份合并里少了{name}的追加规则：Python 的参考合并有它，"
+            "双路等值那条测试比的是 Python 两侧，抓不到前端这一侧"
+        )
+
 
 # 前端镜像里刻意多出来的字段：不是后端漏发，而是它压根不上线（只活在浏览器内存里）。
 _TS_EXTRA_FIELDS = {"TurnView": {"live"}}
@@ -706,6 +790,11 @@ def test_the_wire_shape_is_the_frontend_type_mirror():
         # 端点响应 = `{"session_id": ..., **transcript_to_dict(...)}`
         "TranscriptResponse": {"session_id"} | set(transcript_to_dict(Transcript())),
         "ProjectionDiagnostic": {"kind", "seq", "detail"},
+        # 悬句那一格：它不是节点也不是轮次级标量，是一条独立的小账（与
+        # ProjectionDiagnostic 同因用字面集合）。下面另有一条比"字面集合"更硬的：
+        # 折叠实际产出的那个 dict 的键必须与这张表一模一样 —— 加了字段忘了登记镜像，
+        # 前端读到的就是永久的 undefined。
+        "UnclaimedUserMessage": {"seq", "ts", "text"},
         "TurnMetadata": set(build_turn_metadata(SessionTokenStats())),
     }
 
@@ -717,6 +806,14 @@ def test_the_wire_shape_is_the_frontend_type_mirror():
             f"{name} 两侧字段不一致：只在前端 {sorted(only_front)}，"
             f"只在后端 {sorted(only_back)}"
         )
+
+    # 悬句那一格再对一次**产地**：折叠实际产出的那个 dict，键必须与上面那张表一模一样。
+    # 只比"后端序列化 ↔ 前端镜像"不够——两边一起漏登记一个新字段，对账照样绿，
+    # 而作者界面上那一格从此少一块信息（与 Presentation 那一族同一条教训）。
+    produced = fold([_ev(1, EventType.USER_MESSAGE, "t", {"content": "在吗？"})])
+    assert set(produced.unclaimed_user_messages[0]) == wire["UnclaimedUserMessage"], (
+        "折叠产出的悬句条目字段与登记的不一致：改的是折叠，两边清单都要跟着改"
+    )
 
     # 委派指针不在这张表里（它不是节点，是节点里的一个嵌套结构），单独对一次：
     # 前端的 DelegationPointer 与后端 DELEGATION_POINTER_FIELDS 必须是同一组名字。

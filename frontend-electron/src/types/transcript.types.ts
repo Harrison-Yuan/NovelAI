@@ -190,6 +190,8 @@ export interface TurnPatch {
   ended_ts?: string | null
   metadata?: TurnMetadata | null
   diagnostics: ProjectionDiagnostic[]
+  /** 这一次新交出去的悬句（与 diagnostics 同一条合并规则：**只追加**，谁都不吞谁） */
+  unclaimed_user_messages: UnclaimedUserMessage[]
 }
 
 export interface ProjectionDiagnostic {
@@ -198,10 +200,31 @@ export interface ProjectionDiagnostic {
   detail: string
 }
 
+/**
+ * 作者说了、却没有任何一轮接住的话。
+ *
+ * 权威在后端 `transcript.Projector._take_pending_user_message`：既没有 `turn/start`
+ * 来认领、也没有带盖章轮号的失败 notice 当它的下场，那句话就落到这里。
+ *
+ * 它与 `ProjectionDiagnostic` 是**两笔账**，刻意不合并：诊断记的是"过程记录缺了一格"
+ * （作者无从行动，只能红在测试里），这一格记的是"我有一句话没人接住"（作者原地能重发）。
+ * 两个判据不许抢同一件事。
+ *
+ * `text` 是**原文不裁**（裁过的字拿去重发等于系统悄悄改了作者的指令），
+ * `seq`/`ts` 是**那句话自己的**坐标（不是"折叠走到哪儿了"）——界面据此能说清
+ * "这是 10-14 那次说的"，而不假装它是最新的一条。
+ */
+export interface UnclaimedUserMessage {
+  seq: number
+  ts: string
+  text: string
+}
+
 /** GET /sessions/{id}/transcript 的响应 */
 export interface TranscriptResponse {
   session_id: string
   last_seq: number
   turns: TurnView[]
   diagnostics: ProjectionDiagnostic[]
+  unclaimed_user_messages: UnclaimedUserMessage[]
 }

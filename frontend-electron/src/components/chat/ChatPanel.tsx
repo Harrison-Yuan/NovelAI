@@ -66,6 +66,7 @@ export function ChatPanel() {
   const {
     turns,
     diagnostics,
+    unclaimed,
     activeTurn,
     isStreaming,
     childView,
@@ -302,6 +303,31 @@ export function ChatPanel() {
   }
 
   // 🔥 取消当前请求
+  /**
+   * 「放回输入框」：把那句当时没人接住的话交还给作者，让他改一改再发。
+   *
+   * 为什么不一键直接发：那句话值不值得原样再来一次，只有作者知道（他也许早就换了
+   * 主意，这条记录只是没有被删掉）。为什么不静默：事实源里那句话确实没有下文，
+   * 界面不假装它没发生 —— 但它**不用警报色**：v5.0 那条判据（"真而不值"的提示消耗
+   * 所有真警报的可信度）要的是给它一个出口，不是给它音量。
+   *
+   * 输入框里已经有字时一个字都不盖。判据复用 `planUnsentRestore`：那一条管的是
+   * "从未送出去的话"，这一条管的是"送出去了但没被任何轮接住的话"——**两件事实不同，
+   * 而"作者正在打的字优先级更高"是同一条尺子**，两处共用一份而不是各写一遍。
+   */
+  const handlePutBack = (text: string) => {
+    const plan = planUnsentRestore(useChatStore.getState().currentInput, text)
+    if (plan.kind === 'keep') {
+      toast({
+        title: '输入框里已经有一句了',
+        description: '先把那一句处理掉（发出去或清空），再回来取这一句。',
+      })
+      return
+    }
+    setCurrentInput(plan.text)
+  }
+
+  // 🔥 取消当前请求
   const handleCancel = async () => {
     if (!currentSessionId || !isStreaming) return
 
@@ -470,6 +496,43 @@ export function ChatPanel() {
             {isStreaming && activeTurn === null && (
               <div className="px-4 py-2 text-[12px] text-gray-400 flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在开始…
+              </div>
+            )}
+
+            {/* 没有任何一轮接住的话：它不属于任何一轮，所以不在轮次列表里。
+                这一格**刻意不声称位置**——它列在时间线之后，因此每一格都带着自己的
+                seq 与时间，"这句当时没人接住"不会被读成"这是最新的一句"。
+                它也**不抢诊断那笔账**（以前它就在下面那条横幅里）：这条作者原地
+                能行动，所以给它出口，不给音量 —— 虚线、灰字，不是琥珀色警报。 */}
+            {unclaimed.length > 0 && (
+              <div className="px-4 space-y-2">
+                <div className="text-[11px] text-ink-tertiary">
+                  有 {unclaimed.length} 句话当时没人接住（没开成一轮，也没有失败的原因落进记录里）
+                </div>
+                {unclaimed.map((m) => (
+                  <div key={`unclaimed_${m.seq}`} className="flex items-start justify-end gap-2">
+                    <button
+                      onClick={() => handlePutBack(m.text)}
+                      disabled={isStreaming}
+                      className="shrink-0 mt-2 flex items-center gap-1 text-[11px] text-ink-tertiary hover:text-brand transition-colors disabled:opacity-50"
+                      title="把这句话放回输入框，你可以改一改再发；这条记录本身不改（它当时确实没人接住）"
+                    >
+                      <CornerDownLeft className="h-3 w-3" />
+                      放回输入框
+                    </button>
+                    <div className="max-w-[85%] rounded-2xl border border-dashed border-line-1 bg-surface-1 px-4 py-2.5">
+                      <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words text-ink-secondary">
+                        {m.text}
+                      </div>
+                      <div className="mt-1 text-[10px] text-ink-tertiary">
+                        #{m.seq}
+                        {/* 事件流里的 ts 是后端本地时间写的（`datetime.now().isoformat()`），
+                            这里只切掉分钟以后的位数，不做时区与本地化的第二套口径 */}
+                        {m.ts && ` · ${m.ts.slice(0, 16).replace('T', ' ')}`}
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 

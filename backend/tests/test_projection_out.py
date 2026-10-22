@@ -376,8 +376,7 @@ def test_the_users_own_words_are_there_from_the_first_patch(tmp_path):
     assert carried == ["把第五章节奏收紧，砍掉回忆段"], (
         f"实时流里作者那句话出现在 {carried}，应当只在新一轮出生时出现一次"
     )
-    dropped = [d for p in patches for d in p["diagnostics"]
-               if d["kind"] == "unattached_user_message"]
+    dropped = [m for p in patches for m in p["unclaimed_user_messages"]]
     assert dropped == [], f"种子把已经认领过的历史也喂了一遍：{dropped}"
 
     # 双路等值：这一格实时与刷新必须是同一个值，不是"实时靠前端补"
@@ -387,14 +386,18 @@ def test_the_users_own_words_are_there_from_the_first_patch(tmp_path):
 
 
 def test_two_unclaimed_user_messages_leave_a_trace_instead_of_vanishing():
-    """连着两句都没被轮次认领：前一句必须**当场**留痕，不能悄悄被后一句盖掉。
+    """连着两句都没被轮次认领：前一句必须**当场**交出去，不能悄悄被后一句盖掉。
 
-    断言写在 `feed(b)` 的返回值上，而不是"最后 flush 出来的诊断集合"上：
-    靠 flush 兜底也能把这条诊断送出去，但那是**另一条路**（事件当场没出流、
-    等收尾才补）—— 而"要有人记得在收尾时补一次"正是本次重构拆掉的那类纪律。
+    断言写在 `feed(b)` 的返回值上，而不是"最后 flush 出来的那一份"上：
+    靠 flush 兜底也能把它送出去，但那是**另一条路**（事件当场没出流、等收尾才补）——
+    而"要有人记得在收尾时补一次"正是本次重构拆掉的那类纪律。
+
+    交的是一等条目，**不是** diagnostics 的一行：这条不是"过程记录缺了一格"（作者
+    无从行动、只能红在测试里），而是"我有一句话没人在场接住"（作者原地能重发）。
+    两个判据不许抢同一件事。
     """
-    a = _record(1, EventType.USER_MESSAGE, {"content": "在吗？"})
-    b = _record(2, EventType.USER_MESSAGE, {"content": "帮我改第五章"})
+    a = _record(1, EventType.USER_MESSAGE, {"content": "在吗？"}, ts="2026-10-14T13:38:09")
+    b = _record(2, EventType.USER_MESSAGE, {"content": "帮我改第五章"}, ts="2026-10-16T09:25:06")
 
     projector = Projector()
     assert projector.feed(a) is None, "第一条只是挂起，还没有任何可见变化"
@@ -402,17 +405,24 @@ def test_two_unclaimed_user_messages_leave_a_trace_instead_of_vanishing():
     assert second is not None, (
         "被盖掉的那句在**它被盖掉的那一刻**就该出流，不该等收尾才想起来"
     )
-    assert [(d["kind"], d["detail"]) for d in second.diagnostics] == [
-        ("unattached_user_message", "在吗？")
-    ]
-    assert second.turn is None, "这句讲的是事件流自己的事，不该凭空长出一轮"
+    assert second.turn is None, "这句话不属于任何一轮，不该凭空长出一轮"
+    assert second.unclaimed_user_messages == (
+        {"seq": 1, "ts": "2026-10-14T13:38:09", "text": "在吗？"},
+    ), (
+        "交的必须是**那句被盖掉的话自己**的 seq 与 ts。旧写法把被盖掉那句报在新事件的"
+        "坐标上（盘上实测：#1210 那句被报成 #1212），作者照着那个号去找，找到的是另一句"
+    )
+    assert second.diagnostics == (), (
+        "悬句不再进「事件流对不上」那笔账：同一件事被两个判据各报一遍，"
+        "作者只会学会把两条一起划掉"
+    )
 
 
-def test_the_seed_path_reports_the_same_diagnostics_as_replay(tmp_path):
-    """种子出流的那条路，诊断必须与全量重放**同一批**（一条不多，一条不少）。
+def test_the_seed_path_delivers_the_same_unclaimed_lines_as_replay(tmp_path):
+    """种子出流的那条路，交出去的悬句必须与全量重放**同一批**（一条不多，一条不少）。
 
     这条钉的是刚踩到的那个坑：种子如果直接调 `Projector.feed` 并把返回值丢掉，
-    它折出来的诊断就静默消失 —— 测试全绿、线上少一条，且没有任何人会知道。
+    它折出来的东西就静默消失 —— 测试全绿、线上少一条，且没有任何人会知道。
     """
     from app.langgraph_agent.event_log import set_current_event_log
 
@@ -435,15 +445,17 @@ def test_the_seed_path_reports_the_same_diagnostics_as_replay(tmp_path):
 
     frames, log = asyncio.run(go())
     on_the_wire = sorted(
-        (d["kind"], d["detail"]) for p in _patches(frames) for d in p["diagnostics"]
+        (m["seq"], m["text"]) for p in _patches(frames) for m in p["unclaimed_user_messages"]
     )
-    replay = sorted(
-        (d["kind"], d["detail"]) for d in fold_session(log).diagnostics
-    )
-    assert ("unattached_user_message", "在吗？") in on_the_wire, (
-        "被后一句盖掉的那句实时没留痕 —— 作者会以为自己没说过"
+    replay_tr = fold_session(log)
+    replay = sorted((m["seq"], m["text"]) for m in replay_tr.unclaimed_user_messages)
+    assert [t for _, t in on_the_wire] == ["在吗？", "帮我改第五章"], (
+        f"两句都该交出去（一句被盖掉、一句悬在流末），实时只给了 {on_the_wire}"
     )
     assert on_the_wire == replay, f"实时 {on_the_wire} != 重放 {replay}"
+    assert replay_tr.diagnostics == (), (
+        f"同一件事又记进诊断账，作者会看见两遍：{replay_tr.diagnostics}"
+    )
 
 
 # ═════════════ 4. 借道：子运行的进度走父那条流 ═════════════
