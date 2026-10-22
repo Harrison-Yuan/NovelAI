@@ -2647,3 +2647,106 @@ def test_the_canonical_bytes_have_one_origin_and_the_provider_is_plugged_in() ->
         "current_plan 的函数体不再调用许可 provider——判定点从许可通路拔线了；"
         "今天它恒等 FREE 的**唯一合法原因**是公钥未配置，不是没接"
     )
+
+
+# ═══════════════════════════════════════════════════════════
+# T 组（v5.1）：渲染边界——打字不许牵动会话投影那棵树（作者实测的卡顿）
+# ═══════════════════════════════════════════════════════════
+#
+# 病不是"某个组件画得重"，是**订阅挂错了树**：输入框的 `value` 由 `ChatPanel` 整份
+# `useChatStore()` 拿着，于是每敲一个字，`ChatPanel` 就 re-render 一次——上面那棵
+# 会话投影树（每一轮的卡片、每一个工具格、每一张任务改动卡，长会话里几百个节点）
+# 跟着全部 reconcile，再叠上自适应高度那次 `height='auto'` + 读 `scrollHeight`
+# 与「滚到底」那次 `scrollIntoView` 两回强制同步布局。会话一长，手感就是黏的。
+#
+# 拆开的依据不是性能技巧，是归属：**作者正在打的这几个字从来不是会话投影的一部分**
+# ——它不在事件流里，也不由投影决定它长成什么样。所以它归 `ChatInputBar` 那一格，
+# 用 selector 只订阅自己那一个字段；`ChatPanel` 不再订阅它。
+#
+# ⚠️ 射程：认这两个文件名与这三条形状。把输入框挪去别的目录、或改用
+# `useShallow`/`subscribeWithSelector` 之类绕过 selector 写法，这条看不见
+# ——那种改动应当连同本组一起改，而不是让判据继续绿。
+
+CHAT_PANEL = ROOT / "frontend-electron/src/components/chat/ChatPanel.tsx"
+CHAT_INPUT_BAR = ROOT / "frontend-electron/src/components/chat/ChatInputBar.tsx"
+
+
+def _chat_panel_source() -> str:
+    return _ts_code(CHAT_PANEL, "会话投影那棵树")
+
+
+def _chat_input_bar_source() -> str:
+    return _ts_code(CHAT_INPUT_BAR, "输入那一格")
+
+
+def _ts_code(path: Path, who: str) -> str:
+    """读一个前端组件里**非整行注释**的那部分文本。
+
+    为什么必须先剥注释：本仓的解释习惯是把"为什么这样拆"写在代码旁边，而那些话里
+    一定会提到被禁的写法（"`ChatPanel` 曾整份 `useChatStore()`"）。不剥的话，
+    一条讲清楚了病因的注释会把自己的判据判红 —— 而那正是"误报会让机制被无视"的形状。
+    沿用 `gate.is_comment_line`（三个读者的那一份前缀表，包括 `{/*`），不另写一份。
+    ⚠️ 与它同一条已知边界：只跳**整行**注释，行尾注释仍算代码。
+    """
+    assert path.is_file(), (
+        f"{path.relative_to(ROOT)} 不在了（{who} 那一格没了读者）：这条判据就在空转——"
+        "先问东西搬到哪儿去了、订阅有没有跟着搬错地方，再改这条判据"
+    )
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return "\n".join(line for line in lines if not gate.is_comment_line(line))
+
+
+def test_typing_state_does_not_rerender_the_projection_tree() -> None:
+    """会话投影那棵树里不许订阅输入的临时态：三条形状，各打一种退化方式。"""
+    panel = _chat_panel_source()
+
+    # ① 整份订阅：`useChatStore()`（不带 selector）= store 里任何一个字段变了都 re-render
+    assert not re.search(r"useChatStore\(\s*\)", panel), (
+        "ChatPanel 又整份订阅 chat store 了：输入框每敲一个字就会把整个会话列表重算一遍"
+        "（实测过的卡顿形状，理由见本节抬头）"
+    )
+    # ② 直接订阅那几个字：selector 写成 `s.currentInput` 与整份订阅等价。
+    #    中间允许出现 `(s) =>` 这种带括号的东西，所以不能用 `[^)]*`（变异 t02 实测：
+    #    那样写这条**连自己的样本都抓不住**，绿着而什么都没看）。停在 `;` 与换行之前，
+    #    是为了不越到下一句去；`useChatStore(` 与 `useChatStore.getState()` 是两个形状，
+    #    后者那次imperative 读（退回原文）合法，不会被这条抓进来。
+    assert not re.search(r"useChatStore\([^;\n]*?\bs\.currentInput\b", panel), (
+        "ChatPanel 订阅了 `currentInput`：那几个字属于 `ChatInputBar`，"
+        "投影树不该为它们 re-render（要读要写走 `useChatStore.getState()` / `setCurrentInput`）"
+    )
+    # ③ 输入 UI 不许搬回来：形状比名字可靠——它在哪儿，订阅就在哪儿
+    assert "<textarea" not in panel, (
+        "输入框回到 ChatPanel 里了。跟着它回来的还有 `value`/`onChange` 那份订阅，"
+        "于是这条判据要防的卡顿也一起回来"
+    )
+
+
+def test_the_input_bar_really_owns_that_state_and_is_rendered() -> None:
+    """反向的一半：`ChatInputBar` 必须真在订阅那几个字，且真被挂上屏。
+
+    只钉"投影树不许订阅"是不够的——把输入框删掉也能绿，而那种绿是把功能删了换来的。
+    """
+    bar = _chat_input_bar_source()
+    assert re.search(r"useChatStore\(\s*\(s\)\s*=>\s*s\.currentInput\s*\)", bar), (
+        "ChatInputBar 不再以 selector 订阅 `currentInput`：那"
+        "「输入框里此刻是什么」就有了第二个产地（本地 state），"
+        "而「没送出去退回原文」与「把悬句放回输入框」两处写手就找不到它了"
+    )
+    assert "onChange" in bar and "setCurrentInput" in bar, (
+        "ChatInputBar 里没有 `onChange`/`setCurrentInput`：输入框成了只读的，打不进字"
+    )
+    assert "<ChatInputBar" in _chat_panel_source(), (
+        "ChatInputBar 没被 ChatPanel 渲染：拆出去的格子没人挂上屏，输入框其实已经消失"
+    )
+
+
+def test_no_component_subscribes_to_the_whole_chat_store() -> None:
+    """整仓通判据：谁都不许整份订阅 chat store（这一族的病不止输入框那一处）。"""
+    offenders = []
+    for src in sorted((ROOT / "frontend-electron/src").rglob("*.tsx")):
+        if re.search(r"useChatStore\(\s*\)", _ts_code(src, "整仓通扫")):
+            offenders.append(str(src.relative_to(ROOT)))
+    assert not offenders, (
+        f"整份订阅 chat store 的组件又出现了：{offenders}。"
+        "store 里最变得勤的是输入框那几个字，整份订阅等于把每一次按键广播给整个界面"
+    )

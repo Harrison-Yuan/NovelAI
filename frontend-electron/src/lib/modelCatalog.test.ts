@@ -194,10 +194,15 @@ describe('什么时候该给「去配置」那个下一步（b2）', () => {
 describe('封条：两处屏幕都得有那个入口', () => {
   const EMPTY_EDITOR = codeOnly(sourceOf('../components/editor/EmptyEditor.tsx'))
   const CHAT_PANEL = codeOnly(sourceOf('../components/chat/ChatPanel.tsx'))
+  // v5.1 把输入那一排拆成了 `ChatInputBar`（打字不该牵动会话投影那棵树），那一行话与
+  // 「去配置」按钮跟着搬了家。"同一屏"这件事从此由**两个文件合起来**成立：
+  // 下面那条 `<ChatInputBar` 的断言就是这层证明——搬走可以，搬成一个没人挂的孤儿不行。
+  const CHAT_INPUT_BAR = codeOnly(sourceOf('../components/chat/ChatInputBar.tsx'))
+  const CHAT_SCREEN = `${CHAT_PANEL}\n${CHAT_INPUT_BAR}`
 
   for (const [name, src] of [
     ['EmptyEditor.tsx（作者第一次打开那一屏）', EMPTY_EDITOR],
-    ['ChatPanel.tsx（有作品那一屏）', CHAT_PANEL],
+    ['ChatPanel + ChatInputBar（有作品那一屏）', CHAT_SCREEN],
   ] as const) {
     test(`${name} 问清单、并按 needsKey 给出去配置按钮`, () => {
       assert.match(src, /useModelInventory/, '清单要从同一个 hook 来，别各写一遍取数时序')
@@ -207,9 +212,15 @@ describe('封条：两处屏幕都得有那个入口', () => {
     })
   }
 
+  test('拆出去的输入区必须真被那一屏挂着（否则入口搬成了一个没人渲染的孤儿）', () => {
+    assert.match(CHAT_PANEL, /<ChatInputBar\b/, 'ChatPanel 不再渲染输入那一排：那几个字与那一行话就不在一屏了')
+  })
+
   test('入口不许无条件挂着：配好 key 之后那一屏要回到安静', () => {
     // EmptyEditor 里画 notice 的那一段必须被 needsKey 门控，否则配好之后还在喊"没配 key"
     assert.match(EMPTY_EDITOR, /needsKey\s*&&[\s\S]*picker\.notice/)
+    // 拆出来的那一格同理：入口跟着 needsKey，不跟着就是"配好了还在喊没配好"
+    assert.match(CHAT_INPUT_BAR, /needsKey\s*&&[\s\S]*去配置/)
   })
 
   test('判据与措辞不许在组件里重述：那一句"还没有配置模型 key"只许住在 modelCatalog.ts', () => {
@@ -217,6 +228,7 @@ describe('封条：两处屏幕都得有那个入口', () => {
     const noRestatement = [
       EMPTY_EDITOR,
       CHAT_PANEL,
+      CHAT_INPUT_BAR,
       codeOnly(sourceOf('../hooks/useModelInventory.ts')),
     ]
     for (const src of noRestatement) {

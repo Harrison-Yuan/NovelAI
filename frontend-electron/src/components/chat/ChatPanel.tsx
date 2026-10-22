@@ -2,27 +2,25 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { useChatStore } from '@/stores/chat.store'
 import { useChatStream } from '@/hooks/useChatStream'
 import { useNovelStore } from '@/stores/novel.store'
-import { Button } from '@/components/ui/button'
-import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
-import { TaskChangeCard } from './TaskChangeCard'
 import { SessionHistoryDialog } from './SessionHistoryDialog'
 import { JobsStrip } from './JobsStrip'
+import { ChatInputBar } from './ChatInputBar'
 import { getChatSessions, chatApi } from '@/api/chat.api'
 import { useModelInventory } from '@/hooks/useModelInventory'
-import { openModelKeyDialog } from '@/stores/modelKeyDialog.store'
 import {
-  Send,
   Plus,
   Loader2,
   Sparkles,
   History,
-  StopCircle,
   Lightbulb,
   Wand2,
   Users,
   AlertTriangle,
   CornerDownLeft,
 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { AgentTurnCard } from '@/components/agent/AgentTurnCard'
+import { TaskChangeCard } from './TaskChangeCard'
 import { cn } from '@/lib/utils'
 import { planUnsentRestore, streamBreakNotice } from '@/lib/unsentInput'
 import { useToast } from '@/hooks/use-toast'
@@ -33,16 +31,18 @@ import './chat-panel.css'
 const SETTLED = new Set(['completed', 'failed', 'truncated', 'interrupted'])
 
 export function ChatPanel() {
-  const {
-    currentInput,
-    setCurrentInput,
-    startNewSession,
-    adoptSession,
-    setCurrentSession,
-    currentSessionId,
-    selectedModel,
-    setSelectedModel,
-  } = useChatStore()
+  // **一个字段一条订阅**。以前这里是整份 `useChatStore()`：输入框那几个字因此挂在
+  // 这棵树上，每敲一个字就把下面整个会话列表（每一轮的卡片、每一个工具格）重
+  // reconcile 一遍，外加自适应高度与滚底各一次强制布局 —— 会话一长就黏。
+  // 现在 `currentInput` 归 `ChatInputBar` 自己订阅（它是临时态，不是会话投影的一部分），
+  // 这里只留下 `setCurrentInput`：那一条没送出去的原文要退回输入框（见 onUnsent）。
+  const currentSessionId = useChatStore((s) => s.currentSessionId)
+  const selectedModel = useChatStore((s) => s.selectedModel)
+  const setSelectedModel = useChatStore((s) => s.setSelectedModel)
+  const setCurrentInput = useChatStore((s) => s.setCurrentInput)
+  const startNewSession = useChatStore((s) => s.startNewSession)
+  const adoptSession = useChatStore((s) => s.adoptSession)
+  const setCurrentSession = useChatStore((s) => s.setCurrentSession)
 
   const { currentNovel, currentChapter } = useNovelStore()
   const { toast } = useToast()
@@ -133,7 +133,6 @@ export function ChatPanel() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const lastLoadedSessionRef = useRef<string | null>(null)
 
   // 🔥 用户滚动状态：自动滚底 vs 用户主动查看历史
@@ -208,16 +207,15 @@ export function ChatPanel() {
     void initializeSession()
   }, [currentNovel?.id, setCurrentSession])
 
-  // 自动调整 textarea 高度
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto'
-      textareaRef.current.style.height = textareaRef.current.scrollHeight + 'px'
-    }
-  }, [currentInput])
-
-  const handleSend = async () => {
-    if (!currentInput.trim() || isStreaming) return
+  /**
+   * 发出去这一句。返回 true = 已受理（输入框随之清空），false = 被挡下、字留在框里。
+   *
+   * 为什么它是同步的而不是 `async`：作者按一次 ⏎ 只该有一个结果 —— 挡下时那句
+   * 拒绝的话已经在屏幕上，而那句已经发出去的话不该因为"等流跑完"而卡在框里。
+   * `send` 自己把错误收进 `onError` / `onUnsent` / `onStreamBreak`，不需要这里 await。
+   */
+  const dispatchMessage = (text: string): boolean => {
+    if (!text.trim() || isStreaming) return false
 
     // 检查是否选择了作品
     if (!currentNovel?.id) {
@@ -226,7 +224,7 @@ export function ChatPanel() {
         title: '请先选择作品',
         description: '选中一部作品之后，我才能帮助您进行创作。',
       })
-      return
+      return false
     }
 
     // 没有可用模型就不发这一轮。以前这里会把写死的 `'deepseek'` 递出去，而本机可能根本没配 key
@@ -238,29 +236,18 @@ export function ChatPanel() {
         title: '模型暂不可用',
         description: modelPicker.notice || '请先在下方选一个可用的模型。',
       })
-      return
+      return false
     }
-
-    const userMessage = currentInput
-    setCurrentInput('')
 
     // 用户那句话由传输层写进事件流，并由投影带回来（`turn.user_text`）——
     // 这里不再自己 push 一条气泡：那会长成"聊了什么"的第二份事实，实时与刷新各画各的。
-    await send(userMessage, {
+    void send(text, {
       session_id: currentSessionId, // 传递当前会话ID
       work_id: currentNovel.id,
       current_chapter: currentChapter?.id,
       model,
     })
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    // 🔥 IME 组合态（拼音/五笔候选词上屏）按 Enter 是"确认候选词"，不能触发发送。
-    // isComposing=true 时 keydown 依旧触发且 key='Enter'，必须显式排除，否则候选词会被直接发出去。
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      handleSend()
-    }
+    return true
   }
 
   const handleNewSession = () => {
@@ -513,101 +500,22 @@ export function ChatPanel() {
           </div>
         )}
       </div>
-      {/* 输入框 - Cursor 风格 */}
-      <div className="border-t border-line-1 p-3">
+      {/* 输入那一排独立成组件（`ChatInputBar`）：打字不该牵动上面那棵投影树。
+          任务队列仍排在输入框上方，所以它作为 children 交进去 —— 版式一寸没动，
+          变的只有"谁订阅那几个字"。 */}
+      <ChatInputBar
+        onSend={dispatchMessage}
+        onCancel={() => void handleCancel()}
+        isStreaming={isStreaming}
+        isCancelling={isCancelling}
+        picker={modelPicker}
+        needsKey={needsKey}
+        onModelChange={setSelectedModel}
+        onRecheckModels={() => void loadInventory()}
+      >
         {/* 任务队列就在输入框上方：有活在跑才出现，没有就整块不占位 */}
         <JobsStrip />
-        <div className="flex items-center gap-2">
-          <textarea
-            ref={textareaRef}
-            value={currentInput}
-            onChange={(e) => setCurrentInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Ask AI anything... (⏎ to send)"
-            className="flex-1 min-h-[44px] max-h-[200px] resize-none rounded-xl border border-line-1 bg-surface-1 px-4 py-3 text-[13px] placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-transparent transition-all chat-textarea"
-            disabled={isStreaming}
-            rows={1}
-          />
-          {/* 🔥 根据状态切换发送/取消按钮 - 使用 flex 布局自动居中 */}
-          {isStreaming ? (
-            <Button
-              onClick={handleCancel}
-              disabled={isCancelling}
-              size="icon"
-              className="h-10 w-10 rounded-lg transition-all bg-transparent hover:bg-error/10 text-error flex-shrink-0"
-              title="取消"
-            >
-              {isCancelling ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                <StopCircle className="h-5 w-5" />
-              )}
-            </Button>
-          ) : (
-            <Button
-              onClick={handleSend}
-              disabled={!currentInput.trim()}
-              size="icon"
-              className={cn(
-                'h-10 w-10 rounded-lg transition-all chat-button flex-shrink-0',
-                currentInput.trim()
-                  ? 'bg-transparent hover:bg-brand/10 text-brand'
-                  : 'bg-transparent text-ink-tertiary'
-              )}
-              title="发送"
-            >
-              <Send className="h-5 w-5" />
-            </Button>
-          )}
-        </div>
-        {/* b1 + 第 6 格：模型不可用时，那一行话必须出现在界面上——
-            "模型全灰而没人解释"就是这一格存在的理由。措辞由 `pickerFor` 组装，
-            这里不再自己判"能不能用、为什么不能用"。
-            b2 补的是后半句：那句解释旁边直接给下一步，而不是让作者自己去菜单里找入口。 */}
-        {modelPicker.notice && (
-          <div className="mt-1 flex items-start gap-2 text-[10px] leading-snug text-warning">
-            <span className="flex-1">{modelPicker.notice}</span>
-            {needsKey && (
-              <button
-                onClick={openModelKeyDialog}
-                className="shrink-0 rounded border border-warning/40 px-1.5 py-0.5 text-[10px] transition-colors hover:bg-warning/10"
-              >
-                去配置
-              </button>
-            )}
-          </div>
-        )}
-        <div className="mt-2 flex items-center justify-between text-[10px] text-ink-tertiary">
-          <span>⇧⏎ for new line</span>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px]">Model:</span>
-            {/* 点开就重新问一次：这是作者"自己去看能不能用"的动作。
-                b1 之后这一问读的是本机那份配置（不花钱、不出网），所以不必再节流。 */}
-            <select
-              value={modelPicker.selected ?? ''}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              onClick={() => void loadInventory()}
-              className="text-[10px] bg-surface-1 border border-line-1 rounded px-2 py-0.5 cursor-pointer hover:bg-surface-2 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-              // 只有一轮在跑时才禁用。清单不可用时**不许**连着禁用一起上：那正好把
-              // "点一下重新问一次"这个动作在最需要它的时候关掉（灰着也没法点）。
-              disabled={isStreaming}
-            >
-              {modelPicker.options.length === 0 ? (
-                <option value="">（无可用模型）</option>
-              ) : (
-                <>
-                  {modelPicker.selected === null && <option value="">请选择模型</option>}
-                  {modelPicker.options.map((model) => (
-                    <option key={model.alias} value={model.alias}>
-                      {model.alias}
-                    </option>
-                  ))}
-                </>
-              )}
-            </select>
-          </div>
-        </div>
-      </div>
+      </ChatInputBar>
     </div>
   )
 }
