@@ -7,18 +7,24 @@
  * **作者得知道自己这次没写进去**。而两条保存通路（⌘S 与 3 秒防抖自动保存）原先
  * 都只 `console.error` 一句，那对作者等于不存在。
  *
- * 所以这个文件只做**搬运**：后端 `detail` 里那句话原样取出来，取不到才用调用方给的兜底。
+ * 所以这个文件只做**搬运**：后端写给人看的那一句原样取出来，取不到才用调用方给的兜底。
  * 不在这里另写一句"保存失败，请重试" —— 那句既没回答作者此刻唯一关心的问题
  * （我写的字还在不在），又把 409 那种"照话做就能救回来"的指引抹平成一次盲目重试。
  * 同一句人话在后端只住一处（`project.py:_backup_refusal`），这里换了形状就等于第二套字。
+ *
+ * ⚠️ 读的是哪个键，是量出来的不是猜的（2026-10-22）：全仓 HTTP 异常都过
+ * `app/core/exceptions.py::http_exception_handler`，它把响应整成
+ * `{success, code, message, data}` —— **响应里根本没有 `detail` 这个键**
+ * （`detail` 是端点内部那个中间对象，出了处理器就不存在了）。
+ * 这一版之前这里读的是 `response.data.detail`，于是它**永远**落进兜底句：
+ * `_backup_refusal_text` 特意分开的两种被拒（"腾出空间再来" vs "先整体备份、别再按 ⌘S"）
+ * 一次也没到过作者眼前，而本文件的测试当时正拿一个"假装有 detail"的形状自证为绿。
+ * 判据要打在真正送达客户端的那一份上（同 `tests/test_entitlement_gate.py::denied_text`）。
  */
 
-/** 后端 `detail` 的两种形状都要认：
- *  · 字符串 —— 我们自己写的那句中文（`"未打开项目"`）；
- *  · 结构体 —— `{reason, message, ...}`，此时**只许读 message**：
- *    把整个对象当文字显示就是 `[object Object]`，而 `reason` 是代码名，不该上屏。 */
-function detailOf(err: unknown): unknown {
-  return (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+/** 送达客户端的那一份里，能给作者读的那一句在 `message`。 */
+function messageOf(err: unknown): unknown {
+  return (err as { response?: { data?: { message?: unknown } } })?.response?.data?.message
 }
 
 function nonEmpty(value: unknown): string | null {
@@ -32,12 +38,7 @@ function nonEmpty(value: unknown): string | null {
  * @param fallback 后端没给人话时用的兜底，由调用方给（它才知道是哪一次动作失败的）
  */
 export function saveRejectionText(err: unknown, fallback: string): string {
-  const detail = detailOf(err)
-  const asText = nonEmpty(detail)
-  if (asText) return asText
-
-  const message = nonEmpty((detail as { message?: unknown } | undefined)?.message)
-  if (message) return message
-
-  return fallback
+  // `data.reason` 那一族代码名**不许**在这里变成屏幕上的字：客户端要分支请读它，
+  // 要说话请说 message。两者混用的代价本仓量过一次（dict repr 直接上了屏）。
+  return nonEmpty(messageOf(err)) ?? fallback
 }

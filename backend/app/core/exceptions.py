@@ -136,6 +136,34 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content=response_content
     )
 
+def humanize_detail(detail):
+    """端点抛的 `detail` → **(能念给作者听的那一句, 给客户端分支的结构化附注)**。
+
+    实测（TestClient 打注册了本处理器的真路由）：这里原来做的是 `str(exc.detail)`，
+    而章侧那族 409 的 detail 是**字典**（`{reason, chapter_id, message}`，见
+    `api/endpoints/project.py::_backup_refusal`），于是作者屏幕上出现的是
+    `{'reason': 'version_backup_failed', 'chapter_id': 1, 'message': '…'}` 这样一个
+    Python 字面量。`_backup_refusal_text` 特意分开的两种被拒（"腾出空间再来一次" vs
+    "先把已有历史整体备份、别再按 ⌘S"）在最后一公里一并作废 —— 分开说的判据没人能读。
+
+    三条规则，每一条都不许把"我们读不懂"说成"没有内容"：
+    · 字符串 → 原样（那是我们自己写给作者的那句中文）；
+    · 字典且有非空 `message` → 只取那句上屏，其余键（`reason` 这种代码名）进附注给客户端分支，
+      **永不上屏**（同 `lib/saveRejection.ts` 的"只有 reason 没有 message 时不许把代码名说给作者"）；
+    · 其它（字典里没有 message、列表、空白串）→ 返回 None，由调用方换成这个状态码的默认句子。
+      宁可泛泛一句，也不许把 repr 当人话。
+    """
+    if isinstance(detail, str):
+        return (detail if detail.strip() else None), None
+    if isinstance(detail, dict):
+        extras = {k: v for k, v in detail.items() if k != "message"} or None
+        message = detail.get("message")
+        if isinstance(message, str) and message.strip():
+            return message, extras
+        return None, extras
+    return None, None
+
+
 async def http_exception_handler(request: Request, exc: Union[HTTPException, StarletteHTTPException]) -> JSONResponse:
     """
     HTTP异常处理器
@@ -163,18 +191,20 @@ async def http_exception_handler(request: Request, exc: Union[HTTPException, Sta
         503: "服务暂时不可用"
     }
     
-    # 获取错误消息
-    # 优先使用 exc.detail，如果没有则使用默认消息
-    if hasattr(exc, 'detail') and exc.detail:
-        message = str(exc.detail)
-        # 调试：记录详细的异常信息（使用ERROR级别确保输出）
-        if status_code == 401:
-            logger.error(f"🔵 HTTP 401异常详情: detail={exc.detail}, type={type(exc.detail)}, hasattr={hasattr(exc, 'detail')}")
-    else:
+    # 获取错误消息：上屏的永远是人话（`humanize_detail` 的三条规则），
+    # 代码名（reason / chapter_id 这类）走 `data`，客户端按它分支、界面不许念它。
+    message, extras = humanize_detail(getattr(exc, 'detail', None))
+    if message is None:
         message = default_messages.get(status_code, "请求处理失败")
-        # 调试：记录为什么使用了默认消息（使用ERROR级别确保输出）
+        # 一次"端点写了 detail、但那里面没有可上屏的那句人话"——留痕，否则这种漏法
+        # 与"端点根本没写 detail"在盘上长得一模一样，而前者的作者看到的是泛泛一句。
+        if hasattr(exc, 'detail') and exc.detail:
+            logger.warning(f"HTTP {status_code} 的 detail 里没有可上屏的那句人话，已换成默认消息"
+                           f"（detail 结构={type(exc.detail).__name__}）")
         if status_code == 401:
             logger.error(f"🔵 HTTP 401使用默认消息: has_detail={hasattr(exc, 'detail')}, detail_value={getattr(exc, 'detail', None)}, exc_type={type(exc)}")
+    elif status_code == 401:
+        logger.error(f"🔵 HTTP 401异常详情: detail={exc.detail}, type={type(exc.detail)}, hasattr={hasattr(exc, 'detail')}")
     
     # 记录错误日志（带上方法与路径，否则 404 只留下 "Not Found" 无法定位调用方）
     location = f"{request.method} {request.url.path}"
@@ -192,7 +222,8 @@ async def http_exception_handler(request: Request, exc: Union[HTTPException, Sta
         "success": False,
         "code": status_code,
         "message": message,
-        "data": None
+        # 结构化附注（`reason` 等代码名）在这里，**不是**给作者读的那一句
+        "data": extras
     }
     
     return JSONResponse(
