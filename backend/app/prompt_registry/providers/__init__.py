@@ -7,6 +7,7 @@
 from app.prompt_registry.providers.builtin import (
     chapter_context_section,
     character_state_section,
+    foundation_section,
     plot_phase_section,
     story_so_far_section,
     recent_summaries_section,
@@ -31,6 +32,9 @@ BUILTIN_SECTIONS: list[tuple[str, callable]] = [
     ("quality_debt", quality_debt_section),
     ("style_baseline", style_baseline_section),
     ("index_coverage", index_coverage_section),
+    # 地基现状排在最后：它讲的是"盘上有什么/缺什么"，与上面那些"写到哪了"是两类事实，
+    # 放末尾不影响前缀缓存命中的那一段（system 静态、这几段在 user turn）。
+    ("foundation", foundation_section),
 ]
 
 

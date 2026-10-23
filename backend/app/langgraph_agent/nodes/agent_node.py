@@ -121,6 +121,11 @@ def _build_dynamic_context(state: AgentState) -> str:
     style_baseline 是同一族的第二件事：这本书的"调子"（章长/句子均长/节奏的现量分位带）
     与最近三章有没有偏离。样本不足时整段缺席 ⇒ 零 token；它**只提示不改稿**（品味判断
     今天没有误报率数据，见 §6.12）。
+
+    foundation（L1-12 阶段 1）是这一族的第三条：作者地基（设定/人物/矛盾/大纲）在盘上的现状。
+    它常驻而不是"按需读取"，因为**按需的前提是模型知道有这东西可取** —— `[数据文件]` 清单里
+    从来没列过那三份 JSON，于是 agent 既说不出作者缺什么，也会去问作者要盘上已经有的东西。
+    判据本体在 `services/world_bible/readiness.py`，这段只念事实。
     """
     from app.prompt_registry import build_context_sections
 
@@ -133,6 +138,7 @@ def _build_dynamic_context(state: AgentState) -> str:
         "index_coverage",
         "quality_debt",
         "style_baseline",
+        "foundation",
     ]
 
     context_text, _section_map, _dropped = build_context_sections(

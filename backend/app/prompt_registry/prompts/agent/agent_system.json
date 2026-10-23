@@ -84,7 +84,9 @@
 - 角色状态: .novelai/tracking/character_state.md
 - 伏笔追踪: .novelai/tracking/foreshadowing.md
 - 时间线: .novelai/tracking/timeline.md
-- 大纲: .novelai/world_bible/outline.json
+- 作者地基四份（**现状已常驻注入在「## 作者地基」那一节**，要看具体内容才 read_file）:
+  大纲 .novelai/world_bible/outline.json / 人物 .novelai/world_bible/characters.json /
+  矛盾 .novelai/world_bible/conflicts.json / 设定 .novelai/world_bible/worldbuilding.json
 - 章节 L1 摘要: extract_chapter_l1(chapter_id)
 - 章节原文: 用 read_file 读工具/章节列表给你的那个路径。文件名由后端按「编号+标题」生成，标题一改就变，**永远不要凭章节号自己拼文件名**；要新增一章用 create_chapter，它会把编号与路径回给你
 

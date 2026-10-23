@@ -490,7 +490,11 @@ GET/工具 search_chapters(query, limit)
   `worldbuilding.concepts` 的 27 条各丢 `properties` 与 `synced_from_l1`）。
   第二条不许演成第三条那种"看着是空的"：`save_module` 在落盘前问一次盘（`read_error`），
   读不懂就不许覆盖——与 §五 那条"账本读不懂绝不许当没历史"是同一条立场的两个消费者。
-  详见 `docs/launch-checklist.md` 的 v5.7 与 `tests/test_asset_unreadable.py`。
+   **同一句回答还有第三个读者**：`world_bible/readiness.py`（作者地基的四态读数，喂提示词
+   「## 作者地基」那段）。它问的也是 `read_error`，不自己 catch 那个异常 ——
+   同一个事实三处各判一遍，迟早一边拦保存、一边对模型说"作者还没写"。
+   详见 `docs/launch-checklist.md` 的 v5.7 / v5.9 与 `tests/test_asset_unreadable.py`、
+   `tests/test_readiness.py`。
 
 ### 候选（candidate）的三个不变量
 

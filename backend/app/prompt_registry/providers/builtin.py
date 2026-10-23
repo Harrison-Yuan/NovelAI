@@ -15,9 +15,12 @@
   `/tmp/probe_outline_segment.py`，只读成立）那部 6 卷的书这一段渲染出 **0 字符**：
   这一格的射程**只有情节点那一层**（`volumes → arcs → plot_points` 三层里只产第三层的行，
   `len(lines) == 1` 就整段撤回），所以"有卷、没篇章"的书在提示词里与"没大纲"长得一模一样，
-  **不管它读不读得懂**。⇒ 两条不同的债，都登记在 launch-checklist 的"创作流程层"那一格，
-  阶段 1 一起还：①这一格改问存储层；②卷/篇章两层要不要进提示词得先有判据。
-  已做到的一半：大纲文件的**路径**只有 `StorageConfig.get_world_bible_dir` 一个产地。
+  **不管它读不读得懂**。⇒ 两条不同的债（v5.9 的进展如实记在这里）：
+   ①这一格改问存储层 —— **只还了路径那一半**（`get_world_bible_dir` 已是唯一产地），
+     判态仍自己 `json.loads`，没并进 `readiness::partition_state`；
+   ②卷/篇章两层要不要进提示词，得先有判据（`foundation` 段现在报"有几格、缺哪几格"，
+     但三份 JSON 的**内容**仍不进上下文 —— 那是阶段 2 设计矛盾检测的硬前置）。
+   判据本体住 `services/world_bible/readiness.py`，本文件只念事实、不另判一遍。
 """
 
 
@@ -35,6 +38,74 @@ def _run_project_path():
     """
     from app.langgraph_agent.run_context import current_project_path
     return current_project_path()
+
+
+def foundation_section(state: dict) -> str:
+    """作者地基（设定/人物/矛盾/大纲）在盘上的现状 —— 让 agent 第一次**知道有这几份文件**。
+
+    为什么常驻而不是"按需读取"：按需的前提是模型知道有这个东西可取。`[数据文件]` 清单里
+    从来没列过 `characters.json` / `conflicts.json` / `worldbuilding.json`，所以它不是
+    "没去读"，是**不知道存在** —— 于是它既说不出作者缺什么，也会去问作者要盘上已经有的东西。
+
+    判据本体不住在这里（`services/world_bible/readiness.py`：四态、什么算内容、伏笔为什么不算）。
+    这里只把**已经判好的事实**念成模型能执行的话，与章侧改动卡同一分工（后端出事实，
+    界面/文案各按受众拼一次；两处的受众不同，不是同一句话说两遍）。
+
+    行动边界必须写在这一段里，不能只写"缺什么"：
+    · 读不懂 ≠ 没有 —— 不说"你还没写大纲"，改为让它 `read_file` 那份 JSON（内容真在盘上）；
+    · 地基四格**并行、互相依赖**（作者原话），所以这里绝不出现"先做 X 再做 Y"；
+    · 也不是动笔的前置条件 —— 段里没有"能不能开始写"这个判断，因为它的依据（作者的念头
+      与本轮指令）不在盘上。造一个布尔闸门就是 `detect_gaps` 第二版。
+    """
+    from app.services.world_bible.readiness import (
+        STATE_ABSENT,
+        STATE_EMPTY,
+        STATE_UNREADABLE,
+        read_foundations,
+    )
+
+    project_path = _run_project_path()
+    if not project_path:
+        return ""
+
+    foundations = read_foundations(project_path)
+    if not foundations.partitions:
+        return ""
+
+    lines = ["## 作者地基（盘上现状，只读）"]
+    for partition in foundations.partitions:
+        if partition.state == STATE_UNREADABLE:
+            lines.append(
+                f"- {partition.label}：这份文件我们读不懂（{partition.reason}）。"
+                "内容仍在盘上，需要看它就 read_file 那个路径；"
+                "**不许**据此对作者说「还没有写」。"
+            )
+        elif partition.state == STATE_ABSENT:
+            lines.append(f"- {partition.label}：盘上还没有这份文件。")
+        elif partition.state == STATE_EMPTY:
+            shells = "、".join(f"{k} {v}" for k, v in partition.shells.items())
+            lines.append(
+                f"- {partition.label}：还没有一条内容"
+                + (f"（只有外壳：{shells}，空壳不算内容）" if shells else "") + "。"
+            )
+        else:
+            # 实测：只有一个主体字段时，`1 条（conflicts 1）` 是同义反复；
+            # 细节只在"多个主体并存"时才帮到模型（设定 = 概念 27 + 体系 3 这种）。
+            detail = {k: v for k, v in sorted(partition.counts.items()) if v}
+            if len(detail) > 1:
+                lines.append(
+                    f"- {partition.label}：{partition.content_count} 条（"
+                    + "、".join(f"{k} {v}" for k, v in detail.items()) + "）"
+                )
+            else:
+                lines.append(f"- {partition.label}：{partition.content_count} 条")
+
+    lines.append(
+        "\n这四样是**并行、互相依赖**的设计素材，没有先后顺序，也不是动笔的前置条件。"
+        "缺哪几格就向作者收集哪几格（给方向或模板，不替作者编设定）；"
+        "会改变故事走向的取舍必须由作者决策，不要代答。"
+    )
+    return "\n".join(lines) + "\n"
 
 
 def chapter_context_section(state: dict) -> str:
