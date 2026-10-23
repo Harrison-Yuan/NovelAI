@@ -495,6 +495,15 @@ GET/工具 search_chapters(query, limit)
    同一个事实三处各判一遍，迟早一边拦保存、一边对模型说"作者还没写"。
    详见 `docs/launch-checklist.md` 的 v5.7 / v5.9 与 `tests/test_asset_unreadable.py`、
    `tests/test_readiness.py`。
+ - **这三份的内容进常驻上下文时，"哪一栏算作者的设计"只有一个产地**：`readiness::DESIGN_SPECS`。
+   一条实测换来的例外：`characters[].description` **不进上下文**（v6.0）。实测《吞噬星空》
+   5 个角色的这一栏与故事状态账本（§四）的 `current_status` **字面完全相同、章号也一致** ——
+   它是采纳圣经候选时由 `candidates.py::_to_character` 从账本搬过来的**一句话状态快照**，
+   而角色面板（`CharacterEditPanel.tsx`）没有任何控件写它。那句话的家是
+   `character_state_section`（按最近出场章筛过、每章刷新），资产里这份是冻结在采纳那天的副本；
+   两处都念，长跑的书里就会出现两条互相矛盾的"某人现在的状态"，模型不知道信哪个。
+   ⚠️ 由此暴露的两个家没在本轮收拾：`characters_new.py` 的 PATCH 能改 `description`
+   却不更新 `source`，所以 `source` 不能当"这句话是谁写的"的坐标（已登记）。
 
 ### 候选（candidate）的三个不变量
 

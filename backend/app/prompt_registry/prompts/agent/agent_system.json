@@ -84,7 +84,7 @@
 - 角色状态: .novelai/tracking/character_state.md
 - 伏笔追踪: .novelai/tracking/foreshadowing.md
 - 时间线: .novelai/tracking/timeline.md
-- 作者地基四份（**现状已常驻注入在「## 作者地基」那一节**，要看具体内容才 read_file）:
+- 作者地基四份（**现状与已写的内容都常驻注入在「## 作者地基」那一节**；被截断时说得很清楚没列几条，要全部才 read_file）:
   大纲 .novelai/world_bible/outline.json / 人物 .novelai/world_bible/characters.json /
   矛盾 .novelai/world_bible/conflicts.json / 设定 .novelai/world_bible/worldbuilding.json
 - 章节 L1 摘要: extract_chapter_l1(chapter_id)

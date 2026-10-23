@@ -40,16 +40,35 @@ def _run_project_path():
     return current_project_path()
 
 
+#: 每一格的地基内容进常驻上下文的**字符**预算。标定出自 2026-10-23 的实测
+#: （`/tmp/probe_foundation_render.py`，真实作品两部，只读成立）：《吞噬星空》1443 章
+#: 那本书的 27 个概念**全量渲染是 1027 字符**、5 个角色 87 字符、1 条矛盾 24 字符
+#: —— 注意别拿 JSON 序列化量当预算依据，那是 6562 / 3325 / 428，空字段与字段名占了九成。
+#: 所以 1200 这一格今天装得下整本书的设定，只有作者写到 30 条以上才开始截断。
+#: 三格合计 ≤2600，与本文件既有的三格预算（story_so_far 1200+800、outline 1200）同一量级。
+#: 截断不是免费的：`foundation_section` 必须把"还有几条没列出"如实说出来。
+FOUNDATION_CONTENT_BUDGET = {
+    "worldbuilding": 1200,
+    "characters": 600,
+    "conflicts": 800,
+}
+
+
 def foundation_section(state: dict) -> str:
-    """作者地基（设定/人物/矛盾/大纲）在盘上的现状 —— 让 agent 第一次**知道有这几份文件**。
+    """作者地基（设定/人物/矛盾/大纲）在盘上的现状**与已写的内容** —— 阶段 1 给现状，
+    阶段 2 把内容也念出来（L1-12）。
 
     为什么常驻而不是"按需读取"：按需的前提是模型知道有这个东西可取。`[数据文件]` 清单里
     从来没列过 `characters.json` / `conflicts.json` / `worldbuilding.json`，所以它不是
     "没去读"，是**不知道存在** —— 于是它既说不出作者缺什么，也会去问作者要盘上已经有的东西。
 
-    判据本体不住在这里（`services/world_bible/readiness.py`：四态、什么算内容、伏笔为什么不算）。
-    这里只把**已经判好的事实**念成模型能执行的话，与章侧改动卡同一分工（后端出事实，
-    界面/文案各按受众拼一次；两处的受众不同，不是同一句话说两遍）。
+    判据本体不住在这里（`services/world_bible/readiness.py`：四态、什么算内容、
+    哪一栏算作者的设计、为什么伏笔不算、为什么 `characters.description` 不念）。
+    这里只把**已经判好的事实**念成模型能执行的话，外加两样只属于呈现层的东西：
+    字符预算（与 `story_so_far` 1200 / 800 同一量级）与**截断的如实披露**
+    —— 少念几条必须说"还有几条没列出"，否则模型会以为作者只写了这些。
+    大纲这一格的内容**不在这里念**：`outline_context_section` 已经占了那一格，
+    两个家抢同一件事迟早给出两份不一致的答案，这里只指路。
 
     行动边界必须写在这一段里，不能只写"缺什么"：
     · 读不懂 ≠ 没有 —— 不说"你还没写大纲"，改为让它 `read_file` 那份 JSON（内容真在盘上）；
@@ -58,10 +77,13 @@ def foundation_section(state: dict) -> str:
       与本轮指令）不在盘上。造一个布尔闸门就是 `detect_gaps` 第二版。
     """
     from app.services.world_bible.readiness import (
+        CONTENT_FIELDS,
         STATE_ABSENT,
         STATE_EMPTY,
         STATE_UNREADABLE,
+        design_lines,
         read_foundations,
+        take_within_budget,
     )
 
     project_path = _run_project_path()
@@ -72,7 +94,7 @@ def foundation_section(state: dict) -> str:
     if not foundations.partitions:
         return ""
 
-    lines = ["## 作者地基（盘上现状，只读）"]
+    lines = ["## 作者地基（盘上现状与已写内容，只读）"]
     for partition in foundations.partitions:
         if partition.state == STATE_UNREADABLE:
             lines.append(
@@ -80,25 +102,55 @@ def foundation_section(state: dict) -> str:
                 "内容仍在盘上，需要看它就 read_file 那个路径；"
                 "**不许**据此对作者说「还没有写」。"
             )
-        elif partition.state == STATE_ABSENT:
+            continue
+        if partition.state == STATE_ABSENT:
             lines.append(f"- {partition.label}：盘上还没有这份文件。")
-        elif partition.state == STATE_EMPTY:
+            continue
+        if partition.state == STATE_EMPTY:
             shells = "、".join(f"{k} {v}" for k, v in partition.shells.items())
             lines.append(
                 f"- {partition.label}：还没有一条内容"
                 + (f"（只有外壳：{shells}，空壳不算内容）" if shells else "") + "。"
             )
+            continue
+
+        # filled —— 现状那一行。括号里只拆**内容字段**（实测：《吞噬星空》那一格
+        # 的计数是 `categories 4、characters 5`，把外壳混进来，"5 条"就像是被 9 样东西凑出来的）。
+        # 单一主体字段时不拼括号：`1 条（conflicts 1）` 是同义反复。
+        content_names = CONTENT_FIELDS[partition.module]
+        detail = {
+            k: v for k, v in sorted(partition.counts.items())
+            if v and k in content_names
+        }
+        if len(detail) > 1:
+            head = f"- {partition.label}：{partition.content_count} 条（" + \
+                "、".join(f"{k} {v}" for k, v in detail.items()) + "）"
         else:
-            # 实测：只有一个主体字段时，`1 条（conflicts 1）` 是同义反复；
-            # 细节只在"多个主体并存"时才帮到模型（设定 = 概念 27 + 体系 3 这种）。
-            detail = {k: v for k, v in sorted(partition.counts.items()) if v}
-            if len(detail) > 1:
-                lines.append(
-                    f"- {partition.label}：{partition.content_count} 条（"
-                    + "、".join(f"{k} {v}" for k, v in detail.items()) + "）"
-                )
-            else:
-                lines.append(f"- {partition.label}：{partition.content_count} 条")
+            head = f"- {partition.label}：{partition.content_count} 条"
+
+        if partition.module == "outline":
+            lines.append(head + "。内容见「创作大纲」那一节，这里不重复。")
+            continue
+
+        budget = FOUNDATION_CONTENT_BUDGET.get(partition.module, 0)
+        kept = take_within_budget(design_lines(partition), budget)
+        if not kept:
+            # 一行都没拼出来：要么条目连名字都没有，要么预算小到装不下第一行。
+            # 这一句必须说出来 —— 不说，模型看到的"有 5 条"与"有 5 行内容"是两件事。
+            lines.append(head + "，但这里念不出内容（条目缺名字，或预算装不下第一行）。")
+            continue
+        lines.append(head + "：")
+        lines.extend(f"  {line}" for line in kept)
+        # 「条目数 − 列出的行数」是唯一的差额来源：它同时覆盖预算放下的与拼不出行的。
+        unlisted = partition.content_count - len(kept)
+        if unlisted > 0:
+            lines.append(
+                f"  （这里只列了 {len(kept)} 条，另有 {unlisted} 条没列出——按盘上原有顺序取的。"
+                "我们没有作者真填过的「重要性」坐标，所以这里**不是**「重要的那些」；"
+                "要全部就 read_file 这一格对应的 JSON，路径见开头 [数据文件] 那份清单）"
+            )
+        if partition.module == "characters":
+            lines.append("  （角色的「当前状态」在「角色当前状态」那一节，这里不重复。）")
 
     lines.append(
         "\n这四样是**并行、互相依赖**的设计素材，没有先后顺序，也不是动笔的前置条件。"
