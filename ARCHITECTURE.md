@@ -2,7 +2,8 @@
 
 **一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 29 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
-> **文档状态**：v2.7 / 2026-10-23（v2.3 落在 2026-09-07，v2.4–v2.6 落在 2026-10，v2.7 落在 2026-10-23）。
+> **文档状态**：v2.8 / 2026-10-24（v2.3 落在 2026-09-07，v2.4–v2.6 落在 2026-10，
+> v2.7–v2.8 落在 2026-10-23/24）。
 > 工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写；
 > v2.1 增补 §8.2 N20（并发与委派的地基，已解决）与 N21（过程折叠三份不权威）并收口 N8 口径；
 > v2.2 记录 N21 **已落地**（四车道投影 + 委派三段演化，规格与实现进度见
@@ -22,6 +23,16 @@
 > 新增 `current_time` 常驻段（注册表首位、只进动态上下文）、`app/core/clock.py` 收掉所有
 > 给人读的时刻、孤儿模块删除；历史行不改写但必须说出来，说明只在真有旧行时说。
 > 判据见 `backend/tests/test_clock_authority.py`（九条，含两把从字符串匹配升到 AST 的尺子）。
+> **v2.8（2026-10-24）：§E5 落地通道的第一半（N24 动了一半）** —— 三处文案改准：resident 能力
+> `chapter-dialogue` 正文新增 `[改动怎么落地]`、审阅闸门回执、`_PENDING_ONLY_NOTE`，
+> 都把"作者那次同意长在**那一章编辑器顶部**（「全保留」/ 逐处 ✓），不在对话框里"说出来；
+> 顺带说出可达性事实（那根操作条只在打开那一章且有待审项时才渲染 ⇒ 没打开就没有按钮）。
+> 零风险、不动能力面、不加工具。代价记一笔：静态 system **+516 字**（4224 → 4740），
+> 字节每轮稳定所以不碰缓存命中。判据 `tests/test_pending_channel_disclosure.py` 7 条 ——
+> 断的是**渲染后的 system** 而不是源文件里那行字（与「注册 ≠ 挂载」同族），
+> 且新增一条本轮自己咬出来的教训：**文案里念的把手名必须对得上盘上真有的控件**
+> （我第一版写"点「保留这一处」"，那是从前端注释抄的，界面上逐处只有图标、没有这四个字）。
+> **第二半（`land_pending_proposals` + 一次性授权凭据）仍未开工。**
 > 会话过程的呈现重构规格见 [docs/transcript-projection.md](./docs/transcript-projection.md)。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
 > [docs/harness-alignment.md](./docs/harness-alignment.md)。
@@ -362,10 +373,15 @@ v3 起模板里**不再有 `{{ tool_descriptions }}`**：工具的名称/参数/
 - **保留全部关键约束**：5 位零填充、edit 唯一匹配、extract 后禁止 read_file、标题格式
 
 > 933 字符是压缩动作发生时的快照，长度数字不可再引用——需要时用真实请求测量。
-> 两个可复核的现量（2026-10-23，`render("agent.system", {"core": {}})`）：主 Agent
-> **4224 字**、子 Agent（`delegated=True`）**3843 字**。v3 反而变长不是因为又写了散文，
+> 两个可复核的现量（2026-10-24 复跑，`render("agent.system", {"core": {}})`）：主 Agent
+> **4740 字**、子 Agent（`delegated=True`）**3843 字**。v3 反而变长不是因为又写了散文，
 > 而是把 resident 能力的正文纳入了计量（`[写作流程]` 等四节从模板搬进能力 body，字数没变、
 > 换了产地）；同一次改动把四条非 resident 能力的正文（合计约 1326 字）从常驻变成了命中才进。
+> ⚠️ 主 Agent 那格从 4224 涨到 4740 是 **§E5 第一半**付的钱：`[改动怎么落地]` 一节 +516 字，
+> 把"作者那次同意长在编辑器顶部、不在对话框里"这件事说进常驻上下文（此前"闸门/提案"
+> 只写在 `delegated` 那一支，作者支四条准则一条没提通道在哪）。它涨在**静态前缀**上，
+> 字节每轮稳定 ⇒ 不碰缓存命中，只是未命中那一次多付 516 字；子 Agent 支一个字没变
+> （它没有作者可指路，那段被 `{% if not delegated %}` 挡在外面）。
 > 压缩原则不变：**能由编译产物表达的事实，不许用散文再抄一遍**。
 
 ### 3.3 工具结果透传：兜底截断 + 溢出落盘
@@ -928,7 +944,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N21 | 会话「过程」有三份互不相等的折叠，UI 显示不全与刷新前后不一致是必然结果 | ① Python 保存期 `ws_agent.py` 的 `collected_events` ② TS 实时期 `useChatStream.handleSSEEvent` ③ Python 分析期 `event_log.trajectory()`。同一份工具调用既在 `tool/call`+`tool/result` 事件里、又在 `assistant/message.reasoning_steps` 副块里（劣化副本）。另：`trajectory()` 的 `next()+sorted()+<seq` 配对**实跑已复现错配**（因该字段零消费者而无声） | **已诊断，方案已审定（v1.1）**：见 [`docs/transcript-projection.md`](./docs/transcript-projection.md)。主干是**四车道**（done 后端合成 / now 派生 / next 走既有 `update_goal` / answer 模型正文），支撑原则是「**凡后端已知的绝不让模型转述**」—— 实测原【阶段结论】在 62 个工具轮里只命中 **33.9%**，且它要求模型复述后端已知事实，冲突时面板可信度归零。方向 = 采纳 harness「UI 是事件流的可重放投影」这条纪律，但把折叠权威放后端 `transcript.py`（唯一主动偏离）。同时**否决**在 transcript 层支持多候选答复：它会污染跨轮上下文，而提案层已全额提供该能力。N20 是它的前置：并发地基没清之前做这件事，会把错配同时放大到 N 个运行上 |
 | N22 | 投影重构收尾后，仓里还留着**整片整片的零读者代码**：前端自己那份"消息存储"、写不进也读不出的结果卡片链、四份互相矛盾的 `window.electronAPI` 声明、只有测试在读的派生视图 | 逐个符号复核 importer（按 import 形态而非同名文本命中；`rg --fixed-strings` 那种数法会把同名局部函数与文档算成引用）：整仓 **48 个文件删除（后端 29 / 前端 19）**，代码侧合计 `+496 / −10395` 行（不含文档） | **已清理**：后端删 `artifacts` / `streaming/` / `services/{preview,verification,email,minio,conflict_system,deepseek}_service` + 那条模板孤岛 / `services/{outline,task}` / `utils/{api,paragraph_formatter,word_counter,recaptcha}` / `core/log_utils` / `middlewares/response_formatter` / `novel_services/schemas` / `result_materializer` + `endpoints/agent_results` + `StorageConfig.get_agent_results_dir` / `sse/{README.md,frontend-example.ts}` / 两个 migrate 脚本 / `events_of_type`+`conversation_history`+`token_stats`+`tool_calls` / `SessionTokenStats.{reset,reasoning_ratio,content_tokens}` / `initialize_sse_queue`+`reset_sse_queue`（队列绑定唯一入口收成 `set_sse_queue`，`RunContext` 不再伸手进别人的私有变量）；前端删 16 个零 importer 文件 + `chat.types.ts` + 两个孤儿 css，`chat.store.ts` 从 448 行收到 55 行（只剩"在看哪条会话 + 输入框 + 模型选择"），`api/sse.client.ts` 删掉那条不可达的 EventSource 分支并让 `disconnect()` 真的中止 fetch 流。**顺手修掉四处真 bug**：① `TokenTracker.end_session` 生产零调用 → 每轮往进程级单例 dict 里留一条永不回收的记录；② `record_llm_request` 没传 model → `llm/request.model` 恒为空串；③ `runtime` 那帧 `push_done` 落进已无读者的队列（前端真正收到的 DONE 一直是传输层发的）；④ `record_notice` 超阈值静默裁断 → 现在裁了就当场 warning，且不为此铺一条零读者的 `truncated` 上线通道。**刻意留着三样**：~~`record_step` 与 `step/*` 常量~~（N23 里随历史会话一起删了）、`DELEGATION_POINTER_FIELDS`（跨语言对账锚点）、`transcript.py` 的双路等值参考实现。复发防护：`tests/test_module_imports.py::test_no_dangling_reference_to_zero_reader_modules` |
 | N23 | 为"改造前的历史会话"留的兼容层是**一条会主动猜错的路径**，而会话 id 同时有两个产地 | ① 投影里"没有 `call_id` 就按到达顺序 + 同名配一对"的旁路：猜对猜错在界面上长得一模一样（§2.4 的机理），而 `record_tool_call(call_id=None)` 是可选形参，所以"忘了传"不报错、只让投影退回猜；`record_step` 与 `step/*` 常量同理只为老 jsonl 存在。② 前端 `createSession()` 自己 `session-${Date.now()}` 造号，后端 `/chat` 另有一条 `session_{uid}_{timestamp()}` 兜底 —— 两个产地两种格式；毫秒粒度下两个窗口同毫秒开会话会让两条对话写进同一个 `events/{id}.jsonl`；而刚造出来的号后端还没有文件，UI 立刻去读它的投影 ⇒ 用户看见 `会话不存在: session-…`。③ `session_id` 直接拼成文件名，但白名单校验只写在 `ws_agent_sessions.py`，`/chat` 这条同样拿客户端字符串拼路径的入口没调用它 | **已解决**（步 9）：盘上 4 条改造前的会话按作者要求清空 ⇒ `legacy_format` 诊断、`ToolNode.legacy_pairing`（含前端镜像与那枚"旧格式"chip）、猜配旁路、`record_step`/`step/*`、崩溃修复里"按名字配最早那条"的旁路**整条删除**；`call_id` 改成必填（忘传即 `TypeError`），缺凭据的事件折进投影时记 `missing_call_id` 且那一格永远配不上结果 —— **宁缺勿猜**。号收成唯一产地 `event_log.new_session_id`（µs 时间戳），"新对话"在前端表达成 `currentSessionId = null`、真号随第一帧带回由 `adoptSession` 采纳；`GET /transcript` 对不存在的会话仍报 404（"没有过程"与"没有这条会话"是两件事，不许把后者折成前者）。校验搬到拼路径的那个模块（`is_valid_session_id`，且必须以字母数字或下划线开头 —— 光 `[\w.\-]{1,128}` 时 `..` 能过），端点翻译成 400。复发防护：`test_module_imports.py::test_session_back_compat_layer_stays_gone` + `::test_session_id_has_exactly_one_minter_in_the_frontend`，变异 8 条全杀，详见 `docs/transcript-projection.md` §10.17 |
-| N24 | **审阅闸门与对话通道之间没有桥**：作者说「确认」，agent 手上没有任何能把待审提案落地的工具 | 实测（7 条会话流 / 84 轮 / 220 次请求，四份只读探针）：**闸门射程内 90 次成功写入章节正文，81 次（90%）停在待审**（分母只数写进 `chapters/chapter_*.md` 且成功的调用；非章节文件 30 次、新建章 11 次都在射程外）；29 个工具里零采纳入口（`apply_hunks` 在工具层零调用），唯一写盘路径是 `POST /chapter/proposals/apply`（作者点按钮）；服务层**有批拒无批采**（`discard_task_proposals` 存在、无对应 accept）；前端却**已有**批量把手（`proposal.store.ts:235 acceptAll` + 「全保留」）。真实第 15–16 轮：作者「确认」→ 15 次工具 → 答"7 处改动一处未落盘"；「我批了」→ 27 次工具 → 答"全部 13 处已落盘"。根子在回执那句 `作者逐处同意后才会写入`（`file_tools.py:330`）**没说同意走哪条通道** | **已诊断，规格已审定，未开工**：见 `docs/harness-alignment.md` §E5。两半——**第一半只改文案**（三处：resident 能力 `chapter-dialogue` 的正文、闸门回执、`_PENDING_ONLY_NOTE`，把"同意走编辑器顶部「全保留」"这条通道说出来；实测 `agent_system.json` 里"闸门/提案"只写在 `delegated` 那一支，作者那一支四条准则一条没提，`chapter-dialogue` 正文四个关键词零命中 ⇒ "确认即执行"这条准则被写在了一份没有确认通道的系统里），零风险、可独立先做；**第二半**是 `land_pending_proposals` + **一次性授权凭据**，三条不变量把"不许模型自证"落成代码可核对的事实（授权由传输层写进 `user/message`、凭据一次性绑轮次、**范围锁死在作者当前打开那一章、不接受模型传参**）。第二半刻意不与 §6.7"批量保留不做"翻案：那条的判据是"作者当时对着什么"，而审阅操作条就长在正文之上 ⇒ 射程收到当前章之后，"对着那一段"从风险项变成前提。同批**否决**原 P4「对话行为分类器」：锚点实测 33/33 全在场、确认词几乎每轮都触发了动作，病不在听懂没听懂，在没有可执行的动作 |
+| N24 | **审阅闸门与对话通道之间没有桥**：作者说「确认」，agent 手上没有任何能把待审提案落地的工具 | 实测（7 条会话流 / 84 轮 / 220 次请求，四份只读探针）：**闸门射程内 90 次成功写入章节正文，81 次（90%）停在待审**（分母只数写进 `chapters/chapter_*.md` 且成功的调用；非章节文件 30 次、新建章 11 次都在射程外）；29 个工具里零采纳入口（`apply_hunks` 在工具层零调用），唯一写盘路径是 `POST /chapter/proposals/apply`（作者点按钮）；服务层**有批拒无批采**（`discard_task_proposals` 存在、无对应 accept）；前端却**已有**批量把手（`proposal.store.ts:235 acceptAll` + 「全保留」）。真实第 15–16 轮：作者「确认」→ 15 次工具 → 答"7 处改动一处未落盘"；「我批了」→ 27 次工具 → 答"全部 13 处已落盘"。根子在回执那句 `作者逐处同意后才会写入`（`file_tools.py:330`）**没说同意走哪条通道** | **已诊断，规格已审定；第一半已落地（2026-10-24），第二半未开工**：见 `docs/harness-alignment.md` §E5。两半——**第一半只改文案**（三处：resident 能力 `chapter-dialogue` 的正文、闸门回执、`_PENDING_ONLY_NOTE`，把"同意走编辑器顶部「全保留」"这条通道说出来；实测 `agent_system.json` 里"闸门/提案"只写在 `delegated` 那一支，作者那一支四条准则一条没提，`chapter-dialogue` 正文四个关键词零命中 ⇒ "确认即执行"这条准则被写在了一份没有确认通道的系统里）✅ **已落**，判据 `tests/test_pending_channel_disclosure.py` 7 条（断的是**渲染后的 system** 而不是源文件文本；另有一条钉"文案念的把手名必须对得上盘上真有的控件"——逐处只有 ✓/✗ 图标，没有文字按钮，那是我第一版从前端注释里抄出来的一个不存在的按钮）；代价是静态 system +516 字（4224 → 4740，见 §3.2），零风险、不动能力面；**第二半**是 `land_pending_proposals` + **一次性授权凭据**，三条不变量把"不许模型自证"落成代码可核对的事实（授权由传输层写进 `user/message`、凭据一次性绑轮次、**范围锁死在作者当前打开那一章、不接受模型传参**）。第二半刻意不与 §6.7"批量保留不做"翻案：那条的判据是"作者当时对着什么"，而审阅操作条就长在正文之上 ⇒ 射程收到当前章之后，"对着那一段"从风险项变成前提。同批**否决**原 P4「对话行为分类器」：锚点实测 33/33 全在场、确认词几乎每轮都触发了动作，病不在听懂没听懂，在没有可执行的动作 |
 | N25 | 模型**拿不到任何"现在"**，却能看到四个口径不一的钟 —— 于是它答「几点啦」只能猜或只能拒 | 作者实录的一轮里 agent 答"拿不到真实时钟……联网搜到两条互相矛盾的缓存页，这与搜不到同样是不可信的信息，**因此时间我不猜**"。**"拿不到时钟"是假的**（后端就跑在作者机器上），真病灶三条全部实测：① `providers/builtin.py` 全文**零处** `datetime`/`now()`/`strftime` ⇒ 常驻上下文没有一段是时间，这一轮递给模型的字节里不含"现在"；② 它**能**看到的时刻全是裸的 —— `notices` 落 naive 本地不标口径、`tracking/context.md` 落 UTC 带标、`tracking/timeline.md` 落 **UTC 却不标**（比本机钟早 8 小时，最坏的一个）、`scan_market` 那句"抓取时间"naive 不标而它的用途恰恰是让作者判断这榜新不新；③ `app/core/timezone.py` 自称"统一使用上海时区"、带 5 个函数、**全仓零处 import** ⇒ **一个没人读的产地不是产地，是个更贵的注释**，它还给了后来人"这事已经有人管了"的假象。同批修掉一个**先前就存在的谎**：`timeline.md` 只在建文件时渲染模板，「最后更新」永远停在第一条，而 `chapter-dialogue` 正文明写让模型读它 ⇒ 模型读到"这本书三周前更新"，下面一行写着刚才 | **已根治**：立 `app/core/clock.py` 为**唯一产地**（`now()` 返 aware 不返 naive —— naive 串一落盘就再没人知道它是哪个钟读的；`stamp()` 给人读、`file_stamp()` 给落盘，偏移跟在**每一行**后面而不只写在页眉），注入 `current_time` 段（resident 认领、排注册表首位 = 其余各段的公共坐标系；**只进动态上下文** —— 漏进 system 就整段作废前缀缓存）；四处消费者全改接；孤儿模块**删除**。时区取**本机**而非写死上海（桌面单机形态下作者坐在自己机器前，替他决定他的钟在哪不该我们做）。历史行**不改写**（作者认得自己当时看见过什么），但真有过旧行时必须在页眉说出来，且**只在真有说的时候说**。复发防护：`tests/test_clock_authority.py` 九条判据；两把"唯一产地"尺子都从**字符串匹配升到 AST**（按字符串扫会抓到 `notices.py`／`clock.py` 里"这里原先是什么口径"的注释与 docstring，为了变绿就得删证据；按 IANA 名**形状**扫则抓回 `状态：Active/Resolved` 这类文学枚举 —— 本仓提示词里到处是斜杠枚举，**按形状判就是按误报判，而误报的下一步一定是放宽判据**）。同批**否决** `get_time` 工具：按需的前提是模型知道有这东西可取，它没想起来时不会说"我没查"、会直接猜 |
 
 
