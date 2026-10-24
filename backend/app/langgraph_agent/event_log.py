@@ -1014,6 +1014,24 @@ class SessionEventLog:
         """
         return [msg for msg, _seq in self._chat_events()]
 
+    def last_user_message(self) -> Optional[Dict[str, Any]]:
+        """最近那一条作者消息（含 metadata），没有则 None。
+
+        存在的理由只有一个读者：§E5 的落地授权凭据**必须**读"本轮作者那句话带的
+        metadata"，而事件流由传输层写、模型没有任何写事件流的工具 —— 所以这份记录
+        它造不出来。授权记录住进 `user/message` 而不是新开一种事件或另一张表（R1：
+        不造第二份事实），这个读入口就是那条路的必经之门。
+
+        取"最后一条"而不是"当前轮那一条"：`user/message` 落在 `turn/start` **之前**
+        （见 `turn_spans` 的说明），正在跑的这一轮还没有 `(lo, hi]` 区间可查，
+        按区间取反而会把作者这句话留在界外。会话级串行锁（N20）保证同一会话
+        一次只有一轮在写，所以"最后一条"在这一个读者眼里就是"本轮那一条"。
+        """
+        for msg, _seq in reversed(self._chat_events()):
+            if msg.get("role") == "user":
+                return msg
+        return None
+
     def context_messages(self) -> List[Dict[str, Any]]:
         """跨轮上下文：`conversation()` 减去被作废的那些轮次。
 

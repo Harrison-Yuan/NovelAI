@@ -28,11 +28,19 @@ export interface ChatSSEOptions {
 
 /**
  * 连接 Chat 端点（`/api/ws-agent/chat`：POST 请求体 + SSE 响应流）
+ *
+ * `approveLandPending` 是作者那枚「同时保留本章待审改动」勾选框本轮的值，
+ * 落在请求体**顶层**（后端读 `body.get("approve_land_pending")`，缺省 false）。
+ * 判据与措辞在 `lib/approveLandPending.ts`；授权的**内容**（哪些提案、几处）由后端
+ * 在会话锁内对着那一刻的待审快照铸凭据，不经这个布尔、更不经模型的手 —— 所以这里
+ * 只送一个布尔，`context` 那份一个字段都不加。
  */
 export function connectToChatSSE(
   message: string,
   context: Record<string, any>,
-  options: ChatSSEOptions
+  options: ChatSSEOptions,
+  /** 默认关闭：调用方没给就是"这一句不附带任何整批放行" */
+  approveLandPending: boolean = false
 ): ChatStreamHandle {
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:18888'
   // 桌面端 access token 仅存于 zustand store（内存）；localStorage 仅兼容旧版本
@@ -61,7 +69,16 @@ export function connectToChatSSE(
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ message, session_id: context.session_id, context }),
+        // 全仓**唯一**一处 chat 请求体的构造点，`approve_land_pending` 就长在这一行：
+        // 逐处复制等于给未来留两套说法（某条路忘了加，那条路就悄悄变成"永远不授权"）。
+        // 未勾选时送的是 `false` 而不是让字段缺席 —— 后端两条都判 false，
+        // 但显式写出来，日志里"这一轮作者批没批"才是一件看得出来的事。
+        body: JSON.stringify({
+          message,
+          session_id: context.session_id,
+          approve_land_pending: approveLandPending,
+          context,
+        }),
         signal: controller.signal,
       })
 

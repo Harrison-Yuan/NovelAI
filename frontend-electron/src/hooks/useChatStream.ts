@@ -281,75 +281,92 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     }
   }, [endOfStream, options, putOther, runActions, setActive])
 
-  const send = useCallback(async (message: string, context?: Record<string, any>) => {
-    try {
-      setError(null)
-      completedRef.current = false
-      setIsStreaming(true)
-      const sid = (context?.session_id as string) || ''
-      sessionIdRef.current = sid
-      viewedRef.current = sid        // 发出去的那一轮就是正在看的这条
-      setActive(null)
-      // 新一轮：上一轮那些子的桶已经没有意义了。`childFetch` 说的是"那一格里有没有东西"，
-      // 桶清空而不清空它，下一轮点开委派格就会被报成"它没留下过程"（其实是没去拉）。
-      inFlightRef.current.clear()
-      setChildFetch({})
-      setOthers({})
+  /**
+   * 发出这一轮。
+   *
+   * `approveLandPending` 是作者那枚「同时保留本章待审改动」勾选框**本轮**的值，
+   * 由调用方在按下发送那一刻读出来（一次一投，见 `lib/approveLandPending`）。
+   * 默认 false：不勾的那一句不附带任何整批放行 —— 后端也是这个缺省。
+   */
+  const send = useCallback(
+    async (
+      message: string,
+      context?: Record<string, any>,
+      /** 默认 false：作者没勾这一句就不附带任何整批放行 */
+      approveLandPending: boolean = false
+    ) => {
+      try {
+        setError(null)
+        completedRef.current = false
+        setIsStreaming(true)
+        const sid = (context?.session_id as string) || ''
+        sessionIdRef.current = sid
+        viewedRef.current = sid        // 发出去的那一轮就是正在看的这条
+        setActive(null)
+        // 新一轮：上一轮那些子的桶已经没有意义了。`childFetch` 说的是"那一格里有没有东西"，
+        // 桶清空而不清空它，下一轮点开委派格就会被报成"它没留下过程"（其实是没去拉）。
+        inFlightRef.current.clear()
+        setChildFetch({})
+        setOthers({})
 
-      const currentRequestId = ++requestIdRef.current
-      streamGenRef.current += 1
-      // 这一轮有没有真的开始流：判据用它区分"没送出去"与"送到之后断了"
-      let gotFirstFrame = false
-      const client = connectToChatSSE(
-        message,
-        { ...context, session_id: sid },
-        {
-          onEvent: (event) => {
-            // 丢弃旧连接的延迟事件（序号不匹配说明有新请求取代了当前连接）
-            if (requestIdRef.current !== currentRequestId) {
-              console.log('[SSE] 🗑️ 丢弃旧连接的事件, expected requestId:', currentRequestId)
-              return
-            }
-            gotFirstFrame = true
-            handleSSEEvent(event)
+        const currentRequestId = ++requestIdRef.current
+        streamGenRef.current += 1
+        // 这一轮有没有真的开始流：判据用它区分"没送出去"与"送到之后断了"
+        let gotFirstFrame = false
+        const client = connectToChatSSE(
+          message,
+          { ...context, session_id: sid },
+          {
+            onEvent: (event) => {
+              // 丢弃旧连接的延迟事件（序号不匹配说明有新请求取代了当前连接）
+              if (requestIdRef.current !== currentRequestId) {
+                console.log('[SSE] 🗑️ 丢弃旧连接的事件, expected requestId:', currentRequestId)
+                return
+              }
+              gotFirstFrame = true
+              handleSSEEvent(event)
+            },
+            onError: (err) => {
+              console.error('[SSE] Connection error:', err)
+              setError(err)
+              setIsStreaming(false)
+              // 一帧都没收到 = 这轮在后端根本没开始处理（连接被拒、499、挂在重启空窗里
+              // 直到超时）。那句话只存在于作者手里，退回去别让它悄悄消失（判据在
+              // `lib/unsentInput.ts`：收到过帧的属于断流，不许退回，否则会诱导重发一遍）。
+              if (isUnsentFailure(gotFirstFrame)) {
+                options.onUnsent?.(message)
+              } else {
+                // 断流那一半（第 6 格）：作者需要一句与"没送出去"**不同**的话，
+                // 还需要屏幕上那一轮拿到终态。硬中断不写 `assistant/message` 也不写 `turn/end`，
+                // 闭合发生在"下一次有人打开这条会话的事件流"时（后端补 interrupted）。
+                // 所以这里主动去打开它一次：不这么做，那一轮就一直挂着转圈、
+                // 没有终态徽章、也没有「查看改动 / 撤回」那张卡——而那才是"稿子还在不在"的答案。
+                options.onStreamBreak?.()
+                // 只有**这一轮**还轮到在场时才折：作者要是已经发了下一句，
+                // 那次延迟读会把上一轮盘上的样子盖在新那一轮的实时流上（同一个会话、同一个号）。
+                const brokenGen = streamGenRef.current
+                setTimeout(() => {
+                  if (streamGenRef.current === brokenGen) void hydrate(sid || sessionIdRef.current)
+                }, STREAM_BREAK_HYDRATE_DELAY_MS)
+              }
+              options.onError?.(err)
+            },
           },
-          onError: (err) => {
-            console.error('[SSE] Connection error:', err)
-            setError(err)
-            setIsStreaming(false)
-            // 一帧都没收到 = 这轮在后端根本没开始处理（连接被拒、499、挂在重启空窗里
-            // 直到超时）。那句话只存在于作者手里，退回去别让它悄悄消失（判据在
-            // `lib/unsentInput.ts`：收到过帧的属于断流，不许退回，否则会诱导重发一遍）。
-            if (isUnsentFailure(gotFirstFrame)) {
-              options.onUnsent?.(message)
-            } else {
-              // 断流那一半（第 6 格）：作者需要一句与"没送出去"**不同**的话，
-              // 还需要屏幕上那一轮拿到终态。硬中断不写 `assistant/message` 也不写 `turn/end`，
-              // 闭合发生在"下一次有人打开这条会话的事件流"时（后端补 interrupted）。
-              // 所以这里主动去打开它一次：不这么做，那一轮就一直挂着转圈、
-              // 没有终态徽章、也没有「查看改动 / 撤回」那张卡——而那才是"稿子还在不在"的答案。
-              options.onStreamBreak?.()
-              // 只有**这一轮**还轮到在场时才折：作者要是已经发了下一句，
-              // 那次延迟读会把上一轮盘上的样子盖在新那一轮的实时流上（同一个会话、同一个号）。
-              const brokenGen = streamGenRef.current
-              setTimeout(() => {
-                if (streamGenRef.current === brokenGen) void hydrate(sid || sessionIdRef.current)
-              }, STREAM_BREAK_HYDRATE_DELAY_MS)
-            }
-            options.onError?.(err)
-          },
-        }
-      )
+          // 授权位走请求体顶层那一个字段（构造点只有 `sse.client.ts` 里那一处）
+          approveLandPending
+        )
 
-      sseClientRef.current = client
-      client.connect()
-    } catch (e) {
-      const err = e as Error
-      setError(err)
-      setIsStreaming(false)
-      options.onError?.(err)
-    }
-  }, [handleSSEEvent, hydrate, options, setActive])
+        sseClientRef.current = client
+        client.connect()
+      } catch (e) {
+        const err = e as Error
+        setError(err)
+        setIsStreaming(false)
+        options.onError?.(err)
+      }
+    },
+    [handleSSEEvent, hydrate, options, setActive]
+  )
 
   /** 断开前端连接；后端由调用方的 cancelSession 通知，之后用投影复核拿回权威状态 */
   const cancel = useCallback(async () => {

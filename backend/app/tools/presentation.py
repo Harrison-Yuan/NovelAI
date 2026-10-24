@@ -231,6 +231,28 @@ def _create_chapter(args, result):
     return Presentation(KIND_EDIT, f"新建了章节《{title}》" if title else "新建了一个章节")
 
 
+def _land_pending(args, result):
+    """落地待审改动：这一行说了"改动了作品"，就必须真的改动了才配叫 KIND_EDIT。
+
+    三条分支各回一句话，措辞与事实一一对应（作者看过程时读到的是这一行，
+    把没落地的画成落地的，等于让整块过程面板失去可信度）：
+    · 真落了 N 处 → edit；
+    · 一份都没落（无授权 / 已不在待审 / 全部冲突）→ other，且明说"没落地"；
+    · 落了一部分又卡住几份 → edit，但把卡住的处数一起写出来，不报成整批成功。
+    """
+    data = _result_data(result)
+    applied = data.get("applied")
+    applied = applied if isinstance(applied, int) else 0
+    blocked = data.get("blocked")
+    blocked = blocked if isinstance(blocked, int) else 0
+
+    if applied and blocked:
+        return Presentation(KIND_EDIT, f"保留了 {applied} 处待审改动，另有 {blocked} 处落不了地")
+    if applied:
+        return Presentation(KIND_EDIT, f"保留了 {applied} 处待审改动")
+    return Presentation(KIND_OTHER, "试着保留待审改动，一处都没落地")
+
+
 def _deslop(args, result):
     what, locs = _subject(args)
     return Presentation(KIND_CHECK, f"自检了 {what} 的水位", locs)
@@ -331,6 +353,7 @@ PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "edit_file": _edit_file,
     "json_edit": _json_edit,
     "create_chapter": _create_chapter,
+    "land_pending_proposals": _land_pending,
     "deslop_chapter": _deslop,
     "index_status": _index_status,
     "analyze_structure": _analyze_structure,

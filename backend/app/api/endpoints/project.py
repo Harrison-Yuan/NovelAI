@@ -1203,6 +1203,11 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
     """
     采纳提案中选定的改动 —— 这一刻才真正写盘。
 
+    **实现只有一处**：判据与写盘全在 `services/chapter/proposal_landing.py::land_proposal`，
+    这个端点只做"三态 → HTTP 码"的翻译。工具 `land_pending_proposals`（§E5 第二半）
+    调的是同一个服务函数 —— 两份采纳实现迟早一份改了冲突判据另一份没改，
+    后果是同一个提案点按钮成功、走对话半写（§E5 契约 1 / T5 封条）。
+
     事务性：选中的任何一处定位不上就整体不写并回 409，绝不写半成品。
     这不是保守，是唯一的正确选择 —— 半份改动既不通顺，也没法靠再点一次撤销。
 
@@ -1225,89 +1230,63 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
         采纳前那一版没能存进版本库 → 409 reason=version_backup_failed：
         一字未写、**提案也没被消费**，作者腾出磁盘后可以原样再采纳一次。
     """
+    from app.services.chapter.proposal_landing import (
+        STATUS_APPLIED,
+        STATUS_BACKUP_FAILED,
+        STATUS_CONFLICT,
+        STATUS_GONE,
+        STATUS_NOT_FOUND,
+        STATUS_UNREADABLE,
+        land_proposal,
+    )
+
     try:
         project_path = _require_project_path()
         chapter_no = _require_chapter_no(project_path, request.chapter_id)
 
-        from app.services.chapter.chapter_proposal import (
-            ChapterProposalStore,
-            LocateError,
-            apply_hunks,
+        landing = land_proposal(
+            project_path, chapter_no, request.proposal_id, request.hunk_ids
         )
 
-        store = ChapterProposalStore(project_path)
-        proposal = store.get(chapter_no, request.proposal_id)
-        if proposal is None:
+        if landing.status == STATUS_NOT_FOUND:
             raise HTTPException(
                 status_code=404,
                 detail=f"提案不存在或已被处理: {request.proposal_id}",
             )
-
-        selected = _pick_hunks(proposal, request.hunk_ids)
-        current_body = _chapter_body(project_path, chapter_no)
-
-        try:
-            new_body = apply_hunks(current_body, selected)
-        except LocateError as e:
+        if landing.status == STATUS_CONFLICT:
             # 409 而不是 500：这不是故障，是"这一处的原文已被作者改掉，请重新审阅"
             raise HTTPException(status_code=409, detail={
                 "reason": "conflict",
-                "hunk_id": e.hunk.id,
-                "anchor": e.hunk.preview()["anchor"],
-                "message": "这一处的原文已被改动，无法定位。请重新审阅后再采纳。",
+                "hunk_id": landing.hunk_id,
+                "anchor": landing.anchor,
+                "message": landing.message,
             })
+        if landing.status == STATUS_GONE:
+            raise HTTPException(status_code=409, detail={
+                "reason": "gone",
+                "hunk_ids": list(landing.missing_hunk_ids),
+                "message": landing.message,
+            })
+        if landing.status == STATUS_UNREADABLE:
+            raise HTTPException(status_code=500, detail=landing.message)
+        if landing.status == STATUS_BACKUP_FAILED:
+            # 服务层把异常原样带上来（`landing.error`），措辞仍由 `_backup_refusal` 分档：
+            # "盘满"与"快照撞号"要给的下一步动作不一样，那两句人话属于界面不属于服务层。
+            raise _backup_refusal(landing.error)
+        if landing.status != STATUS_APPLIED:
+            # 新增状态却忘了在这里翻译 ⇒ 宁可 500 也别回一句"成功"
+            raise HTTPException(status_code=500, detail=f"未知的落地状态: {landing.status}")
 
-        # 标 pre_accept 而不是笼统的"手动保存"：这一版是"AI 要改掉之前的原稿"，
-        # 它是唯一能撤销这次采纳的东西，必须留在里程碑档（不随时间衰减），
-        # 也不能混在 ⌘S 那一堆里让作者翻历史时认不出来。
-        #
-        # 归属从**提案身上**取，不在这里现读当前轮次：采纳是作者的一次独立 HTTP
-        # 请求，那一刻不在任何 Agent 轮次之内。现读要么拿到 (None, None)，
-        # 要么更糟 —— 恰好有另一个会话在跑，就把作者的这次点击记到别人那轮头上。
-        # 于是"整体撤回这轮任务"会退错版本，而界面看起来完全成功。
-        entry = _store(project_path).save_content(
-            chapter_no,
-            new_body,
-            force_version=True,
-            version_source="pre_accept",
-            version_attribution=(proposal.session_id, proposal.turn_seq),
-        )
-
-        # 只采纳了一部分 → 剩下的继续挂在同一份提案上等用户，不能顺手作废。
-        # 采纳全部（或省略 hunk_ids）才是"这份提案处理完了"。
-        # 认 id 不认位置：剩下的各处保持自己的身份，客户端那份列表不会错位。
-        applied_ids = {h.id for h in selected}
-        rest = [h for h in proposal.hunks if h.id not in applied_ids]
-        if rest:
-            store.replace_hunks(proposal, rest)
-        else:
-            store.delete(chapter_no, proposal.id)
-
-        remaining = len(store.list_pending(chapter_no))
-        try:
-            from app.novel_services.data.story_state import schedule_auto_update
-
-            schedule_auto_update(project_path, chapter_no, new_body)
-        except Exception as e:  # 记账失败不能让采纳失败——改动已经写进正文了
-            logger.warning(f"⚠️ 索引刷新调度失败（不影响采纳）: {entry.chapter_id} ({e})")
-
-        logger.info(
-            f"✅ 提案已采纳: {entry.chapter_id} {proposal.id}"
-            f"（{len(selected)}/{len(proposal.hunks)} 处），剩余待审 {remaining}"
-        )
         return {
             "success": True,
-            "word_count": entry.word_count,
-            "applied": len(selected),
-            "remaining": remaining,
-            "message": f"已采纳 {len(selected)} 处改动",
+            "word_count": landing.word_count,
+            "applied": landing.applied,
+            "remaining": landing.remaining,
+            "message": landing.message,
         }
 
     except HTTPException:
         raise
-    except VersionBackupFailed as e:
-        # 提案**不会被消费**：拒绝发生在 replace_hunks/delete 之前，作者修好磁盘再采纳
-        raise _backup_refusal(e)
     except Exception as e:
         logger.error(f"采纳提案失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

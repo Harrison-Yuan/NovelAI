@@ -192,7 +192,7 @@ append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog
 | `session/created`、`session/end-seed`、`session/title` | ws_agent、会话 fork |
 | `turn/start`、`turn/end` | agent_node |
 | `turn/voided` | `change_task.void_turns`（作者点「整体撤回」时连带作废那几轮的对话）。**只追加，不删除**：事实源一字不改，改的是"哪些内容还该进入模型的上下文"。详见 §六末「同一份流的两个读者」 |
-| `user/message` | ws_agent（"这句话到达过"只有传输层知道） |
+| `user/message` | ws_agent（"这句话到达过"只有传输层知道）。**可选 `metadata.land_pending_approval`**：作者发消息时勾了那枚「同时保留本章 N 处待审改动」，传输层在**会话锁内**快照当时那一章悬着的 proposal_id 清单写进来（`{chapter_id, chapter_no, proposal_ids, hunks}`）。这是"作者批准了"这个事实在系统里的**唯一产地**（`docs/harness-alignment.md` §E5 不变量 1）——写侧只有传输层（模型没有任何写事件流的工具），读侧只有 `services/chapter/pending_approval.py`。勾了却没章可锚 ⇒ **不写这个键**并 warning 说清楚 |
 | `assistant/message` | agent_node 收尾时（答案的产生者写自己的答案） |
 | `assistant/attempt` | agent_node（一轮里模型说的与想的，**不进**跨轮上下文） |
 | `llm/request`、`llm/response` | LLM 客户端层 |
@@ -358,6 +358,16 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 - HTTP（四个"拒绝"入口，**全部**走 `store.reject*` + `note_rejection`，不各写一份收尾）：
   `POST /chapter/proposals/drop-hunk`（一处）· `/reject`（一份）· `/reject-all`（整章）·
   `POST /chapters/proposals/discard-task`（按任务；界面暂无入口，见 `creation-scenarios.md` §附 c4）
+- **落地（采纳）只有 `land_proposal` 一处实现**（`app/services/chapter/proposal_landing.py`，
+  `docs/harness-alignment.md` §E5 契约 1），两个调用方共享它：
+  · `POST /chapter/proposals/apply` —— 作者在**那一章编辑器顶部**点「全保留」或逐处 ✓，
+    请求体带 `proposal_id` / 可选 `hunk_ids`；端点只做"六态 `Landing.status` → HTTP 码"的翻译。
+  · `land_pending_proposals` 工具 —— 作者发消息时勾那枚「同时保留本章 N 处待审改动」，
+    `POST /chat` 请求体因此多一个布尔 `approve_land_pending`（**默认关闭**，前端一次一投：
+    投递完立刻归零，下一条消息必须重新勾）。它**不接受任何参数**，落地范围只认
+    `user/message` 上那份授权快照（见 §六）。
+  ⚠️ 这条记录在此是因为**存储格式变了**（`user/message` 多一个可选 metadata 键、`/chat` 多一个请求字段），
+  而盘上仍只有 `prop_*.json` / `rej_*.json` 两类文件 —— 没有为授权新开任何存储（契约 7）。
 - 形状是同一个 `Proposal`；被拒记录多一个 `rejected_at`，**只在有值时写键**。
   谁在哪一档由**文件名**决定，不由字段决定 —— 待审侧的读取器根本不认这个键。
 - 它不是派生数据，**删不得也重算不出**：hunks 里是 AI 已经写好但从未落盘的正文。

@@ -172,7 +172,8 @@ async def sse_event_generator(
     user_id: str,
     session_id: str,
     context_data: Dict[str, Any],
-    db: Session
+    db: Session,
+    approve_land_pending: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     SSE 事件生成器 — 基于 AgentRuntime
@@ -209,10 +210,35 @@ async def sse_event_generator(
         # 🔥 用户消息在本请求真正开跑时才落库（而不是端点收到请求时）：
         # 排在锁后面的请求若提前写入，事件流里会出现"用户先说了第二句、
         # 助手才回答第一句"这种从未发生的顺序。
+        #
+        # 同一刻快照 §E5 的落地授权（作者按下发送时他这一章悬着哪些改动）。
+        # 快照必须由**传输层**写：`user/message` 是模型没有任何写入工具的那条通道，
+        # 所以这份记录它造不出来 —— 授权若由模型转述（哪怕只是引用作者原话），
+        # "这句话作者说过"为真而"这句话在批准这一批"为假，存在性核对挡不住（§E5 T2）。
+        # 放在锁内而不是端点入口：等锁的那几秒里上一轮可能刚提出新改动，
+        # 在锁外快照会把作者**没看见过**的那一批算进他的点头里。
+        user_metadata = None
+        if approve_land_pending:
+            from app.services.chapter.pending_approval import APPROVAL_KEY, mint
+
+            book_path = project_context.get_project_path()
+            chapter_id = str((context_data or {}).get("current_chapter") or "")
+            record = mint(book_path, chapter_id) if book_path else {}
+            if record:
+                user_metadata = {APPROVAL_KEY: record}
+            else:
+                # 勾了开关但没章可锚（没开书 / 没定位到章节）：不铸凭据，也**要说出来** ——
+                # 作者以为他批过了，而界面上再没有第二个地方会告诉他这次没批成。
+                logger.warning(
+                    f"⚠️ 作者勾选了「保留本章待审改动」但无法锚定当前章节"
+                    f"（book={bool(book_path)}, chapter={chapter_id!r}）：本次不铸授权凭据"
+                )
+
         project_context.save_chat_message(session_id, {
             "role": "user",
             "content": user_input,
             "timestamp": datetime.now().isoformat(),
+            **({"metadata": user_metadata} if user_metadata else {}),
         })
 
         # 🔥 初始化 Token 统计
@@ -354,6 +380,10 @@ async def chat_with_agent(
         elif not is_valid_session_id(session_id):
             raise HTTPException(status_code=400, detail="非法的 session_id")
         context_data = body.get("context", {})
+        # §E5 第二半：作者勾那枚「同时保留本章 N 处待审改动」的显式动作（**默认关闭**）。
+        # 这里只接一个布尔 —— 授权的**内容**（哪些提案、几处改动）由后端在锁内快照，
+        # 不经请求体、更不经模型的手。
+        approve_land_pending = bool(body.get("approve_land_pending"))
         
         if not user_input:
             raise HTTPException(status_code=400, detail="Message is required")
@@ -370,7 +400,8 @@ async def chat_with_agent(
                 user_id=str(current_user.id),
                 session_id=session_id,
                 context_data=context_data,
-                db=db
+                db=db,
+                approve_land_pending=approve_land_pending,
             ),
             media_type="text/event-stream",
             headers={

@@ -16,6 +16,7 @@ S 只读封条（统计层不许写盘、不许修事件流）、M 下家（读�
 """
 
 import asyncio
+import ast
 import contextlib
 import json
 from pathlib import Path
@@ -467,11 +468,48 @@ def test_rejections_and_accepts_are_read_from_where_they_actually_live(work):
 # ═══════════════════════ R：同源与登记封条 ═══════════════════════════════════════════════
 
 
-def test_the_accepted_label_matches_the_endpoint_that_writes_it():
-    """统计数的 `pre_accept` 与采纳端点写的那个字符串必须同源 ——
-    同名不同义（或改了一处忘另一处）会让"采纳次数"静默变成 0，而界面一切正常。"""
-    source = (APP / "api" / "endpoints" / "project.py").read_text(encoding="utf-8")
-    assert f'version_source="{ACCEPT_SOURCE}"' in source
+def test_the_accepted_label_matches_the_service_that_writes_it():
+    """统计数的 `pre_accept` 与落地动作写的那个字符串必须同源 ——
+    同名不同义（或改了一处忘另一处）会让"采纳次数"静默变成 0，而界面一切正常。
+
+    ⚠️ 这条判据的家搬过一次，搬家原因是 §E5 契约 1：采纳逻辑从 `project.py` 的端点
+    抽进了 `services/chapter/proposal_landing.py`，让 HTTP 按钮与对话工具**同调一处**。
+    端点里那个字面量因此消失了 —— 旧断言（"project.py 里含这句"）当时立刻变红，
+    这正是它该有的反应：它钉的从来不是"project.py 里有个字符串"，
+    而是"发布采纳这个动作的地方与统计读的地方同名"。
+
+    顺手把它升级成**单产地**：只判"存在"会放过第二处写 `"pre_accept"` 的地方
+    （两处各写一次，早晚会有一处被改成别的词，而读数只认一个字面量）。
+
+    ⚠️ 升级的第一版又踩了本仓这两年反复踩的那一脚：按**源码文本**扫，
+    于是 `decisions.py` 里那句解释读数的**注释**
+    （`#: 采纳一次的证据：chapter_store.save_content(..., version_source="pre_accept")`）
+    被算成了第二个产地，封条红得理直气壮而盘上只有一处在写。
+    ⇒ 判"谁在写这个值"必须按 AST 认**调用里带这个关键字**的那一处；
+    提它名字的注释不但该放过，而且是要留的（它是读侧唯一的说明书）。
+    """
+    writers = []
+    unparseable = []
+    for path in sorted(APP.rglob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            # 解析不了的文件**不算干净**：这条封条要的是"只有一处在写"，
+            # 一个量不动它的文件必须报出来，不能 skip 过去假装这条过了。
+            unparseable.append(path.name)
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for kw in node.keywords:
+                if (kw.arg == "version_source" and isinstance(kw.value, ast.Constant)
+                        and kw.value.value == ACCEPT_SOURCE):
+                    writers.append(path.relative_to(APP).as_posix())
+
+    assert not unparseable, f"这些文件解析不了，封条量不到它们：{unparseable}"
+    assert sorted(set(writers)) == ["services/chapter/proposal_landing.py"], \
+        f"真的在写 {ACCEPT_SOURCE} 的地方变成了 {sorted(set(writers))}"
+    assert ACCEPT_SOURCE == "pre_accept", "读数那侧的常量漂了，写侧还写着老字面量"
 
 
 def test_the_statistic_reads_the_same_names_the_log_writes():

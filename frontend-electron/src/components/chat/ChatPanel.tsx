@@ -24,6 +24,7 @@ import { TaskChangeCard } from './TaskChangeCard'
 import { AssetChangeCard } from './AssetChangeCard'
 import { cn } from '@/lib/utils'
 import { planUnsentRestore, streamBreakNotice } from '@/lib/unsentInput'
+import { spendApproveLandPending } from '@/lib/approveLandPending'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
 
@@ -41,6 +42,10 @@ export function ChatPanel() {
   const selectedModel = useChatStore((s) => s.selectedModel)
   const setSelectedModel = useChatStore((s) => s.setSelectedModel)
   const setCurrentInput = useChatStore((s) => s.setCurrentInput)
+  // 「同时保留本章待审改动」的勾选：这里只订阅写它的函数，**不订阅它的值**。
+  // 值在按下发送那一刻用 `getState()` 现取 —— 挂成订阅会让作者每勾一次就把上面
+  // 那棵投影树重渲染一遍，而那棵树与这个勾选没有任何关系。
+  const setApproveLandPending = useChatStore((s) => s.setApproveLandPending)
   const startNewSession = useChatStore((s) => s.startNewSession)
   const adoptSession = useChatStore((s) => s.adoptSession)
   const setCurrentSession = useChatStore((s) => s.setCurrentSession)
@@ -243,12 +248,25 @@ export function ChatPanel() {
 
     // 用户那句话由传输层写进事件流，并由投影带回来（`turn.user_text`）——
     // 这里不再自己 push 一条气泡：那会长成"聊了什么"的第二份事实，实时与刷新各画各的。
-    void send(text, {
-      session_id: currentSessionId, // 传递当前会话ID
-      work_id: currentNovel.id,
-      current_chapter: currentChapter?.id,
-      model,
-    })
+    //
+    // 「同时保留本章待审改动」是**一次一投**：按下发送这一刻把勾选读出来（`sent`），
+    // 界面上立刻回到未勾选（`next` 恒为 false）。为什么清在这里而不是等流收尾：
+    // 凭据绑的是**这一轮**（后端在会话锁内按作者按下发送那一刻的待审快照铸凭据），
+    // 而这一轮可能成功、失败、被取消、甚至根本没送出去 —— 那三条路上作者都不该
+    // 再看见一个还勾着的授权框，残留的勾选等于把这次点头偷偷带进下一轮。
+    const { sent, next } = spendApproveLandPending(useChatStore.getState().approveLandPending)
+    setApproveLandPending(next)
+
+    void send(
+      text,
+      {
+        session_id: currentSessionId, // 传递当前会话ID
+        work_id: currentNovel.id,
+        current_chapter: currentChapter?.id,
+        model,
+      },
+      sent
+    )
     return true
   }
 

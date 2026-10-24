@@ -426,10 +426,21 @@ word_count_tool = Tool(
    模型于是把作者对话里的「确认」当成那次同意，然后去核盘、把系统自己造的矛盾汇报给作者。
    检查项：任何"等作者做 X"的回执，X 若是**界面上的动作而不是工具**，句子必须把那个动作
    的位置说出来（"编辑器顶部「全保留」"），否则这句话就是在指示模型做一件它做不到的事。
-   ✅ §E5 **第一半已照此改准三处文案**（能力正文 / 闸门回执 / `_PENDING_ONLY_NOTE`），
-   判据 `tests/test_pending_channel_disclosure.py`。它顺带钉出同族的另一条：
+   ✅ §E5 **两半均已照此落地（2026-10-24）**：第一半改准三处文案（能力正文 / 闸门回执 /
+   `_PENDING_ONLY_NOTE`），判据 `tests/test_pending_channel_disclosure.py`；第二半把那条通道
+   本身接通（`land_pending_proposals` + 一次性授权凭据），判据 `tests/test_pending_landing.py`。
+   它顺带钉出同族的另一条：
    **说出来的控件名必须是盘上真有的那个** —— 逐处只有 ✓/✗ 图标，没有"保留这一处"这四个字，
    而我第一版就是从前端注释里把它抄成了按钮名。**指错地方和不说地方，作者撞到的是同一面墙。**
+6. **改了能力面，必须回看写在能力正文里的那句话**。第二半多了一个授权入口，而第一半那句
+   "点头只有两个入口，都在对话框之外"当时**没有报任何错**：文案不是编译产物，它失效时不会红。
+   而那枚新勾选框**就长在对话框里**（`ChatInputBar.tsx` 输入区上方）—— 一句本来为真的话，
+   因为加了一条通道，当场变成谎。
+   ⇒ 判据只钉得住"这句话在场"，钉不住"这句话还真"。凡是改动**作者能看见的入口**
+   （按钮、开关、通道），都要回去读一遍 resident 能力正文里描述那个入口的段落，
+   并像第二半那样补两条判据：一条钉"新通道不许让旧区分变成谎"（第 8 条）、
+   一条反向钉"那句已失效的措辞不许回来 + 前端真的在渲染那个控件"（第 9 条）。
+   代价照实记：静态 system 4740 → 4948（第二半共 +208 字）。
 
 ---
 
@@ -520,7 +531,8 @@ word_count_tool = Tool(
 | **往 system 提示词里加回一份工具清单** | 违例。见本文 §能力面（capability）与工具面的关系 |
 | 新增/删除一个上下文段（`BUILTIN_SECTIONS`） | 同一 PR 里必须让某条能力的 `context_sections` 认领它（或把它连同无生产者的状态字段一并删）；同步 `ARCHITECTURE.md` §3.2 的注册项计数与 [`harness-alignment.md`](./harness-alignment.md) §E4 那句"全部被认领"。**挂载地不是 `agent_node`** |
 | 新增任何**给人读的时刻**（落盘、注入模型、写进报告） | 只能调 `app/core/clock.py`（见本文 §时刻的口径）；同时确认 `tests/test_clock_authority.py` 那两把 AST 尺子仍然绿。**别把尺子放宽**——它要是抓到你的注释，说明该改的是判据的层级（字符串→AST），不是注释 |
-| 动待审提案的采纳/拒绝链路（闸门、store、`apply` 端点） | `docs/harness-alignment.md` §E5（唯一权威定义）。⚠️ 该节契约 1 要求端点与工具**共用同一个服务函数**——今天还没有工具，加的时候必须先把端点里那段抽出来，别复制第二份 |
+| 动待审提案的采纳/拒绝链路（闸门、store、`apply` 端点、`land_pending_proposals`） | `docs/harness-alignment.md` §E5（唯一权威定义）。契约 1 已落成：落地只有 `services/chapter/proposal_landing.py::land_proposal` 一处实现，端点与工具都调它 —— **要加第三种落地方式，先改这条契约** |
+| 动**授权凭据**那条链路（前端开关 → `approve_land_pending` → `user/message` metadata → 工具） | `docs/harness-alignment.md` §E5 三条不变量 + `data-sources.md` §事件流 metadata 口径。凭据这个事实只有 `services/chapter/pending_approval.py` 一个产地；写侧必须是**传输层在会话锁内**，读侧只认**最后一条作者消息** |
 | 新增落盘路径或存储格式变更 | [`data-sources.md`](./data-sources.md)，路径必须逐条实测 |
 | 循环退出阈值（`MAX_TOOL_ROUNDS` / `COST_BUDGET_RMB` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
 | 工具结果收口阈值（`TOOL_RESULT_INLINE_CHARS` / `_SPILL_KEEP_FILES` / `_SPILL_MAX_BYTES`） | `ARCHITECTURE.md` §3.3 + `data-sources.md` §九，常量在 `app/langgraph_agent/message_compactor.py` |
@@ -534,8 +546,8 @@ word_count_tool = Tool(
 ```bash
 cd backend
 
-# 工具总数与分布（应与 ARCHITECTURE.md §1.2 一致；2026-10-23 实测 29 = core 19 / knowledge 8 / web 2，
-# description 合计 5738 字、序列化后 tools 数组 16685 字符。这个数字历史上错过两次：
+# 工具总数与分布（应与 ARCHITECTURE.md §1.2 一致；2026-10-24 实测 30 = core 20 / knowledge 8 / web 2，
+# description 合计 5966 字、序列化后 tools 数组 17070 字符。这个数字历史上错过两次：
 # 27 少算 read_asset_version_diff、28 少算 use_capability —— 都是加完工具没回来改数）
 .venv/bin/python -c "
 from collections import Counter

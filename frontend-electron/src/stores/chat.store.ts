@@ -33,6 +33,16 @@ interface ChatState {
    * 清单由 `ChatPanel` 向后端取（`api/model-catalog.api.ts`），这里只存"作者选了哪一个"。
    */
   selectedModel: string | null
+  /**
+   * 「同时保留本章待审改动」这枚勾选框此刻勾着没有（§E5 第二半）。
+   *
+   * **默认 false，且刻意不记住**：后端那边 `bool(body.get("approve_land_pending"))`
+   * 缺省就是 false，授权是作者的一次显式动作、落在他那一条消息上。这里若持久化或
+   * 跨轮保留勾选，等于把他的每一句话都当成一次整批放行 —— "没看 diff 就点头"就成了常态。
+   * 它也不进任何"会话状态"：值在 `ChatPanel` 按下发送那一刻就被花掉并写回 false
+   * （一次一投，见 `lib/approveLandPending` 的 `spendApproveLandPending`）。
+   */
+  approveLandPending: boolean
 
   /** 开一条新会话：只是"没有会话"，号由后端发（见 `event_log.new_session_id`） */
   startNewSession: () => void
@@ -41,6 +51,8 @@ interface ChatState {
   setCurrentSession: (sessionId: string) => void
   setCurrentInput: (input: string) => void
   setSelectedModel: (alias: string) => void
+  /** 只由勾选框自己写；发送时由 `ChatPanel` 无条件写回 false（一次一投） */
+  setApproveLandPending: (checked: boolean) => void
 }
 
 export const useChatStore = create<ChatState>()(
@@ -49,6 +61,7 @@ export const useChatStore = create<ChatState>()(
       currentSessionId: null,
       currentInput: '',
       selectedModel: null,
+      approveLandPending: false,
 
       startNewSession: () => set({ currentSessionId: null }),
       adoptSession: (sessionId) => set({ currentSessionId: sessionId }),
@@ -56,6 +69,7 @@ export const useChatStore = create<ChatState>()(
       setCurrentSession: (sessionId) => set({ currentSessionId: sessionId }),
       setCurrentInput: (input) => set({ currentInput: input }),
       setSelectedModel: (alias) => set({ selectedModel: alias }),
+      setApproveLandPending: (checked) => set({ approveLandPending: checked }),
     }),
     { name: 'ChatStore' }
   )

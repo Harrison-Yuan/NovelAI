@@ -18,6 +18,12 @@
  */
 import { useEffect, useRef } from 'react'
 import { useChatStore } from '@/stores/chat.store'
+import { selectInlineHunks, useProposalStore } from '@/stores/proposal.store'
+import {
+  approveLandPendingLabel,
+  approveLandPendingNotice,
+  showApproveLandPending,
+} from '@/lib/approveLandPending'
 import { Button } from '@/components/ui/button'
 import { Send, StopCircle, Loader2 } from 'lucide-react'
 import { openModelKeyDialog } from '@/stores/modelKeyDialog.store'
@@ -65,6 +71,19 @@ export function ChatInputBar({
 }: ChatInputBarProps) {
   const currentInput = useChatStore((s) => s.currentInput)
   const setCurrentInput = useChatStore((s) => s.setCurrentInput)
+  const approveLandPending = useChatStore((s) => s.approveLandPending)
+  const setApproveLandPending = useChatStore((s) => s.setApproveLandPending)
+  const proposals = useProposalStore((s) => s.proposals)
+  const proposalChapterId = useProposalStore((s) => s.chapterId)
+
+  /**
+   * 本章摊开着的待审处数。
+   *
+   * 数法只有 `selectInlineHunks` 这一份（与顶栏那条操作条上的「AI 改动 N 处待审」
+   * 同一个来源）：这里若自己按 proposals 再累加一遍 hunk 数，两处迟早各说一套 ——
+   * 而这个数字是作者点头的对象，它说错一次，他批的就不是他看见的那一批。
+   */
+  const pendingHunks = selectInlineHunks(proposals, proposalChapterId).length
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -75,6 +94,13 @@ export function ChatInputBar({
       textareaRef.current.style.height = textareaRef.current.scrollHeight + 'px'
     }
   }, [currentInput])
+
+  // 有待审项才存在这枚开关，所以本章被处理完（或换了章）时它跟着消失。
+  // 消失时留着勾选就是**一个看不见却仍然生效**的授权开关 —— 立刻归零。
+  // 值本身仍是"一次一投"，由 `ChatPanel` 在按下发送那一刻花掉（两者各挡一头）。
+  useEffect(() => {
+    if (approveLandPending && !showApproveLandPending(pendingHunks)) setApproveLandPending(false)
+  }, [approveLandPending, pendingHunks, setApproveLandPending])
 
   const submit = () => {
     const text = currentInput
@@ -94,6 +120,23 @@ export function ChatInputBar({
   return (
     <div className="border-t border-line-1 p-3">
       {children}
+      {/* §E5 第二半：作者"这一句顺带把本章摊开的待审改动落了"的那次显式授权。
+          没有待审项就整块不渲染（不给一个点了没反应的灰开关），也不记住上次勾没勾。
+          勾选只对本轮生效：值由 `ChatPanel` 在发送那一刻读走并写回 false。 */}
+      {showApproveLandPending(pendingHunks) && (
+        <label
+          className="mb-2 flex cursor-pointer items-start gap-1.5 text-[10px] leading-snug text-ink-secondary"
+          title={approveLandPendingNotice(pendingHunks)}
+        >
+          <input
+            type="checkbox"
+            checked={approveLandPending}
+            onChange={(e) => setApproveLandPending(e.target.checked)}
+            className="mt-0.5 h-3 w-3 flex-shrink-0 accent-brand"
+          />
+          <span>{approveLandPendingLabel(pendingHunks)}</span>
+        </label>
+      )}
       <div className="flex items-center gap-2">
         <textarea
           ref={textareaRef}
