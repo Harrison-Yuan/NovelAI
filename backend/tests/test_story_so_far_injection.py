@@ -271,9 +271,9 @@ def test_dynamic_context_carries_skeleton_arcs_characters_outline(monkeypatch, t
         ("张三", "已退场", 1, []),
     ))
 
-    text = _build_dynamic_context(
+    text = asyncio.run(_build_dynamic_context(
         {"core": {"novel_context": {"current_chapter": format_id(12)}}}
-    )
+    ))
     for marker in (
         "## 全书骨架（分层摘要·顶层）",
         "## 最近剧情线（弧级摘要）",

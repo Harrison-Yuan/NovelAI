@@ -376,14 +376,21 @@ def test_a_broken_l1_does_not_silence_the_ruler(steady_book):
 
 def test_the_style_section_is_mounted_where_the_model_will_see_it():
     """**注册 ≠ 挂载**（㊖ 那条教训）：`quality_debt` 曾注册在 BUILTIN_SECTIONS 里
-    却没挂进注入清单，断了两代版本没人发现。新增一段必须同时动两处，这里两条一起断。"""
+    却没挂进注入清单，断了两代版本没人发现。新增一段必须同时动两处，这里两条一起断。
+
+    挂载清单现在的产地是 resident 能力的 `context_sections`（v3），判据因此走
+    `mounted_context_sections()` 而不是 grep `agent_node` 的源码 —— 要断的是
+    运行时真正递给模型的那份清单，不是某个函数里恰好出现过的一行字。
+    """
+    from app.prompt_registry import get_prompt_registry
     from app.prompt_registry.providers import BUILTIN_SECTIONS
 
     registered = {sid for sid, _ in BUILTIN_SECTIONS}
     assert "style_baseline" in registered, "只注册不挂载：量得再准模型也一个字看不到"
 
-    source = (APP / "langgraph_agent" / "nodes" / "agent_node.py").read_text(encoding="utf-8")
-    assert '"style_baseline",' in source, "注入清单里没有它 —— 这段永远进不了上下文"
+    assert "style_baseline" in get_prompt_registry().mounted_context_sections(), (
+        "注入清单里没有它 —— 这段永远进不了上下文"
+    )
 
 
 def test_the_injection_forbids_rewriting_for_the_baseline():

@@ -355,10 +355,26 @@ def test_the_tool_advertises_the_evidence_it_demands():
     assert "paragraph_quote" in edit_file_tool.description
 
 
-def test_the_system_prompt_copy_of_the_tool_rule_keeps_up():
-    """工具说明在注册表与 agent_system.json 各存一份：两份不许各说各话。"""
+def test_the_tool_rule_lives_in_exactly_one_place():
+    """¶N 这套编辑纪律只许有一份，而且那份必须在 `Tool.description` 里。
+
+    这条原本是同步检查："工具说明在注册表与 agent_system.json 各存一份，
+    两份不许各说各话"。两份本身就是病 —— 手写那份曾经落后一整代
+    （`read_asset_version_diff` 注册了、有 374 字定义，`[工具]` 段里却一个字没有），
+    而它的下游表现就是模型照着一个不存在的工具名去调。v3 把那份删了，
+    所以判据反过来：**纪律必须在工具定义里，且提示词层不许再有第二份**。
+    """
+    from app.tools.atomic.file_tools import edit_file_tool
+
+    assert "paragraph_quote" in edit_file_tool.description, (
+        "省略证据就能整段替换这条护栏只写在提示词里，模型实际收不到"
+    )
+    assert "¶1 = 正文第一段" in edit_file_tool.description, (
+        "段号口径（标题不算段）没随 read_file 的输出一起改进工具定义"
+    )
+
     blob = (APP / "prompt_registry" / "prompts" / "agent" / "agent_system.json").read_text(
         encoding="utf-8"
     )
-    assert "paragraph_quote" in blob, "system prompt 那份工具清单还教模型省略证据去整段替换"
-    assert "¶1=正文第一段" in blob, "prompt 里的段号说明还停留在标题算 ¶1 的时代"
+    for copy in ("paragraph_quote", "¶1=正文第一段", "¶1 = 正文第一段"):
+        assert copy not in blob, f"提示词层又长回一份工具纪律：{copy}"

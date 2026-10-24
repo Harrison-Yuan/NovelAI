@@ -6,7 +6,6 @@ sys.path.insert(0, '..')
 from app.prompt_registry import (
     get_prompt_registry,
     validate_template,
-    build_context_sections,
 )
 
 def main():
@@ -38,12 +37,13 @@ def main():
         print(f"  上下文策略: optional={asset.context_policy.optional_sections}")
 
     # 3. 测试渲染
+    #    ⚠️ 这里的键必须是 `CoreState` 上真实存在的字段。曾经塞过
+    #    `plot_phase`/`tension_level`，那两个字段的**生产者**早已随
+    #    `plot_phase_section` 一并删除，留在测试里等于用一个假状态去验真路径。
     state = {
         "core": {
             "novel_context": {"novel_genre": "玄幻"},
             "current_phase": "execution_loop",
-            "plot_phase": "exposition",
-            "tension_level": 3,
         }
     }
 
@@ -60,44 +60,21 @@ def main():
         return 1
 
     # 5. 验证关键内容存在
+    #    ⚠️ v3 起不再检查"工具清单"：工具的用法只在 `Tool.description` 里写一次，
+    #    随 tools 数组递达模型，system 里那份手抄清单已经删掉了（见 capability_registry）。
     checks = [
-        ("角色定义", "写网文的 AI 助手"),
-        ("工具列表", "read_file"),
+        ("身份", "创作 Agent"),
+        ("能力目录", "[能力目录]"),
+        ("收尾协议", "task_done"),
         ("数据优先级", "L1"),
-        ("最短路径", "轮次数"),
-        ("推荐流程", "续写"),
+        ("写作流程", "续写"),
+        ("作者准则", "确认即执行"),
     ]
     for name, keyword in checks:
         if keyword in result.content:
             print(f"  ✅ 包含「{name}」: {keyword}")
         else:
             print(f"  ⚠️ 缺少「{name}」: {keyword}")
-
-    # 6. 测试 Writing Rules 注入（设置 phase 使规则生效）
-    state_with_phase = {
-        "core": {
-            "novel_context": {"novel_genre": "玄幻"},
-            "current_phase": "execution_loop",
-            "plot_phase": "suppression",
-            "tension_level": 7,
-        }
-    }
-    result2 = registry.render("agent.system", state_with_phase)
-    has_rules = "# 网文写作规则" in result2.content
-    print(f"{'✅' if has_rules else 'ℹ️'} Writing Rules 注入: {'有' if has_rules else '无（可能无激活规则）'}")
-
-    # 7. 测试 build_context_sections
-    context_text, section_map, dropped = build_context_sections(
-        state=state,
-        optional_sections=[
-            "chapter_context",
-            "character_state",
-            "plot_phase",
-        ],
-    )
-    print(f"✅ 上下文段构建成功: {len(section_map)} 段, {len(context_text)} 字符")
-    for sid, text in section_map.items():
-        print(f"  - {sid}: {len(text)} 字符")
 
     print("\n🎉 Prompt Registry 验证通过！")
     return 0

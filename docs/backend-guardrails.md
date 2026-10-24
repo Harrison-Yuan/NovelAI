@@ -103,6 +103,27 @@ return empty_result("该章节没有伏笔记录")
 - ❌ 禁止编造数据
 - ❌ 禁止静默失败（吞掉异常后返回 `success=True`）
 
+### 时刻的口径（与新鲜度同族：一个事实一个产地，产地自己说清它是谁）
+
+**给人读的时刻只能来自 `app/core/clock.py`**。理由不是风格：`datetime.now()` 落进文件之后，
+"它是哪个钟读出来的"这条信息就永久丢失了 —— 而这一族失效全部是**看不出来的**（naive 值与
+带偏移的值在界面上长得一模一样）。实测起因与三条病灶见 `ARCHITECTURE.md` N25。
+
+- ✅ 落盘用 `file_stamp()`，偏移跟在**每一行**时刻后面，不只写在页眉
+- ✅ 给模型/作者读用 `stamp()`（含星期与"本机时钟"字样）
+- ✅ 函数之间传值是 `aware` datetime；收到 `naive` 就按**本机**解释（仓里那些 naive 值
+  确实全是 `datetime.now()` 的本地时间），**不许当成 UTC** —— 那是差 8 小时的那种错
+- ❌ 禁止在 prompt 层/渲染层自己 `datetime.now()`；`tests/test_clock_authority.py` 按 **AST** 封
+- ❌ 禁止在代码里替作者选时区（`ZoneInfo("Asia/Shanghai")` / `gettz(...)` / 带参数的
+  `timezone(timedelta(hours=8))` / 把 `time.tzname` 那个三重歧义缩写当标注）。桌面单机形态下
+  作者坐在他自己机器前，**他说几点就是几点**
+- ⚠️ 本条只管**给人读的时刻**：`timezone.utc` / `datetime.utcnow()` 那 90 多处 DB 列与
+  session TTL 是内部存储与比较的约定，不在射程内（把它们一起禁掉要改的是整份 ORM）。
+  `datetime.utcnow()` 在 3.12 已弃且落 naive 值，是另一笔未登记的债，别顺手混进来
+- ⚠️ **只往前走**：已经落盘的旧时刻**不改写**（它们是历史，作者认得自己当时看见过什么），
+  但真有过旧行时必须在页眉**说出来**，且**只在真有说的时候说** ——
+  一句假说明比没说明坏，它教会模型去怀疑一份本来清清楚楚的文件
+
 ---
 
 ## 💻 代码质量标准
@@ -343,9 +364,26 @@ word_count_tool = Tool(
 - [ ] 变量名以 `_tool` 结尾且定义在模块级
 - [ ] 放在正确的能力包目录下
 - [ ] `description` 面向 LLM 写作：说清"什么时候该用"，而不是复述参数
+- [ ] **挂进至少一条能力的 `tools`**（`prompt_registry/prompts/capabilities/*.json`）——
+      没挂的工具会在启动时打断进程：`main.py` 在 `auto_load_tools()` 之后跑
+      `PromptRegistry.validate_capability_surface()`，孤儿工具与幽灵工具都是硬失败
+- [ ] **不要往 system 提示词里抄一份工具说明**。工具的用法只有 `Tool.description`
+      一份产地，随 `tools` 数组逐请求递达；提示词层写的那份是第二份副本，
+      而副本必然漂移（v2 的实测：`read_asset_version_diff` 注册了、有 374 字定义，
+      `[工具]` 段里一个字都没有）。需要写的是"什么时候走哪条能力"，进能力的 frontmatter
 - [ ] `category` / `risk_level` 如实标注；会写文件的必须 ≥ `medium`
+      （但注意 `loop_guard.py:56`：`category ∈ READ 类 **且** risk_level == LOW` 才允许
+      同轮并发。给一个只偶尔落盘的工具随手标 MEDIUM 不会触发审批——`approval_required`
+      是另一个字段——只会把它从并发集里踢出去）
+- [ ] **在 `tools/presentation.py::PRESENTATIONS` 登记一句面向作品的说法**——
+      漏了 `tests/test_tool_presentation.py` 直接红。措辞要说"作者看得见的那件事"：
+      一个只返回规格表的工具不该写成"生成了一篇草稿"
 - [ ] 所有分支返回 `ToolResult`，异常不逃逸到循环外
 - [ ] 不返回与任务无关的字段（保持接口数据简洁）
+
+新增**事件类型**时的对称检查：`transcript.py` 必须回答"它怎么画"——显式分支折成节点，
+或明列进 `_SILENT_EVENTS` 并写清为什么沉默。靠 default 分支兜住等于没接：
+`unknown_event_type` 只有读这条会话的人看得见，加事件的人看不见。
 
 ### Schema 与执行链路（E3 三段式）
 
@@ -354,6 +392,40 @@ word_count_tool = Tool(
 | Definition | `Tool.skill`（`tools/base.py`） | 声明能力包归属 |
 | Provider | `tools/loader.py` + `tools/skills.py` | 标注 skill、按 `skills.json` 过滤启用集 |
 | Consumer | `langgraph_agent/tool_schemas.py`、`tool_runner.py` | 生成注入 LLM 的 schema、执行时二次校验启用状态 |
+
+### 能力面（capability）与工具面的关系
+
+`prompt_registry/capabilities.py` 编译三样东西，全部进 system 前缀、必须逐字节静态：
+
+| 产物 | 内容 | 产地 |
+|------|------|------|
+| L1 目录 | 非 resident 能力各一行（id + name + trigger + 用到的工具名） | 各能力 frontmatter 的 `trigger` |
+| L2 正文 | `resident: true` 的能力正文（`[写作流程]` / `[数据文件]` / `[写作参考]` / `[写作规则]`） | 同一份能力 JSON 的 body |
+| 挂载清单 | 每轮注入哪些上下文段 | **resident ∪ 本轮已激活**能力的 `context_sections`，经 `mounted_context_sections(active)` 取 |
+
+五条纪律（第 1–3 条属能力面，第 4–5 条是同一族判据在上下文段与工具回执上的两次推广）：
+
+1. **一个能力一个 JSON 文件**（`prompts/capabilities/`），`task_type: "capability"`。
+   新增能力 = 新建文件，不改 `agent_system.json`、不改 `agent_node.py`。
+2. **`context_sections` 是唯一挂载地**。段注册在 `BUILTIN_SECTIONS` 却没被任何能力声明 =
+   「注册 ≠ 挂载」，`tests/test_capability_registry.py::test_no_section_is_registered_without_being_claimed`
+   把未认领的集合钉死成**空集**，出现任何一个都红。挂载判据本体是纯函数
+   `capabilities.select_context_sections(capabilities, active_ids, ordered_ids)` —— 抽出来
+   是因为"激活会新增一段"这条分支在真实能力表上选不到样本（resident 那条恰好认领了全部 11 段），
+   只在真表上断言就是自欺，必须能用合成能力测。
+3. **prompt 层不 import `app.tools`**。工具名校验走启动期入口（`main.py`），
+   渲染路径不看注册表。原因与被实测踩过的代价写在
+   `capabilities.compile_capabilities` 的注释里（一句话版：那条按函数名连边的
+   可达性封条会被一条 prompt→loader 的边灌穿，`能撞上 409 的端点`从 30 变 49）。
+4. **一段注入必须有一个真的生产者**。"注册了没挂载"的一种对称失效是**挂载了没有生产者**：
+   `plot_phase` 读的 7 个字段全仓只在 `create_initial_state` 里被写成常量，挂上它等于每轮
+   对每本书宣称"当前铺垫期、角色好感度 50/100"。那种段的正确处置是**连同字段一起删除**，
+   并由 `test_plot_phase_is_not_coming_back` 钉在源码外。
+5. **一句回执对模型许的诺，必须写明兑现方在哪条通道上**。这是 §E5 那条病灶的通用形态：
+   闸门回给模型的"作者逐处同意后才会写入"（`file_tools.py:330`）没说是**哪条通道**的同意，
+   模型于是把作者对话里的「确认」当成那次同意，然后去核盘、把系统自己造的矛盾汇报给作者。
+   检查项：任何"等作者做 X"的回执，X 若是**界面上的动作而不是工具**，句子必须把那个动作
+   的位置说出来（"编辑器顶部「全保留」"），否则这句话就是在指示模型做一件它做不到的事。
 
 ---
 
@@ -422,6 +494,7 @@ word_count_tool = Tool(
 | 前端自己存"上次打开的作品在哪" | 作品的"在哪"只有一个权威：绑定表 + `/list` 的实时过滤（盘上不在就不返回）。前端却存了两份——`localStorage['novel.workPaths']`（workId→path）与 zustand 持久化的 `lastOpenedProjectPath`，并且 `listWorks()` 把前者**并进**服务端结果、`loadWorkById()` **优先**读前者。用户把一部作品移走/删掉之后服务端已经不列它了，下拉里还在，点下去就是「项目目录不存在: …」；`lastOpenedProjectPath` 更要命：localStorage 在同一应用的所有窗口间共享，A 窗口的"上次打开"会经聚焦同步替 B 窗口决定后端当前作品。现在：`/list` 可达时结果只来自 `/list`，快照只在 `/list` 打不通时兜底且每次被服务端整表覆盖；`lastOpenedProjectPath` 不再落盘，启动恢复改问 `/current` 再退到"服务端列表里最近一部" |
 | 拦截器里"未打开项目就自动重开并重放原请求" | axios 响应拦截器见到 400 `未打开项目` 就偷偷 `/open` 一把，然后 `return apiClient.request(error.config)` **重放原请求**——重放一次 `POST /chapters/save` 等于同一份正文写两遍（和安全中间件"异常时把请求再跑一遍"是同一个错）。现在只有 GET/HEAD 才重放，每个请求最多自愈一轮（`_reopened` 标记），恢复失败不额外弹窗盖掉原始错误 |
 | `STANDARD_DIRS` 里 10 个没人写的目录 | 建作品时凭空 mkdir `indexes/l1_atomic_units`、`indexes/l2_arcs`、`cache`、`chat_history`、`backups`、`characters`、`worldbuilding`、`outline`、`assets`、`exports`：全部零写入方（`get_cache_dir` / `get_outline_dir` / `get_exports_dir` 这些 getter 连调用者都没有），只有 `tracking_state` 用一句 `exists()` 碰过 outline，而在不在都给出同一个答案。空壳的代价不是磁盘，是**它让 `.novelai/` 看起来像一套数据源**——实测就有人进去翻章节注册表，翻到一份停更三天的死文件，据此判定"界面与磁盘不一致"。现在只 eager 建 `chapters/` 与 `.novelai/`，其余由各自 owner 现取现建（`world_bible/`、`config/`、`agent/`、`chapter_versions/` 一直是这么活的）。守卫 `tests/test_project_structure.py`：加目录必须配一个"确实被人调用"的 getter。➕ **v4.0 把这条判据补成双向**：那七个连调用者都没有的 getter 本身也整条删了（`get_cache_dir`/`get_backups_dir`/`get_exports_dir`/`get_outline_dir`/`get_assets_dir`/`get_agent_plans_dir`/`get_l2_errors_dir`），并加一条反向封条 `test_every_path_getter_has_an_owner`（可达性：外部有人调，或被某个有主方法在本文件内调，才算有主）——只钉"目录要有 getter"会留下反向的死码，而**一个只在文档里存在的落盘位置会教错下一个人**（outline 那条已经真炸过一次恒定误报） |
+| `app/core/timezone.py` | 一个自称"统一使用上海时区"、带 5 个函数的模块，**全仓零处 import**（实测 grep 只有它自己那 5 处自引用，文档里一处没提），而它把时区写死成 `Asia/Shanghai`。它的害处不是功能坏，是**给后来人一个"时钟这事已经有人管了"的假象**——与此同时真在跑的四个出口各自挑口径（naive 本地 / UTC 带标 / UTC 不标 / naive 再格式化）。已删除，唯一产地换成 `app/core/clock.py`（本机时区、aware、偏移写在每一行上）。**一个没人读的产地不是产地，是一个更贵的注释**；复发防护 `tests/test_clock_authority.py::test_the_orphan_shanghai_module_stays_gone` |
 | Electron 主进程的 `file:create / read / update / delete / list` | 一组"通用文件 IPC"，配 `FileSystemTools.createChapter()` 把章节写成 `{userData}/novels/书名_第N章_标题.txt`（`needConfirm=false` 时直接落盘，连问都不问）——唯一根之外的**第二套作品存储**，不进 `chapters.json`、不进 L1、不进图谱。整条链（含一个把三个动作冒充 agent 工具的 `fileSystemAgentTools` 注册表）零调用方，但门开着就迟早有人接。已全部删除：作品数据只走后端 `/api/project/*` 与章节接口 |
 | 每次启动从源码重编译 greenlet | `start-dev.sh` 里 `uv pip install --reinstall greenlet --no-binary greenlet`。它要治的病是 `uv sync` 把 greenlet 当多余包卸掉 → 后端 ImportError，而那早已由 `pyproject.toml` 显式声明 `greenlet` 根治；重编译这一半既没解决"被卸掉"也解决不了别的——实测 venv 里装的就是官方 `cp312-cp312-macosx_11_0_universal2` 二进制（venv 的 python 是 arm64-only，源码编译不可能产出 universal2），`.so` 带 arm64 切片，后端与全量测试都跑在它上面。而且脚本只要命令退出码为 0 就打 ✅，失败也只打 ⚠️ 继续：每次启动做一次没人验证的无用功。已删除，声明留在 pyproject |
 | 迁移备份落在作品库里 | `_backup_project` 把 `chapters/` + `.novelai/` 整份复制到 `project_path.parent`，也就是 `PROJECTS_ROOT` 里面。备份自带 `chapters/`、又带一份 `work_name` 完全相同的 `project.json`，于是**任何扫作品库的逻辑都会把它数成第二部书**：`discover_projects` 出 2 部，dry-run 立刻报告"需要迁移 1 部"——要迁的正是那份备份，真跑一次就会去改备份里的文件名，备份本身（"改坏了还能回到改名之前"的唯一凭据）随之作废。实测就是这次 `--apply` 之后当场发现的。现在备份落在 `{USER_DATA_DIR}/migration-backups/`（作品库外），扫库统一走 `ProjectManager.is_library_entry` 跳过备份与 `.` 开头的条目，且备份名撞车时加后缀而不覆盖。测试：`test_chapter_migrate.py` 的 4 条备份/扫描用例 |
@@ -437,8 +510,13 @@ word_count_tool = Tool(
 
 | 触发条件 | 更新对象 |
 |---------|---------|
-| 新增/删除工具模块、工具数变化 | `ARCHITECTURE.md` 工具清单（数字必须等于实跑值） |
+| 新增/删除工具模块、工具数变化 | `ARCHITECTURE.md` 工具清单（数字必须等于实跑值）**+ `prompts/capabilities/*.json` 里至少一条能力的 `tools`**，否则启动被打断 |
 | 工具 `category` / `risk_level` / `approval_required` / `skill` 变更 | 本文 §新增工具检查项 + `ARCHITECTURE.md` §1.2 |
+| 新增/修改一条垂直能力（触发条件、正文、工具面、注入段） | `prompt_registry/prompts/capabilities/<id>.json`（一个能力一个文件），并同步 [`harness-alignment.md`](./harness-alignment.md) §E4 |
+| **往 system 提示词里加回一份工具清单** | 违例。见本文 §能力面（capability）与工具面的关系 |
+| 新增/删除一个上下文段（`BUILTIN_SECTIONS`） | 同一 PR 里必须让某条能力的 `context_sections` 认领它（或把它连同无生产者的状态字段一并删）；同步 `ARCHITECTURE.md` §3.2 的注册项计数与 [`harness-alignment.md`](./harness-alignment.md) §E4 那句"全部被认领"。**挂载地不是 `agent_node`** |
+| 新增任何**给人读的时刻**（落盘、注入模型、写进报告） | 只能调 `app/core/clock.py`（见本文 §时刻的口径）；同时确认 `tests/test_clock_authority.py` 那两把 AST 尺子仍然绿。**别把尺子放宽**——它要是抓到你的注释，说明该改的是判据的层级（字符串→AST），不是注释 |
+| 动待审提案的采纳/拒绝链路（闸门、store、`apply` 端点） | `docs/harness-alignment.md` §E5（唯一权威定义）。⚠️ 该节契约 1 要求端点与工具**共用同一个服务函数**——今天还没有工具，加的时候必须先把端点里那段抽出来，别复制第二份 |
 | 新增落盘路径或存储格式变更 | [`data-sources.md`](./data-sources.md)，路径必须逐条实测 |
 | 循环退出阈值（`MAX_TOOL_ROUNDS` / `COST_BUDGET_RMB` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
 | 工具结果收口阈值（`TOOL_RESULT_INLINE_CHARS` / `_SPILL_KEEP_FILES` / `_SPILL_MAX_BYTES`） | `ARCHITECTURE.md` §3.3 + `data-sources.md` §九，常量在 `app/langgraph_agent/message_compactor.py` |
@@ -452,7 +530,9 @@ word_count_tool = Tool(
 ```bash
 cd backend
 
-# 工具总数与分布（应与 ARCHITECTURE.md 一致；2026-09-03 实测为 26）
+# 工具总数与分布（应与 ARCHITECTURE.md §1.2 一致；2026-10-23 实测 29 = core 19 / knowledge 8 / web 2，
+# description 合计 5738 字、序列化后 tools 数组 16685 字符。这个数字历史上错过两次：
+# 27 少算 read_asset_version_diff、28 少算 use_capability —— 都是加完工具没回来改数）
 .venv/bin/python -c "
 from collections import Counter
 from app.tools.loader import auto_load_tools

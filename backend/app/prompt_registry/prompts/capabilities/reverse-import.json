@@ -1,0 +1,15 @@
+{
+  "id": "capability.reverse-import",
+  "version": "v1",
+  "task_type": "capability",
+  "metadata": {
+    "capability_id": "reverse-import",
+    "name": "半成品导入",
+    "trigger": "作者手上已有一批写好的章节文件、但这个作品还没有索引与追踪账本，需要反向建立理解以便从下一章接着写时。这是一次性重建动作，不在日常续写路径上。",
+    "resident": false,
+    "tools": ["reverse_import", "glob", "read_file", "index_status", "extract_chapter_l1", "task_done"],
+    "context_sections": ["index_coverage", "foundation"]
+  }
+}
+
+导入重建的是角色状态/伏笔/时间线这些追踪文件；它读完的是**盘上已有的正文**，所以在此之前不要先写新章，否则新章会被当成既有事实卷进账本。

@@ -9,6 +9,7 @@
 章节身份 = chapter_no 的规范形态（chapter_00042），文件名只是标题投影：
 所以"改标题"不在此列（见 test_anchor_survives_rename），而"章节被删/切了作品"才触发不注入。
 """
+import asyncio
 import sys
 
 sys.path.insert(0, '.')
@@ -67,7 +68,7 @@ def test_anchor_appears_exactly_once_in_dynamic_context(monkeypatch, tmp_path):
     cid = _make_chapter(tmp_path, 42, "龙渊城")
     _patch_project(monkeypatch, tmp_path)
 
-    text = _build_dynamic_context(_state(cid))
+    text = asyncio.run(_build_dynamic_context(_state(cid)))
     assert text.count("用户当前打开的章节") == 1
 
 

@@ -93,55 +93,72 @@ TRUNCATION_RETRY_LIMIT = 2
 
 # 🔥 System Prompt 由 Prompt Registry 统一管理
 # 模板位置: prompt_registry/prompts/agent/agent_system.json
-# 内容: 角色定义 + 工具描述 + 路径规则（写作规则由模型按需 read_file 拉取，见 §5.3）
-# 动态上下文（章节/记忆/剧情阶段）通过 _build_dynamic_context 注入 user turn
+# 内容: 身份 + 核心准则 + 思考/输出协议 + **编译出来的能力目录**（v3 起不再有手写
+#       的工具清单——工具的用法只在 Tool.description 里写一次，随 tools 数组递达模型；
+#       能力面在 prompts/capabilities/*.json，一条能力一个文件，frontmatter 是 L1）
+# 动态上下文（章节/记忆/剧情阶段）通过 _build_dynamic_context 注入 user turn，
+# 要注入哪几段由 resident 能力 ∪ 本轮已激活能力声明（见 mounted_context_sections）
 # 实现前缀缓存与集中管理的平衡
 
 
-def _build_dynamic_context(state: AgentState) -> str:
+def _fold_active_capabilities() -> list:
+    """当前开着哪几条能力（从会话事件流折，拿不到就当没开）。
+
+    事实源是 `capability/change` 事件，不是内存字典：跨轮天然活着、崩溃后天然能重放。
+    读失败时返回空表而不是抛 —— 后果是这一轮回到"只带常驻上下文"的旧行为，
+    比整轮失败轻；但必须留声，否则表现是"我明明装载过怎么又忘了"，无从可查。
+    """
+    try:
+        from app.langgraph_agent.event_log import get_current_event_log
+        from app.prompt_registry.capabilities import fold_active_capabilities
+
+        log = get_current_event_log()
+        if log is None:
+            return []
+        return fold_active_capabilities(list(log.iter_events()))
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"❌ 读取能力激活态失败（本轮按未装载处理）: {e}")
+        return []
+
+
+async def _build_dynamic_context(state: AgentState) -> str:
     """构建动态上下文（每次请求变化的部分，放在 user turn 中）
 
-    常驻的是"续写不可缺、模型又不会自己去查"的四样（§6.5 T4，翻案此前
-    "只注入最小锚点"的决定——那条纪律对齐了 coding agent 的干净上下文，
-    但写续写的模型与查代码的模型不一样：它不知道自己没读过第 7 章，
-    于是不会去查，只会编。骨架类信息必须喂到嘴边）：
+    注入哪几段**不在这里写**：由 `prompts/capabilities/*.json` 的 `context_sections`
+    声明，经 `PromptRegistry.mounted_context_sections(active)` 取出 —— resident 的那条
+    一直在，非 resident 的那几条只在本轮开着它时才要。改清单的正确地点是那个 JSON 文件。
+    本节余下的文字只解释**为什么是这套料**，它不是第二份清单，别往这里加段名。
 
-    · current_context —— 用户此刻在操作哪一章（定位锚）
-    · story_so_far    —— 全书骨架（顶层 Ln）+ 最近弧摘要（预算固定且小）
-    · recent_summaries—— 最近 3 章的 L1 摘要（衔接段的直接依据）
-    · character_state —— 本章相关角色的当前状态（交集筛选，不是全量档案）
-    · outline_context —— 大纲与当前位置（写偏了模型能看见自己偏了）
+    常驻的是"续写不可缺、模型又不会自己去查"的那几样。这条对齐的是 §6.5 T4，
+    它翻案了更早的"只注入最小锚点"决定：那条纪律抄的是 coding agent 的干净上下文，
+    但写续写的模型与查代码的模型不一样 —— 它不知道自己没读过第 7 章，于是不会去查，
+    只会编。骨架类信息必须喂到嘴边。
 
-    其余（原文、完整账本、伏笔清单、写作规则）一律按需读取；
-    index_coverage 是"能力缺口"提示而非业务状态，无缺口时零 token；
-    quality_debt 同理——它是**按现稿重算的投影**，正文改掉那段就自动消失。
-    （这条曾注册在 BUILTIN_SECTIONS 里却没挂进下面这份清单：每章的审计照跑、债照记，
-    模型一个字都没收到。挂上它才是"闭环"，否则只是"闭环"两个字。**注册 ≠ 挂载**——
-    新增一段时必须同时动下面这个列表，测试直接断两件事。）
-    style_baseline 是同一族的第二件事：这本书的"调子"（章长/句子均长/节奏的现量分位带）
+    按需读取的是原文、完整账本、伏笔清单、写作规则；`index_coverage` 是"能力缺口"提示
+    而非业务状态，无缺口时零 token。`quality_debt` 同理，它是**按现稿重算的投影**，
+    正文改掉那段就自动消失。
+    （`quality_debt` 曾注册在 BUILTIN_SECTIONS 里却没被任何地方挂上：每章的审计照跑、
+    债照记，模型一个字都没收到。**注册 ≠ 挂载** —— 产地与挂载地各写一遍，漏一遍就
+    静默一次，这正是清单从本函数搬进能力 frontmatter 的理由。）
+    `style_baseline` 是同一族的第二件事：这本书的"调子"（章长/句子均长/节奏的现量分位带）
     与最近三章有没有偏离。样本不足时整段缺席 ⇒ 零 token；它**只提示不改稿**（品味判断
     今天没有误报率数据，见 §6.12）。
 
-    foundation（L1-12 阶段 1→2）是这一族的第三条：作者地基（设定/人物/矛盾/大纲）在盘上的
+    `foundation`（L1-12 阶段 1→2）是这一族的第三条：作者地基（设定/人物/矛盾/大纲）在盘上的
     现状**与已写的内容**。它常驻而不是"按需读取"，因为**按需的前提是模型知道有这东西可取** ——
-    `[数据文件]` 清单里从来没列过那三份 JSON，于是 agent 既说不出作者缺什么，
+    文件清单里从来没列过那三份 JSON，于是 agent 既说不出作者缺什么，
     也会去问作者要盘上已经有的东西。阶段 2 起把内容也念出来（预算与截断的如实披露见
     `FOUNDATION_CONTENT_BUDGET`）；大纲那一格的内容不在这里念，`outline_context_section` 是它的家。
     判据本体在 `services/world_bible/readiness.py`，这段只念事实。
     """
-    from app.prompt_registry import build_context_sections
+    from app.prompt_registry import build_context_sections, get_prompt_registry
 
-    optional = [
-        "current_context",
-        "story_so_far",
-        "recent_summaries",
-        "character_state",
-        "outline_context",
-        "index_coverage",
-        "quality_debt",
-        "style_baseline",
-        "foundation",
-    ]
+    registry = get_prompt_registry()
+    # 📌 先折一次激活态：它同时决定两件事（该注入哪些上下文段 / 该续哪几份说明书），
+    # 两处各自去读事件流就会在同一个 turn 里读到两个答案 —— 而这两件事必须同进同退：
+    # 装载了 cross-chapter-audit 却要不到 story_so_far，那条能力就只拿到说明书拿不到料。
+    active = _fold_active_capabilities()
+    optional = registry.mounted_context_sections(active)
 
     context_text, _section_map, _dropped = build_context_sections(
         state=state,
@@ -168,8 +185,36 @@ def _build_dynamic_context(state: AgentState) -> str:
                 else:
                     context_text = notice_text
                 mark_consumed(project, records[-1]["seq"])
-    except Exception:  # noqa: BLE001
-        pass  # notice 注入失败不影响主流程
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"notice 注入失败（不影响主流程）: {e}")
+
+    # 📌 已装载的能力说明书（E4 的 L2 续期）：`use_capability` 打开过的非 resident 能力，
+    # 正文由这里续上。为什么必须由系统续、不能让模型自己再读一遍：
+    # 工具轮的中间消息**不进跨轮历史**（见本文件 `_build_conversation_history`），
+    # 于是"我正在按短篇的单曲线结构写"这件事在第 2 轮就会凭空消失 ——
+    # 症状不是"忘了引用某段话"，而是它悄悄换回长篇的调子继续写，作者只看见
+    # "写着写着不对了"。本轮刚激活的那条不走这里：它的正文此刻就在工具结果里，
+    # 而这段代码在循环开始前只跑一次，两条路径不会撞进同一份请求。
+    try:
+        if active:
+            bodies = registry.continuation_bodies(active)
+            if bodies:
+                context_text += (
+                    "\n\n## 已装载的能力说明（本轮仍然生效）\n\n"
+                    + "\n\n".join(bodies)
+                )
+    except Exception as e:  # noqa: BLE001
+        # 不掀翻这一轮，但也不静默：丢了这份正文的后果是模型换调子写，
+        # 而那正是这一整套机制要消灭的失效方式，必须留一个作者看得见的声音。
+        logger.error(f"❌ 能力说明书续期失败（本轮可能丢任务准则）: {e}")
+        try:
+            await push_notice(
+                "⚠️ 这一轮没能把你之前装载的能力说明续上，"
+                "如果发现写着写着跑调，让我重新装载一次即可。",
+                kind="failure",
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     return context_text
 
@@ -236,8 +281,18 @@ def _build_system_prompt(state: AgentState) -> str:
 def _fallback_system_prompt(state: AgentState) -> str:
     """回退 System Prompt（当 Registry 不可用时）
 
-    保持与原有 _STATIC_SYSTEM_PROMPT 相同的内容，
-    确保升级过程中不中断服务。
+    🔥 这里**没有工具清单，而且不许加回来**。
+
+    此前这份回退文案手抄了一遍工具列表，于是它是"模型能干什么"的第三份副本
+    （另两份：`agent_system.json` 的 `[工具]` 段、`Tool.description`）。副本必然漂移：
+    抄到 v3 时它已经落后一整代——没有 `create_chapter`（新建章节的唯一入口）、
+    没有 `spawn_subagent`、没有三个 goal 工具。漂移的下游表现就是答非所问：
+    提示词广告了一个 schema 里没有的工具，模型照着调、执行层拒、吃一条反思注入、再试一次。
+
+    现在不需要它有一份清单，因为**工具的名称、参数与用法本来就随 `tools` 数组逐请求递达**
+    （`Tool.to_schema()` 里的 description 比任何散文抄本都新，实测 28 个工具共 5218 字，
+    比原 `[工具]` 段更全）。回退路径要保住的只有数组里装不下的东西：
+    身份、收尾协议、以及"别拿记忆里的工具名去调"。
     """
     static = (
         "你是一个写网文的 AI 助手。核心原则：把任务真的做完，而不是尽快收尾。\n\n"
@@ -245,29 +300,11 @@ def _fallback_system_prompt(state: AgentState) -> str:
         "[节奏] 轮次不是考核指标。互相独立的查询在同一轮并行发出；"
         "但不要为了少用几轮把多个问题合并成一次模糊查询——返工比多花一轮贵。"
         "信息没齐就别收尾，也别用\"要不要我继续\"把活儿推回给用户。\n\n"
-        "[工具]\n"
-        "- read_file(path, offset, limit): 读文件。L1 JSON 自动解析为摘要\n"
-        "- write_file(path, content): 全量覆盖写入\n"
-        "- edit_file(path, old_string, new_string): 精准替换(old_string必须唯一匹配)\n"
-        "- glob(pattern, path): 按模式查找文件（不要凭章节号猜章节文件名，文件名由后端生成且会变）\n"
-        "- grep(pattern, glob_pattern): 文本搜索\n"
-        "- search_chapters(query, limit): 按关键词逐章检索正文（默认凑满 5 章就停手，"
-        "停手时「没有更多」不成立；精确匹配，不是语义搜索）\n"
-        "- extract_chapter_l1(chapter_id): 提取章节 L1 摘要\n"
-        "- deslop_chapter(chapter_id): AI 味自检清单(疑似AI味用词/弱化副词/章末总结体/书面语)\n"
-        "- reverse_import(chapter_range): 逆向导入已有章节\n"
-        "- scan_market(...): 扫榜分析市场趋势\n"
-        "- write_short_story(...): 触发短篇写作流程\n"
-        "- analyze_structure(chapter_range): 跨章节聚合分析\n"
-        "- task_done(summary): 完成后调用,宣告本轮结束\n\n"
+        "[工具] 本次请求随附的 tools 定义就是你能用的全部工具：名称、参数、什么时候用"
+        "都以它为准。**不要调用没有列出的工具**，也不要把工具用法写进回复里。\n\n"
         "[数据优先级] L1 > L2 > 原文。创作/续写才读原文,且只读尾部。\n\n"
         "[输出约束] 禁止在回复中使用任何表情符号、emoji、颜文字。仅使用纯文本表达。\n\n"
-        "[推荐流程]\n"
-        "新书: read_file(refs/writing-workflow.md) → Phase1→5\n"
-        "续写: read_file(tracking/context.md)+角色状态 → 正文 → deslop_chapter → edit修复\n"
-        "大修: read原文 → deslop_chapter → edit逐个修复 → 再自审\n"
-        "写作规则/参考: 按需 read_file(rules/xxx.json) / read_file(refs/xxx.md)\n"
-        "写完后必须: deslop_chapter自检 + write_file+extract_chapter_l1同一轮"
+        "[收尾] 任务真正完成后调用 task_done 宣告本轮结束；没做完就别收尾。"
     )
 
     return static
@@ -801,7 +838,7 @@ async def agent_node(state: AgentState, runtime,
     # 构建消息
     static_system = _build_system_prompt(state)
     # 动态上下文全量加载（位于 history 之后，不破坏前缀缓存）
-    dynamic_context = _build_dynamic_context(state)
+    dynamic_context = await _build_dynamic_context(state)
 
     # 🔥 统一消息构建：conversation_history 承载多轮上下文（含 agent 上轮的
     # 文本提问），用户回复作为 🔴 当前指令注入 → 动态上下文/锚点实时刷新。

@@ -75,6 +75,12 @@ class EventType:
     TOOL_CALL = "tool/call"
     TOOL_RESULT = "tool/result"
     GOAL_CHANGE = "goal/change"
+    # 某条垂直能力的 L2 正文被装载/卸下（`use_capability` 唯一写入方）。
+    # 它进事实源而不是进内存字典，理由与 goal 同构：**激活状态必须跨轮活着**。
+    # 工具轮的中间消息不进 `conversation_history`（那是"根治工具结果污染"那次改造），
+    # 于是正文在下一轮就没了 —— 而"我正在写短篇"这件事恰恰要一直生效，
+    # 否则模型会在第 4 轮悄悄改用长篇的续写流程，作者看到的是"写着写着调子变了"。
+    CAPABILITY_CHANGE = "capability/change"
     # 系统提示一等事件（取代"塞进正文流的 roundless push_content"，P3 解）。
     # 与 notices.py 的"外部环境变化通知"不是一回事：那个是给**模型**看的
     # 项目文件变化（项目级 jsonl + 消费游标），这个是给**作者**看的系统话术。
@@ -387,6 +393,16 @@ class SessionEventLog:
         data: Dict[str, Any] = {"op": op, "goal_id": goal_id}
         data.update(fields)
         return self.append(EventType.GOAL_CHANGE, data)
+
+    def record_capability_change(self, op: str, capability_id: str) -> int:
+        """记录能力正文的装载/卸下（capability/change）。
+
+        op ∈ activate / release；`capabilities.fold_active_capabilities` 据此派生
+        "当前开着哪几条"，与 goal 一样是纯函数派生，没有第二份可变状态。
+        """
+        return self.append(EventType.CAPABILITY_CHANGE, {
+            "op": op, "capability_id": capability_id,
+        })
 
     def record_session_title(self, title: str) -> int:
         return self.append(EventType.SESSION_TITLE, {"title": _clip(title, 200)})

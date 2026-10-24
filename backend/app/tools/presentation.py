@@ -254,7 +254,26 @@ def _reverse_import(args, result):
 
 
 def _write_short_story(args, result):
-    return Presentation(KIND_CHECK, "生成了一篇样章草稿")
+    """它给的是**类型规格与逐段字数**，不是草稿。
+
+    这句原本写"生成了一篇样章草稿" —— 而该函数一次模型都不调、只拼字符串，
+    从来没有产出过任何正文。作者看到"已生成草稿"却翻不到稿子，
+    是本仓清点过的那类失效（呈现替系统下了一个它没做过的结论）。
+    """
+    label = str((getattr(result, "data", None) or {}).get("story_type") or "").strip()
+    return Presentation(KIND_CHECK, f"定了短篇的类型规格{f'（{label}）' if label else ''}")
+
+
+def _use_capability(args, result):
+    """装载/卸下某条能力的说明书。
+
+    画成一档"读"，因为它真的只是把一段说明取进上下文，不动盘。
+    `release=true` 那条走另一句：作者看见"卸下"才知道调子为什么会变。
+    """
+    cid = str(args.get("capability_id") or "").strip() or "某条能力"
+    if args.get("release"):
+        return Presentation(KIND_READ, f"收起了「{cid}」的说明书")
+    return Presentation(KIND_READ, f"取来「{cid}」的说明书")
 
 
 def _goal_change(args, result):
@@ -300,6 +319,7 @@ PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "read_goal": _read_goal,
     "read_chapter_version_diff": _read_version_diff,
     "read_asset_version_diff": _read_asset_diff,
+    "use_capability": _use_capability,
     "query_job": _query_job,
     "grep": _grep,
     "glob": _glob,

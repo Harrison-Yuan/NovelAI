@@ -303,16 +303,19 @@ def test_debt_is_scoped_per_work(book, tmp_path):
 
 
 def test_the_debt_section_is_mounted_where_the_model_will_see_it():
-    """改造前它是"注册了但没挂"的一段：每章记债、每轮白记。"""
+    """改造前它是"注册了但没挂"的一段：每章记债、每轮白记。
+
+    挂载清单现在由 resident 能力声明（v3），所以这里断的是运行时那份清单本身，
+    而不是 `agent_node` 里某个函数恰好写过的那个字面量。
+    """
+    from app.prompt_registry import get_prompt_registry
     from app.prompt_registry.providers import BUILTIN_SECTIONS
 
     registered = {sid for sid, _ in BUILTIN_SECTIONS}
     assert "quality_debt" in registered
 
-    source = (APP / "langgraph_agent" / "nodes" / "agent_node.py").read_text(encoding="utf-8")
-    optional = source.split("optional = [", 1)[1].split("]", 1)[0]
-    assert '"quality_debt"' in optional, (
-        "quality_debt 没进 optional 清单：模型继续一个字都看不到"
+    assert "quality_debt" in get_prompt_registry().mounted_context_sections(), (
+        "quality_debt 没进挂载清单：模型继续一个字都看不到"
     )
 
 

@@ -225,7 +225,11 @@ async def extract_chapter_l1(
 
 extract_chapter_l1_tool = Tool(
     name="extract_chapter_l1",
-    description="提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。",
+    description=(
+        "提取/补全章节的 L1 结构化摘要。当章节缺少 L1 数据时使用此工具进行按需提取。"
+        "返回的 detailed_summary 就是这一章的可用摘要——回答「这一章写了什么」拿它就够，"
+        "不必再回去读原文。"
+    ),
     category=ToolCategory.INSPECT,
     parameters=[
         ToolParameter(name="chapter_id", type=ParameterType.STRING,

@@ -69,6 +69,8 @@ spawn_subagent_tool = Tool(
         "产出什么格式。可以在一次回复里并行发出多个 spawn_subagent。"
         "你拿到的是它的最终结论；它的完整过程（读了什么、改了什么、为什么失败）"
         "单独存成一条会话，作者可随时展开查看。"
+        "与 submit_job 的分界是**执行者要不要思考**：要边读边判断、要改动文件、"
+        "本身就是一整轮活的，委派；跑一段写死的流程、你只要最后结果的，进后台队列。"
     ),
     category=ToolCategory.RUN,
     risk_level=RiskLevel.HIGH,

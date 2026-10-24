@@ -1,18 +1,33 @@
-"""
-短篇入口工具 — 触发短篇写作流程
+"""短篇**类型规格**工具 — 只算确定性的一小块。
 
-对标 oh-story-claudecode 的 /story-short-write skill。
-与长篇写作分离，因为短篇的节奏/结构/反转逻辑完全不同。
+v2 之前它叫"触发短篇写作流程"，实际是**一份约 40 行的 markdown 说明书**：
+单曲线结构、该读哪四份参考、自检清单，全都作为工具返回值吐给模型。那带来三个
+已经付过账的问题：
 
-核心功能：
-1. 确认短篇类型（虐文/爽文/悬疑/日常）
-2. 加载短篇特有的节奏和对话参考
-3. 引导 Agent 按单曲线结构写作
+1. 它是能力的 L2 说明书的第二份副本 —— 第一份在 `prompts/capabilities/short-story.json`
+   （v2 起）。副本必然漂，而漂了的说明书会让模型按上一版结构写这一版要求的稿。
+2. "触发流程"这个说法名不副实：本函数一次模型都不调、不渲染任何 prompt，
+   它只是拼字符串。把它读成流程入口的模型会以为调用它之后短篇就开始写了。
+3. `category` 标成 INSPECT 却自称流程入口，于是它既不受执行侧的 RUN 语义约束，
+   也不像一个查询工具。
+
+现在它只做**算得准、记不住**的那件事：类型 → 情绪目标 / 结尾基调，
+以及给定字数 → 五段各自该写多少字。结构与自检清单归能力正文（按需装载），
+细则归 `refs/short-writing-workflow.md`（L3，正文点名时才读）。
+
+顺带修一个真实在跑的错：`STORY_TYPE_GUIDE` 的键是 `abuse/revenge/suspense/romance`，
+而暴露给模型的参数说明曾经写"（如 知乎盐言/番茄短篇/普通短篇）"—— 照那句填的
+`story_type` 永远查不中表，函数每次都退化成"请先确认类型"。类型清单现在写进
+`enum`，填错在参数层就被拒，而不是一路走完再回一句空话。
 """
 
 from typing import Optional
-from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
+
 from app.core.logging_config import get_logger
+from app.tools.base import (
+    Tool, ToolParameter, ToolResult, ToolCategory, RiskLevel,
+    ParameterType, ok, fail, ErrorCode,
+)
 
 logger = get_logger(__name__)
 
@@ -23,95 +38,101 @@ STORY_TYPE_GUIDE = {
     "romance": {"label": "甜宠/日常", "emotion_target": "治愈满足", "ending_tone": "甜≥6"},
 }
 
+#: 单曲线五段的配比（%）。与能力正文里那一条是同一份判据的**算术**部分，
+#: 改动时必须同步 —— 所以这里只留配比，各段"写什么"一律不重复。
+SINGLE_CURVE_RATIO = (
+    ("引入", 20),
+    ("铺垫", 30),
+    ("转折", 30),
+    ("引爆", 15),
+    ("收束", 5),
+)
+
+#: 未指定目标字数时按短篇惯例给的范围（字数配额段用中值算）
+DEFAULT_WORD_RANGE = (5000, 20000)
+
+
+def _word_quota(total_words: int) -> list:
+    """按配比切字数。收束至少 100 字，其余按余量分配后取整。"""
+    quota = []
+    for name, ratio in SINGLE_CURVE_RATIO:
+        quota.append({"stage": name, "words": max(100, int(total_words * ratio / 100))})
+    return quota
+
 
 async def write_short_story(
     story_type: Optional[str] = None,
     word_count_target: Optional[int] = None,
     **kwargs
 ) -> ToolResult:
-    """短篇写作入口
+    """给出本次短篇的类型规格与逐段字数配额。
 
     Args:
-        story_type: 短篇类型（abuse/revenge/suspense/romance）
-        word_count_target: 目标字数
+        story_type: abuse / revenge / suspense / romance 之一
+        word_count_target: 目标字数（缺省按 5000-20000 的中值给配额）
     Returns:
-        ToolResult 包含短篇写作框架和参考
+        ToolResult：规格表 + 逐段字数。**不含**结构说明与自检清单（那在能力正文里）
     """
-    try:
-        guide = STORY_TYPE_GUIDE.get(story_type or "", {})
-
-        lines = [
-            "## ✍️ 短篇写作框架",
-            "",
-            "### 📋 第一步：确认短篇类型",
-        ]
-        if guide:
-            lines.append(f"- 类型: {guide['label']}")
-            lines.append(f"- 情绪目标: {guide['emotion_target']}")
-            lines.append(f"- 结尾情绪强度: {guide['ending_tone']}")
-        else:
-            lines.append("请先确认类型：虐文(abuse) / 爽文(revenge) / 悬疑(suspense) / 甜宠(romance)")
-
-        lines.extend([
-            f"- 目标字数: {word_count_target or '5000-20000字（短篇）'}",
-            "",
-            "### 📖 第二步：加载短篇写作参考",
-            "用 read_file 加载以下参考文档：",
-            "- `refs/short-writing-workflow.md` — 短篇结构/节奏要求",
-            "- `refs/reversal-toolkit.md` — 反转设计（认知反转为核心）",
-            "- `refs/hooks-paragraph.md` — 段落级钩子（短篇更依赖微钩子）",
-            "- `refs/dialogue-mastery.md` — 对话技巧（短篇对话密度更高）",
-            "",
-            "### 🏗️ 第三步：按单曲线结构执行",
-            (
-                "引入(20%) → 铺垫(30%) → 转折(30%) → 引爆(15%) → 收束(5%)"
-            ),
-            "- 引入：展示初始平衡状态（不正常的正常）",
-            "- 铺垫：逐步加压，每300字至少1个小冲突",
-            "- 转折：认知反转——让读者重新理解前面的一切",
-            "- 引爆：情绪峰值（所有线索在此聚拢）",
-            "- 收束：情绪落点（动作/对话/画面，禁止总结）",
-            "",
-            "### ✅ 第四步：自检",
-            "- [ ] 每300字有小冲突？",
-            "- [ ] 虐点间隔≤30%？",
-            "- [ ] 最大爽点/转折在70-85%？",
-            "- [ ] 结尾有情绪落点（不是总结）？",
-            "- [ ] 用 deslop_chapter 做 AI 味自检？",
-            "",
-            "---",
-            "**进入短篇模式**：请加载参考文档后，按单曲线结构开始创作。",
-            "节奏密集，反转一次就够了，结尾要有明确的情绪落点。",
-        ])
-
-        return ToolResult(
-            success=True,
-            data={
-                "story_type": story_type,
-                "word_count_target": word_count_target,
-                "structure": "single_curve",
-            },
-            message="\n".join(lines),
+    key = (story_type or "").strip().lower()
+    guide = STORY_TYPE_GUIDE.get(key)
+    if guide is None:
+        return fail(
+            "story_type 必须是 abuse / revenge / suspense / romance 之一"
+            f"（收到的是 {story_type!r}）。",
+            ErrorCode.INVALID_INPUT,
         )
 
-    except Exception as e:
-        logger.error(f"❌ write_short_story 失败: {e}", exc_info=True)
-        return ToolResult(success=False, error=f"短篇写作入口错误: {str(e)}")
+    low, high = DEFAULT_WORD_RANGE
+    total = int(word_count_target) if word_count_target else (low + high) // 2
+    if total <= 0:
+        return fail(f"word_count_target 必须是正整数（收到 {word_count_target!r}）",
+                    ErrorCode.INVALID_INPUT)
+
+    lines = [
+        f"类型: {guide['label']}（{key}）",
+        f"情绪目标: {guide['emotion_target']}",
+        f"结尾基调: {guide['ending_tone']}",
+        f"目标字数: {total}" + ("" if word_count_target else "（未指定，按短篇惯例中值）"),
+        "逐段字数配额（单曲线 20/30/30/15/5）:",
+    ]
+    quota = _word_quota(total)
+    for item in quota:
+        lines.append(f"  - {item['stage']}: 约 {item['words']} 字")
+    lines.append("结构与自检清单在已装载的短篇说明里；细则见 refs/short-writing-workflow.md。")
+
+    return ok(
+        data={
+            "story_type": key,
+            "word_count_target": total,
+            "structure": "single_curve",
+            "stage_quota": quota,
+        },
+        message="\n".join(lines),
+    )
 
 
 write_short_story_tool = Tool(
     name="write_short_story",
     description=(
-        "触发短篇写作流程。帮助作者写几百到两万字的短篇（知乎盐言/番茄短篇）。"
-        "用于短篇场景，与长篇写作工具分离。"
-        "引导Agent按短篇特有的单曲线结构、密集节奏、情绪标记系统进行创作。"
+        "取本次短篇的**类型规格与逐段字数配额**：给定类型（abuse 虐/revenge 爽/"
+        "suspense 悬疑/romance 甜）与目标字数，返回情绪目标、结尾基线和五段各写多少字。"
+        "这是算数，不是流程入口 —— 短篇的结构判据与自检清单在能力正文里，"
+        "先用 use_capability(capability_id='short-story') 装载它，再来这里取配额；"
+        "只调本工具不会开始写短篇。"
     ),
-    category=ToolCategory.INSPECT,
+    category=ToolCategory.READ,
+    risk_level=RiskLevel.LOW,
     parameters=[
-        ToolParameter(name="story_type", type=ParameterType.STRING,
-                      description="短篇类型（如 知乎盐言/番茄短篇/普通短篇）", required=False),
-        ToolParameter(name="word_count_target", type=ParameterType.INTEGER,
-                      description="目标字数", required=False),
+        ToolParameter(
+            name="story_type", type=ParameterType.STRING, required=True,
+            enum=["abuse", "revenge", "suspense", "romance"],
+            description="短篇类型：abuse=虐文/追妻火葬场，revenge=爽文/复仇打脸，"
+                        "suspense=悬疑惊悚，romance=甜宠日常",
+        ),
+        ToolParameter(
+            name="word_count_target", type=ParameterType.INTEGER, required=False,
+            description="目标字数（正整数）。不传则按 5000-20000 的中值分配五段",
+        ),
     ],
     function=write_short_story,
 )

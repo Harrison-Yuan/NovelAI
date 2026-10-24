@@ -310,6 +310,19 @@ def create_app() -> FastAPI:
             from app.tools.loader import auto_load_tools
             tool_count = auto_load_tools()
             logger.info(f"✅ 工具系统初始化完成，共加载 {tool_count} 个工具")
+
+            # 🔥 能力表与工具面必须严丝合缝（启动期不变量，不在每次渲染时判）。
+            # 不套 try/except，与上面那条工具装载同一个立场：这条检查的存在理由就是
+            # "提示词广告了一个调不动的东西"——而那件事静默发生时，症状是 agent 答非所问，
+            # 是最难查的一种降级。工具名与 `prompts/capabilities/*.json` 里声明的名字
+            # 对不上（幽灵），或注册了却没有任何一条能力引导模型去用它（孤儿），都在这里打断启动。
+            from app.prompt_registry import get_prompt_registry
+            from app.tools.registry import get_tool_registry
+
+            get_prompt_registry().validate_capability_surface(
+                {t.name for t in get_tool_registry().list_tools() if t.function}
+            )
+            logger.info("✅ 能力面校验通过：能力声明的工具 = 注册表装载的工具")
         else:
             logger.info("gateway 角色：跳过本地工具装配（网关不碰作品目录）")
 

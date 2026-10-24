@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -51,7 +50,16 @@ def _cursor_path(project_path: Path) -> Path:
 
 
 def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="milliseconds")
+    """**带偏移**的本机现在（走 `app/core.clock` 那个唯一产地）。
+
+    原先这里是 `datetime.now().isoformat()` —— naive 本地，落进文件后"是哪个钟读出来的"
+    就永久说不清了，也正是它与 `tracking/*.md` 那两个 UTC 值凑成三个口径的原因之一。
+    ⚠️ **旧记录不改**：它们是 naive 本地，`render_notices` 截前 16 字之后与新的带偏移记录
+    显示成同一个墙上时钟，所以两种混在一起读不出矛盾。**只往前走**。
+    """
+    from app.core.clock import now
+
+    return now().isoformat(timespec="milliseconds")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -154,7 +162,12 @@ def mark_consumed(project_path: Path, seq: int, consumer: str = DEFAULT_CONSUMER
 
 
 def render_notices(records: List[Dict[str, Any]]) -> str:
-    """把通知渲染为注入文本（📌 外部环境变化区块）"""
+    """把通知渲染为注入文本（📌 外部环境变化区块）
+
+    标题里就说明白这些 `[时刻]` 是哪个钟：这一整块进的是动态上下文，与「## 本轮时刻」
+    同轮出现，读者必须能把它和那个钟对上号。改前这里什么都不说，于是同一份请求里
+    摆着 naive 本地（这块）与 UTC（`tracking/*.md`）两种口径、只有一份带标注。
+    """
     if not records:
         return ""
     lines = []
@@ -167,7 +180,7 @@ def render_notices(records: List[Dict[str, Any]]) -> str:
         if summary:
             line += f"（{summary}）"
         lines.append(line)
-    return "## 📌 外部环境变化\n" + "\n".join(lines)
+    return "## 📌 外部环境变化（下列时刻均为作者本机时钟）\n" + "\n".join(lines)
 
 
 # ═══════════════════════════════════════════════════════════════

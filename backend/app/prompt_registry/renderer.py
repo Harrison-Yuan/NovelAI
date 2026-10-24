@@ -24,6 +24,28 @@ _jinja_env = SandboxedEnvironment(
 )
 
 
+def build_template_vars(context: TemplateContext) -> dict:
+    """显式字段 + extra 合并成**一个**字典。
+
+    以前这里写成 `template.render(role_definition=…, **(context.extra or {}))`：
+    调用方只要在 extra_vars 里传进一个同名字段，Python 就抛
+    "got multiple values for keyword argument"，而下面那个 except 会把
+    **未渲染的原始模板串**当结果返回。后果不是"渲染退化成原文"这么轻——
+    模型会看见成片的 `{% if delegated %}` / `{{ capability_catalog }}` 字面标记，
+    而 DeepSeek 前缀缓存按字节匹配，那份"模板源码"每次渲染都一样，
+    于是这个故障稳定地命中缓存、稳定地喂给模型，日志里还只有一行 ERROR。
+    合并成一个 dict 之后，同名键由调用方覆盖显式值（这是 extra_vars 的本意），
+    不再抛，也不再需要那个吞掉一切的 except。
+    """
+    vars = {
+        "capability_catalog": context.capability_catalog,
+        "capability_bodies": context.capability_bodies,
+        "context_sections": context.context_sections,
+    }
+    vars.update(context.extra or {})
+    return vars
+
+
 def render_jinja_template(template_str: str, context: TemplateContext) -> str:
     """渲染 Jinja2 模板
 
@@ -35,25 +57,12 @@ def render_jinja_template(template_str: str, context: TemplateContext) -> str:
         渲染后的文本
 
     Raises:
-        jinja2.TemplateError: 模板语法错误或渲染异常
+        jinja2.TemplateError: 模板语法错误或渲染异常。
+            这里**故意不兜底**返回原始模板串：模板坏了对模型的伤害远大于对进程的伤害，
+            宁可让调用方（agent_node._build_system_prompt）走它已有的 except 分支落到
+            回退 prompt 并记一条 ERROR，也不能把模板源码当提示词发出去。
     """
-    try:
-        template = _jinja_env.from_string(template_str)
-        rendered = template.render(
-            role_definition=context.role_definition,
-            tool_descriptions=context.tool_descriptions,
-            workflow_rules=context.workflow_rules,
-            data_priority_rules=context.data_priority_rules,
-            best_practice_rules=context.best_practice_rules,
-            context_sections=context.context_sections,
-            writing_rules=context.writing_rules,
-            **(context.extra or {}),
-        )
-        return rendered
-    except Exception as e:
-        logger.error(f"Jinja2 模板渲染失败: {e}")
-        # 渲染失败时回退到原始模板（不做变量替换）
-        return template_str
+    return _jinja_env.from_string(template_str).render(**build_template_vars(context))
 
 
 def validate_template(template_str: str) -> list[str]:

@@ -19,6 +19,7 @@
 """
 
 import ast
+import asyncio
 import json
 from pathlib import Path
 
@@ -254,15 +255,23 @@ def test_a_single_subject_line_does_not_repeat_itself(work, monkeypatch):
 def test_the_section_is_registered_and_mounted():
     """**注册 ≠ 挂载**（同一处已栽过两次：`quality_debt`、`plot_phase`）。
 
-    新增一段必须同时动注册表与 `agent_node` 的注入清单，两条一起断。
+    新增一段必须同时动注册表与挂载清单，两条一起断。
+
+    挂载清单过去是 `agent_node._build_dynamic_context` 里手写的 9 项，所以这条曾经
+    去 grep 那个函数的源码。v3 起它由 resident 能力在 `prompts/capabilities/*.json`
+    的 `context_sections` 里声明、经 `PromptRegistry.mounted_context_sections()` 取出 ——
+    于是判据从"源码里有没有这行字"升级成"运行时拿到的清单里有没有它"，
+    前者会因为改名而假失败、因为注释而假通过，后者两样都不会。
     """
     from app.prompt_registry.providers import BUILTIN_SECTIONS
+    from app.prompt_registry import get_prompt_registry
 
     registered = {sid for sid, _ in BUILTIN_SECTIONS}
     assert "foundation" in registered, "只注册不挂载：算得再准模型也一个字看不到"
 
-    source = (APP / "langgraph_agent" / "nodes" / "agent_node.py").read_text(encoding="utf-8")
-    assert '"foundation",' in source, "注入清单里没有它 —— 这段永远进不了上下文"
+    assert "foundation" in get_prompt_registry().mounted_context_sections(), (
+        "注入清单里没有它 —— 这段永远进不了上下文"
+    )
 
 
 def test_the_unreadable_line_tells_the_model_where_the_content_is(work, monkeypatch):
@@ -316,7 +325,7 @@ def test_the_section_reaches_the_dynamic_context_of_a_real_turn(work, monkeypatc
     monkeypatch.setattr(
         "app.langgraph_agent.run_context.current_project_path", lambda: work
     )
-    text = _build_dynamic_context({"core": {"novel_context": {}}})
+    text = asyncio.run(_build_dynamic_context({"core": {"novel_context": {}}}))
     assert "## 作者地基" in text, "注册了、也挂进清单了，但这一段没到模型眼前"
 
 

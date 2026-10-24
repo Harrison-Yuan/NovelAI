@@ -88,14 +88,17 @@ class CoreState(TypedDict, total=False):
     phase_intent: str  # 前瞻性: "下一步做什么"
     scenario: Optional[str]  # 场景类型
 
-    # ==================== 🔥 叙事追踪：情绪张力状态（Writing Rule Engine 驱动）====================
-    plot_phase: str              # 剧情阶段: exposition/suppression/crisis/release/aftermath
-    tension_level: int           # 情绪张力值 1-10
-    user_affinity: int           # 角色对用户好感度 0-100
-    current_conflict: str        # 当前活跃的矛盾简述
-    new_foreshadowing: List[str] # 当前会话中埋下的新伏笔列表
-    unresolved_conflict: str     # 当前未解决的矛盾或危机
-    character_hidden_state: str  # 角色当前心里真正想的（但没有说出口的内容）
+    # ==================== 叙事追踪：已整块删除 ====================
+    # 这里曾有 7 个字段（plot_phase / tension_level / user_affinity /
+    # current_conflict / new_foreshadowing / unresolved_conflict /
+    # character_hidden_state），是旧 Writing Rule Engine 的遗产。
+    # 删它们的理由不是"没人用所以可惜"，而是**它们会造假**：
+    # `plot_phase_section` 读的就是这 7 个，而全仓唯一的写入点是
+    # `create_initial_state` 里的一组常量（exposition / 张力 3 / 好感度 50 / 其余空）。
+    # 于是那段一旦挂载，就是每轮对每一本书宣称"当前处于铺垫期、角色好感度 50/100"——
+    # 一句永远不存在数据来源、却永远以事实口吻出现在上下文里的话。
+    # 「注册 ≠ 挂载」有两种坏法：挂上没人写的段（这次），和写了没人挂的段（quality_debt）。
+    # 判据是同一个：**一段注入必须有一个真的生产者**。
 
     # ==================== 事件溯源（轻量级）====================
     # 已废弃：事件溯源随 SqliteCheckpointer 退役移除（无消费方）
@@ -234,15 +237,6 @@ def create_initial_state(
             awaiting_input=False,
             phase_intent="",
             scenario=None,
-
-            # 🔥 叙事追踪：情绪张力状态
-            plot_phase="exposition",
-            tension_level=3,
-            user_affinity=50,
-            current_conflict="",
-            new_foreshadowing=[],
-            unresolved_conflict="",
-            character_hidden_state="",
         ),
         metrics=MetricsState(
             # 性能指标

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from app.core.logging_config import get_logger
 from app.prompt_registry.types import (
@@ -22,7 +22,15 @@ from app.prompt_registry.types import (
     RenderResult,
     TemplateContext,
 )
-from app.prompt_registry.providers import build_context_sections
+from app.prompt_registry.providers import BUILTIN_SECTIONS, build_context_sections
+from app.prompt_registry.capabilities import (
+    build_capability_sections,
+    check_tool_surface,
+    context_capability_ids,
+    render_resident_bodies,
+    reset_capability_index,
+    select_context_sections,
+)
 from app.prompt_registry.renderer import render_jinja_template
 
 logger = get_logger(__name__)
@@ -120,11 +128,15 @@ class PromptRegistry:
         ```json
         {
           "id": "agent.system",
-          "version": "v1",
+          "version": "v3",
+          "assembles_capabilities": true,
           ...
         }
 
-        {{ role_definition }}核心原则...
+        {% if delegated %}…{% else %}…{% endif %}
+        [核心准则] …
+        {{ capability_catalog }}
+        {{ capability_bodies }}
         ```
         """
         content = file_path.read_text(encoding="utf-8").strip()
@@ -159,7 +171,6 @@ class PromptRegistry:
             context_policy = ContextPolicy(
                 required_sections=list(cp_data.get("required_sections", [])),
                 optional_sections=list(cp_data.get("optional_sections", [])),
-                max_tokens=int(cp_data.get("max_tokens", 0)),
             )
 
         return PromptAsset(
@@ -168,6 +179,7 @@ class PromptRegistry:
             task_type=str(meta.get("task_type", "general")),
             template=template,
             context_policy=context_policy,
+            assembles_capabilities=bool(meta.get("assembles_capabilities", False)),
             output_schema=meta.get("output_schema"),
             metadata=meta.get("metadata", {}),
         )
@@ -175,6 +187,117 @@ class PromptRegistry:
     # ═══════════════════════════════════════════════════════
     # 渲染 — 核心方法
     # ═══════════════════════════════════════════════════════
+
+    def _assemble_capabilities(self):
+        """编译能力面：(L1 目录文本, 能力表)。
+
+        与 `_load_asset` 分开的理由：能力表跨资产（它要读所有 `task_type=capability`
+        的资产），而 render 只面对单个资产。放在 render 里会让"渲染某条能力的正文"
+        这件事看起来像在渲染整张能力表。
+        """
+        return build_capability_sections(list(self._assets.values()))
+
+    def mounted_context_sections(
+        self, active_capability_ids: Optional[List[str]] = None
+    ) -> List[str]:
+        """本轮该注入哪些上下文段：resident 能力 ∪ 已激活能力 声明的并集。
+
+        这条方法的**存在**就是为了堵一个已经踩过的坑：`_build_dynamic_context` 里
+        那份手写的 9 项清单。上下文段的产地是 BUILTIN_SECTIONS，挂载地在这里，
+        两处各写一遍就必然出现「注册了没人挂」——`chapter_context` 与 `plot_phase`
+        正是那样静默了若干个版本的。清单只能有一条来源。
+
+        ⚠️ 为什么要把 `active_capability_ids` 传进来：能力 frontmatter 的
+        `context_sections` 若只被 resident 消费，那非 resident 那几条的声明就是
+        **写了没人读的死字段** —— 那正是同一类失效换了个位置。
+        今天 resident 那条（长篇创作与修订）恰好声明了全部段，所以激活**事实上**
+        不会新增任何一段；这不等于机制可以不经测试：判据本体抽在
+        `capabilities.select_context_sections()` 里，用合成能力覆盖。
+        """
+        _catalog, caps = self._assemble_capabilities()
+        return select_context_sections(
+            caps,
+            active_capability_ids or [],
+            [sid for sid, _fn in BUILTIN_SECTIONS],
+        )
+
+    def validate_capability_surface(self, known_tools: set) -> None:
+        """启动期不变量：能力表声明的工具面 == 真实注册的工具面。
+
+        由 `main.py` 在 `auto_load_tools()` 之后调用。刻意**不**在每次渲染时判：
+        那会让 prompt 层依赖一个只有启动路径才会建立的全局状态，
+        理由与实测代价写在 `capabilities.compile_capabilities` 的注释里。
+        """
+        _catalog, caps = self._assemble_capabilities()
+        check_tool_surface(caps, known_tools)
+
+    def render_capability_body(
+        self,
+        capability_id: str,
+        delegated: bool = False,
+    ) -> Optional[str]:
+        """渲染某条能力的 L2 正文（不装进 system —— 它是要**按需递出去**的那份文本）。
+
+        两个调用方：`use_capability` 工具（首次激活，正文当工具结果递）、
+        `agent_node._build_dynamic_context`（后续轮，正文续在动态上下文里）。
+        两处必须走这同一个方法，否则同一份说明书会有两种渲染 —— 那又是两份副本，
+        而副本会漂。
+
+        ⚠️ 不接受 state：能力正文与 system 一样必须逐字静态，随轮变化的信息只有一个
+        去处（`_build_dynamic_context` 注入的 user turn）。正文里若要引用它们，写的是
+        "去看 ## 当前上下文"，不是把它们渲染进来。
+
+        找不到这条能力返回 None（调用方据实回应模型，不抛异常打断工具循环）。
+        """
+        _catalog, caps = self._assemble_capabilities()
+        for cap in caps:
+            if cap.capability_id == capability_id:
+                text = self._render_asset_text(
+                    cap.asset_id,
+                    TemplateContext(extra={"delegated": delegated}),
+                )
+                return text.strip() or None
+        return None
+
+    def known_capability_ids(self) -> List[str]:
+        """当前有哪些能力 id 可激活（供工具在模型写错名字时把正确清单回给它）。"""
+        _catalog, caps = self._assemble_capabilities()
+        return [c.capability_id for c in caps]
+
+    def resident_capability_ids(self) -> List[str]:
+        """正文常驻 system 的能力 id —— 它们不需要也不应该被装载。"""
+        _catalog, caps = self._assemble_capabilities()
+        return [c.capability_id for c in caps if c.resident]
+
+    def continuation_bodies(self, active_ids: List[str]) -> List[str]:
+        """已激活能力里、这一轮该由动态上下文续上正文的那些正文。
+
+        一次调用做完两步（挑掉 resident + 渲染），调用方只交出"当前开着哪几条"：
+        resident 那半是注册表内部事实，让它穿到 agent_node 去判断就又长出一处判据。
+        """
+        _catalog, caps = self._assemble_capabilities()
+        return [
+            text
+            for text in (
+                self.render_capability_body(cid)
+                for cid in context_capability_ids(caps, active_ids)
+            )
+            if text
+        ]
+
+    def _render_asset_text(self, asset_id: str, template_vars: TemplateContext) -> str:
+        """渲染单份资产的正文（用给定的变量集，不再叠加能力装配）。
+
+        resident 能力的正文走这条路：它需要同一套 Jinja 变量（`delegated` 旗标），
+        但不需要再套一层目录/正文 —— 那会变成自我引用。
+        """
+        asset = self._assets.get(asset_id)
+        if asset is None:
+            raise KeyError(
+                f"能力正文引用的资产 '{asset_id}' 未注册；"
+                f"已注册: {sorted(self._assets.keys())}"
+            )
+        return render_jinja_template(asset.template, template_vars)
 
     def render(
         self,
@@ -214,25 +337,26 @@ class PromptRegistry:
             if dropped:
                 warnings.append(f"必需的上下文段缺失: {', '.join(dropped)}")
 
-        # 2. 写作规则改按需读取：不再自动注入 system prompt。
-        #    LLM 按需 read_file("rules/xxx.json") 拉取（走 refs/rules 白名单通道）。
-        writing_rules_text = ""
+        # 2. 装配能力面（由资产自己的 frontmatter 声明是否装配）
+        catalog = ""
+        bodies = ""
+        if asset.assembles_capabilities:
+            catalog, caps = self._assemble_capabilities()
+            # 正文用的变量集 = 本次渲染的基线变量（含 delegated 旗标），但不含
+            # catalog/bodies 本身：能力正文里再嵌一份目录就是把同一句话说两遍。
+            body_vars = TemplateContext(
+                context_sections=context_text,
+                extra=extra_vars or {},
+            )
+            bodies = render_resident_bodies(caps, lambda aid: self._render_asset_text(aid, body_vars))
 
         # 3. 构建模板变量
+        #    写作规则从来不是变量注入：它由模型按需 read_file("rules/xxx.json") 拉取
+        #    （走 refs/rules 白名单通道），此前挂着的 writing_rules 恒为空串。
         template_vars = TemplateContext(
-            role_definition=(
-                "你是这本小说的创作 Agent。核心职责：理解用户需求、按需读取项目数据、"
-                "创作与修改小说章节。你拥有完整的对话历史，直接理解上下文，"
-                "需要更多信息时用工具按需读取文件。"
-            ),
-            tool_descriptions=extra_vars.get("tool_descriptions", "") if extra_vars else "",
-            workflow_rules=(
-                "核心原则：每轮工具循环=一次API调用，用最少轮次完成任务。"
-            ),
-            data_priority_rules=extra_vars.get("data_priority_rules", "") if extra_vars else "",
-            best_practice_rules=extra_vars.get("best_practice_rules", "") if extra_vars else "",
+            capability_catalog=catalog,
+            capability_bodies=bodies,
             context_sections=context_text,
-            writing_rules=writing_rules_text,
             extra=extra_vars or {},
         )
 
@@ -272,4 +396,5 @@ def reset_prompt_registry() -> None:
     """重置注册中心（用于测试或重载）"""
     global _registry
     _registry = None
+    reset_capability_index()
     logger.info("🔄 Prompt Registry 已重置")

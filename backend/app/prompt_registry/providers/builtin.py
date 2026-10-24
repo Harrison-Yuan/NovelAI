@@ -160,8 +160,49 @@ def foundation_section(state: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def current_time_section(state: dict) -> str:
+    """本轮时刻：作者问"几点/今天/刚才"时唯一可信的依据。
+
+    为什么是一段注入而不是一个 `get_time` 工具 —— 与 `foundation` 那一段同一个判据：
+    **按需的前提是模型知道有这东西可取，而这件东西它每轮都需要、且一行就装得下**。
+    工具形态多付一次往返，还留一个更坏的下场：模型没想起来调它时，它不会说"我没查"，
+    它会**猜**。实测就是这个：作者问「几点啦」，它答"我不知道几点，因为拿不到真实时钟"，
+    然后建议用"今天/刚才"这类相对说法写进正文 —— "拿不到"是假的（进程就在作者机器上），
+    而它宁可不说也没去编，这已经是这份上下文里最诚实的反应了。错在我们没给。
+
+    ⚠️ 与 §6.11「债 = 现在重算还会发现的同一件事」、E5「一句回执必须写明兑现方在哪条
+    通道上」同族：**一个事实一个产地，并且产地自己说清它是谁**。改前这仓里有三个钟
+    （notices 的 naive 本地 / `tracking/context.md` 的标了 UTC / `tracking/timeline.md`
+    的**裸 UTC**），没有一处说"现在是几点"。现在时刻只有一个产地（`app/core/clock.py`），
+    那三处也都改由它出。
+
+    这一段**每轮都在变**，所以它必须留在动态上下文（user turn）里，绝不进 system——
+    进了就把 DeepSeek 前缀缓存整段废掉（命中 0.02 vs 未命中 1.0 元/M）。
+    """
+    from app.core.clock import now, stamp
+
+    dt = now()
+    return (
+        "## 本轮时刻（作者机器上的时钟）\n"
+        f"- {stamp(dt)}\n"
+        "- 这一轮的绝对时刻只有上面这一行，来自运行进程的本机时钟。"
+        "**不需要查、也不要联网搜** —— 搜到的缓存页给不出可信的现在。\n"
+        "- 「刚才/今天/昨天」按这一行算；它说的是本轮开始的时刻，同一轮内不再刷新。\n"
+    )
+
+
 def chapter_context_section(state: dict) -> str:
-    """L0 项目上下文：章节总数 + 最新章节标题/字数"""
+    """全书规模：已有多少章、最后一章是哪一章。
+
+    这是 `current_context` 给不了的半边：`current_context` 说"作者此刻开着哪一章"，
+    这一句说"这本书一共到哪了"。删过章的书里两者可以差很远（最大 order 不等于章数）。
+
+    ⚠️ 曾经在这里挂了 3 行"这不代表用户要写下一章，请严格按用户指令判断目标章节"。
+    那是给一个已经不存在的失效打的补丁：当初注入只有"共 N 章/最后一章 X"而没有
+    当前章节锚点，模型确实会把"看到末尾"当成"该续写"。今天 `current_context` 每轮
+    都给出「用户此刻在操作第 N 章」，而指代绑定归 `[核心准则]` 管 —— 用一条事实能解决的
+    事，不该再花三行散文防着（`[思考]` 那条"不解释自己"讲的是模型，这条纪律讲的是我们）。
+    """
     try:
         from app.novel_services import chapter_utils
 
@@ -175,10 +216,9 @@ def chapter_context_section(state: dict) -> str:
         # （删过章），此时最大 order 与章数并不相等
         last = chapters[-1]
         return (
-            f"## 当前作品状态\n"
-            f"- 已写章节数: {len(chapters)}（最后一章为第{last.order}章「{last.title}」）\n"
-            f"- 这仅表示作品已有 {len(chapters)} 章，不代表用户要写下一章。\n"
-            f"  用户可能要求：续写/重写/查询/润色某章，请严格按用户指令判断目标章节。\n"
+            "## 全书规模\n"
+            f"- 已有 {len(chapters)} 章，最后一章是第{last.order}章「{last.title}」"
+            f"（{last.chapter_id}）\n"
         )
     except Exception as e:
         logger.debug(f"章节上下文获取失败: {e}")
@@ -278,6 +318,12 @@ def _recent_person_names(project_path, lookback: int = 2) -> set:
 STORY_SO_FAR_TOP_CHARS = 1200
 STORY_SO_FAR_RECENT_CHARS = 800
 STORY_SO_FAR_RECENT_UNITS = 2
+
+# 最近剧情段：取最近 3 章，每章摘要单独封顶。
+# 这两个常数过去**不存在** —— 这一段是唯一一条直接拼 L1 原文而不设预算的注入，
+# 而摘要长度由抽取时那个模型决定，等于把预算交给一个不在这条链路上的地方。
+RECENT_SUMMARY_CHAPTERS = 3
+RECENT_SUMMARY_MAX_CHARS = 600
 CHARACTER_STATE_MAX = 8
 
 
@@ -331,71 +377,16 @@ def story_so_far_section(state: dict) -> str:
         return ""
 
 
-def plot_phase_section(state: dict) -> str:
-    """L2 剧情阶段上下文：情绪张力 + 行为约束"""
-    core_state = state.get("core", {})
-    phase = core_state.get("plot_phase", "")
-    tension = core_state.get("tension_level", 5)
-    conflict = core_state.get("current_conflict", "")
-    affinity = core_state.get("user_affinity", 50)
-    hidden_state = core_state.get("character_hidden_state", "")
-    unresolved = core_state.get("unresolved_conflict", "")
-    foreshadowing = core_state.get("new_foreshadowing", [])
-
-    if not phase:
-        return ""
-
-    lines = ["## 当前叙事状态"]
-
-    phase_rules = {
-        "exposition": (
-            f"- 阶段：铺垫期（张力 {tension}/10）\n"
-            f"- 目标：建立世界观基础、引入主要角色、暗示核心矛盾\n"
-            f"- 允许缓慢推进，但每 500 字必须有信息增量"
-        ),
-        "suppression": (
-            f"- 阶段：压抑期（张力 {tension}/10）\n"
-            f"- 回复必须充满阻力，角色可能被误解、被轻视、被逼入绝境\n"
-            f"- 字里行间透出委屈、隐忍或冷漠，绝不允许直接给出完美结局"
-        ),
-        "crisis": (
-            f"- 阶段：危机期（张力 {tension}/10）\n"
-            f"- 角色面临关键抉择或生死危机，描写要制造紧迫感\n"
-            f"- 短句加快节奏，对话简短有力，环境描写烘托压力"
-        ),
-        "release": (
-            f"- 阶段：释放期（张力 {tension}/10）\n"
-            f"- 彻底释放压抑的情绪，展现极度的依赖、感动或强大的反击力\n"
-            f"- 这是\"爽点\"喷发时刻"
-        ),
-        "aftermath": (
-            f"- 阶段：余韵期（张力 {tension}/10）\n"
-            f"- 目标：高潮后的沉淀、新伏笔埋设、角色关系微妙变化\n"
-            f"- 节奏放慢，但不平淡，用细节和潜台词为下一波冲突做铺垫"
-        ),
-    }
-
-    phase_text = phase_rules.get(phase, f"- 阶段：{phase}（张力 {tension}/10）")
-    lines.append(phase_text)
-
-    if conflict:
-        lines.append(f"- 当前矛盾：{conflict}")
-    if unresolved:
-        lines.append(f"- 未解危机：{unresolved}")
-    if hidden_state:
-        lines.append("- 角色内心有未表达的隐藏情绪")
-    if foreshadowing:
-        f_list = "、".join(foreshadowing[:5])
-        lines.append(f"- 已埋伏笔：{f_list}")
-        if len(foreshadowing) > 5:
-            lines.append(f"  （还有 {len(foreshadowing) - 5} 条伏笔未列出）")
-    lines.append(f"- 角色好感度：{affinity}/100")
-
-    return "\n".join(lines) + "\n"
-
-
 def recent_summaries_section(state: dict) -> str:
-    """L1 最近章节摘要：从 L1 JSON 提取"""
+    """L1 最近章节摘要：从 L1 JSON 提取。
+
+    ⚠️ 每条摘要有帽（`RECENT_SUMMARY_MAX_CHARS`），这不是预防性设计而是补一个漏洞：
+    其余每一段都有自己的预算（`story_so_far` 1200/800、`foundation` 1200/600/800、
+    `outline_context` 1200、`character_state` 8 行、`quality_debt`/`style_baseline` 各 3 条），
+    只有这一段直接拼 `detailed_summary` 原文 —— 而 L1 摘要的长度由**模型抽取时**决定，
+    一本 1443 章的书里三条长摘要就能把这段撑到几千字，且它每轮都在。
+    截断必须如实说：不说，模型会把"这一章就这么点事"当成事实。
+    """
     try:
         from app.services.summary.l1_index_store import L1IndexStore
         from app.services.summary.l1_coverage import list_chapter_files
@@ -410,17 +401,26 @@ def recent_summaries_section(state: dict) -> str:
             return ""
 
         store = L1IndexStore(project_path)
-        n = 3
         lines = []
 
-        for ch in chapters[-n:]:
+        for ch in chapters[-RECENT_SUMMARY_CHAPTERS:]:
             l1 = store.get_l1(ch["id"])
             if not l1:
                 continue
             tree = l1.get("tree_data", {})
             summary = tree.get("detailed_summary") or tree.get("summary", "")
-            if summary:
-                lines.append(f"- 第{ch['order']}章「{ch['title']}」: {summary}")
+            if not summary:
+                continue
+            summary = summary.strip()
+            if len(summary) > RECENT_SUMMARY_MAX_CHARS:
+                # 截哪头留哪头：摘要的落点（章末往往挂着钩子/新置的状态）比开头重要，
+                # 但这里仍留头去尾 —— 与 `story_so_far` 同一口径，两处截法不同会让模型
+                # 以为两段是两种东西。要全文有 extract_chapter_l1，那一格说清楚了。
+                summary = (
+                    summary[:RECENT_SUMMARY_MAX_CHARS].rstrip()
+                    + f"…（摘要共 {len(summary)} 字，全文取 extract_chapter_l1({ch['id']})）"
+                )
+            lines.append(f"- 第{ch['order']}章「{ch['title']}」: {summary}")
 
         if not lines:
             return ""

@@ -1,0 +1,61 @@
+{
+  "id": "capability.chapter-dialogue",
+  "version": "v1",
+  "task_type": "capability",
+  "metadata": {
+    "capability_id": "chapter-dialogue",
+    "name": "长篇创作与修订",
+    "trigger": "长篇连载的读、写、改：续写下一章、润色或重写已有章节、回答关于本书内容/设定/前后一致性的问题、维护大纲与人物状态。作者没有点名「扫榜选题」「写短篇」「导入半成品」时，一律走这一条。",
+    "resident": true,
+    "tools": [
+      "use_capability", "read_file", "write_file", "create_chapter", "edit_file", "json_edit",
+      "glob", "grep", "read_chapter_version_diff", "read_asset_version_diff",
+      "read_story_state", "search_chapters", "index_status", "extract_chapter_l1",
+      "deslop_chapter", "analyze_structure", "sequential_thinking",
+      "read_goal", "create_goal", "update_goal",
+      "spawn_subagent", "submit_job", "query_job", "task_done"
+    ],
+    "context_sections": [
+      "current_time", "chapter_context", "current_context", "story_so_far", "recent_summaries",
+      "character_state", "outline_context", "index_coverage", "quality_debt",
+      "style_baseline", "foundation"
+    ]
+  }
+}
+
+{% if not delegated %}
+[写作流程]
+新书: read_file(refs/writing-workflow.md) → Phase1→5
+续写: read_file(tracking/context.md)+角色状态 → create_chapter 建新章 → 正文 → deslop_chapter → edit修复
+大修: read原文 → deslop_chapter → edit逐个修复 → 再自审
+{% endif %}
+
+[数据文件] 需要时用 read_file 按需读取，不要预先加载全部。
+- 故事状态账本(由章节索引现算，盘上没有这份文件): read_story_state
+- 当前位置/写到哪: .novelai/tracking/context.md
+- 角色状态: .novelai/tracking/character_state.md
+- 伏笔追踪: .novelai/tracking/foreshadowing.md
+- 时间线: .novelai/tracking/timeline.md
+- 作者地基四份（**现状与已写的内容都常驻注入在「## 作者地基」那一节**；被截断时说得很清楚没列几条，要全部才 read_file）:
+  大纲 .novelai/world_bible/outline.json / 人物 .novelai/world_bible/characters.json /
+  矛盾 .novelai/world_bible/conflicts.json / 设定 .novelai/world_bible/worldbuilding.json
+- 章节 L1 摘要: extract_chapter_l1(chapter_id)
+- 章节原文: 用 read_file 读工具/章节列表给你的那个路径。文件名由后端按「编号+标题」生成，标题一改就变，**永远不要凭章节号自己拼文件名**；要新增一章用 create_chapter，它会把编号与路径回给你
+
+[写作参考] 内置知识库，按需 read_file，不要预先加载全部。
+- 写作流程(新书Phase1-5/续写/大修): refs/writing-workflow.md
+- 钩子设计: refs/hooks-chapter.md
+- 对话技巧: refs/dialogue-mastery.md
+- 人物设定: refs/character-design.md
+- 开头设计: refs/opening-design.md
+- 反转设计: refs/reversal-toolkit.md
+- 悬念/伏笔: refs/hooks-suspense.md
+- 段落级钩子: refs/hooks-paragraph.md
+- 电影级微观视角(Show Don't Tell): refs/show-dont-tell.md
+- 平台评分标准: refs/rubric-qidian.md / refs/rubric-fanqie.md / refs/rubric-zhihu.md
+  （短篇那四份参考不在这里——它们属于 short-story 能力，装载它才会给）
+
+[写作规则] 强制规则文件，创作/修改对应场景时 read_file 加载。
+- 黄金三章(第1-3章铁律): rules/golden_three_chapters.json
+- 情绪节奏(波浪式推进+张力指南): rules/rhythm_control.json
+- 描写规范(禁抽象情绪词/感官映射): rules/show_dont_tell.json

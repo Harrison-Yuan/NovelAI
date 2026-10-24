@@ -760,6 +760,12 @@ _SILENT_EVENTS = frozenset({
     # 归到 unknown —— 未知事件类型必须报警，已知的沉默事件不该天天报警。
     EventType.SESSION_CREATED, EventType.SESSION_END_SEED, EventType.SESSION_TITLE,
     EventType.LLM_REQUEST, EventType.LLM_RESPONSE,
+    # `capability/change` 也是沉默的，但理由与上面几个不同，值得单独写一句：
+    # 它的**作者可见那一格已经画好了** —— `use_capability` 是一次工具调用，
+    # tool/call + tool/result 会生成一个 ToolNode，呈现句在 `tools/presentation.py`。
+    # 这条事件是给模型的跨轮续期用的（fold 出"现在开着哪几条"），不是第二份过程记录；
+    # 真把它折成节点，同一件事就在面板上出现两次 —— 那正是本次重构拆掉的第五份表示。
+    EventType.CAPABILITY_CHANGE,
     # `nonchapter/write` 曾在这一格里（v1.13 的"先记不拦"：只喂统计，界面一格不画）。
     # v5.4 起它有显式分支：仍不画节点，但它喂给本轮一个 `counts.asset_writes`，
     # 读者是界面的「作者资产改动卡」。判据的理由也换了位置 —— 见那条分支的注释。

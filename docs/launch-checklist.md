@@ -90,8 +90,10 @@ lint 台账 **184 不变**。
    射程边界：**这一格不回答"能不能动笔"** —— 那条判据的依据（作者的念头、这一轮想写哪章）
    **不在盘上**。造一个 `writing_ready` 布尔就是把 `detect_gaps` 换件衣服请回来，
    所以有一条 AST 封条钉住"不许长出闸门"（`test_this_judgement_never_claims_writing_readiness`）。
-② `foundation_section`（`## 作者地基`）**注册进 `BUILTIN_SECTIONS` 且挂进 `agent_node` 的注入清单**
-   —— 两条一起断（这段已经栽过两次：`quality_debt`、`plot_phase` 注册了没挂载），
+② `foundation_section`（`## 作者地基`）**注册进 `BUILTIN_SECTIONS` 且被某条能力的
+   `context_sections` 认领**（能力面 P1/P3 后挂载地不在 `agent_node`，而在
+   `prompts/capabilities/*.json`；认领它的是 resident 那条 `chapter-dialogue`）。
+   两条一起断（这段已经栽过两次：`quality_debt`、`plot_phase` 注册了没挂载），
    另加一条真链测试断"模型这一轮真收到了"（清单里有名字 ≠ 段进了上下文）。
    段里带三句**行动边界**（并行无先后 / 不替作者编设定 / 会改故事走向的取舍归作者决策）——
    边界不写进段里就等于没生效，只写在文档里没人执行。

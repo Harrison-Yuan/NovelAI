@@ -13,7 +13,9 @@
 
 import re
 from typing import Optional, Dict, List
-from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType
+from app.tools.base import (
+    Tool, ToolParameter, ToolResult, ToolCategory, ParameterType, RiskLevel,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -176,21 +178,25 @@ def _build_scan_report(
     - 每本书的标题/作者/题材/状态/简介
     - 市场趋势分析
     """
-    from datetime import datetime
-    
+    from app.core.clock import file_stamp, now
+
     platform_names = {
         "qidian": "起点中文网", "fanqie": "番茄小说",
         "jjwxc": "晋江文学城", "zhihu": "知乎盐选",
     }
     platform_name = platform_names.get(platform, platform or "综合")
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    date_compact = datetime.now().strftime("%Y%m%d")
+    # 抓取时间走唯一产地（`app/core.clock`）并**带偏移**。这里原先是裸的
+    # `datetime.now().strftime("%Y-%m-%d %H:%M")` —— 一份不带口径的时刻，而这一行的用途
+    # 恰恰是让作者判断"这榜是今天的还是缓存的"。作者问「几点啦」那次，他拿到的矛盾缓存页
+    # 就是这类判断的下游：时刻说不清自己是谁，就没法用来比较新旧。
+    stamp = file_stamp()
+    date_compact = now().strftime("%Y%m%d")
     
     lines = [
         f"# {platform_name} · 市场扫描",
         "",
         "- 抓取方式：WebSearch",
-        f"- 抓取时间：{now}",
+        f"- 抓取时间：{stamp}",
         f"- 条目数：{len(books)}",
         f"- 搜索方向：{genre_hint or '综合'}",
         "",
@@ -253,7 +259,7 @@ def _build_scan_report(
     # ── 原始数据（供 LLM 进一步分析）─
     lines.append("")
     lines.append("---")
-    lines.append(f"*报告生成：{now} · 来源：WebSearch · 建议保存为 `扫榜_{date_compact}.md`*")
+    lines.append(f"*报告生成：{stamp} · 来源：WebSearch · 建议保存为 `扫榜_{date_compact}.md`*")
     
     return "\n".join(lines)
 
@@ -280,7 +286,11 @@ async def scan_market(
         ToolResult 包含结构化市场分析报告
     """
     try:
-        # ── 无搜索结果 → 返回搜索框架（指导 Agent 去搜）──
+        # ── 无搜索结果 → 只把该搜的关键词给回去 ──
+        # 这里曾经返回一份"搜索指引"教程（第一步做什么、第二步做什么、怎么再调我）。
+        # 那属于能力的 L2 说明书，产地是 `prompts/capabilities/market-scan.json`，
+        # 由 `use_capability` 装载 —— 工具复述一遍就是第二份副本，两份会各说各话。
+        # 缺参数时该给的只有参数：缺什么、建议用什么词去搜。
         if not search_results:
             queries = []
             if target_platform:
@@ -290,22 +300,17 @@ async def scan_market(
                 queries.append(PLATFORM_SEARCH_QUERIES.get("fanqie", ""))
             if genre_hint:
                 queries.append(f"{genre_hint} 2026 网络小说 热门 市场趋势")
+            queries = [q for q in queries[:3] if q]
 
-            query_list = "\n".join(f'  {i+1}. "{q}"' for i, q in enumerate(queries[:3]) if q)
-            framework = (
-                "## 📊 扫榜分析 — 搜索指引\n\n"
-                "### 第一步：收集市场数据\n"
-                "请用 WebSearch 工具搜索以下关键词，收集热门作品和趋势信息：\n"
-                f"{query_list}\n\n"
-                "### 第二步：整理分析\n"
-                "收集到搜索结果后，再调用 scan_market 工具，将搜索结果文本传参：\n"
-                "`scan_market(search_results=<搜索结果文本>, target_platform=...')`\n\n"
-                "工具会自动从搜索结果中提取结构化榜单数据并生成选题决策。"
-            )
+            query_list = "\n".join(f'  {i + 1}. "{q}"' for i, q in enumerate(queries))
             return ToolResult(
                 success=True,
                 data={"queries": queries, "phase": "search_needed"},
-                message=framework,
+                message=(
+                    "缺 search_results：本工具只解析文本、不联网。\n"
+                    "先用 web_search 搜这几条，再把搜索结果原文整段传回来：\n"
+                    f"{query_list}"
+                ),
             )
 
         # ── 有搜索结果 → 提取结构化数据 ──
@@ -363,15 +368,24 @@ async def scan_market(
 scan_market_tool = Tool(
     name="scan_market",
     description=(
-        "扫榜分析市场趋势。搜索各平台热门作品，分析热门题材和读者偏好，输出选题决策。"
-        "用于作者不确定写什么题材时，帮助判断市场风向。"
-        "接受一个参数：search_results（WebSearch 返回的文本），自动从中提取结构化榜单数据并生成选题决策。"
-        "使用方式：1) 先用 WebSearch 搜索各平台榜单关键词 2) 将搜索结果传给 scan_market 整理分析"
+        "**解析**已抓到的榜单文本，提取热门作品/题材趋势并生成选题决策报告。"
+        "本工具自己不联网 —— 搜索结果必须由你先用 web_search 取到、再整段传进来；"
+        "缺 search_results 时它只会把该搜的关键词回给你，不会给出任何市场结论。"
+        "两步流程（先搜后整理）与产出要求见能力 market-scan 的说明，"
+        "用 use_capability(capability_id='market-scan') 装载。"
     ),
     category=ToolCategory.INSPECT,
+    # ⚠️ 刻意留 LOW，不是漏标。判据见 `tools/loop_guard.py:56`：
+    # 「category ∈ READ 类 **且** risk_level == LOW」才算无害、才允许同轮并发。
+    # 标成 MEDIUM 不会触发任何审批（`approval_required` 是另一个字段），
+    # 却会把它从并发集里踢出去 —— 而它落盘只发生在模型自选 output_file 时，
+    # 是偶发路径。拿一条常见路径的并发去换一条偶发路径的标注整齐，不是好买卖。
+    # 对照：每次都写正文的那几个工具（write_file / edit_file）标的就是 MEDIUM。
+    risk_level=RiskLevel.LOW,
     parameters=[
         ToolParameter(name="search_results", type=ParameterType.STRING,
-                      description="WebSearch 返回的原始文本（可选，不传则返回搜索框架）", required=False),
+                      description="web_search 返回的原始文本。不传则只回该搜哪些关键词",
+                      required=False),
         ToolParameter(name="target_platform", type=ParameterType.STRING,
                       description="目标平台（qidian/fanqie/jjwxc/zhihu）", required=False),
         ToolParameter(name="genre_hint", type=ParameterType.STRING,

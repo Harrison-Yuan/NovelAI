@@ -15,8 +15,8 @@
   └── timeline.md         # 时间线/章节进度映射
 """
 
+import re
 from pathlib import Path
-from datetime import datetime, timezone
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -24,6 +24,29 @@ logger = get_logger(__name__)
 # ═══════════════════════════════════════════════════════════
 # 追踪文件模板（首次创建时的内容）
 # ═══════════════════════════════════════════════════════════
+
+# 一条**不带偏移**的时刻行（`2026-10-23 09:51`）。2026-10-23 之前这两个文件按 UTC 落时刻
+# 且不写偏移，那批旧行是这个形状；新行一律带 `+08:00`（见 `app/core/clock.file_stamp`）。
+# ⚠️ 预查里那个 `\s*` 不能省：新行长成 `2026-10-23 18:32 +08:00`，`18:32` 后面**先是一个空格**
+# 才是 `+`。写成 `(?![:+\d])` 会把它当成不带偏移的旧行 —— 实测就是这里第一次翻的车：
+# 一份全是新行、一个旧行都没有的文件，顶着一句"下面有不带偏移的旧行"。那种说明比不写更坏。
+_OFFSETLESS_TS = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?!\s*[+\-]\d{2}:\d{2})")
+
+_LEGACY_NOTE = (
+    "> ⚠️ 下面有**不带偏移**的时刻行（形如 `2026-10-23 09:51`）：那是 2026-10-23 之前"
+    "按 UTC 落的旧行，不是作者机器上的钟；带 `±hh:mm` 偏移的才是本机时刻。"
+    "旧行不改写 —— 它们是历史，作者认得自己当时看见过什么。"
+)
+
+
+def _has_offsetless_rows(text: str) -> bool:
+    """这份已存在的文件里，是否还留着不标偏移的旧时刻行。
+
+    只在真有旧行时才挂那句说明：新建的书里写一句"本文件里有旧行"就是谎。
+    判据在这里而不是抽进 `clock` —— 这是**本文件的行格式**知识，不是时钟知识。
+    """
+    return bool(_OFFSETLESS_TS.search(text))
+
 
 _CONTEXT_TEMPLATE = """# 写作上下文
 
@@ -41,7 +64,7 @@ _TIMELINE_TEMPLATE = """# 时间线
 
 > 最后更新：{timestamp}
 
-| 章节 | 位置 | 标题 | 字数 | 核心事件 | 写入时间 |
+{note}| 章节 | 位置 | 标题 | 字数 | 核心事件 | 写入时间 |
 |------|------|------|------|---------|---------|
 {entries}
 """
@@ -114,8 +137,16 @@ class TrackingStateService:
     
     def update_context(self, chapter_no: int, summary: str,
                        recent_ops: str = "") -> None:
-        """更新写作上下文（覆盖写入）"""
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        """更新写作上下文（覆盖写入）
+
+        时刻走 `clock.file_stamp()`：本机时钟 + 明写偏移。这里原先落的是
+        `strftime("%Y-%m-%d %H:%M:%S UTC")` —— 一个 UTC 值，而这份文件会被回注给模型
+        当"写到哪了"的数据源（`chapter-dialogue` 正文第 29 行就让人读它），
+        与 notices 那行不带标注的**本地**时间摆在一起，是两个差 8 小时的钟。
+        """
+        from app.core.clock import file_stamp
+
+        ts = file_stamp()
         chapter_ref = self._chapter_ref(chapter_no)
         content = _CONTEXT_TEMPLATE.format(
             timestamp=ts,
@@ -157,26 +188,49 @@ class TrackingStateService:
         第一列是不可变标识，第二列才是"第几章"。旧版只有后者，且那个数字来自
         对文件名的正则——删过章的书里它既不是编号也不是显示位置，条目一排下来
         根本对不上任何一章。
+
+        ⚠️ 每次追加都**重建页眉**，不再只往文件尾接一行。旧版只在文件不存在时
+        渲染模板，于是「最后更新」永远停在第一条条目那一刻 —— 一份长着长着的文件
+        顶着一句越活越假的话，而 `chapter-dialogue` 正文第 38 行明明白白让模型来读它。
+        重建只动页眉与说明行，条目行**逐字搬过去**：那些是历史，作者认得自己看见过什么。
         """
+        from app.core.clock import file_stamp
         from app.novel_services import chapter_utils
         from app.services.chapter.chapter_identity import format_id
 
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        ts = file_stamp()
         entry = chapter_utils.get_chapter(self._project_path(), chapter_no)
         position = f"第{entry.order}章" if entry else "（已删除）"
         new_line = (
             f"| {format_id(chapter_no)} | {position} | {chapter_title} | "
             f"{word_count} | {core_event[:60]} | {ts} |"
         )
+
+        rows: list[str] = []
         if self.timeline_file.exists():
-            existing = self.timeline_file.read_text(encoding="utf-8")
-            existing += f"\n{new_line}"
-        else:
-            existing = _TIMELINE_TEMPLATE.format(
-                timestamp=ts, entries=new_line
-            )
-        self.timeline_file.write_text(existing, encoding="utf-8")
+            rows = self._entry_rows(self.timeline_file.read_text(encoding="utf-8"))
+        rows.append(new_line)
+
+        body = "\n".join(rows)
+        note = _LEGACY_NOTE + "\n" if any(_has_offsetless_rows(r) for r in rows) else ""
+        self.timeline_file.write_text(
+            _TIMELINE_TEMPLATE.format(timestamp=ts, note=note, entries=body),
+            encoding="utf-8",
+        )
         logger.info(f"⏱️ 时间线已更新: {format_id(chapter_no)} {chapter_title}")
+
+    @staticmethod
+    def _entry_rows(text: str) -> list[str]:
+        """从既有文件里取出**条目行**（表格分隔线以下、非空的那些）。
+
+        按分隔线切而不是按"`|` 开头"筛：表头行 `| 章节 | 位置 |…` 也以 `|` 开头，
+        照后者切会把表头当成一条历史条目搬进新文件，一份两行表头的文件没人读得懂。
+        """
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if line.strip().startswith("|---") or line.strip().startswith("|------"):
+                return [ln for ln in lines[i + 1:] if ln.strip()]
+        return []
     
     # ─── 压缩恢复用 ───
 

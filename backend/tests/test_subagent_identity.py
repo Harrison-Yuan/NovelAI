@@ -101,20 +101,32 @@ def test_child_prompt_drops_the_author_rules_and_states_its_reader():
         assert kw in text
 
 
-def test_child_still_gets_the_tool_list_and_the_gates():
-    """分支只换对话准则；工具清单、闸门、task_done 这些必须一模一样地保留。"""
-    child = an._build_system_prompt(_child_state())
+def test_child_still_gets_the_tool_surface_and_the_gates():
+    """分支只换对话准则；工具面与闸门必须一模一样地保留。
 
-    for kw in ("[工具]", "spawn_subagent", "task_done", "create_chapter", "[数据文件]"):
-        assert kw in child, f"子的工具箱被裁了：{kw}"
+    ⚠️ 判据的位置变了，这是刻意的：v3 起 system 里不再有 `[工具]` 清单，
+    工具的名称/参数/用法只经由 `tools` 数组递达（单一事实源 = `Tool.description`）。
+    所以"子的工具箱有没有被裁"要去查**请求**，不是查那条 system 的文本 ——
+    查文本会漏掉真正的失效（数组里没有），也会误报无关的改写（散文换了措辞）。
+    """
+    from app.langgraph_agent.tool_schemas import get_tool_schemas
+
+    child = an._build_system_prompt(_child_state())
+    declared = {s["function"]["name"] for s in get_tool_schemas()}
+
+    for name in ("spawn_subagent", "task_done", "create_chapter"):
+        assert name in declared, f"子的工具箱被裁了：{name}"
+    for kw in ("[能力目录]", "[数据文件]", "create_chapter"):
+        assert kw in child, f"子丢了闸门与坐标类准则：{kw}"
 
 
 def test_a_child_may_still_delegate():
     """子能再派（深度闸 MAX_DELEGATION_DEPTH 在执行侧，不在提示词侧）。"""
     from app.langgraph_agent.event_log import MAX_DELEGATION_DEPTH
+    from app.langgraph_agent.tool_schemas import get_tool_schemas
 
     assert MAX_DELEGATION_DEPTH == 3
-    assert "spawn_subagent" in an._build_system_prompt(_child_state())
+    assert "spawn_subagent" in {s["function"]["name"] for s in get_tool_schemas()}
 
 
 # ═════════════════════ 2. 主 Agent 文本逐字不变（前缀缓存） ═════════════════════
@@ -221,16 +233,26 @@ def test_flag_carrier_is_the_context_data_the_state_actually_keeps(tmp_path, mon
 
 
 def test_the_delegation_vs_job_boundary_is_told_to_the_model():
-    """两个工具的用法例子不许抢同一个场景，而分界判据必须在**提示词**里。
+    """两个工具的用法例子不许抢同一个场景，而分界判据必须**递到模型手上**。
 
     此前 submit_job 连进清单都没有，模型只看到它的 schema 里写着"适合全篇扫描/一致性检查" ——
     和委派那条推荐的"通读二十章做一致性核对"是同一件事，两个工具抢一件事，
     挑哪个全看运气。
-    """
-    text = an._build_system_prompt(_main_state())
 
-    assert "submit_job" in text and "query_job" in text, "后台任务没进工具清单"
-    assert "执行者要不要思考" in text, "分界判据没写给模型"
+    判据现在写在两侧的 `Tool.description` 里（v3 起 system 不再手抄工具清单，
+    分界属于工具语义，属于它自己的定义）。两侧都要指路：只有 submit_job 提 spawn_subagent
+    时，模型从委派那侧看不见退路。
+    """
+    from app.tools.atomic.job_tools import submit_job_tool
+    from app.tools.atomic.subagent_tools import spawn_subagent_tool
+
+    for tool in (submit_job_tool, spawn_subagent_tool):
+        assert "执行者要不要思考" in tool.description, (
+            f"{tool.name} 的定义里没写分界判据"
+        )
+        other = "spawn_subagent" if tool is submit_job_tool else "submit_job"
+        assert other in tool.description, f"{tool.name} 没往另一侧指路"
+    assert "[能力目录]" in an._build_system_prompt(_main_state())
 
 
 def test_job_description_no_longer_claims_the_delegation_example():
