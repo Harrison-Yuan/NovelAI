@@ -1,7 +1,10 @@
 # 数据来源规范
 
-> 版本：v3.2
-> 更新时间：2026-08-29
+> 版本：v4.1
+> 更新时间：2026-10-26
+> ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
+> §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
+> 那一类（派生值不与事实源对账）。以后改正文必须同时改这两格，改不动就在正文里说明为什么不改。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -94,7 +97,18 @@
 - 由 `extract_chapter_l1` 工具按需提取（一次 LLM 调用 + 5 个并行后处理步骤）
 - 读取门面：`app/novel_services/data/l1_reader.py`
 - 存储门面：`app/services/summary/l1_index_store.py`
-- 下游消费：故事状态账本（§四）、圣经候选聚合（§十三）
+- 下游消费：故事状态账本（§四）、圣经候选聚合（§十三）、结构分析 `analyze_structure`
+- **顶层键的权威是 `services/summary/extraction_models.py::L1ExtractionResult`**，
+  落盘还过两道白名单（`_extract_l1_raw` 返回 + `atomic_unit`）。⚠️ 2026-10-26 起顶层多一个
+  `emotional_engine`（`core_emotion` / `intensity` / `trigger_pattern` / `emotion_curve` /
+  `reader_hook`，全 `Optional`、无默认值）。**它是这一族事实第一次有产地**：此前提示词要它、
+  读侧用它做统计，而 schema 与两道白名单都没接 —— Pydantic v2 静默丢多余键，所以整条链不报错，
+  真实作品 11 份 L1 里这一格**一份都没有**，`analyze_structure` 于是把"从没测到"印成"0 章"。
+  对账判据 `tests/test_l1_extraction_contract.py`，规格 `docs/harness-alignment.md` §E6。
+- ⚠️ **存量文件不会自动补上这一格**：提取有 `text_hash` 缓存，正文没变就命中返回旧 L1。
+  所以旧作品里 `emotional_engine` 的覆盖率是 0，读侧（`analyze_structure`）会当场报覆盖率并免责
+  （"提取时没落盘，不代表这本书没有情绪设计"）。**不许把覆盖率 0 读成"这本书没有情绪设计"**，
+  更不许为此伪造默认值 —— 见 §E6 不变量 2。
 - **不存在时直接读原文**；禁止因为 L1 缺失就编造摘要
 
 ## 三、Ln 递归聚合索引（派生，可选）

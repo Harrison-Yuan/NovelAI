@@ -216,6 +216,13 @@ class UnifiedIndexExtractor:
         # "⚠️ LLM未返回relations，Python自动构造" —— 假话：LLM 每次都返回了，
         # 是这里在看之前先扔了。代价实测：全部 2 个作品、14 份 L1、69 条人物关系边
         # 的 sentiment 无一例外是 0，关系图的线宽因此恒定（`_strength(0)` 恒 5）。
+        #
+        # 第二次同族失效是 `emotional_engine`（`docs/harness-alignment.md` §E6）：提示词第 7 节
+        # 一直在要它，schema 却长了一年没认过它 —— 于是 `model_dump()` 先丢一道、这道白名单
+        # 再丢一道、下面 `atomic_unit` 那道又丢一道，三道都丢得**不报错**。实测 11 份 L1 里
+        # 0 份有这一格，而 `analyze_structure` 拿它算"高强度章节数"，把"从没测到"印成"测到 0"。
+        # ⇒ 这四道手（提示词 / schema / 这里的白名单 / 下面的落盘）现在由
+        #   `tests/test_l1_extraction_contract.py` 逐字对账，不再靠人记得改。
         return {
             "chapter_id": chapter_id,
             "chapter_order": chapter_order,
@@ -228,6 +235,7 @@ class UnifiedIndexExtractor:
             "concepts": result.get("concepts", []),
             "summary": result.get("summary", {}),
             "style_features": result.get("style_features"),  # 🔥 新增：文风特征
+            "emotional_engine": result.get("emotional_engine"),  # 🔥 §E6：情绪引擎（曾被三道白名单吞掉）
             "story_state": result.get("story_state"),  # 🔥 账本区块（一次提取两处消费）
             "text_hash": text_hash,
             "extracted_at": datetime.now().isoformat(),
@@ -247,7 +255,7 @@ class UnifiedIndexExtractor:
         一次LLM调用，返回原子单元格式：
         - tree_data: 索引树层（摘要 / 统计 / conflicts / open_loops / concepts）
         - graph_data: 知识图谱层（ESMGraphBuilder 生成，nodes + edges）
-        - style_features / story_state: 文风特征与账本区块
+        - style_features / emotional_engine / story_state: 文风特征、情绪引擎与账本区块
         注意：没有原文层（chunk_map 已废弃），原文始终从章节文件按需读取
         
         Args:
@@ -357,6 +365,9 @@ class UnifiedIndexExtractor:
                 
                 # 🎨 文风特征（用于续写）
                 "style_features": l1_data.get('style_features'),
+
+                # 🎭 情绪引擎（§E6：跨章节奏与情绪曲线的唯一数据源，曾被这三道白名单吞掉）
+                "emotional_engine": l1_data.get("emotional_engine"),
 
                 # 🔥 故事状态账本区块（一次提取两处消费：L1 检索 + 长篇一致性引擎）
                 "story_state": l1_data.get("story_state"),

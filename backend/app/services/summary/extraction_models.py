@@ -233,6 +233,46 @@ class StyleFeatures(BaseModel):
     )
 
 
+class EmotionalEngine(BaseModel):
+    """本章的情绪驱动力（`docs/harness-alignment.md` §E6）。
+
+    **这一格是 §E6 那条断链的本体**：提取提示词第 7 节一直在要它、输出示例也带着它，
+    而这里没有对应字段 —— `model_validate_json()` + `model_dump()` 会把模型交付的这份观察
+    **静默丢掉**（Pydantic v2 默认忽略多余键，连 warning 都不发）。实测真实作品 11 份 L1
+    里 0 份有它，而 `analyze_structure` 一直拿 `l1.get("emotional_engine", {})` 当数据算统计。
+
+    字段全部**没有 plausible default**（与 `StyleFeatures` 同一条纪律）：下游用它算
+    "高强度章节数""情绪平缓段""爽点间隔"，一个填出来的 `intensity=5` 或
+    `core_emotion="爽感"` 会冒充一次真的观察 —— 而"没测到"与"测到 0/测到 5"
+    在给作者的报告里必须长得不一样。判不准就是 `None`。
+
+    `core_emotion` 的四个取值**与创作判据共用一套词**（能力正文 `[情绪优先]`：期待感/爽感/
+    危机感/代入感）。两边本来各写各的（观测侧是"爽感释放/紧张好奇/意难平/治愈满足/愤怒复仇"），
+    那意味着模型对作者说"这段不推任何一感"时，系统量出来的曲线用的是另一套名字 —— 判断与读数
+    永远对不上账。换词表选在这次：实测真实作品 11 份 L1 **一份都没有这一格**，
+    所以不存在新旧枚举混存的历史数据（对账由 `tests/test_emotion_priority_doctrine.py` 钉住）。
+    """
+    core_emotion: Optional[str] = Field(
+        default=None,
+        description="本章主要制造的读者体验：期待感/爽感/危机感/代入感（四选一，与能力正文"
+                    " `[情绪优先]` 同一套词）；主导不了就留空"
+    )
+    intensity: Optional[int] = Field(
+        default=None, ge=1, le=10,
+        description="情绪强度 1-10（1=平淡，10=极致）；判不准留空，不许填一个中间值"
+    )
+    trigger_pattern: Optional[str] = Field(
+        default=None,
+        description="本章情绪触发方式，一句话（如「身份压制→暗中布局→当众打脸→全场震惊」）"
+    )
+    emotion_curve: Optional[str] = Field(
+        default=None, description="情绪曲线方向：上升/下降/波动/持平；判不准留空"
+    )
+    reader_hook: Optional[str] = Field(
+        default=None, description="本章为什么让读者想继续看下去，一句话；判不准留空"
+    )
+
+
 class L1ExtractionResult(BaseModel):
     """
     L1提取结果（完整模型）
@@ -251,6 +291,10 @@ class L1ExtractionResult(BaseModel):
     conflicts: List[Conflict] = Field(default_factory=list, description="冲突列表")
     concepts: List[Concept] = Field(default_factory=list, description="概念列表（规则设定）")
     style_features: Optional[StyleFeatures] = Field(default=None, description="文风特征（用于续写）")
+    emotional_engine: Optional[EmotionalEngine] = Field(
+        default=None,
+        description="情绪引擎（§E6）：续写时保持情绪一致与跨章节奏读数的唯一数据源"
+    )
     story_state: Optional[StoryStateExtraction] = Field(
         default=None, description="故事状态账本区块（供长篇一致性引擎消费，一次提取两处用）"
     )

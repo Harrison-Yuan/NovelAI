@@ -441,6 +441,17 @@ word_count_tool = Tool(
    并像第二半那样补两条判据：一条钉"新通道不许让旧区分变成谎"（第 8 条）、
    一条反向钉"那句已失效的措辞不许回来 + 前端真的在渲染那个控件"（第 9 条）。
    代价照实记：静态 system 4740 → 4948（第二半共 +208 字）。
+7. **模型用来判断的词，必须就是系统用来统计的词**（§E6 不变量 4）。创作判据写在能力正文里
+   （`[情绪优先]`：期待感 / 爽感 / 危机感 / 代入感），观测落在 L1 的
+   `emotional_engine.core_emotion` —— 两边**本来各写各的**（观测侧那套枚举是"爽感释放/紧张好奇/
+   意难平/治愈满足/愤怒复仇"，与四感一字不同）。两套词等于两条永不相交的流水线，
+   而且**双方都不报错**：正文照常渲染，统计照常出表，只是永远对不上账。
+   ⇒ 新增/修改任何"给模型的判断口径"时，先问它的观测侧对应字段在哪、取值集合是什么，
+   然后**把两侧钉成同一个集合**（`tests/test_emotion_priority_doctrine.py` 认三处产地逐字相等，
+   并把旧枚举立成墓碑）。换词表**只在旧数据零覆盖时免费**：旧枚举在真实作品里一份都没有，
+   所以这次换是零成本；若已有存量，就得先决定读侧怎么区分两代口径，别顺手改。
+   代价照实记：这一节给**两支**各 +640 字（主 4948 → 5588、子 3843 → 4484）——
+   它管"怎么写正文"，被派出去写正文的那支同样要念，所以放在 `{% if not delegated %}` **之前**。
 
 ---
 
@@ -533,6 +544,8 @@ word_count_tool = Tool(
 | 新增任何**给人读的时刻**（落盘、注入模型、写进报告） | 只能调 `app/core/clock.py`（见本文 §时刻的口径）；同时确认 `tests/test_clock_authority.py` 那两把 AST 尺子仍然绿。**别把尺子放宽**——它要是抓到你的注释，说明该改的是判据的层级（字符串→AST），不是注释 |
 | 动待审提案的采纳/拒绝链路（闸门、store、`apply` 端点、`land_pending_proposals`） | `docs/harness-alignment.md` §E5（唯一权威定义）。契约 1 已落成：落地只有 `services/chapter/proposal_landing.py::land_proposal` 一处实现，端点与工具都调它 —— **要加第三种落地方式，先改这条契约** |
 | 动**授权凭据**那条链路（前端开关 → `approve_land_pending` → `user/message` metadata → 工具） | `docs/harness-alignment.md` §E5 三条不变量 + `data-sources.md` §事件流 metadata 口径。凭据这个事实只有 `services/chapter/pending_approval.py` 一个产地；写侧必须是**传输层在会话锁内**，读侧只认**最后一条作者消息** |
+| 动 **L1 提取链**任一环（提取提示词 / `extraction_models` schema / `_extract_l1_raw` 返回 / `atomic_unit` 落盘 / `analyze_structure` 读侧） | `docs/harness-alignment.md` §E6（唯一权威定义）。前四处是**同一份事实的四道手**，`analyze_structure` 是它们的下游读侧 —— 漏一环就静默丢一格（Pydantic v2 丢多余键不报错、`model_dump()` 也不报错）⇒ 改任一环必须让 `tests/test_l1_extraction_contract.py` 绿，**且不许为了让它绿而放宽判据**（它抓到你的注释时，说明该升的是尺子层级） |
+| 新增/修改任何**给模型的判断口径**（能力正文里的判据词表） | 同一 PR 里必须点明它的**观测侧字段与取值集合**，并把两侧钉成同一个集合（§E6 不变量 4 / 本文 §能力面第 7 条）。产地只有三处：能力正文、`extraction_models.py`、`unified_extraction_prompts.py`，判据认这个集合恰好相等 |
 | 新增落盘路径或存储格式变更 | [`data-sources.md`](./data-sources.md)，路径必须逐条实测 |
 | 循环退出阈值（`MAX_TOOL_ROUNDS` / `COST_BUDGET_RMB` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
 | 工具结果收口阈值（`TOOL_RESULT_INLINE_CHARS` / `_SPILL_KEEP_FILES` / `_SPILL_MAX_BYTES`） | `ARCHITECTURE.md` §3.3 + `data-sources.md` §九，常量在 `app/langgraph_agent/message_compactor.py` |
