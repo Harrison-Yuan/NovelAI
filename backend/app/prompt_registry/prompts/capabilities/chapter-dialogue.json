@@ -90,7 +90,9 @@
 - 平台评分标准: refs/rubric-qidian.md / refs/rubric-fanqie.md / refs/rubric-zhihu.md
   （短篇那四份参考不在这里——它们属于 short-story 能力，装载它才会给）
 
-[写作规则] 强制规则文件，创作/修改对应场景时 read_file 加载。
+[写作规则] 动笔前该读的三份。写正文时系统会数**这一轮**读没读过 `rules/`：一份都没读，
+就在回执尾部点名这一章适用的那几份（一轮只提一次，不拦你）。
+- 读了才写；没读就别在回答里说「已按写作规则检查过」——那句话说的是你没有的东西。
 - 黄金三章(第1-3章铁律): rules/golden_three_chapters.json
 - 情绪节奏(波浪式推进+张力指南): rules/rhythm_control.json
 - 描写规范(禁抽象情绪词/感官映射): rules/show_dont_tell.json

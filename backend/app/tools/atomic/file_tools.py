@@ -344,6 +344,11 @@ def _review_gate(
             f"不要重复提交同一处改动，也不要当作已改好继续往下走；"
             f"接着改别处可以正常调用工具，系统会把它们并列成同一批待审项。"
             f"{nag}"
+            # ⚠️ 只许**尾部**追加：`agent_node.py` 用 `result_text.startswith(PROPOSAL_MARKER)`
+            # 判这条回执是不是闸门，前插一句就把那判据改写了（data.proposal_id 那条支路还兜得住，
+            # 但那是巧合不是设计）。这一处也不能漏 —— 实测闸门射程内 90% 的章节写入走的正是
+            # 这条 pending 路，提醒只挂成功回执等于在最常动笔的那条路上不说话。
+            + _craft_loading_reminder(chapter_no, writing_chapter=True)
         ),
     )
 
@@ -429,6 +434,57 @@ def _resolve_safe_path(project_path: Path, file_path: str) -> Path:
     except ValueError:
         raise ValueError(f"路径越界: {file_path} → {resolved} 超出项目目录 {project_path.resolve()}")
     return resolved
+
+
+#: 「refs/rules 只读」这句话的唯一产地。三个写盘点共用它（`write_file`、`edit_file`、
+#: `json_edit`）—— 以前只有 `json_edit` 拦得住，另两个直接改得动安装目录里的内置知识库，
+#: 而 `_resolve_safe_path` 的头注释和 `json_edit_tool.py:44` 都写着"只读白名单"：
+#: 注释声称的约束没有代码背书，一次工具调用就能改掉所有作品共用的写作规则。
+REFS_READONLY_REASON = (
+    "refs/rules 是后端内置知识库，对所有作品共享，工具只能读不能改。"
+    "要调整写作规则请改这套代码里的文件（那是发版动作，不是运行时的作者资产）；"
+    "作者自己的设定与笔记写在作品目录里（如 .novelai/world_bible/**、tracking/**）。"
+)
+
+
+def _refs_write_guard(file_path: str) -> Optional[str]:
+    """这个路径落在 refs/ 或 rules/ 白名单里 ⇒ 返回拒写的理由，否则 None。
+
+    判据只看前缀（与 `_resolve_refs_path` 同一套名字），**不看文件是否存在**：
+    `write_file` 允许写新文件，若在解析之后再判，`resolved.parent.mkdir(parents=True)`
+    已经先在安装目录里把空目录建出来了。
+    """
+    if _resolve_refs_path(file_path) is not None:
+        return REFS_READONLY_REASON
+    return None
+
+
+def _craft_loading_reminder(chapter_no: Optional[int], *, writing_chapter: bool) -> str:
+    """写正文回执尾部该追加的「本轮读没读过写作规则」提醒；不需要提醒时为空串。
+
+    状态不新建 —— 从当前运行的事件流现折（理由见
+    `app/services/craft/loading.py` 文件头，与 `capability_tools._active_capability_ids()`
+    同形）。拿不到事件流或折不出轮次边界时返回空串：**不知道就不说**，
+    不把"读不出的那块"静默补成"没读过"（`services/analytics/decisions.py` 的同一纪律）。
+    """
+    if not writing_chapter:
+        return ""
+    try:
+        from app.langgraph_agent.event_log import get_current_event_log
+        from app.services.craft.loading import load_reminder
+
+        log = get_current_event_log()
+        if log is None:
+            return ""
+        # 只扫尾部（有界 2 MB）：会话事件流是单个 append-only 文件，实测最大 12 MB，
+        # 而这句话每一次写正文都要问一遍 —— 全量扫的代价随会话长度单调涨。
+        return load_reminder(
+            log.tail_events(), REFS_DIRS["rules"], chapter_no,
+            writing_chapter=True,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"⚠️ 工艺料装载提醒取不到（这次不提，不猜）: {e}")
+        return ""
 
 
 def _display_rel_path(project_path: Path, resolved: Path) -> str:
@@ -921,6 +977,12 @@ async def _write_file_fn(
 
     try:
         resolved = _resolve_safe_path(project_path, file_path)
+
+        # 🔥 后端知识库只读：必须在这之后第一件事 —— 下面的 mkdir 会先在安装目录里建目录
+        reason = _refs_write_guard(file_path)
+        if reason is not None:
+            return ToolResult(success=False, error=reason)
+
         existed = resolved.exists()
 
         # 🔥 章节身份闸门：非法名字 / 凭空造号一律拒写，必须在建目录与写盘之前
@@ -1015,7 +1077,12 @@ async def _write_file_fn(
                 "action": "update" if existed else "create",
                 **_chapter_identity_fields(chapter_no),
             },
-            message=f"✅ 已写入 {file_path}（{len(content)}字，{mode}模式）",
+            message=(
+                f"✅ 已写入 {file_path}（{len(content)}字，{mode}模式）"
+                + _craft_loading_reminder(
+                    chapter_no, writing_chapter=chapter_no is not None
+                )
+            ),
         )
     except ValueError as e:
         return ToolResult(success=False, error=str(e))
@@ -1356,6 +1423,7 @@ async def _apply_edit(
     msg += f"\n   文件大小: {len(original_content)} → {len(new_content)} 字"
     if context_line:
         msg += f"\n   位置: ...{context_line.strip()[:80]}..."
+    msg += _craft_loading_reminder(chapter_no, writing_chapter=chapter_no is not None)
 
     # 🔥 章节编辑后调度一次 L1 刷新（fire-and-forget，不阻塞编辑）
     # 不再往任何"映射表"回写字数/标题：那些是派生值，读的时候现算，算完就准。
@@ -1423,6 +1491,13 @@ async def _edit_file_fn(
 
     try:
         resolved = _resolve_safe_path(project_path, file_path)
+
+        # 🔥 后端知识库只读（与 write_file 同一句产地）。判在 exists() **之前**：
+        # 对受保护的路径回一句"文件不存在"，模型会当成"那我先建一个"或换个名字再试，
+        # 而"只能读不能改"这句话才终结这个问题。
+        reason = _refs_write_guard(file_path)
+        if reason is not None:
+            return ToolResult(success=False, error=reason)
 
         if not resolved.exists():
             return ToolResult(success=False, error=f"文件不存在: {file_path}")
@@ -1762,6 +1837,8 @@ async def _create_chapter_fn(
         message=(
             f"✅ 已创建 {entry.chapter_id}（第{entry.order}章「{entry.title}」，"
             f"{entry.word_count}字）；改正文用 write_file/edit_file 配这个路径"
+            # 建章就是动笔的开始，所以这里也提：不等它写完第一版正文才说
+            + _craft_loading_reminder(entry.chapter_no, writing_chapter=True)
         ),
     )
 

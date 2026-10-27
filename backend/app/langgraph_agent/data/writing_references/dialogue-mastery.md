@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 dialogue-mastery.md
 > 用途: Agent 写对话时需要参考
-> 加载方式: `read_file("data/writing_references/dialogue-mastery.md")`
+> 加载方式: `read_file("refs/dialogue-mastery.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 对话功能
 

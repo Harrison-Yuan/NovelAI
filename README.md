@@ -15,7 +15,7 @@
 - **Single Agent + Tool Loop** — One LLM autonomously calls 8 atomic tools, no hardcoded intent routing, no multi-agent overhead
 - **Context Budget Management** — L1 sliding window → L2 Flash LLM distillation → Handoff protocol. Never lose track of a 50-chapter story arc
 - **Task Anchoring** — Periodic re-anchoring prevents LLM attention drift across long tool chains
-- **Writing Rule Engine** — JSON-driven rule injection by phase/chapter/genre/tension. Add new rules without code changes
+- **Writing Rules, Read On Demand** — `read_file("rules/*.json")` via the refs/rules whitelist; the model pulls the rule set for the chapter it is writing, and the tool loop says so when a prose write happens with none read this turn (auto-injection by phase/genre/tension was retired — see ARCHITECTURE.md §5.3 and docs/harness-alignment.md §E6)
 - **L1 Structured Extraction** — One LLM call per chapter extracts events, entities, conflicts, and foreshadowing into structured data
 - **Human-in-the-Loop** — `ask_user` via LangGraph `interrupt()` pauses execution for user approval at planning, drafting, or review stages
 - **Token Economics** — Prompt caching optimized, System Prompt compressed 69%, `edit_file` saves 97% output tokens over full rewrites, tool result smart truncation

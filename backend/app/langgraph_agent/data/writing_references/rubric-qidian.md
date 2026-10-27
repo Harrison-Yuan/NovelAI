@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 story-review rubrics/qidian.md
 > 用途: Agent 写作时目标平台为起点，按此标准自检
-> 加载方式: `read_file("data/writing_references/rubric-qidian.md")`
+> 加载方式: `read_file("refs/rubric-qidian.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 评分标准
 

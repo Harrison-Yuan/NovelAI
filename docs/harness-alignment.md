@@ -851,7 +851,110 @@ T3 与 T4 当场红（`读侧在要这些顶层键，而落盘白名单没点它
 `又被吞了：落盘白名单没点这一格`）；把 `**意难平**（遗憾未偿）` 加回提示词的取值，
 T9 当场红。**判据抓到的正是当初没抓住的那件事**，这才叫对上账。
 
-### 这一刀没做的事（照实登记，别让它被读成已解决）
+### 第二刀（2026-10-26 落地）：让「强制」与「只读」两句话各自成真
+
+第一刀接上了观测链，第二刀管的是**认知层的原料怎么真的进到上下文**。开工前只做了一件事：
+把 9 份会话事件流全扫一遍（348 次 `read_file`，fork 副本按动作序列去重）。
+
+| 读数 | 值 |
+|---|---|
+| 做了正文级写入的轮次里，本轮读过任何工艺料的比例 | **6 / 22 = 27.3%** |
+| 读过料的那些轮里「先读后写」的比例 | **6 / 6 = 100%** |
+| `rules/`（正文措辞：「**强制**规则文件」）被读 | **13 次** |
+| `refs/`（正文措辞：「**按需** read_file」）被读 | **5 次** |
+| 13 份 refs 里从未被读过的 | **10 份** |
+| 照每份料自己第 5 行那句「加载方式」去读的次数 | **0 次** |
+
+三条结论，其中一条推翻了我自己的假说：
+
+1. **时机不是问题，触发才是。** 一旦读就全在写正文之前 ⇒ 别去改工序顺序，要改"想不想得起来读"。
+2. **措辞真的在改变行为，而那句措辞在撒谎。** 13 比 5 就是「强制」与「按需」两个词的产物；
+   而全仓没有任何一处代码知道这一轮读没读过 ⇒ 「强制」零背书。模型于是可以（也确实会）
+   回答「已按写作规则检查过」——那句话说的是它没有的东西。
+3. **假说被证伪（登记它，别只登记赢的那部分）**：我以为每份料第 5 行自述的
+   `read_file("data/writing_references/xxx.md")`（那不是白名单通道，照它读必然"文件不存在"）
+   是漏读成因。实测**模型从没照它读过一次** ⇒ 13 份料的自述路径全是错的，但它是**潜伏的谎**，
+   不是这 27.3% 的成因。修法照做（一句话的成本），只是不许把它说成病因。
+
+顺带撞出一个真缺陷：`file_tools.py:382` 注释写着「两个目录为后端内置知识库（**只读**）」，
+而 `json_edit` 有拦（`json_edit_tool.py:55`）、`write_file`/`edit_file` 走同一个
+`_resolve_safe_path` 却**写侧零拦截** ⇒ 一次工具调用就能改掉所有作品共用的写作规则，
+改的还是安装目录，作者不知道去哪儿恢复。
+
+#### 三条设计选择（都不是顺手选的）
+
+1. **状态不新建，从事件流现折。** `agent_node.py` 里明写着「那份清单是 tool/call + tool/result
+   的第五种表示，已随投影切换删除。删掉，不要补回来」。所以「本轮读过哪些料」不挂 RunContext、
+   不加模块级 dict，只折事件流 —— 与 `capability_tools._active_capability_ids()` 同形。
+   「一轮只提醒一次」也不新建状态：折 `tool/result` 里本模块那句标记（`REMINDER_MARK`），
+   与 `agent_node` 用 `PROPOSAL_MARKER` 前缀判闸门是同一个既有做法。
+   ⚠️ 这条有个已知的松：`tool/result` 落盘时被 4000 字符上限裁过，标记若正好被裁掉，
+   下一处写入会再提醒一次 —— **多提醒是错得轻的那一边**，宁可重复也不静默。
+2. **口径是「本轮」不是「本会话」。** 规则正文躺在工具消息里会被 L1 滑出、被 L2 压缩掉，
+   上一轮读过**不代表这一轮模型眼前还有**。折不出轮次边界（没有 `turn/start`）时**闭嘴**，
+   不把"读不出"静默补成"没读过" —— 与 `decisions.py` 的 `unreadable` 同一条纪律。
+3. **「这一章适用哪几份」不许在代码里另抄一份。** 直接读盘上文件自己的
+   `activation.chapter_range`（`golden_three_chapters.json` 写的是 `"1-3"`）—— 那是那个字段
+   在本仓的**第一个**读取方，N6 由此从"零读取方"改成"接了 1/4 个维度"。
+   形状读不懂（`"第一章"`、倒写的 `"9-3"`）时返回 `None` ⇒ 退回"适用于所有章"并当场 warning，
+   **不猜范围**（猜窄了就是该提醒时闭嘴）。
+   ⚠️ 刻意**不接**的三样：`phases` / `genres` / `min_tension`（`min_tension` 的生产者
+   `tension_level` 一族早已整块删除，接它就是复活一个没有源头的数据 —— `state.py` 记过这条教训）；
+   `injection.target = "system_prompt"`（把规则注进 system 前缀 = 每轮多付两千余字，
+   而"该读哪份"这个判断正是希望模型自己做的动作，替它决定就把白金降级成了模板）。
+   **重新评估 `injection` 的触发条件**：若第二刀上线后正文级轮次的读规则率仍 < 50%，
+   再来谈"由代码替它读"，别提前。
+
+#### 契约（第二刀）
+
+| # | 契约 | 违反的后果 |
+|---|---|---|
+| 10 | 「本轮读没读规则」只有事件流一个产地；任何新容器（RunContext 字段 / 模块级 dict / 落盘）都算第二份事实 | 崩溃重启、子运行、HTTP 直调三种场景立刻分叉 |
+| 11 | 提醒只许**尾部追加**在四条写正文出口上（`_review_gate` / `_write_file_fn` / `_apply_edit` / `_create_chapter_fn`），且四条一个都不能少 | 闸门命中时是整体 `return gated`，成功回执那句根本不构造；实测 90% 的章节写入走 pending 那条路 ⇒ 漏挂闸门等于在最常动笔的路上不说话。而 `startswith(PROPOSAL_MARKER)` 是运行层认闸门的判据，前插就改写它 |
+| 12 | 提醒**不拦**：文案里不许出现「必须 / 禁止 / 不许写 / 已拒绝 / 无法写入」 | 它一旦拦，就和 §E5 那条「作者显式授权才动」混成一种东西：闸门管的是"作者同不同意"，这里管的是"你读没读书"，两者不许互相借道 |
+| 13 | 每份 `refs/*.md` 自述的加载路径必须被**真解析器** `_resolve_refs_path` 解析到它自己 | 比对字符串只会让判据跟着文案一起过期；真解析意味着通道改名当天就红 |
+| 14 | 「只读」这句话只有一个产地（`REFS_READONLY_REASON`），三个写盘点共用 | 一句"只读"配三套措辞，下次就有人只改一处 |
+
+#### 判据清单（T11–T21，22 条已落成，`tests/test_craft_loading_reminder.py`）
+
+编号**续上第一刀那张表**（第一刀 T1–T10，本刀 T11–T21），同属 §E6 一个序列。
+⚠️ 不用 `R` 打头：`R1/R2/R3` 是本文开头的四条基座约束、`creation-scenarios.md` 另有一个 `R8`、
+`launch-checklist.md` 的判据也用过 `R 组` —— 那三个 `R` 与本文无关，别再往这个命名空间里塞东西。
+分组号与测试文件里的分节标题一一对应；条数按 `2 + 2 + 3 + 2 + 3 + 1 + 3 + 3 + 3 = 22` 对得上账。
+
+| 编号 | 判据 | 落点（条数） |
+|---|---|---|
+| T11 | 折叠只覆盖本轮；读正文不等于读料 | `test_craft_reads_only_covers_this_turn` + `test_a_read_of_a_chapter_is_not_a_read_of_the_craft_knowledge`（2） |
+| T12 | 该提就提，且按 `activation.chapter_range` 点名（第 1 章提黄金三章、第 6 章不提）；形状读不懂就退回"全部"而不是猜 | `test_reminder_names_the_rules_that_apply_to_this_chapter` + `test_chapter_range_parsing_does_not_guess`（2） |
+| T13–T15 | 三处必须闭嘴：读过 / 一轮已提过 / 不是写正文 / 折不出轮次边界 | `test_silent_once_read_and_once_reminded` 等（3） |
+| T16 | 四条出口都挂着（AST 认调用）+ 闸门 message 仍是 `f"{PROPOSAL_MARKER}…" + 提醒()` 这个**表达式形状** | `test_every_prose_exit_carries_the_reminder` + `test_the_gate_message_still_starts_with_the_marker`（2） |
+| T17 | 端到端真挂上（真作品 + 假事件流跑真 `write_file`），且读过就消失、一轮只提一次 | `test_a_real_chapter_write_without_reading_rules_says_so` 等（3） |
+| T18 | 13 份料的自述路径交给**真解析器** `_resolve_refs_path`，必须解析到它自己 | `test_every_reference_declares_a_path_that_the_channel_can_resolve`（1） |
+| T19 | 「只读」这句话拦得住：三个写盘点都拒，且说的是同一句话 | `test_writing_into_the_built_in_knowledge_base_is_refused` + `test_the_three_write_points_share_one_sentence` + `test_json_edit_still_refuses_to_write_the_knowledge_base`（3） |
+| T20 | 扫描必须有界（会话文件实测最大 12 MB）：只读尾部窗口，且窗口够不到轮次边界时**闭嘴**而不是拿窗口内历史冒充本轮 | `test_the_reminder_reads_the_tail_not_the_whole_log` + `test_tail_events_is_bounded_and_drops_the_cut_first_line` + `test_no_turn_boundary_inside_the_window_means_silence`（3） |
+| T21 | 无背书的旧措辞立墓碑；提醒文案不含拦截词；不新增存储也不新增事件类型 | `test_the_unbacked_word_forced_is_gone_from_the_capability_body` + `test_the_reminder_text_does_not_claim_a_block` + `test_no_new_store_or_event_type_was_introduced`（3） |
+
+⇒ 验真同样是变异，而且这一刀的变异**留下了物证**：撤掉 `write_file` 的只读守卫那一轮，
+测试当场把 `app/data/writing_rules/rhythm_control.json` **整份覆盖成 `{}`**（已从 git 恢复，
+content 551 字与 §5.3 的账一致）。撤掉闸门出口那一处 ⇒ T16 的两条与 T17 的三条一起红；
+把 `hooks-chapter.md` 的自述路径改回 `data/writing_references/…` ⇒ T18 当场红。
+**这一条是「注释声称的约束没有代码背书」在本仓最硬的一份证据。**
+
+#### 这一刀没做的事
+
+- **料的重组另开第三刀**（作者已选定边界）：`refs/show-dont-tell.md` 与 `rules/show_dont_tell.json`
+  是同主题**两个产地**（实测模型只读 json 那份 5 次，md 那份 0 次）；`refs/opening-design.md`
+  里也写着一份「黄金三章铁律」，与 `rules/golden_three_chapters.json` 同名不同源（不变量 3）。
+  还有 10 份从未被读的 refs 要去留（其中 4 份属 short-story 能力、1 次都没激活过 ⇒ 那是
+  "能力没进"的正常结果，不是装载失败，别算进病灶）。
+- **`deslop_chapter` 是"工艺要求"的第二个产地**（`tools/knowledge/deslop_tool.py:26-67` 硬编码
+  六组规则，不读 `writing_rules/*.json`）。它和上面那份重叠，属第三刀。
+- **`activation` 另外三个维度与 `injection` 整块仍零读取方**（口径由 N6 的"零"改为"接了 1/4"）。
+- **装载率本身没有读数下家**：这一刀让"读没读"进了事件流（可折），但没有产出"正文级轮次的
+  读料率"这个统计。下一次要用它验证这条提醒到底有没有把 27.3% 抬起来 —— 那是 §6.13 那条
+  「先有数据源，才谈得上阈值」的老次序，别拿"上线了就有效"当结论。
+
+### 第一刀没做的事（照实登记，别让它被读成已解决）
 
 - **旧章不会自动补上这一层。** 提取有 `text_hash` 缓存（正文没变就命中返回旧 L1），
   所以历史上那 11 份索引**永久缺这一格**，直到作者改正文或显式重提取。
@@ -1131,14 +1234,32 @@ session 调同一个 `fold()`。回传仍然只带结果文本给模型，但那
 | E3 | 能力包 | 闭环（Definition + Provider 标注） | 闭环（注入过滤 + 执行拒止） | HTTP 配置面已删除，开关只能改 `skills.json` |
 | E4 | 能力面 | 闭环（一条能力一个 JSON + 编译进 system 前缀 + 启动期工具面校验） | 闭环（L1 目录常驻 / L2 `use_capability` 命中才进 + 跨轮续期 / 挂载清单来自能力声明） | 目录不随能力包开关过滤（今天无开关 UI，见 §E4 有意取舍第 3 条）；`io_contract` 未做（P5） |
 | E5 | 落地通道 | **两半均已落地**（第一半：三处文案 + `test_pending_channel_disclosure.py` 9 条；第二半：`proposal_landing.land_proposal` 唯一实现 + `pending_approval` 凭据 + 零参数 `land_pending_proposals` + `test_pending_landing.py` 14 条） | 作者点按钮那条路闭环（顶栏「全保留」/ 逐处 ✓ 图标）；**对话那条也已接通**（发消息时勾那枚「同时保留本章 N 处待审改动」，默认关闭、一次一投），且模型知道两个入口各在哪 | 原病灶（闸门射程内 90 次成功写入有 **81 次停在待审**而 agent 无从落地）已解；服务层"有批拒无批采"的不对称随契约 1 收平；**仍未解**：作者可以在不展开逐处 diff 的情况下点批量保留（`acceptAll` 本来就能，不是新通道带来的），要治它得先有"展没展开"的读数 |
-| E6 | 创作认知层 | **第一刀已落地**（`EmotionalEngine` schema + 两道落盘白名单补键 + 读侧覆盖率申报 + `_analyze_opening_density` 改名 + description 重写；判据 `test_l1_extraction_contract.py` 8 条（T1–T7）+ `test_emotion_priority_doctrine.py` 9 条（T8–T10），合计 17 条） | 作者侧口径进了**两支共享**的常驻能力正文 `[情绪优先]`（期待感/爽感/危机感/代入感，一项都不推动 = 无效内容）；判断词表与观测词表**合一**（三处产地由判据钉死逐字相等） | **这一刀只把链接上，没有把数据灌进去**：真实作品 11 份 L1 仍零覆盖（旧章 `text_hash` 缓存命中，不批量重提取），读侧靠覆盖率当场免责。工艺知识的 L3（`refs/*.md` 13 份 / 11672 字）**装载仍无保证**，`rules/*.json` 的 `activation`/`injection` **零读取方**（N6）；教学层（引导新手 / 协助专家）零开工，见 `docs/creation-scenarios.md` R8 |
+| E6 | 创作认知层 | **两刀均已落地**。第一刀：`EmotionalEngine` schema + 两道落盘白名单补键 + 读侧覆盖率申报 + `_analyze_opening_density` 改名 + description 重写（判据 8 条 T1–T7）。第二刀：「本轮读没读写作规则」收成事件流的纯投影，四条写正文出口**尾部**挂提醒（含闸门那条 90% 的路）+ `activation.chapter_range` 第一次有读取方 + 13 份料自述加载路径改真通道 + 「只读」在三个写盘点上真拦得住（判据 22 条 T11–T21） | 作者侧口径进了**两支共享**的常驻能力正文 `[情绪优先]`（期待感/爽感/危机感/代入感，一项都不推动 = 无效内容）；判断词表与观测词表**合一**（三处产地逐字相等）；`[写作规则]` 那句「强制」已改成有背书的说法，两支各 +87 字 | **这一刀只把链接上、把话说真，没有把数据与内容灌进去**：真实作品 11 份 L1 仍零覆盖（`text_hash` 命中，不批量重提取）；**27.3% 这个读料率不会有自动读数**（提醒让"读没读"进了事件流，但没人统计它）；料的重组（`refs/show-dont-tell.md` 与 `rules/show_dont_tell.json` 双产地、`opening-design.md` 里那份同名铁律、10 份零读者料、`deslop_tool.py` 硬编码的第三份"工艺要求"）全在第三刀；`refs/*.md` 13 份的**装载保证**（除提醒外）与教学层零开工 |
 | — | 审批策略 | `pre-execute` 接缝就绪 + 内建策略装配点（`install_builtin_policies`） | **闭环（audit-only）** | `approval_required` 有读取方并记审计；但只放行不拦截，`web_fetch` 的文案已改成如实描述（N8 收口） |
 
 N1-N26 的处置状态见 [`ARCHITECTURE.md` §8.2](../ARCHITECTURE.md)。
 
 ---
 
-**最后更新**: 2026-10-26（新增 **§E6 创作认知层**并落地第一刀，编号定义由六个改为七个。
+**最后更新**: 2026-10-26（**§E6 第二刀｜让「强制」与「只读」两句话各自成真**。先扫 9 份事件流
+（348 次 `read_file`，fork 副本按动作序列去重）再动手，读数是：正文级轮次里只有
+**6 / 22 = 27.3%** 在本轮读过工艺料，而读过的**6/6 全是先读后写** ⇒ 病灶不在时机在触发；
+`rules/`（措辞「强制规则文件」）被读 13 次、`refs/`（措辞「按需 read_file」）只 5 次
+⇒ 措辞真的在改变行为，而那一句**零背书** —— 全仓没有一处代码知道这一轮读没读过。
+落地：`services/craft/loading.py` 把"本轮读过哪些料"收成**事件流的纯投影**（不新建第五份清单，
+`agent_node.py` 明令禁止补回来），四条写正文出口**尾部**挂提醒（含 `_review_gate` ——
+实测 90% 的章节写入走那条 pending 路，漏挂等于在最常动笔的路上不说话），
+"这一章适用哪几份"**读盘上文件自己的 `activation.chapter_range`** 而不是在代码里另抄一份
+（那是那个字段在本仓的第一个读取方；`phases`/`genres`/`min_tension` 与整个 `injection`
+刻意不接，理由与重新评估的触发条件都写在 §E6 第二刀）。顺带修两处潜伏的谎：
+13 份 `refs/*.md` 自述的加载路径 `data/writing_references/…` 走不通白名单（**改成真通道**，
+并立判据"必须被真解析器解析到它自己"）；`file_tools.py:382` 那句「后端内置知识库（只读）」
+以前只有 `json_edit` 拦得住，`write_file`/`edit_file` 写侧零拦截 —— **变异验证时当场把
+`rules/rhythm_control.json` 覆盖成了 `{}`**（已恢复），所以这条不是推论。
+判据 22 条（T11–T21）`tests/test_craft_loading_reminder.py`；静态 system 两支各 +87 字
+（5588 → **5675**、4484 → **4571**）。
+⚠️ 一条**被证伪的假说**也登记在这里：我以为那行错的自述路径是漏读的成因，实测模型从没照它读过一次。
+同日更早：新增 **§E6 创作认知层**并落地第一刀，编号定义由六个改为七个。
 起因是作者问"agent 自己知不知道怎么写网文"，实读加只读探针的结论是：常驻上下文里管创作的只有三行工序，
 而**系统每章花钱买回的那份观察在落盘那一行被扔了** —— 提取提示词要 `emotional_engine`、
 `L1ExtractionResult` 没这一格（Pydantic v2 **静默丢多余键**）、`_extract_l1_raw` 与 `atomic_unit`

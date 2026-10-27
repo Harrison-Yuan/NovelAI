@@ -406,6 +406,30 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 - 决定哪些工具进入本轮 tool schema，消费方在
   `app/langgraph_agent/tool_schemas.py` 与 `tool_runner.py`
 
+## 十·补 后端内置知识库（refs / rules）—— 住在**安装目录**，不在作品目录
+
+```
+backend/app/langgraph_agent/data/writing_references/*.md    # 13 份写作参考（refs/）合计 11672 字
+backend/app/data/writing_rules/*.json                       #  3 份写作规则（rules/）合计 2663 字
+```
+
+- 通道：`read_file("refs/xxx.md")` / `read_file("rules/xxx.json")`，白名单唯一产地
+  `app/tools/atomic/file_tools.py::REFS_DIRS`（`_resolve_refs_path` 解析并挡越界）。
+  ⚠️ 每份 `refs/*.md` 第 5 行自述的加载路径**必须**是这个形状；2026-10-26 之前那 13 行写的
+  `read_file("data/writing_references/xxx.md")` 走不通通道（照它读必得"文件不存在"）。
+  判据不比对字符串，而是把那句里的路径交给 `_resolve_refs_path` **要求解析到它自己**
+  （`tests/test_craft_loading_reminder.py` T18）。
+- **只读**：2026-10-26 起三个写盘点（`write_file` / `edit_file` / `json_edit`）共用一句
+  `REFS_READONLY_REASON` 拦住。以前只有 `json_edit` 拦得住，而注释早已写"只读"——
+  变异验证那一轮当场把 `rules/rhythm_control.json` 覆盖成 `{}`（`ARCHITECTURE.md` N27）。
+  **这批文件不由运行时任何工具写**；要改它们是发版动作，不是作者资产。
+- `rules/*.json` 顶层只有 7 个键，其中**只有 `content` 会被模型看到**（`read_file` 特判取它，
+  `file_tools.py:814-822`）。`activation.chapter_range` 从 2026-10-26 起有唯一读取方
+  `services/craft/loading.py`（决定"写这一章时点名哪几份规则"，只认 `"a-b"` 与单个整数）；
+  `activation.phases` / `genres` / `min_tension` 与整个 `injection` **仍是零读取方的惰性元数据**（N6）。
+- 「这一轮读没读过料」这个事实**没有独立存储**：`services/craft/loading.py` 每次从会话事件流
+  （§六）现折，不新建清单。
+
 ## 十一、检索（无索引，逐章扫正文）
 
 **当前系统里没有任何检索索引**，唯一的检索是关键词全文匹配：

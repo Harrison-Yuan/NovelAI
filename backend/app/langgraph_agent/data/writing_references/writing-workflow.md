@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 Phase 化写作流程
 > 用途: Agent 需要规划创作步骤时按需读取
-> 加载方式: `read_file("data/writing_references/writing-workflow.md")`
+> 加载方式: `read_file("refs/writing-workflow.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 新书创作流程 (Phase 1-5)
 

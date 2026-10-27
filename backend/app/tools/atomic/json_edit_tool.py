@@ -21,7 +21,7 @@ from app.tools.base import (
 )
 from app.tools.base import ErrorCode
 from app.tools.atomic.file_tools import (
-    BaselineUnavailable, _get_project_path, _resolve_safe_path,
+    BaselineUnavailable, REFS_READONLY_REASON, _get_project_path, _resolve_safe_path,
 )
 from app.core.logging_config import get_logger
 
@@ -53,7 +53,10 @@ def _protected_write_reason(resolved: Path, project_path: Path) -> Optional[str]
 
     root = Path(project_path).resolve()
     if not _relative_to(root, resolved):
-        return "refs/rules 是后端内置知识库，对所有作品共享，工具只能读不能改。"
+        # 这句话的产地在 `file_tools.REFS_READONLY_REASON`（三个写盘点共用一句），
+        # 以前只有这里拦得住，而 `write_file`/`edit_file` 直接改得动 —— 注释说"只读"，
+        # 代码没背书。现在三处都拦，所以话也只有一份。
+        return REFS_READONLY_REASON
 
     indexes_dir = StorageConfig.get_indexes_dir(project_path, create=False).resolve()
     if _relative_to(indexes_dir, resolved):

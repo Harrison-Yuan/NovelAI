@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 reversal-toolkit.md
 > 用途: Agent 设计剧情转折时按需读取
-> 加载方式: `read_file("data/writing_references/reversal-toolkit.md")`
+> 加载方式: `read_file("refs/reversal-toolkit.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 决策路由
 

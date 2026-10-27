@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 hooks-chapter.md
 > 用途: Agent 写章节时需要参考钩子设计
-> 加载方式: `read_file("data/writing_references/hooks-chapter.md")`
+> 加载方式: `read_file("refs/hooks-chapter.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 钩子原则
 

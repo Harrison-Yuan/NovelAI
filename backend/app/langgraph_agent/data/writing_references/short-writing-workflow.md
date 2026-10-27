@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 story-short-write
 > 用途: Agent 写短篇时按需读取
-> 加载方式: `read_file("data/writing_references/short-writing-workflow.md")`
+> 加载方式: `read_file("refs/short-writing-workflow.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 短篇 vs 长篇核心差异
 

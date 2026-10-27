@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 character-design-methods.md
 > 用途: Agent 设计角色时按需读取
-> 加载方式: `read_file("data/writing_references/character-design.md")`
+> 加载方式: `read_file("refs/character-design.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 角色类型（功能位）
 

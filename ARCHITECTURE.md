@@ -2,8 +2,8 @@
 
 **一句话定义**：面向商业化网文写作的单核 Agent 系统，用一个 LLM + 30 个工具（分属 3 个能力包），解决「AI 辅助写小说」这个场景中上下文记忆、Token 成本、写作质量、模型不可靠性四个核心工程难题。
 
-> **文档状态**：v2.9 / 2026-10-26（v2.3 落在 2026-09-07，v2.4–v2.6 落在 2026-10，
-> v2.7–v2.8 落在 2026-10-23/24，v2.9 落在 2026-10-26）。
+> **文档状态**：v2.10 / 2026-10-26（v2.3 落在 2026-09-07，v2.4–v2.6 落在 2026-10，
+> v2.7–v2.8 落在 2026-10-23/24，v2.9–v2.10 落在 2026-10-26）。
 > 工具清单、执行模型、Prompt 装配与写作规则四处已按当前代码重写；
 > v2.1 增补 §8.2 N20（并发与委派的地基，已解决）与 N21（过程折叠三份不权威）并收口 N8 口径；
 > v2.2 记录 N21 **已落地**（四车道投影 + 委派三段演化，规格与实现进度见
@@ -53,6 +53,20 @@
 > 判据 **17 条**（`tests/test_l1_extraction_contract.py` + `tests/test_emotion_priority_doctrine.py`），
 > 其中封条自己写宽过两次，两次都**升尺子层级**（AST 认接收者 / 认调用形状）而没有放宽判据。
 > 规格与未完成项见 [docs/harness-alignment.md](./docs/harness-alignment.md) §E6。
+> **v2.10（2026-10-26）：§E6 第二刀——让「强制」与「只读」两句话各自成真（N27）** —— 先扫
+> 9 份会话事件流（348 次 `read_file`，三个 `*_fork` 会话按动作序列去重）：正文级轮次里只有
+> **27.3%** 在本轮读过工艺料，而读过的 **6/6 全是先读后写** ⇒ 病不在时机在触发；`rules/`
+> （措辞「**强制**规则文件」）被读 13 次 vs `refs/`（「**按需**」）5 次 ⇒ 那个词真在改变行为，
+> 而全仓没有一处代码知道这一轮读没读过 ⇒ 那句措辞零背书。落地：`services/craft/loading.py`
+> 把"本轮读过哪些料"收成**事件流的纯投影**（不新建第五份清单），四条写正文出口**尾部**挂提醒
+> （含 `_review_gate`——实测 90% 的章节写入走那条 pending 路），"这一章适用哪几份"**读盘上
+> `activation.chapter_range`** 而不是在代码里另抄一份。顺带修两处潜伏的谎：13 份 `refs/*.md`
+> 自述的加载路径走不通白名单（改真通道 + 判据要求**真解析器**解析到它自己）；那句「内置知识库
+> （只读）」以前只有 `json_edit` 拦得住 ⇒ **变异验证时当场把 `rules/rhythm_control.json`
+> 覆盖成了 `{}`**（已恢复），这条不是推论。判据 22 条（T11–T21）；两支各 +87 字（现量 5675 / 4571）。
+> ⚠️ 一条**被证伪的假说**登记在 N27 里：那行错的自述路径**不是**漏读的成因。
+> 同批订正 §5.3 那段过期两代的引用（`writing_rules_text = ""` 已不存在、`REFS_DIRS` 与那份索引
+> 的归属都写错了地方），并把 N6 从"零读取方"改成"接了 1/4 个维度"。
 > 会话过程的呈现重构规格见 [docs/transcript-projection.md](./docs/transcript-projection.md)。
 > 工程基座（EventBus / R1 事件溯源 / R2 实时感知 / R3 差分 / E3 能力包）的编号定义与完成度见
 > [docs/harness-alignment.md](./docs/harness-alignment.md)。
@@ -413,7 +427,7 @@ v3 起模板里**不再有 `{{ tool_descriptions }}`**：工具的名称/参数/
 
 > 933 字符是压缩动作发生时的快照，长度数字不可再引用——需要时用真实请求测量。
 > 两个可复核的现量（2026-10-26 复跑，`render("agent.system", {"core": {}})` 取 `.content`）：
-> 主 Agent **5588 字**、子 Agent（`delegated=True`）**4484 字**。v3 反而变长不是因为又写了散文，
+> 主 Agent **5675 字**、子 Agent（`delegated=True`）**4571 字**。v3 反而变长不是因为又写了散文，
 > 而是把 resident 能力的正文纳入了计量（`[写作流程]` 等四节从模板搬进能力 body，字数没变、
 > 换了产地）；同一次改动把四条非 resident 能力的正文（合计约 1326 字）从常驻变成了命中才进。
 > ⚠️ 涨的钱分两笔账，**别再并成一格**：
@@ -427,7 +441,13 @@ v3 起模板里**不再有 `{{ tool_descriptions }}`**：工具的名称/参数/
 > 而被派出去写正文的那支同样要按这个口径落笔；只写进作者支 = 同一本书两种口径（主 Agent 按情绪判、
 > 子 Agent 按文笔写）。判据 `tests/test_emotion_priority_doctrine.py` 认的就是这个形状，
 > 反向对照拿 `[改动怎么落地]`（那条真只属于作者支）。
-> 两笔都涨在**静态前缀**上，字节每轮稳定 ⇒ 不碰缓存命中，只是未命中那一次多付这些字。
+> ③ **§E6 第二刀**两支各 **+87 字**（主 5588 → 5675、子 4484 → 4571）：`[写作规则]` 那句
+> 「**强制规则文件**，创作/修改对应场景时 read_file 加载」改成了有背书的说法。
+> 实测（348 次 `read_file` 去重）：正文级轮次里只有 **27.3%** 读过工艺料，而「强制」与「按需」
+> 两个词的产物是 13 比 5 ⇒ 措辞真的在改变行为，而那句措辞**零背书**（全仓没有一处代码知道
+> 这一轮读没读过）。现在有了：`services/craft/loading.py` 折事件流，四条写正文出口尾部挂提醒。
+> 这一节也在 `{% if not delegated %}` **之前**（子 Agent 同样在写正文）。
+> 三笔都涨在**静态前缀**上，字节每轮稳定 ⇒ 不碰缓存命中，只是未命中那一次多付这些字。
 > 压缩原则不变：**能由编译产物表达的事实，不许用散文再抄一遍**。
 
 ### 3.3 工具结果透传：兜底截断 + 溢出落盘
@@ -711,19 +731,26 @@ System Prompt 里确实只放索引（`prompts/agent/agent_system.json` L78-99�
 ### 5.3 已发生的变化：条件激活机制停用
 
 本章早期版本描述的是一个"多维过滤矩阵"：按 phase / chapter_range / genre / tension_level
-四个维度匹配后才把规则文本注入 System Prompt。该机制**已经不存在了**——`grep -rn
-"activation" app --include='*.py'` 零命中，也没有 `writing_rule_engine.py` 这个文件。
+四个维度匹配后才把规则文本注入 System Prompt。该机制**已经不存在了**——`writing_rule_engine.py`
+这个文件早已删除，也没有任何地方按这套矩阵往 system 里注文本。
 
-现在的实际行为是一行赋值（`prompt_registry/registry.py:217-219`）：
+⚠️ 这里原先写的是「`grep -rn "activation" app --include='*.py'` 零命中」，**2026-10-26 起不再成立**：
+`services/craft/loading.py` 现在会读 `activation.chapter_range` 来决定"这一章该被点名哪几份规则"
+（见 §E6 第二刀 / N27）。零命中那条读数连同它的下游结论（"不必为 `activation` 的取值费心"）
+在本节末尾一并订正。
 
-```python
-# 2. 写作规则改按需读取：不再自动注入 system prompt。
-#    LLM 按需 read_file("rules/xxx.json") 拉取（走 refs/rules 白名单通道）。
-writing_rules_text = ""
-```
+现在的实际行为是**没有任何注入变量**：`read_file` 走 refs/rules 白名单把规则正文递给模型，
+prompt 装配侧一行都不碰它。产地在 `prompt_registry/registry.py:354-355` 那条注释
+（「写作规则从来不是变量注入……此前挂着的 `writing_rules` 恒为空串」），那个变量与模板里的
+`{% if writing_rules %}` 分支都已删除；规则从"框架替 LLM 决定它该看什么"变成
+"LLM 自己按索引去取"。
 
-模板里的 `{% if writing_rules %}...{% endif %}` 分支因此永远不渲染。规则从"框架替 LLM 决定
-它该看什么"变成"LLM 自己按索引去取"。
+⚠️ **本段以前写的是"实际行为是一行赋值 `registry.py:217-219` 的 `writing_rules_text = ""`"，
+那是过期两代的说法** —— 现在全仓 grep `writing_rules_text` 零命中，`:217-219` 是
+`mounted_context_sections` 的函数体。同一段里另外两处引用也一并订正过：`REFS_DIRS` 在
+`file_tools.py:388-391`（不是 44-47），那份"什么时候该读什么"的索引在
+`prompts/capabilities/chapter-dialogue.json`（不是 `agent_system.json` L78-99——垂直能力
+早在 §E4 搬出 system 资产了）。这是「副本必漂」在同一段落里第三次被抓到（§3.2 记过一次）。
 
 换成按需拉取带来的实际差别可以量出来：三条规则全文合计 1603 字符
 （`golden_three_chapters` 513 + `rhythm_control` 551 + `show_dont_tell` 539，用
@@ -731,9 +758,14 @@ writing_rules_text = ""
 字符付费，而多数轮次（查状态、改大纲、修 bug）用不到它们；改为 `read_file` 后，规则文本只在
 真正要写正文的那几轮出现在工具结果里，且落在对话尾部而不是前缀，不影响缓存前缀的稳定性。
 
-`injection.target/section` 与 `activation` 三个字段目前是无消费方的惰性元数据，改规则文件时
-只需保证 `content` 正确，不必为 `activation` 的取值费心。若日后要恢复自动注入，这套字段
-正好可以作为现成的配置面。
+`injection.target/section` 与 `activation` 的 `phases` / `genres` / `min_tension` **仍是无消费方的
+惰性元数据**（N6 的口径从"零读取方"改成"接了 1/4 个维度"）。这刀只接 `chapter_range` 一个维度，
+理由与边界都写在 §E6 第二刀：`min_tension` 的生产者（`tension_level` 一族状态字段）早已整块删除，
+接它就是复活一个没有源头的数据（`langgraph_agent/state.py:91-101` 记过"一段注入必须有一个真的
+生产者"这条教训）；`injection` 整块刻意不接 —— 把规则注进 system 前缀 = 每轮多付那 1603 字符，
+而"该读哪份"这个判断正是希望模型自己做的动作。**改规则文件时现在要注意两件事**：`content` 正确，
+以及 `activation.chapter_range` 的形状必须写得懂（只认 `"a-b"` 与单个整数；写 `"第一章"` 或倒写的
+`"9-3"` 会被退回"适用于所有章"并当场 warning，不会静默失效）。
 
 ---
 
@@ -972,7 +1004,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N3 | `events/{session_id}.jsonl` 只追加、无归档无删除入口 | `event_log.py` 无清理 API | **部分解决**：单会话真删已由 N1 的 `DELETE` 提供；跨会话归档/批量清理仍缺 |
 | N4 | 过期注释：`unified_index_extractor.py` 曾写 `chunk_map`；`agent_node.py` 曾写 `agent_system.yaml`（实为 `.json`） | 全库 Grep 仅此一处 | **已修正** |
 | N5 | Supervisor / 多子图架构的零调用方残留 | `tools/permissions.py` 整文件、`token_budget.py` 各子图 max_tokens（14 函数 + 6 常量）、`llm_config.SUPERVISOR_MODEL`、`CoreState.subagent_results` / `max_iterations`、`state.py` 的 `StateEvent` / `ScratchpadVersion`、`log_utils.summarize_subagent_result`、`ws_agent.get_phase_from_node` / `get_phase_display` | **已清理**：全名复核（含 `tests/`）确认零调用方后删除；`token_budget.py` 由 156 行收敛到 40 行。是否引入 subagent 的决策记录见 `docs/harness-alignment.md` §「决策：不引入 subagent」 |
-| N6 | `writing_rules/*.json` 的 `activation` / `injection` 字段无消费方 | `grep -rn activation app --include='*.py'` 零命中 | 保留作配置面，见 §5.3 |
+| N6 | `writing_rules/*.json` 的 `activation` / `injection` 字段无消费方 | 原读数：`grep -rn activation app --include='*.py'` 零命中 | **部分闭合（2026-10-26，§E6 第二刀）**：`activation.chapter_range` 现在有唯一读取方 `services/craft/loading.py`（写正文时决定"这一章该点名哪几份规则"，判据 `tests/test_craft_loading_reminder.py` T12）；`phases` / `genres` / `min_tension` 与整个 `injection` 仍零读者 —— `min_tension` 的生产者已整块删除（不可复活），`injection` 被**否决**（见 §5.3 末尾）。N27 记全貌 |
 | N7 | `E2B 沙箱前检` 只存在于 `registry.py:13` 的注释设想 | 无对应实现 | 属未开工项，不算缺陷 |
 | N8 | 工具审批未生效：`approval_required` 无读取方，`tools/pre-execute` 接缝生产环境零监听器 | `add_pre_execute_hook` 仅 `tests/test_tool_hooks.py` 调用 | **已收口（audit-only）**：钩子签名扩为携带 `ToolCallContext`（`session_id` + `Tool`），`loader.py` 经 `registry.install_builtin_policies()` 装 `audit_approval_declarations()` —— 声明了 `approval_required` 的工具记一笔 WARNING 后放行。**刻意只记不拦**：把一个从未在真实流量上跑过的判定路径直接放进用户的写作会话，风险大于收益。原来"`web_fetch` 需审批"的文案（工具描述 + System Prompt + `docs/agent-rules.md`）已改成如实描述。要升级成真护栏，缺的是配置面与 UI 确认，不是再一个钩子 |
 | N9 | `deepseek_service.py`（约 1520 行）HTTP 入口已摘除，成为零引用服务 | 唯一入口 `POST /api/deepseek/call` 前端零调用，`endpoints/deepseek.py` 已删除 | **已整体下线**（见 N22）：service + `app/schemas/deepseek.py` + `init_deepseek_templates.py` + `start-dev.sh` 里那步"启动时灌模板"一起删除 —— 那张 `prompt_templates` 表只有这个 service 会读，而这个 service 零 importer。实际 LLM 调用一直走 `get_llm_provider()`。**表本身留着**：删表要 migration，属跨端竖切，不当清理项顺手做 |
@@ -993,6 +1025,7 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | N24 | **审阅闸门与对话通道之间没有桥**：作者说「确认」，agent 手上没有任何能把待审提案落地的工具 | 实测（7 条会话流 / 84 轮 / 220 次请求，四份只读探针）：**闸门射程内 90 次成功写入章节正文，81 次（90%）停在待审**（分母只数写进 `chapters/chapter_*.md` 且成功的调用；非章节文件 30 次、新建章 11 次都在射程外）；29 个工具里零采纳入口（立项时的读数；本条收口后是 30 个，第 30 个正是补上的那一个。`apply_hunks` 在工具层零调用），唯一写盘路径是 `POST /chapter/proposals/apply`（作者点按钮）；服务层**有批拒无批采**（`discard_task_proposals` 存在、无对应 accept）；前端却**已有**批量把手（`proposal.store.ts:235 acceptAll` + 「全保留」）。真实第 15–16 轮：作者「确认」→ 15 次工具 → 答"7 处改动一处未落盘"；「我批了」→ 27 次工具 → 答"全部 13 处已落盘"。根子在回执那句 `作者逐处同意后才会写入`（`file_tools.py:330`）**没说同意走哪条通道** | **已根治（两半均 2026-10-24 落地）**：规格与判据见 `docs/harness-alignment.md` §E5。**第一半只改文案**（三处：resident 能力 `chapter-dialogue` 的正文、闸门回执、`_PENDING_ONLY_NOTE`，把"同意走编辑器顶部「全保留」"这条通道说出来；实测 `agent_system.json` 里"闸门/提案"只写在 `delegated` 那一支，作者那一支四条准则一条没提，`chapter-dialogue` 正文四个关键词零命中 ⇒ "确认即执行"这条准则被写在了一份没有确认通道的系统里）。判据 `tests/test_pending_channel_disclosure.py`（落地时 7 条，现 **9 条**；断的是**渲染后的 system** 而不是源文件文本；另有一条钉"文案念的把手名必须对得上盘上真有的控件"——逐处只有 ✓/✗ 图标，没有文字按钮，那是我第一版从前端注释里抄出来的一个不存在的按钮）；零风险、不动能力面。**第二半把通道本身补上**：① 契约 1 —— 采纳逻辑从端点抽成唯一实现 `services/chapter/proposal_landing.py::land_proposal`（六态 `Landing`，端点只剩"状态→HTTP 码"的翻译层，服务层那条"有批拒无批采"的不对称随之收平）；② 一次性授权凭据 `services/chapter/pending_approval.py` —— 由**传输层在会话锁内**把"作者按下发送那一刻这一章悬着的 proposal_id 清单"快照进 `user/message` 的 metadata（模型没有任何写事件流的工具 ⇒ 它造不出这份凭据）；③ 零参数工具 `land_pending_proposals`（连章节号都不收，章节从凭据读；AST 封条钉参数面为空）。判据 `tests/test_pending_landing.py` 14 条（T1–T8）；前端那枚「同时保留本章 N 处待审改动」开关**默认关闭、一次一投**。代价：静态 system 共 **+724 字**（4224 → **4948**，见 §3.2）—— 第二半那 +208 里有相当一块是**返工**：多了一个入口之后，第一半"点头都在对话框之外"那句话变成谎（新那枚勾选框就长在对话框里），三处文案全改写，并补一条反向判据钉它不许回来。**刻意不与 §6.7"批量保留不做"翻案**：那条的判据是"作者当时对着什么"，而审阅操作条就长在正文之上 ⇒ 射程收到当前章之后，"对着那一段"从风险项变成前提；同批**否决**了一个按章整批落的便利入口（语义比凭据快照宽一档，会落掉作者没看过 diff 的新提改动）。同批**否决**原 P4「对话行为分类器」：锚点实测 33/33 全在场、确认词几乎每轮都触发了动作，病不在听懂没听懂，在没有可执行的动作 |
 | N25 | 模型**拿不到任何"现在"**，却能看到四个口径不一的钟 —— 于是它答「几点啦」只能猜或只能拒 | 作者实录的一轮里 agent 答"拿不到真实时钟……联网搜到两条互相矛盾的缓存页，这与搜不到同样是不可信的信息，**因此时间我不猜**"。**"拿不到时钟"是假的**（后端就跑在作者机器上），真病灶三条全部实测：① `providers/builtin.py` 全文**零处** `datetime`/`now()`/`strftime` ⇒ 常驻上下文没有一段是时间，这一轮递给模型的字节里不含"现在"；② 它**能**看到的时刻全是裸的 —— `notices` 落 naive 本地不标口径、`tracking/context.md` 落 UTC 带标、`tracking/timeline.md` 落 **UTC 却不标**（比本机钟早 8 小时，最坏的一个）、`scan_market` 那句"抓取时间"naive 不标而它的用途恰恰是让作者判断这榜新不新；③ `app/core/timezone.py` 自称"统一使用上海时区"、带 5 个函数、**全仓零处 import** ⇒ **一个没人读的产地不是产地，是个更贵的注释**，它还给了后来人"这事已经有人管了"的假象。同批修掉一个**先前就存在的谎**：`timeline.md` 只在建文件时渲染模板，「最后更新」永远停在第一条，而 `chapter-dialogue` 正文明写让模型读它 ⇒ 模型读到"这本书三周前更新"，下面一行写着刚才 | **已根治**：立 `app/core/clock.py` 为**唯一产地**（`now()` 返 aware 不返 naive —— naive 串一落盘就再没人知道它是哪个钟读的；`stamp()` 给人读、`file_stamp()` 给落盘，偏移跟在**每一行**后面而不只写在页眉），注入 `current_time` 段（resident 认领、排注册表首位 = 其余各段的公共坐标系；**只进动态上下文** —— 漏进 system 就整段作废前缀缓存）；四处消费者全改接；孤儿模块**删除**。时区取**本机**而非写死上海（桌面单机形态下作者坐在自己机器前，替他决定他的钟在哪不该我们做）。历史行**不改写**（作者认得自己当时看见过什么），但真有过旧行时必须在页眉说出来，且**只在真有说的时候说**。复发防护：`tests/test_clock_authority.py` 十四条判据；两把"唯一产地"尺子都从**字符串匹配升到 AST**（按字符串扫会抓到 `notices.py`／`clock.py` 里"这里原先是什么口径"的注释与 docstring，为了变绿就得删证据；按 IANA 名**形状**扫则抓回 `状态：Active/Resolved` 这类文学枚举 —— 本仓提示词里到处是斜杠枚举，**按形状判就是按误报判，而误报的下一步一定是放宽判据**）。同批**否决** `get_time` 工具：按需的前提是模型知道有这东西可取，它没想起来时不会说"我没查"、会直接猜 |
 | N26 | **创作认知层整条断链**：`emotional_engine` 被提示词要着、被读侧当着数据用，但**中间两道手根本没接**；而创作判据用的词与观测落盘用的词是**两套互不相交的枚举** | 只读探针实测真实作品 2 部 / 11 份 L1：含 `style_features` **11 份**、含 `emotional_engine` **0 份**。断在三处，全都**不报错**：① 提取提示词第 7 节要五个字段，`L1ExtractionResult` 却没这一格 ⇒ Pydantic v2 默认**静默丢弃多余键**，`model_validate_json()` + `model_dump()` 一路绿灯；② 就算 schema 认了，`_extract_l1_raw` 的返回 dict 与 `atomic_unit` 的落盘 dict 各有一道**白名单**，两道都没点它；③ `analyze_structure` 三处 `.get("emotional_engine")` 照读不误，把「从没测到」印成「**高强度章节: 0 章**」—— 读者是 agent，它会当成事实转述给作者。同批实测另三处：「黄金三章」有**两个产地**（`rules/golden_three_chapters.json` 与工具那格同名函数），工具侧 docstring 宣称三条检查**从未实现**，`description` 谎称"会自动触发提取"（该函数里连一次 `extract_chapter_l1` 调用都没有）。⇒ **同族第三次失效**（前两次：`entities/relations` 被落盘白名单吞、faiss 实体库 `added` 恒 0），所以这轮修的不是三个 bug，是**给四道手立一条对账判据** | **已修第一刀**（规格 [docs/harness-alignment.md](./docs/harness-alignment.md) §E6）：补 `EmotionalEngine`（五字段全 `Optional` 且 `intensity` **无默认** —— 写入侧不许有 plausible default，照 `StyleFeatures` 纪律）+ 两道白名单补键 + 读侧**覆盖率申报**（`_emotion_coverage` / `_coverage_phrase`，零覆盖时明说"提取时没落盘，不代表这本书没有情绪设计"，且**不给空表空曲线**）；`_analyze_golden_three` → `_analyze_opening_density`（一个名字一个产地，铁律只住 `rules/`）；description 重写为"①不会替你提取 ②不判黄金三章铁律 ③没落盘会直说没有数据"。**认知侧**：作者给的口径「情绪优先级绝对高于文笔」落进 resident 能力正文新增 `[情绪优先]` 一节，**位置在 `{% if not delegated %}` 之前 = 两支共享**，代价两支各 +640 字（见 §3.2）。这条落地时当场发现**判断词表 ≠ 观测词表**（旧枚举"爽感释放/紧张好奇/意难平/治愈满足/愤怒复仇"与四感一字不同）⇒ 换观测侧词表，且**换词表只有旧数据零覆盖时免费**（旧 11 份不回填，读侧用覆盖率当场免责）。**这一刀刻意没做**：不批量重提取（真花钱 + 改写作者已看过的索引）、不动 `rules/*.json` 的 `activation`/`injection`（仍零读者，见 N6）。复发防护 17 条判据：`tests/test_l1_extraction_contract.py` 8 条（T1–T7，AST 认 dict 字面量与 `.get` **接收者名**）+ `tests/test_emotion_priority_doctrine.py` 9 条（T8–T10：两支在场 / 词表三处逐字相等 / 产地集合恰好三处）。**封条自己写宽过两次**，处置都是**升尺子层级**而不是放宽判据：① 把 `meta.get("title")`、`tree.get("conflicts")` 这些嵌套层读取算成了对顶层原子单元的读取 ⇒ 改认 AST 接收者 + `assert read` 防空转；② 墓碑判据按文本扫，抓到了**我们自己在源码注释里写的事故证词** ⇒ 注释改成不点字面，那条判据改**认调用形状**（这一格里没有该调用）而不认文本 |
+| N27 | **工艺知识的装载只有一句话在管，而那句话零背书**：能力正文写「强制规则文件，创作/修改对应场景时 read_file 加载」，可全仓没有一处代码知道这一轮读没读过 | 先扫 9 份会话事件流（**348 次 `read_file`**，三个 `*_fork` 会话把同一段历史各抄了一遍 ⇒ 按动作序列去重，不去重分母会虚高）。实测：**做了正文级写入的轮次里只有 6/22 = 27.3% 在本轮读过工艺料**；而读过的那些轮 **6/6 全是先读后写** ⇒ 病灶不在"读得太晚"，在"根本没想起来读"。措辞的产物是 `rules/`（「**强制**规则文件」）被读 **13 次** vs `refs/`（「**按需** read_file」）**5 次** ⇒ 这个词真的在改变行为，也因此它不成真时伤害最大：模型可以（也确实会）回答"已按写作规则检查过"。同批实测另两处谎：13 份 `refs/*.md` 第 5 行自述的加载路径全是 `read_file("data/writing_references/xxx.md")`，**那不是白名单通道**，照它读必得"文件不存在"；`file_tools.py:382` 写着「两个目录为后端内置知识库（**只读**）」，而只有 `json_edit` 拦得住，`write_file`/`edit_file` 走同一个 `_resolve_safe_path`、**写侧零拦截**。⚠️ 一条**被证伪的假说**也记在这里：我以为那行错的自述路径是漏读的成因 —— 实测模型**从没照它读过一次**，它是潜伏的谎，不是这 27.3% 的病因 | **已修第二刀**（规格 [docs/harness-alignment.md](./docs/harness-alignment.md) §E6 第二刀）：① 新开 `services/craft/loading.py`，把「本轮读过哪些料」收成**事件流的纯投影** —— 不挂 RunContext、不加模块级 dict，因为 `agent_node.py` 明写着"那份清单是 tool/call + tool/result 的第五种表示，已随投影切换删除，删掉不要补回来"；与 `capability_tools._active_capability_ids()` 同形；折不出 `turn/start` 边界时**闭嘴**（不把"读不出"静默补成"没读过"，照 `decisions.py` 的 `unreadable` 纪律）。② 四条写正文出口**尾部**挂提醒：`_write_file_fn` / `_apply_edit` / `_create_chapter_fn` / **`_review_gate`** —— 最后这条最要紧，闸门命中时是整体 `return gated`、成功回执那句根本不构造，而实测 90% 的章节写入走的就是这条 pending 路 ⇒ 漏挂它等于在最常动笔的路上不说话；同时 `agent_node.py` 用 `startswith(PROPOSAL_MARKER)` 认闸门 ⇒ **只许尾追不许前插**，判据认的是那个表达式形状。③ 「这一章适用哪几份」**读盘上文件自己的 `activation.chapter_range`**（`"1-3"`），不在代码里另抄一份 —— 那是那个字段在本仓的**第一个**读取方，N6 由此从"零读取方"改成"接了 1/4 个维度"；形状读不懂就退回"适用于所有章"并 warning，**不猜范围**。④ 13 份料的自述路径改成真通道，判据不比对字符串而是**要求真解析器 `_resolve_refs_path` 解析到它自己**。⑤ 「只读」收成唯一产地 `REFS_READONLY_REASON`，三个写盘点共用一句 + 都真拦。**刻意否决两件**：硬拦（未读不许写）—— 它会把"作者同不同意"（§E5 闸门）与"你读没读书"混成一种东西，且作者说「开始吧」时 agent 要多花一轮才能动笔；`injection.target="system_prompt"` 自动注入 —— 每轮多付两千余字，而"该读哪份"这个判断正是希望模型自己做的动作，替它决定就把白金降级成模板（**重新评估的触发条件**：若这刀上线后读规则率仍 < 50% 再谈"由代码替它读"）。**变异验真留下了物证**：撤掉 `write_file` 的只读守卫那一轮，测试当场把 `app/data/writing_rules/rhythm_control.json` **整份覆盖成 `{}`**（已从 git 恢复，content 551 字与 §5.3 的账一致）—— 这是"注释声称的约束没有代码背书"在本仓最硬的一份证据。判据 22 条 `tests/test_craft_loading_reminder.py`（T11–T21，编号续 §E6 第一刀的 T1–T10）；代价两支各 +87 字（见 §3.2）。**没做**：料的重组（`refs/show-dont-tell.md` 与 `rules/show_dont_tell.json` 双产地、`opening-design.md` 里那份同名铁律、10 份零读者料、`deslop_tool.py` 硬编码的第三份"工艺要求"）全在第三刀；**27.3% 这个率本身没有读数下家**（这刀让"读没读"可折，但没人统计它 —— 别拿"上线了就有效"当结论）
 
 
 ---
@@ -1019,7 +1052,8 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 | `tools/skills.py` | 能力包定义与启用状态（E3 Definition + Provider） |
 | `tools/registry.py` | 工具注册表 + 前/后执行钩子 |
 | `tools/base.py` | `Tool` / `ToolResult` / `ParameterType` / `ErrorCode` / `DataGrade` 契约 |
-| `tools/atomic/file_tools.py` | read_file / write_file / edit_file / glob / grep / create_chapter（6 个）+ refs·rules 白名单 + **审阅闸门 `_review_gate`**（其回执文案受 `docs/harness-alignment.md` §E5 契约约束） |
+| `tools/atomic/file_tools.py` | read_file / write_file / edit_file / glob / grep / create_chapter（6 个）+ refs·rules 白名单（`REFS_DIRS`，只读通道）+ **审阅闸门 `_review_gate`**（其回执文案受 `docs/harness-alignment.md` §E5 契约约束）+ **`REFS_READONLY_REASON`**（「内置知识库只能读」这句话的唯一产地，三个写盘点共用；§E6 第二刀 / N27）+ `_craft_loading_reminder`（写正文回执尾部的装载提醒，四条出口） |
+| `services/craft/loading.py` | **工艺料装载账本**（§E6 第二刀）：「本轮读过哪些 `refs/`·`rules/`」= 事件流的**纯投影**（不新建任何容器 —— `agent_node.py` 禁止第五份清单）；`load_reminder()` 稳态返回空串；"这一章适用哪几份"读 `activation.chapter_range`，形状读不懂就退回全部并 warning（不猜） |
 | `tools/knowledge/l1_tools.py` | `extract_chapter_l1` 按需提取工具 |
 | `services/summary/extraction_models.py` | L1 提取结果的 **schema 权威**（四道手里的第二道，见 §E6 不变量 1）：`StyleFeatures` / `EmotionalEngine` 的纪律是**全 `Optional` 且不给 plausible default** —— 判不准就留空，宁缺勿猜 |
 | `services/summary/unified_extraction_prompts.py` | 提取提示词（四道手第一道）。⚠️ 这里声明的 `core_emotion` 取值**必须与能力正文 `[情绪优先]` 的四感逐字相等**（判断词表 == 观测词表，`tests/test_emotion_priority_doctrine.py` 钉三处产地） |
@@ -1052,8 +1086,13 @@ LangChain 的 AgentExecutor 是一个过度的封装——它悄悄处理了太�
 
 ---
 
-**最后更新**: 2026-10-26（v2.9：§E6 创作认知层第一刀 —— N26 + §3.2 那格字数账分成两笔
-（§E5 只付主 Agent +724，§E6 两支各 +640，现量 5588 / 4484）+ 关键代码索引补 `services/summary/`
+**最后更新**: 2026-10-26（**v2.10：§E6 第二刀** —— N27 新增；§3.2 那格账目加第三笔（两支各 +87，
+现量 5675 / 4571）；§5.3 那段过期两代的引用整段订正（`writing_rules_text = ""` 全仓已零命中、
+`REFS_DIRS` 与"什么时候该读什么"那份索引的归属都写错了文件）；N6 口径改为"接了 1/4 个维度"；
+关键代码索引补 `services/craft/loading.py` 并把 `file_tools.py` 那行写全。
+同日更早 v2.9：§E6 创作认知层第一刀 —— N26 + §3.2 那格字数账分成两笔
+（§E5 只付主 Agent +724，§E6 两支各 +640，当时现量 5588 / 4484，v2.10 起 5675 / 4571）
++ 关键代码索引补 `services/summary/`
 那三个文件与 `tools/knowledge/structure_analysis_tool.py`。上一版 v2.8：§E5 落地通道两半全落地 ——
 关键代码索引补
 `services/chapter/proposal_landing.py`／`pending_approval.py`／`tools/atomic/proposal_landing_tool.py`；

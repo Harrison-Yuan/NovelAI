@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 hooks-paragraph.md
 > 用途: Agent 设计段落内微钩子时按需读取
-> 加载方式: `read_file("data/writing_references/hooks-paragraph.md")`
+> 加载方式: `read_file("refs/hooks-paragraph.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 11 种段落级钩子
 

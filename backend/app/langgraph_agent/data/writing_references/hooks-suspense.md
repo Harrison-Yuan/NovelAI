@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 hooks-suspense.md
 > 用途: Agent 设计悬念/铺设多线悬念时按需读取
-> 加载方式: `read_file("data/writing_references/hooks-suspense.md")`
+> 加载方式: `read_file("refs/hooks-suspense.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 悬念本质
 读者心理预期出现两个及以上不同走向时，剧情就有了悬念。

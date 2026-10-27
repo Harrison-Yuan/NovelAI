@@ -992,6 +992,46 @@ class SessionEventLog:
     def read_all(self) -> List[Dict[str, Any]]:
         return list(self.iter_events())
 
+    def tail_events(self, max_bytes: int = 2_000_000) -> List[Dict[str, Any]]:
+        """从文件**尾部**读不超过 max_bytes 的完整事件，按升序返回。
+
+        给"本轮做过什么"这类只看尾部的读侧用。为什么不复用 `iter_events()` 全量扫：
+        会话事件流是 append-only 的单个文件，实测最大一条有 **12 MB**，而"这一轮读没读过
+        写作规则"要在**每一次** `write_file`/`edit_file` 上问一遍（实测 87 轮里 edit_file
+        就跑了 89 次）—— 全量扫的代价随会话长度单调涨，最后会成为写入路径上的主要开销。
+
+        窗口里找不到行首（第一段被切断）就丢掉那一段；找不到轮次边界时**调用方自己退成
+        "不知道"**（见 `services/craft/loading.py::turn_started`），不拿整段会话的读取史
+        冒充本轮 —— 宁可少提醒一次，也不说一件没发生过的事。
+        """
+        try:
+            size = self._path.stat().st_size
+        except OSError:
+            return []
+        if not size:
+            return []
+        start = max(0, size - max_bytes)
+        try:
+            with open(self._path, "rb") as f:
+                f.seek(start)
+                raw = f.read()
+        except OSError as e:
+            logger.warning(f"事件流尾部读取失败: {e}")
+            return []
+        if start:
+            nl = raw.find(b"\n")
+            raw = raw[nl + 1:] if nl != -1 else b""
+        out: List[Dict[str, Any]] = []
+        for line in raw.split(b"\n"):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line.decode("utf-8")))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+        return out
+
     # ── 派生视图 ──
     # 这里曾有 `events_of_type` / `conversation_history` / `token_stats` / `tool_calls`
     # 四个视图，读者分别是零个与"只有自己的测试"：

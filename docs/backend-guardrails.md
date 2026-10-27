@@ -379,6 +379,15 @@ word_count_tool = Tool(
       漏了 `tests/test_tool_presentation.py` 直接红。措辞要说"作者看得见的那件事"：
       一个只返回规格表的工具不该写成"生成了一篇草稿"
 - [ ] 所有分支返回 `ToolResult`，异常不逃逸到循环外
+- [ ] **注释与文案里声称的约束，必须有代码拦得住**。实测病例（`ARCHITECTURE.md` N27）：
+      `file_tools.py:382` 写着 refs/rules「两个目录为后端内置知识库（只读）」，而只有
+      `json_edit` 有拦、`write_file`/`edit_file` 走同一个 `_resolve_safe_path` **写侧零拦截**
+      —— 变异验证那一轮当场把 `rules/rhythm_control.json` 覆盖成 `{}`。同一族还有能力正文那句
+      「**强制**规则文件」：全仓没有一处代码知道这一轮读没读过 ⇒ 模型可以说"已按写作规则检查过"。
+      ⇒ 检查项：写一句"只能 X / 必须 X"，就指出它由哪个函数拦、由哪条判据钉；指不出就改措辞。
+- [ ] **给模型指路的字符串必须是真解析器认得的形状**。13 份 `refs/*.md` 自述的加载路径
+      `data/writing_references/xxx.md` 走不通白名单（照它读必得"文件不存在"）。判据不许比对字符串，
+      要**把那个路径交给 `_resolve_refs_path` 并要求解析到它自己**（通道改名当天就红）。
 - [ ] 不返回与任务无关的字段（保持接口数据简洁）
 
 新增**事件类型**时的对称检查：`transcript.py` 必须回答"它怎么画"——显式分支折成节点，
@@ -546,6 +555,8 @@ word_count_tool = Tool(
 | 动**授权凭据**那条链路（前端开关 → `approve_land_pending` → `user/message` metadata → 工具） | `docs/harness-alignment.md` §E5 三条不变量 + `data-sources.md` §事件流 metadata 口径。凭据这个事实只有 `services/chapter/pending_approval.py` 一个产地；写侧必须是**传输层在会话锁内**，读侧只认**最后一条作者消息** |
 | 动 **L1 提取链**任一环（提取提示词 / `extraction_models` schema / `_extract_l1_raw` 返回 / `atomic_unit` 落盘 / `analyze_structure` 读侧） | `docs/harness-alignment.md` §E6（唯一权威定义）。前四处是**同一份事实的四道手**，`analyze_structure` 是它们的下游读侧 —— 漏一环就静默丢一格（Pydantic v2 丢多余键不报错、`model_dump()` 也不报错）⇒ 改任一环必须让 `tests/test_l1_extraction_contract.py` 绿，**且不许为了让它绿而放宽判据**（它抓到你的注释时，说明该升的是尺子层级） |
 | 新增/修改任何**给模型的判断口径**（能力正文里的判据词表） | 同一 PR 里必须点明它的**观测侧字段与取值集合**，并把两侧钉成同一个集合（§E6 不变量 4 / 本文 §能力面第 7 条）。产地只有三处：能力正文、`extraction_models.py`、`unified_extraction_prompts.py`，判据认这个集合恰好相等 |
+| 动 refs/rules **知识库或其通道**（`REFS_DIRS`、`_resolve_refs_path`、料文件本身、`activation`/`injection`） | `docs/harness-alignment.md` §E6 第二刀 + `ARCHITECTURE.md` N27/N6。三条硬规矩：① 「只读」由 `REFS_READONLY_REASON` 一句话说、三个写盘点都拦；② 料里自述的加载路径必须被 `_resolve_refs_path` **真解析**到它自己（`test_craft_loading_reminder.py` T18）；③ `activation.chapter_range` 已有读取方（`services/craft/loading.py`），改形状就是改行为，`phases`/`genres`/`min_tension`/`injection` 仍零读者不许当配置用 |
+| 动**写正文的回执文案**（`_write_file_fn` / `_apply_edit` / `_create_chapter_fn` / `_review_gate`） | §E6 第二刀契约 11/12：装载提醒只许**尾部追加**（`agent_node.py` 用 `startswith(PROPOSAL_MARKER)` 认闸门，前插会改写它），四条出口一个都不能漏，且文案不许出现拦截词（"必须/禁止/已拒绝"）—— 闸门管"作者同不同意"，这里管"你读没读书"，不许互相借道。判据 `test_craft_loading_reminder.py` T16/T17 |
 | 新增落盘路径或存储格式变更 | [`data-sources.md`](./data-sources.md)，路径必须逐条实测 |
 | 循环退出阈值（`MAX_TOOL_ROUNDS` / `COST_BUDGET_RMB` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
 | 工具结果收口阈值（`TOOL_RESULT_INLINE_CHARS` / `_SPILL_KEEP_FILES` / `_SPILL_MAX_BYTES`） | `ARCHITECTURE.md` §3.3 + `data-sources.md` §九，常量在 `app/langgraph_agent/message_compactor.py` |

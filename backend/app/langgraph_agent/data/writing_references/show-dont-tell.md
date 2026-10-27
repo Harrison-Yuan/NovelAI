@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 anti-ai-writing.md 中的 Show Don't Tell 原则
 > 用途: Agent 写作时需要避免"告知式"描写
-> 加载方式: `read_file("data/writing_references/show-dont-tell.md")`
+> 加载方式: `read_file("refs/show-dont-tell.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 核心原则
 

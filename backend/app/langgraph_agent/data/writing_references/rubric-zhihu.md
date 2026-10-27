@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 story-review rubrics/zhihu.md
 > 用途: Agent 写作短篇时为知乎盐言平台按此标准自检
-> 加载方式: `read_file("data/writing_references/rubric-zhihu.md")`
+> 加载方式: `read_file("refs/rubric-zhihu.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 评分标准
 

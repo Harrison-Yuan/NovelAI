@@ -2,7 +2,7 @@
 
 > 来源: oh-story-claudecode 的 opening-design.md
 > 用途: Agent 需要设计写开篇时按需读取
-> 加载方式: `read_file("data/writing_references/opening-design.md")`
+> 加载方式: `read_file("refs/opening-design.md")`（白名单前缀是 `refs/`，不是本文件在仓库里的路径）
 
 ## 黄金三章铁律
 
