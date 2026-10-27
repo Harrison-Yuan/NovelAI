@@ -442,3 +442,46 @@ def test_no_new_store_or_event_type_was_introduced():
     for banned in ("open(", "mkdir", "StorageConfig", "note_nonchapter_write",
                    "append_notice"):
         assert banned not in src, f"loading.py 出现了 {banned} —— 它应当只是事件流的投影"
+
+
+# ═════════ T42｜「按需」那句也得有产地：refs 族系统不数，就得说它不数（§E6 第三刀·E 条）═════════
+
+
+def _rendered_system(delegated: bool) -> str:
+    from app.prompt_registry.registry import get_prompt_registry
+
+    return get_prompt_registry().render(
+        "agent.system", {"core": {}}, extra_vars={"delegated": delegated}
+    ).content
+
+
+def _refs_section(text: str) -> str:
+    start = text.index("[写作参考]")
+    nxt = text.find("[写作规则]", start)
+    return text[start:nxt] if nxt > 0 else text[start:]
+
+
+def test_the_on_demand_family_says_the_system_does_not_count_it():
+    """第二刀给 `[写作规则]` 那句「强制」装了产地，隔壁那句「按需 read_file」**一直是零背书**。
+
+    它比"强制"更容易被信以为真，因为它听起来无害：盘上没有任何一处统计 refs 的装载
+    （`load_reminder` 的触发条件只认 `rules/`，文案也只点 `rules/` 那三份），
+    于是模型说「已按写作参考检查过」时，**没有任何一处能否证**。
+    ⇒ 这一条钉的不是机制（E 条的机制欠账仍在，见 N31），而是**措辞不许暗示有一双眼睛在看**：
+    读没读过 refs 只能是模型自己的自述，所以它得报出文件名让作者去核。
+
+    ⚠️ 代价实测，而且这条代价值得记：**给"没人统计"这件事说句真话，比补上那个统计更贵** ——
+    这三行进的是常驻前缀，两支各 **+138 字**（5677 → **5815**、4573 → **4711**）。
+    """
+    for delegated in (False, True):
+        tag = "子 Agent 支" if delegated else "作者支"
+        text = _rendered_system(delegated)
+        sec = _refs_section(text)
+        assert "不数" in sec, f"{tag}的「按需」又变回一个无人认领的承诺了"
+        assert "凭据" in sec, f"{tag}读不到「盘上没有凭据」这句 —— 读的人会以为系统记着"
+        assert "已按写作参考检查过" in sec, (
+            f"{tag}缺了反向免责：它拦的正是模型对作者说的那一句"
+        )
+        assert "rules/" in sec, f"{tag}两族的差别要并排说出来，否则「按需」与「强制」各自漂"
+    # 对照：rules 那一族的背书声明不许被顺手删掉（这一条才让"不数"两个字有参照）
+    assert "会数" in _rendered_system(False)[_rendered_system(False).index("[写作规则]"):]

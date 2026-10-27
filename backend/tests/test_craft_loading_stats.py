@@ -18,6 +18,7 @@ from pathlib import Path
 from app.langgraph_agent.transcript import ToolNode
 from app.services.analytics.craft_loading import (
     OUTCOMES,
+    REASSESS_BELOW,
     any_craft_rate,
     compute_craft_loading,
     craft_catalog,
@@ -389,3 +390,49 @@ def test_the_readout_actually_runs_and_says_so_when_there_is_no_sample(tmp_path,
     payload = json.loads(capsys.readouterr().out)
     assert set(payload) >= {"turns", "catalog", "seed_events_skipped", "unreadable"}
     assert set(payload["derived"]) >= {"rules_rate", "outcomes_by_tool", "reminder_response_rate"}
+    assert payload["derived"]["reassess_eligible"] is False, (
+        "那本书里提醒一次都没出现过 —— 不许把自己判成'有上线后的样本'"
+    )
+
+
+# ═══════════ T43｜那条「上线后 < 50% 再谈由代码替它读」的门槛：分母只许是上线后（N31） ═══════════
+
+
+def test_the_reevaluation_gate_has_a_denominator_and_refuses_a_baseline():
+    """§E6 第二刀留了一句「若这刀**上线后**读规则率仍 < 50%，再谈'由代码替它读'」。
+    它当时只是文档里的一句话 —— 危险不在那个阈值，在**它的分母没有产地**。
+
+    实测基线 `rules_rate` 是 22.7%（5/22 轮），看着已经低于 50% 了，可那**全是提醒出现之前**
+    的行为：上线后的样本是 0 轮。拿基线去触发那条决策，等于把没验证过的疗效当成已知结论 ——
+    与「拿愿望当结论」是同一个错的镜像面（登记 `ARCHITECTURE.md` N31）。
+    ⇒ 门槛的下家做成读数的一行：**没样本时当场说"不具备评估资格"**，并当句写清基线不许触发。
+    """
+    stats = compute_craft_loading(None)
+    one = fold([node("edit_file", {"file_path": CHAPTER}, result=LANDED)])
+    text = craft_loading_to_text(stats.__class__(turns=(one,), catalog=("rules/a.json",)))
+    gate = next(ln for ln in text.splitlines() if ln.startswith("重新评估门槛"))
+    assert "不具备评估资格" in gate and "上线后样本 0 轮" in gate
+    assert "不许拿来触发" in gate, "基线那个数必须当句说清它不算触发条件"
+    assert f"< {REASSESS_BELOW:.0%}" in gate, "阈值本身要印出来，否则读的人无从复核这条门槛"
+
+
+def test_the_gate_fires_once_there_is_a_sample(tmp_path):
+    """反向半条：有了上线后的样本，门槛就得给**结论**（达 / 未达），
+    不能一直躲在"不具备评估资格"里 —— 那等于这条门槛从来没在工作。"""
+    book = tmp_path / "提醒真的出现过的那本书"
+    _write_session(book / ".novelai" / "agent" / "events", "sess_p", [
+        {"seq": 1, "ts": "2026-10-28T10:01:00", "type": "turn/start", "data": {"turn": 1}},
+        _tool_event("tool/call", "edit_file", {"file_path": CHAPTER}, "", 2),
+        _tool_event("tool/result", "edit_file", {},
+                    LANDED + "\n   ⚠️ " + REMINDER_MARK, 3),
+        {"seq": 4, "ts": "2026-10-28T10:05:00", "type": "turn/start", "data": {"turn": 2}},
+        _tool_event("tool/call", "edit_file", {"file_path": CHAPTER}, "", 5, call_id="c2"),
+        _tool_event("tool/result", "edit_file", {},
+                    LANDED + "\n   ⚠️ " + REMINDER_MARK, 6, call_id="c2"),
+    ])
+    text = craft_loading_to_text(compute_craft_loading(book))
+    assert "提醒上线后" in text and "提醒上线前" in text, "切不出这两段，就没有'上线后'的样本可言"
+    gate = next(ln for ln in text.splitlines() if ln.startswith("重新评估门槛"))
+    assert "不具备评估资格" not in gate and "已达条件" in gate, (
+        f"上线后 0% 却被判成没资格：{gate}"
+    )

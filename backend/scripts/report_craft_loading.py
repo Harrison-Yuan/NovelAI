@@ -31,9 +31,12 @@ from app.services.analytics import (  # noqa: E402
     craft_loading_to_text,
 )
 from app.services.analytics.craft_loading import (  # noqa: E402
+    REASSESS_BELOW,
+    first_reminder_ts,
     outcomes_by_tool,
     reminder_response_rate,
     rules_rate,
+    split_by_reminder,
     totals,
 )
 
@@ -52,12 +55,22 @@ def main(argv=None) -> int:
     stats = compute_craft_loading(root)
     if args.json:
         turns = list(stats.turns)
+        _before, after = split_by_reminder(turns)
+        rate_after = rules_rate(after)
         payload = asdict(stats)
         payload["derived"] = {
             "totals": totals(turns),
             "rules_rate": rules_rate(turns),
             "reminder_response_rate": reminder_response_rate(turns),
             "outcomes_by_tool": outcomes_by_tool(turns),
+            # 那条「再谈由代码替它读」的触发条件也要有机器可读的形状：分母只许是上线后的
+            # 动笔轮次，而**没有样本时给 None 而不是 False**（"不满足"与"没法判"是两件事）。
+            "first_reminder_ts": first_reminder_ts(turns),
+            "reassess_below": REASSESS_BELOW,
+            "after_reminder_prose_turns": totals(after)["prose_turns"],
+            "after_reminder_rules_rate": rate_after,
+            "reassess_eligible": bool(after),
+            "reassess_triggered": None if not after else rate_after < REASSESS_BELOW,
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:

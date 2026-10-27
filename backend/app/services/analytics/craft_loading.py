@@ -465,6 +465,35 @@ def _line(name: str, turns: Sequence[TurnRecord]) -> str:
     )
 
 
+#: 「由代码替它读」那一支的重新评估阈值。它是 §E6 第二刀留下的**决策阈值**，
+#: 不是读数 —— 但它落在读数这一层才有可执行的形状（分母 = 上线后的动笔轮次）。
+REASSESS_BELOW = 0.5
+
+
+def _reassessment_line(turns: Sequence[TurnRecord], after: Sequence[TurnRecord]) -> str:
+    """那条「再谈由代码替它读」的触发条件，**必须有机器可读的下家**。
+
+    §E6 第二刀留了一句「若这刀上线后读规则率仍 < 50% 再谈'由代码替它读'」。它当时只写在文档里，
+    于是任何时刻拿任何一个数都能读成"满足/不满足" —— 实测基线 `rules_rate` 是 22.7%，看着已经
+    低于 50% 了，但那**全是提醒出现之前的行为**：上线后的样本是 0 轮。拿它去触发那条决策，
+    是「拿愿望当结论」的镜像错误 —— **拿基线当疗效**（登记 `ARCHITECTURE.md` N31）。
+    ⇒ 所以分母写死成 `first_reminder_ts` 切出来的那一段，且**没样本时当场说"不具备评估资格"**，
+    而不是留一个 `None` 让读的人自己决定它算不算。
+    """
+    if not after:
+        return (
+            f"重新评估门槛：上线后的 rules 率 < {REASSESS_BELOW:.0%} 才谈「由代码替它读」"
+            f"｜上线后样本 0 轮 ⇒ **不具备评估资格**"
+            f"（基线 {_pct(rules_rate(turns))} 数的是提醒出现之前的行为，不许拿来触发这条）"
+        )
+    rate = rules_rate(after)
+    verdict = "已达条件，可以谈这一支" if rate is not None and rate < REASSESS_BELOW else "未达条件"
+    return (
+        f"重新评估门槛：上线后的 rules 率 < {REASSESS_BELOW:.0%} 才谈「由代码替它读」"
+        f"｜上线后 {_pct(rate)} ⇒ {verdict}"
+    )
+
+
 def craft_loading_to_text(stats: CraftLoading) -> str:
     turns = list(stats.turns)
     t = totals(turns)
@@ -493,6 +522,7 @@ def craft_loading_to_text(stats: CraftLoading) -> str:
         f"{t['followed_turns']} 轮 = {_pct(resp)}"
         + ("（分母是 0：连一次都没触发，谈不上响应）" if t["reminded_turns"] == 0 else "")
     )
+    lines.append(_reassessment_line(turns, after))
     if t["mark_maybe_lost"]:
         lines.append(
             f"⚠️ 有 {t['mark_maybe_lost']} 轮回执尾部被裁过：那句话在尾部，"
