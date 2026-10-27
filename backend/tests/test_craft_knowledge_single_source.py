@@ -1,19 +1,24 @@
-"""工艺料的**口径单一产地**判据（`docs/harness-alignment.md` §E6 第三刀第一刀口：A+B+D）。
+"""工艺料的**口径单一产地**判据（`docs/harness-alignment.md` §E6 第三刀·第一口 A+B+D，
+第二口追加 F+G —— 分组号 T34–T41 在这一族里连续）。
 
-这一刀不动装载机制、不删料，只做一件事：**同一件工艺要求只许有一个产地**。
-起因是实读 16 份料撞出来的四处口径病（读数 `scripts/report_craft_loading.py` 提供了
+这一刀不动装载机制、不删料，只做一件事：**同一件工艺要求只许有一个产地，而产地必须自足**。
+起因是实读 16 份料撞出来的口径病（读数 `scripts/report_craft_loading.py` 提供了
 "哪份料真有人读"的证据，才敢动内容）：
 
 | 编号 | 病灶 | 收法 |
 |---|---|---|
-| A | 钩子/情绪密度四个产地四组数（rules 每 500 字 / refs 爽文 3000 / 情感文 5000 / 起点 3000 / 番茄 1000） | 题材分档落进 `rules/rhythm_control.json`（被读的那一族），`hooks-chapter.md` 那份改成引用；平台线声明为**覆盖**不是并列 |
+| A | 钩子/情绪密度四个产地四组数（rules 每 500 字 / refs 爽文 3000 / 情感文 5000 / 起点 3000 / 番茄 1000） | 题材分档落进 `rules/rhythm_control.json`（被读的那一族），`hooks-chapter.md` 那份改成引用 |
 | B | 章尾禁止清单三个产地、条目互不重合（`golden_three_chapters` 禁"他睡着了"，`hooks-chapter` 禁"总结感悟"，`deslop` 检 5 条正则） | 清单唯一产地 = `rules/golden_three_chapters.json`；`deslop_chapter` 的可检 label 必须是它的子集 |
 | C | `opening-design.md` 里那份也叫「黄金三章铁律」，与 rules 那份同名不同源（不变量 3） | 改名为「前三章的任务清单」，并写明冲突时以 rules 的 300 字口径为准 |
 | D | 料里两处指向**不存在的东西**：六个 `评分维度`（hook_strength 等全仓零命中）＋「情绪张力值指南」（`tension_level` 生产者早已整块删除） | 六维删除；张力四档保留但明说"系统不给你这个数"，要看走势调 `analyze_structure` |
+| F | **第一口自己造出来的**：产地把"B 档"的定义与"平台线"的权威押在两份实测**零读者**的料上 ⇒ 那几条密度线没法执行；而「以平台线为准」是一句模型无从执行的指示 | 档位定义与每章底线**收进产地**（`refs` 那份改成只讲写法与往哪埋）；平台线改成"你读它之前它对你不存在，要用先 `read_file`" |
+| G | 情绪标尺有两把：料要「-9 ~ +9（虐为负）」，观测侧记 `intensity` **1-10 不带方向** ⇒ "强度 8" 有两种读法，而 `analyze_structure` 只认 ≥7 | 数字整条去掉、料里的标尺对齐 1-10、方向交回四感那张词表（作者定形）|
 
 ⇒ 这些判据全部**认文本形状**（料是人写的 markdown，不是代码），但刻意只认
 「必须出现的声明」与「不许出现的旧口径」，不认措辞的完整相似度 —— 否则判据会抓到
-自己在料里写的事故说明（§E6 第一刀犯过这个错，处置是升尺子层级而不是放宽判据）。
+自己在料里写的事故说明（§E6 第一刀犯过这个错，第二口的 F 条**又犯了一次**：
+`hooks-chapter.md` 里那句"每 3000 字…"的证词被 T34 抓到，处置照旧是**证词改成不点字面**，
+而不是放宽判据）。
 """
 
 import json
@@ -41,6 +46,17 @@ RHYTHM = rule("rhythm_control.json")
 GOLDEN = rule("golden_three_chapters.json")
 SHOW = rule("show_dont_tell.json")
 
+
+def _section(text: str, heading: str) -> str:
+    """取 `### <heading>` 那一节（到下一个 `### ` 为止）。
+
+    为什么按小节切而不是全文：产地里每一节都是模型读到的一段独立话，
+    把"另一节里恰好出现过 `read_file`"算成这一节的背书，判据就成了摆设。
+    """
+    start = text.index(heading)
+    nxt = text.find("### ", start + len(heading))
+    return text[start:nxt] if nxt > 0 else text[start:]
+
 # 章尾禁项里可以被机器检的那五类（deslop 的 label 必须落在这个集合里）
 DETECTABLE = ("总结式感悟", "升华式感叹", "哲理式收尾", "伏笔式预告", "预告腔")
 
@@ -56,10 +72,24 @@ def test_the_hook_density_ladder_has_one_home_and_drops_the_shot_in_number():
         assert need in RHYTHM, f"题材分档缺了「{need}」—— 产地不全，refs 那份就会被认为是另一套口径"
 
 
-def test_the_platform_line_is_declared_as_override_not_alongside():
-    """起点 3000 / 番茄 1000 与题材分档并存时，必须有**一句**说清谁覆盖谁。
-    没有这句，模型读到两份就自己挑一份，而挑到哪份没有任何一处知道。"""
-    assert "以平台线为准" in RHYTHM and "覆盖" in RHYTHM, "覆盖关系没写：两叠阈值会各说一套"
+def test_the_platform_line_names_the_loading_act_not_just_who_wins():
+    """起点 3000 / 番茄 1000 与题材分档并存时，必须有**一句**说清两者的关系。
+
+    ⚠️ 这条判据在第三刀·第二口**被作者改口重写过**（原断言是 `"以平台线为准" in RHYTHM`）。
+    原收法把权威交给了一份从没被读过的料：三份 `refs/rubric-*.md` 的实测读数是 **0 次**，
+    于是"以平台线为准"是一句**模型无从执行**的指示 —— 它比不写更坏，因为模型会以为自己有那条线。
+    ⇒ 新的形状：产地凡提到平台线，必须同时说出两件事 —— **没读过它就不存在**，
+    以及**要用就先 `read_file`**（把装载动作写在让渡关系里，而不是假设它已经发生）。
+    """
+    seg = _section(RHYTHM, "钩子密度")
+    assert "平台线" in seg and "rubric" in seg, "平台线的指路没了：那它就又变成一个无人认领的口径"
+    assert "read_file" in seg, "让位给平台线却没说怎么拿到它 —— 那句话对没读过的人是不可执行的"
+    assert "不存在" in seg or "没读" in seg, (
+        "没写「读不到就没有这条线」的免责：模型会以为自己手上有一条它从没见过的通过线"
+    )
+    assert "以平台线为准" not in RHYTHM, (
+        "那句无条件的让位回来了 —— 它押的是一份实测零读者的料（§E6 第三刀·第二口 F 条）"
+    )
 
 
 def test_hooks_chapter_no_longer_copies_the_numbers_it_should_reference():
@@ -174,3 +204,85 @@ def test_the_pressure_ladder_says_the_system_does_not_give_that_number():
     assert "没有数据" in RHYTHM, "那一层零覆盖时的如实说法也要一并写清（§E6 不变量：没测到不说成 0）"
     for tier in ("低压", "中压", "高压", "极限"):
         assert tier in RHYTHM, f"四档策略丢了「{tier}」—— 收口径不该顺手丢掉有用的创作指导"
+
+
+# ════════════ T40｜情绪标尺只有一把：料不许另起量纲（G 族·第二口） ════════════
+
+#: 双极刻度（负到正）的形状。它一旦出现，"强度 8"就有两种读法，而 `analyze_structure`
+#: 只认 `intensity` 1-10 里的 ≥7。
+BIPOLAR = re.compile(r"[-−]\s*\d+\s*~\s*\+?\s*\d+")
+
+
+def test_the_material_uses_the_one_ruler_the_system_keeps():
+    """`refs/short-writing-workflow.md` 曾要求「每个情节点标注情绪强度（-9 ~ +9）」，
+    而观测侧记的是 `intensity` **1-10（1=平淡，10=极致，不带方向）** —— 两把尺混用之后
+    "强度 8" 到底是虐透了还是爽透了，两种读法都成立。
+
+    这是 §E6 不变量 4 **换了对象没管住的第二半**：词表对账钉住了（四感），
+    **标尺**却没有尺子钉 ⇒ 它可以在一份料里长出自己的量纲。作者定形：**数字整条去掉，
+    标尺对齐 1-10，方向交回四感**（"虐/爽"是两种体验，不是一个数的两个符号）。
+    """
+    text = ref("short-writing-workflow.md")
+    assert "情绪强度" in text, (
+        "那一节被整条删了 —— 收量纲不等于丢掉「短篇要逐点标情绪」这条有用的指导"
+    )
+    seg = _section(text, "## 情绪标记")
+    assert "1-10" in seg, "料里声明情绪强度却不写系统那把尺：它必须与 `intensity` 同一个量纲"
+    assert not BIPOLAR.search(text), "双极刻度回来了，那是第二把尺"
+    assert "[情绪优先]" in seg and "core_emotion" in seg, (
+        "方向要交回四感那张词表（产地在能力正文），不许在这份料里另立一套情绪名字"
+    )
+    assert "没有数据" in seg, (
+        "这条曲线能不能真被读出来取决于 `emotional_engine` 落没落盘 —— 那份免责必须写在料里，"
+        "否则模型会拿自己标的分数向作者汇报「这本书的情绪曲线是…」"
+    )
+
+
+def test_no_other_material_invents_an_emotion_scale():
+    """13 份 refs 全扫：凡声明「情绪强度」的地方都必须写 1-10、都不许有第二把尺。
+
+    只盯出问题那一份，等于假设只有它犯过这个错 —— 而这一族病每次都是
+    **「产地没找全」**（与 T38 是同一条教训的两次应用）。
+    """
+    checked = 0
+    for p in sorted(REFS_DIR.glob("*.md")):
+        text = p.read_text(encoding="utf-8")
+        if "情绪强度" not in text:
+            continue
+        checked += 1
+        assert "1-10" in text, f"{p.name} 声明了情绪强度却没写 1-10"
+        assert not BIPOLAR.search(text), f"{p.name} 用了第二把尺"
+    assert checked, "没有任何一份料再提情绪强度 —— 那要么这条指导被删了，要么这一格尺子没了读者"
+
+
+# ═══════ T41｜产地不许把「这说的到底是什么」押在装载不到的料上（F 族·上一口造的） ═══════
+
+
+def test_the_density_ladder_defines_its_own_units():
+    """上一口把「爽文每 3000 字至少 1 个 **B 档**钩子」写进产地，而 A/B/C 的定义留在
+    `refs/hooks-chapter.md` —— 那份的实测读数是 **0 次**。于是那三条密度线**没法执行**：
+    模型拿到「B 档」却不知道 B 档是什么。
+
+    ⚠️ 这是一次**倒退，且是上一口自己造的**（原来那句「每 500 字一个钩子」虽然数错了，
+    但它自足）。所以这条判据钉的是「产地必须自带它所用单位的定义」，而不是"别处不许抄"。
+    """
+    seg = _section(RHYTHM, "钩子密度")
+    for tier in ("A 档", "B 档", "C 档"):
+        assert tier in seg, f"档位「{tier}」的定义不在产地里：引用它的那几条线就成了空话"
+    assert "付费" in seg and "等到明天" in seg, "档位要有可判的含义，不能只留三个字母"
+
+    body = ref("hooks-chapter.md")
+    assert "读者愿意付费看的转折点" not in body, (
+        "定义又被抄回 refs 了 —— 那就是第二个产地，两份会各说一套"
+    )
+    assert "rhythm_control" in body, "指路要留着：那份只管钩子长什么样与往哪埋"
+
+
+def test_the_per_chapter_floor_is_declared_where_the_units_are():
+    """「每章至少 1 个 B 档钩子」是按章的**底线**，与按字数的密度是两件事；
+    它以前只写在零读者的那份里 ⇒ 读过产地的人会把密度当成全部要求。"""
+    seg = _section(RHYTHM, "钩子密度")
+    assert "底线" in seg and "每章至少 1 个 B 档" in seg, "底线没进产地"
+    assert "两件事" in seg or "两条都要" in seg, (
+        "必须说出底线与密度并存，否则「每 5000 字 1 个」会被读成「一章 3000 字就可以没有」"
+    )

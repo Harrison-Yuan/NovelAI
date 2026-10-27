@@ -38,6 +38,12 @@ CANONICAL = ("期待感", "爽感", "危机感", "代入感")
 #: 改造前观测层那套旧词。它回来 = 两套词复活，本文件的核心判据当场失效。
 STALE = ("爽感释放", "紧张好奇", "意难平", "治愈满足", "愤怒复仇")
 
+#: **旧词的形状**，供 T38 全仓扫用。它比上面那个元组宽：
+#: ① 带不带加号都算（`紧张好奇` 写歪成 `紧张+好奇` 仍是同一套词，元组按字面匹配会漏）；
+#: ② 收进当年没进 STALE 的那几个（`震撼+痛快`）—— 它们同样不属于四感，
+#:    判据要拦的是"另一套情绪名字"，不是那五个特定字符串。
+STALE_SHAPE = re.compile("爽感释放|治愈满足|愤怒复仇|意难平|紧张\\+?好奇|震撼\\+?痛快")
+
 #: 词表在文本里的书写形状：`**期待感**（解释…）`。认这个形状，不认"任何以感结尾的词" ——
 #: 后者会把「质感/美感/节奏感」这类普通词也算成词表成员，判据第一次误报之后就会被放宽。
 ENUM_SHAPE = re.compile(r"\*\*([\u4e00-\u9fa5]{1,4})\*\*（")
@@ -164,22 +170,140 @@ def test_the_json_example_does_not_hint_a_fifth_emotion():
 
 # ═════════════════ D3｜这条认知只住一处 ═════════════════
 
+#: 四感被**连成一张表**抄下来的那个形状（指路不算，重抄才算）。
+LADDER = "期待感/爽感/危机感/代入感"
+
+
+def _declares_the_doctrine(text: str) -> bool:
+    """这一份有没有把**判据本体**抄下来 —— 而不是只提到它的名字。
+
+    ⚠️ 这条判据的锚在第三刀·第二口**升了一层**（原来认的是「情绪优先」这个字样出现在哪些文件）。
+    升级不是因为判据误报了好玩：那之后，料与工具里开始出现**指路**
+    （"那张词表只住在那一节，这里不重抄"）—— 而契约 18 要求的正确做法**必然**让字样多出来。
+    按旧锚，它会把"引用产地"判成"另开产地"，也就是把这条刀想要的东西判成违规；
+    按本仓纪律，此时改的是**尺子的层级**，不是把判据放宽或删掉引用。
+    ⇒ 认三个"本体被抄下来"的形状：① `**期待感**（解释…）` 那张表；② 四感连成一串；
+      ③「无效内容」那句判据。三选一即算产地。
+    """
+    if LADDER in text or "无效内容" in text:
+        return True
+    return set(CANONICAL) <= set(ENUM_SHAPE.findall(text))
+
+
 def test_the_doctrine_lives_in_exactly_these_places():
-    """「情绪优先」这套话只许长在三处：能力正文（判据本体）+ 观测层两份声明（取值域）。
+    """「情绪优先」这套话的本体只许长在三处：能力正文（判据本体）+ 观测层两份声明（取值域）。
 
     抄进 `agent_system.json` 就是又开一份手抄副本（§E4 立过禁令）；
     抄进 `refs/*.md` 则会出现"命中才读到的那份"与"常驻那份"两种口径。
     产地集合钉成显式清单：**多一个要解释，少一个是某处被删了**（§E5 的同一条反向判据）。
+
+    与它配套的是 T38：**指路不增加产地，旧词表却会漏在指路之外** —— 那一条扫全仓，
+    这一条只数"谁抄了本体"，两条合起来才是"词表只有一个家，而家里不许藏旧词"。
     """
     app = Path(sys.modules["app"].__file__).resolve().parent
     owners = sorted(
         p.relative_to(app).as_posix()
         for p in app.rglob("*")
         if p.is_file() and p.suffix in {".py", ".json", ".md"}
-        and "情绪优先" in p.read_text(encoding="utf-8", errors="ignore")
+        and _declares_the_doctrine(p.read_text(encoding="utf-8", errors="ignore"))
     )
     assert owners == [
         "prompt_registry/prompts/capabilities/chapter-dialogue.json",
         "services/summary/extraction_models.py",
         "services/summary/unified_extraction_prompts.py",
     ], f"这条认知的产地变了：{owners}"
+
+
+def test_a_reference_to_the_doctrine_does_not_recopy_the_table():
+    """反向配套：允许指路，但指路的一方**不许顺手把四个词抄下来**。
+
+    这条是上一句的镜像 —— 只断"恰好三处"，下一次料里出现"四感：期待感/爽感/…"时
+    它会红，但红的是产地清单变了这种**模糊**结论；这里直接说出该改什么。
+    """
+    app = Path(sys.modules["app"].__file__).resolve().parent
+    ref_dir = app / "langgraph_agent" / "data" / "writing_references"
+    for p in sorted(ref_dir.glob("*.md")):
+        text = p.read_text(encoding="utf-8")
+        if "情绪优先" not in text:
+            continue
+        assert LADDER not in text and "无效内容" not in text, (
+            f"{p.name} 一边说「不重抄」一边把表抄了一遍 —— 那就是第二个产地"
+        )
+
+
+# ══════════ D4｜词表与标尺的**射程**：从三处产地扩到整棵 app/（T38/T39）══════════
+
+
+def _app_dir() -> Path:
+    return Path(sys.modules["app"].__file__).resolve().parent
+
+
+def test_the_stale_enumeration_has_no_live_home_anywhere_in_app():
+    """旧词表在 `app/` 整棵树里**零活口** —— 第三刀·第二口补的就是这条射程。
+
+    第一刀的封条只在那三处产地的**局部**扫旧词（那一句、那一段、那一节），于是它在真病灶上
+    一直绿：`tools/knowledge/short_story_tool.py` 那张类型表存的就是旧词，而它是
+    **每次调用都把值送回模型眼前的活代码**；`refs/writing-workflow.md` 另写了一套五词的
+    「核心情绪」清单 —— 而那份料是**被读过**的（实测 1 次）。
+    ⇒ 教训与「注册了 ≠ 挂载了」同族，只是换了对象：**换了词表 ≠ 清了词表**。
+    只扫「我认为该有词表的地方」，等于假设自己已经找全了产地。
+
+    ⚠️ 抓到自家证词时的处置照旧：`extraction_models.py` 里那句事故说明改成**不点字面**
+    （它说"曾有五个旧词"，不复述那五个）。本仓被这一格咬过三次，每次都是**升尺子层级**
+    而不是放宽判据 —— 这次是第四次，也一样。
+    """
+    app = _app_dir()
+    hits = []
+    for p in sorted(app.rglob("*")):
+        if not p.is_file() or p.suffix not in {".py", ".json", ".md"}:
+            continue
+        found = sorted(set(STALE_SHAPE.findall(p.read_text(encoding="utf-8", errors="ignore"))))
+        if found:
+            hits.append((p.relative_to(app).as_posix(), found))
+    assert hits == [], f"旧词表又有活口了（模型说一套、系统量另一套）：{hits}"
+
+
+def _story_type_guide() -> dict:
+    """从 AST 取 `STORY_TYPE_GUIDE` 的字面值 —— 不扫文件文本，
+    好让「这里原先是什么」那句证词留在注释里而不触发判据。"""
+    import ast
+
+    src = (_app_dir() / "tools" / "knowledge" / "short_story_tool.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "STORY_TYPE_GUIDE" for t in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise AssertionError("STORY_TYPE_GUIDE 不在了 —— 那份类型规格被删，这条判据该跟着改")
+
+
+def test_the_short_story_tool_speaks_the_canonical_four():
+    """工具返回值也是词表的一个产地：`write_short_story` 每被调一次，就当着模型的面说出
+    「情绪目标」—— 那个值必须落在四感里，否则模型照它对作者说话、系统按另一套词量曲线。
+
+    同一条判据顺手钉**结尾基调不许带分数**（原值「虐≥8 / 爽≥7 / 甜≥6」）：盘上没有任何一把
+    能给"结尾该多强"打分的尺，而 `intensity` 记的是 1-10 的**强度**、不带极性 —— 一个数两种读法。
+    **数只许住在有观测的那一侧**（§E6 那条「没测到不许说成 0」的同一纪律）。
+    """
+    guide = _story_type_guide()
+    assert set(guide) == {"abuse", "revenge", "suspense", "romance"}, (
+        "短篇的四种类型变了：这条判据与能力正文那条分界都要复核"
+    )
+    for key, spec in guide.items():
+        assert spec["emotion_target"] in CANONICAL, (
+            f"{key} 的情绪目标又自造词了：{spec['emotion_target']!r} 不在四感里"
+        )
+        assert not any(w in spec["ending_tone"] for w in STALE), (
+            f"{key} 的结尾基调里还留着旧枚举：{spec['ending_tone']!r}"
+        )
+        assert not re.search(r"\d", spec["ending_tone"]), (
+            f"{key} 的结尾基调带回了分数：{spec['ending_tone']!r} —— 那个数没有标尺产地"
+        )
+
+    metadata = EmotionalEngine.model_fields["intensity"].metadata
+    ge = [getattr(m, "ge", None) for m in metadata if getattr(m, "ge", None) is not None]
+    le = [getattr(m, "le", None) for m in metadata if getattr(m, "le", None) is not None]
+    assert ge == [1] and le == [10], (
+        "强度这把尺变了量纲：料里那句 1-10 与 `analyze_structure` 的 ≥7 都要一起改，别只改一处"
+    )

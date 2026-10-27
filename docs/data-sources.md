@@ -1,6 +1,6 @@
 # 数据来源规范
 
-> 版本：v4.2
+> 版本：v4.3
 > 更新时间：2026-10-27
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
@@ -8,6 +8,9 @@
 > **v4.2 只做一件事**：§十·补 那一节加上「谁统计它」那一格（`services/analytics/craft_loading.py`
 > + `scripts/report_craft_loading.py`，现算不落盘），并把 §E6 第二刀那三格**分叉副本虚高**
 > 订正过来（`read_file` 348→274、`rules/` 13→9、`refs/` 5→3；成因与口径见 `ARCHITECTURE.md` N28）。
+> **v4.3 只做一件事**：§E6 第三刀·第二口（登记为 `ARCHITECTURE.md` N30）把工艺料的口径改成**「产地自足」**，
+> §十·补 那一节 `rules`/`refs` 两侧字数都变了（`content` 2072→**2288**、`refs` 12037→**12748**），
+> 常驻那侧**一字未涨**（主 5677 / 子 4573）。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -412,11 +415,16 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 ## 十·补 后端内置知识库（refs / rules）—— 住在**安装目录**，不在作品目录
 
 ```
-backend/app/langgraph_agent/data/writing_references/*.md    # 13 份写作参考（refs/）合计 12037 字
-backend/app/data/writing_rules/*.json                       #  3 份写作规则（rules/）整份 3154 字
-                                                          #   其中模型会看到的 content 合计 2072 字
+backend/app/langgraph_agent/data/writing_references/*.md    # 13 份写作参考（refs/）合计 12748 字
+backend/app/data/writing_rules/*.json                       #  3 份写作规则（rules/）整份 3379 字
+                                                          #   其中模型会看到的 content 合计 2288 字
 ```
 
+- **这一跳是「第三刀·第二口『产地自足』的代价」**（2026-10-27，`ARCHITECTURE.md` N30）：A/B/C 三档定义与
+  「每章至少 1 个 B 档」那条底线，从一份实测**零读者**的 `refs/hooks-chapter.md` 收进 `rules` 的产地；
+  `refs/short-writing-workflow.md` 的情绪标尺改成对齐 `emotional_engine.intensity` 的 1-10（自造的数字整条去掉）。
+  ⇒ `content` 2072→**2288**、`refs` 12037→**12748**、整份 3154→**3379**，而**常驻两支一字未涨**（主 5677 / 子 4573）：
+  收口径花的字全落在按需那一侧，只在动笔那几轮付（契约 21–23 见 `docs/harness-alignment.md` §E6「第三刀·第二口」）。
 - 通道：`read_file("refs/xxx.md")` / `read_file("rules/xxx.json")`，白名单唯一产地
   `app/tools/atomic/file_tools.py::REFS_DIRS`（`_resolve_refs_path` 解析并挡越界）。
   ⚠️ 每份 `refs/*.md` 第 5 行自述的加载路径**必须**是这个形状；2026-10-26 之前那 13 行写的

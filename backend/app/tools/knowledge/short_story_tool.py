@@ -31,11 +31,20 @@ from app.tools.base import (
 
 logger = get_logger(__name__)
 
+#: `emotion_target` 的取值**就是观测侧 `core_emotion` 的四感**（唯一产地是能力正文
+#: `[情绪优先]` 那一节，逐字对账见 `EmotionalEngine`）。这里此前存的是改造前那套旧枚举
+#: —— 与四感一字不同，于是**工具每被调一次，就送一套系统已经不用的词回到模型眼前**：
+#: 模型照着它对作者说话，系统按另一套词量曲线（§E6 不变量 4 的同族，只是长在 tools/ 里，
+#: 而那条封条当时只扫三处已知产地，所以它一直绿 —— 判据 T38/T40 现在把射程扩到全仓）。
+#:
+#: `ending_tone` 以前带阈值（"≥8""≥7"），而**盘上没有一把这样的尺**：能给"结尾该多强"
+#: 打分的只有作者自己，系统记的 `intensity` 是 1-10 的**强度**、不带极性，"虐 8"这种写法
+#: 在两把尺下含义相反。所以这里只说落在哪一种体验上，**不说几分**。
 STORY_TYPE_GUIDE = {
-    "abuse": {"label": "虐文/追妻火葬场", "emotion_target": "意难平", "ending_tone": "虐≥8"},
-    "revenge": {"label": "爽文/复仇/打脸", "emotion_target": "爽感释放", "ending_tone": "爽≥7"},
-    "suspense": {"label": "悬疑/惊悚", "emotion_target": "紧张+好奇", "ending_tone": "反转揭露"},
-    "romance": {"label": "甜宠/日常", "emotion_target": "治愈满足", "ending_tone": "甜≥6"},
+    "abuse": {"label": "虐文/追妻火葬场", "emotion_target": "危机感", "ending_tone": "不甘（不和解、不替读者解释）"},
+    "revenge": {"label": "爽文/复仇/打脸", "emotion_target": "爽感", "ending_tone": "兑现（压到底再放开）"},
+    "suspense": {"label": "悬疑/惊悚", "emotion_target": "期待感", "ending_tone": "反转揭露"},
+    "romance": {"label": "甜宠/日常", "emotion_target": "代入感", "ending_tone": "暖意"},
 }
 
 #: 单曲线五段的配比（%）。与能力正文里那一条是同一份判据的**算术**部分，
