@@ -41,6 +41,13 @@ WEAK_ADVERB_THRESHOLD = 6
 WEAK_ADVERBS = ["微微", "淡淡", "缓缓", "轻轻"]
 
 # 章末总结体模式
+# ⚠️ 这五条**不是这里发明的口径**。章尾禁项清单只有一个产地：
+# `app/data/writing_rules/golden_three_chapters.json` 的「每章结尾铁律」（模型写之前读的那份）。
+# 这里只是把其中可机器检的那五条落成正则，label 逐字对齐那份清单 ——
+# 判据 `tests/test_craft_knowledge_single_source.py` T35 盯着这个集合（label ⊆ 清单），
+# 改了清单不改这里，模型自检与 deslop 报告就会各说一套（§E6 不变量 3：同名两产地）。
+# 那份清单里"平铺直叙（他睡着了/天亮了）"与"纯环境描写收尾"两条**故意没有对应正则**：
+# 它们是叙事判断，正则抓不住，宁可少检也不假装检到了。
 CHAPTER_END_PATTERNS = [
     (r"他终于明[白悟]了", "总结式感悟"),
     (r"这一[夜日刻].*注定", "升华式感叹"),

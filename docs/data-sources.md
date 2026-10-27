@@ -412,8 +412,9 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 ## 十·补 后端内置知识库（refs / rules）—— 住在**安装目录**，不在作品目录
 
 ```
-backend/app/langgraph_agent/data/writing_references/*.md    # 13 份写作参考（refs/）合计 11672 字
-backend/app/data/writing_rules/*.json                       #  3 份写作规则（rules/）合计 2663 字
+backend/app/langgraph_agent/data/writing_references/*.md    # 13 份写作参考（refs/）合计 12037 字
+backend/app/data/writing_rules/*.json                       #  3 份写作规则（rules/）整份 3154 字
+                                                          #   其中模型会看到的 content 合计 2072 字
 ```
 
 - 通道：`read_file("refs/xxx.md")` / `read_file("rules/xxx.json")`，白名单唯一产地
