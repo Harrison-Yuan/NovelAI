@@ -388,6 +388,16 @@ word_count_tool = Tool(
 - [ ] **给模型指路的字符串必须是真解析器认得的形状**。13 份 `refs/*.md` 自述的加载路径
       `data/writing_references/xxx.md` 走不通白名单（照它读必得"文件不存在"）。判据不许比对字符串，
       要**把那个路径交给 `_resolve_refs_path` 并要求解析到它自己**（通道改名当天就红）。
+- [ ] **写一条统计读数之前，先问它的分母是谁的、里面混没混副本**。实测病例
+      （`ARCHITECTURE.md` N28）：会话 `fork()` 会把父本历史**逐字复制**进新文件（保留原 `seq`），
+      而"扫全部 jsonl 数一遍"的探针把同一段历史数了两三遍 —— 三个登记在册的数因此虚高
+      （`read_file` 348 → 274、`rules/` 13 → 9、`refs/` 5 → 3）。三条检查项：
+      ① 跨会话读事件流只走唯一入口（`services/analytics/decisions.py::session_events`），
+      并按血缘头 `boundary_seq` 剔复制前缀（`services/analytics/craft_loading.py::own_events`）；
+      ② **射程不同的动作不许混进同一个百分比**（建章不过审阅闸门，混进去 90% 会算成 78%），
+      分母里要能按工具摊开；③ 分母为 0 时率是 `None`、文案印 `—`，**不许折成 0%**
+      （"从没写过正文"与"写了但没读规则"是两件事，见 §6.13 那条"无决定不说 0%"）。
+      探针没有判据兜底，所以**探针得到的数必须尽快变成有判据的读数**，否则它只是一句当年的话。
 - [ ] 不返回与任务无关的字段（保持接口数据简洁）
 
 新增**事件类型**时的对称检查：`transcript.py` 必须回答"它怎么画"——显式分支折成节点，
@@ -557,6 +567,7 @@ word_count_tool = Tool(
 | 新增/修改任何**给模型的判断口径**（能力正文里的判据词表） | 同一 PR 里必须点明它的**观测侧字段与取值集合**，并把两侧钉成同一个集合（§E6 不变量 4 / 本文 §能力面第 7 条）。产地只有三处：能力正文、`extraction_models.py`、`unified_extraction_prompts.py`，判据认这个集合恰好相等 |
 | 动 refs/rules **知识库或其通道**（`REFS_DIRS`、`_resolve_refs_path`、料文件本身、`activation`/`injection`） | `docs/harness-alignment.md` §E6 第二刀 + `ARCHITECTURE.md` N27/N6。三条硬规矩：① 「只读」由 `REFS_READONLY_REASON` 一句话说、三个写盘点都拦；② 料里自述的加载路径必须被 `_resolve_refs_path` **真解析**到它自己（`test_craft_loading_reminder.py` T18）；③ `activation.chapter_range` 已有读取方（`services/craft/loading.py`），改形状就是改行为，`phases`/`genres`/`min_tension`/`injection` 仍零读者不许当配置用 |
 | 动**写正文的回执文案**（`_write_file_fn` / `_apply_edit` / `_create_chapter_fn` / `_review_gate`） | §E6 第二刀契约 11/12：装载提醒只许**尾部追加**（`agent_node.py` 用 `startswith(PROPOSAL_MARKER)` 认闸门，前插会改写它），四条出口一个都不能漏，且文案不许出现拦截词（"必须/禁止/已拒绝"）—— 闸门管"作者同不同意"，这里管"你读没读书"，不许互相借道。判据 `test_craft_loading_reminder.py` T16/T17 |
+| 新增/修改一条**跨会话的统计读数**（`services/analytics/*`） | §E6 第二刀·补契约 15–17 + `ARCHITECTURE.md` N28。四条硬规矩：① **现算不落盘**（写出一份"上一次的数"就是第二份事实）；② 分母必须写明是谁的分母，**射程不同的动作不许混进同一个百分比**（建章不过闸门），且要能按工具摊开；③ 分母为 0 ⇒ 率是 `None`、文案印 `—`，不许折成 0%；④ 原料的三个"家"不许重做：事件流目录（`decisions.session_events`）、`call_id` 配对（`transcript.fold()`）、动笔名单（`agent_node.CHAPTER_WRITE_TOOLS`）—— 三条都由 AST 封条钉着（`test_craft_loading_stats.py` T30/T31），**分叉副本必须按血缘头 `boundary_seq` 剔**，否则数出来的分母是虚的 |
 | 新增落盘路径或存储格式变更 | [`data-sources.md`](./data-sources.md)，路径必须逐条实测 |
 | 循环退出阈值（`MAX_TOOL_ROUNDS` / `COST_BUDGET_RMB` / `NO_PROGRESS_LIMIT` / `TRUNCATION_RETRY_LIMIT`） | `ARCHITECTURE.md` §4.3，常量在 `app/langgraph_agent/nodes/agent_node.py` |
 | 工具结果收口阈值（`TOOL_RESULT_INLINE_CHARS` / `_SPILL_KEEP_FILES` / `_SPILL_MAX_BYTES`） | `ARCHITECTURE.md` §3.3 + `data-sources.md` §九，常量在 `app/langgraph_agent/message_compactor.py` |

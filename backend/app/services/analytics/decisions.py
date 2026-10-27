@@ -274,7 +274,13 @@ def _read_jsonl(path: Path) -> List[Dict]:
     return events
 
 
-def _events_by_session(project_path: Path) -> Dict[str, List[Dict]]:
+def session_events(project_path: Path) -> Dict[str, List[Dict]]:
+    """跨**全部**会话读事件流（会话名 → 事件清单）。统计层唯一的一处。
+
+    为什么它公开：装载读数（`craft_loading.py`）读的是同一份原料，而 `.novelai/agent/events`
+    这个目录路径在本仓已经被四处各自拼过一遍（`project_context` / `ws_agent_sessions` /
+    `event_log` / 这里）。统计层再拼一次就是第五处 —— 目录口径改了，前五处里必有一处漏。
+    """
     from app.services.summary.storage_config import StorageConfig
 
     events_dir = StorageConfig.get_project_storage_dir(project_path, create=False) / "agent" / "events"
@@ -336,7 +342,7 @@ def compute_author_decisions(project_path: Union[str, Path, None]) -> AuthorDeci
             unreadable.append(label)
             return empty
 
-    events = _read("事件流", lambda: _events_by_session(path), {})
+    events = _read("事件流", lambda: session_events(path), {})
     versions = _read("版本历史", lambda: _version_records(path), [])
     rejections = _read("被拒台账", lambda: _rejected_records(path), [])
 

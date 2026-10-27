@@ -1,10 +1,13 @@
 # 数据来源规范
 
-> 版本：v4.1
-> 更新时间：2026-10-26
+> 版本：v4.2
+> 更新时间：2026-10-27
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
 > 那一类（派生值不与事实源对账）。以后改正文必须同时改这两格，改不动就在正文里说明为什么不改。
+> **v4.2 只做一件事**：§十·补 那一节加上「谁统计它」那一格（`services/analytics/craft_loading.py`
+> + `scripts/report_craft_loading.py`，现算不落盘），并把 §E6 第二刀那三格**分叉副本虚高**
+> 订正过来（`read_file` 348→274、`rules/` 13→9、`refs/` 5→3；成因与口径见 `ARCHITECTURE.md` N28）。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -429,6 +432,16 @@ backend/app/data/writing_rules/*.json                       #  3 份写作规则
   `activation.phases` / `genres` / `min_tension` 与整个 `injection` **仍是零读取方的惰性元数据**（N6）。
 - 「这一轮读没读过料」这个事实**没有独立存储**：`services/craft/loading.py` 每次从会话事件流
   （§六）现折，不新建清单。
+- **谁统计它（2026-10-27 起的下家）**：`services/analytics/craft_loading.py` 把同一批原料折成
+  可重算的投影（动笔的那些轮读没读 `rules/`、每份料被读几次、动笔之后落在哪），
+  读数入口是 `backend/scripts/report_craft_loading.py`（现算不落盘 ⇒ 这里没有它的存储格）。
+  实测基线（真实作品 1 部 / 7 条会话 / 22 个动笔轮次）：读过 `rules/` **5 = 22.7%**、
+  读过任何料 **6 = 27.3%**、从未被读的料 **10/16 份**。
+  ⚠️ **分叉（fork）会把父本历史逐字复制一份**（保留原 `seq`），所以任何"扫全部 jsonl 数一遍"
+  的读数都必须按血缘头 `boundary_seq` 剔掉复制前缀 —— 这条口径是 §E6 第二刀那晚三格虚高
+  （`read_file` 348 → 真值 274、`rules/` 13 → 9、`refs/` 5 → 3）的唯一原因，登记在
+  `ARCHITECTURE.md` N28。跨会话读事件流的唯一入口是 `services/analytics/decisions.py::session_events`
+  （`.novelai/agent/events` 这个目录不许再拼第二遍）。
 
 ## 十一、检索（无索引，逐章扫正文）
 
