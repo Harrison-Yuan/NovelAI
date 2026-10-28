@@ -290,7 +290,7 @@ _LOAD_LINE = re.compile(r"加载方式:\s*`read_file\(\"([^\"]+)\"\)`")
 
 
 def test_every_reference_declares_a_path_that_the_channel_can_resolve():
-    """13 份 refs 的 `> 加载方式:` 以前全写的是 `data/writing_references/xxx.md` ——
+    """12 份 refs 的 `> 加载方式:` 以前全写的是 `data/writing_references/xxx.md` ——
     那不是白名单通道，照它读只会得到"文件不存在"。
 
     判据不比对字符串：它把那句里的路径交给**真解析器** `_resolve_refs_path`，
@@ -298,7 +298,11 @@ def test_every_reference_declares_a_path_that_the_channel_can_resolve():
     """
     refs_dir = REFS_DIRS["refs"]
     files = sorted(refs_dir.glob("*.md"))
-    assert len(files) == 13, f"refs 的数量变了（{len(files)}），先确认这条判据的范围对不对"
+    assert len(files) == 12, (
+        f"refs 的数量变了（{len(files)}），先确认这条判据的范围对不对 —— "
+        f"12 这个数是 §E6 第三刀·第三口删掉 `show-dont-tell.md` 之后的账"
+        f"（它与 `rules/show_dont_tell.json` 是一对双产地，作者定形：删 refs 那份，不并内容）"
+    )
     for f in files:
         text = f.read_text(encoding="utf-8")
         m = _LOAD_LINE.search(text)

@@ -21,6 +21,7 @@
 而不是放宽判据）。
 """
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -239,7 +240,7 @@ def test_the_material_uses_the_one_ruler_the_system_keeps():
 
 
 def test_no_other_material_invents_an_emotion_scale():
-    """13 份 refs 全扫：凡声明「情绪强度」的地方都必须写 1-10、都不许有第二把尺。
+    """12 份 refs 全扫：凡声明「情绪强度」的地方都必须写 1-10、都不许有第二把尺。
 
     只盯出问题那一份，等于假设只有它犯过这个错 —— 而这一族病每次都是
     **「产地没找全」**（与 T38 是同一条教训的两次应用）。
@@ -285,4 +286,166 @@ def test_the_per_chapter_floor_is_declared_where_the_units_are():
     assert "底线" in seg and "每章至少 1 个 B 档" in seg, "底线没进产地"
     assert "两件事" in seg or "两条都要" in seg, (
         "必须说出底线与密度并存，否则「每 5000 字 1 个」会被读成「一章 3000 字就可以没有」"
+    )
+
+
+# ═══════ T48｜**模型眼前**的每一个料路径都必须指到盘上真有的文件 ═══════
+
+CAP_DIR = APP / "prompt_registry" / "prompts" / "capabilities"
+# 名字里不许带 PATH：`test_global_paths.py` 那条"全局路径常量不许是进程相对"的尺子会把
+# 任何 `*_PATH = re.compile(...)` 当成路径常量抓出来（本口第一版就叫 `_PATH`，被它当场抓到）。
+# 那条判据是对的 —— 处置是改名，不是放宽它。
+_MATERIAL_POINTER = re.compile(r"\b(refs|rules)/([A-Za-z0-9_\-]+\.(?:md|json))")
+
+
+def _model_facing_texts():
+    """只扫**会递给模型**的三类文本：能力正文、12 份 refs、3 份 rules 的 `content`。
+
+    为什么不扫整棵 `app/`（那才是本仓一贯的"射程扩到全仓"打法）：源代码注释里满是
+    `refs/xxx.md` 这种占位符（`file_tools.py:388`、`registry.py:354`…），扫进去就是把
+    判据写成必红，而下一步一定是放宽 —— 这条病的定义是"**模型**被指到一个不存在的东西"，
+    所以边界就按"模型的可见面"划。
+    """
+    out = {}
+    for p in sorted(CAP_DIR.glob("*.json")):
+        out[f"capabilities/{p.name}"] = p.read_text(encoding="utf-8")
+    for p in sorted(REFS_DIR.glob("*.md")):
+        out[f"refs/{p.name}"] = p.read_text(encoding="utf-8")
+    for p in sorted(RULES_DIR.glob("*.json")):
+        out[f"rules/{p.name}"] = json.loads(p.read_text(encoding="utf-8"))["content"]
+    return out
+
+
+def _dangling(text: str) -> list:
+    """这段文本里指到**盘上不存在**的料路径。"""
+    bad = []
+    for prefix, name in _MATERIAL_POINTER.findall(text):
+        if name.startswith(("xxx", "yyy", "<")) or "*" in name:
+            continue          # 占位符不算指针（它们出现在"举例"的语气里）
+        target = REFS_DIR / name if prefix == "refs" else RULES_DIR / name
+        if not target.exists():
+            bad.append(f"{prefix}/{name}")
+    return bad
+
+
+def test_no_material_points_at_a_reference_that_is_not_on_disk():
+    """这一口删掉 `refs/show-dont-tell.md`，而常驻能力正文里正好有一行指着它 ——
+    删料的那一刻就把这条病变成了**现场**：模型照那句话调 `read_file` 只会拿到"文件不存在"，
+    而它会以为系统坏了（§E6 第三刀·第一口 D 那条"悬空引用"，只不过那次指的是不存在的**读数**）。
+
+    本仓早就有一条同族封条，但它只管**工具名**（`test_prompt_never_points_at_a_tool_that_does_not_exist`）；
+    料路径没人管 —— 于是"料里指路"成了唯一没人核对的指针面。**指路了≠会被走**（契约 27）
+    的前提是那条路**存在**。
+    """
+    checked = 0
+    for where, text in _model_facing_texts().items():
+        found = _dangling(text)
+        checked += len(_MATERIAL_POINTER.findall(text))
+        assert not found, f"{where} 指路 {found}，盘上没有这些文件 —— 模型照着读只会得到「文件不存在」"
+    assert checked > 20, f"只核对到 {checked} 个料路径指针，多半是正则没抓到东西"
+
+
+def test_the_dangling_pointer_check_itself_is_not_a_no_op():
+    """上一条件"盘上没有悬空"，这一条件"**如果有，这把尺子量得出来**"。
+
+    两条都要：只写前一条的话，`_dangling` 退化成恒空（正则写错、目录拼错、存在性核对被删）
+    都会让它**永远绿**，而那份绿看着正是"我们核对过了"。变异验真第一次跑就抓到我自己
+    把 `assert target.exists()` 改成 `assert True or ...` 时全线无感 —— 所以这条不是装饰。
+    """
+    assert _dangling('读它：refs/definitely-not-on-disk.md 与 rules/nope_too.json') == [
+        "refs/definitely-not-on-disk.md", "rules/nope_too.json"]
+    assert _dangling("读它：refs/hooks-chapter.md 与 rules/rhythm_control.json") == []
+    assert _dangling("占位符：refs/xxx.md、refs/rubric-*.md") == [], "举例语气不该被抓"
+
+
+# ═══════ T49｜短篇那族的数字：允许三份副本，但它们必须逐字相等 ═══════
+
+SHORT_TOOL = APP / "tools" / "knowledge" / "short_story_tool.py"
+SHORT_CAP = CAP_DIR / "short-story.json"
+SHORT_REF = "short-writing-workflow.md"
+
+
+def _ratio_from_code() -> tuple:
+    """从 AST 取 `SINGLE_CURVE_RATIO` —— 那份是**执行者**（`_word_quota` 真的按它切字数配额）。"""
+    tree = ast.parse(SHORT_TOOL.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "SINGLE_CURVE_RATIO" for t in node.targets
+        ):
+            return tuple(
+                (e.elts[0].value, e.elts[1].value) for e in node.value.elts
+            )
+    raise AssertionError("`SINGLE_CURVE_RATIO` 不在了 —— 那这条封条就没了执行者")
+
+
+def _ratio_from_text(text: str) -> tuple:
+    """抓「引入(20%) → 铺垫(30%) → …」那一串箭头。空格与百分号写法允许不同，**数不许不同**。"""
+    pairs = re.findall(r"([\u4e00-\u9fa5]{2})\s*\(\s*(\d+)\s*%\s*\)", text)
+    return tuple((name, int(pct)) for name, pct in pairs)
+
+
+def test_the_single_curve_ratio_agrees_across_the_code_and_both_materials():
+    """同一份配比住在三处：工具常量（切字数配额用它）、`short-story` 能力正文、
+    `refs/short-writing-workflow.md`。三处**目前**逐字相等 —— 而"目前相等"不是契约。
+
+    为什么不收成单产地（这是本仓第一次**允许**副本，所以理由必须写下来）：
+    这三个消费者互不可见。代码那份是算术；能力正文只在 `use_capability` 命中后才存在
+    （实测 61 轮里只命中 **1** 次）；那份 refs 要 `read_file` 才存在。
+    把数字从任何一侧抽走，那一侧就当场不可执行 —— 与 §E6 第三刀·第二口 F
+    「把定义押在装载不到的料上」是同一件事的另一面。
+    ⇒ 形状改成**等值封条**：副本可以存在，但漂移必须被抓到（同 T35 拿 AST 比对 label、
+    T38/T39 把两侧词表钉成同一集合那两个先例）。
+    """
+    ratio = _ratio_from_code()
+    assert ratio == (("引入", 20), ("铺垫", 30), ("转折", 30), ("引爆", 15), ("收束", 5)), (
+        f"配比本身被改了（{ratio}）—— 改了执行者就得同时改判据，别让它悄悄漂"
+    )
+    for where, text in (("能力正文", SHORT_CAP.read_text(encoding="utf-8")),
+                        ("refs 那份", ref(SHORT_REF))):
+        got = _ratio_from_text(text)
+        assert got == ratio, f"{where} 的单曲线配比与代码那份不等：{got} ≠ {ratio}"
+        # 副本必须**当场承认自己是副本**并指出执行者：只钉等值，读料的人仍然不知道自己
+        # 手上那份是第二份，会拿它去算字数（契约 21 那句"让渡权威要说出怎么拿到权威"的形状）。
+        assert "同源" in text or "副本" in text, (
+            f"{where} 没说这条配比是副本 —— 等值封条护得住数，护不住「改一处不改另一处」这个人"
+        )
+        assert "write_short_story" in text and "配额" in text, (
+            f"{where} 没指出执行者是工具的字数配额 —— 模型会以为自己的乘法更权威"
+        )
+
+
+def test_the_short_form_rhythm_thresholds_agree_between_the_two_materials():
+    """三条节奏阈值（每 N 字一个小冲突 / 虐点间隔 ≤N% / 最大爽点落在 A-B%）住在能力正文与
+    refs 两份里，措辞不同（"每 300 字" vs "每300字"）—— 所以判据抓的是**数值集合**，不是字符串。
+
+    两侧都必须**只有一套数**：如果哪天一侧冒出第二个"每 200 字"，抓出来的是它自己。
+
+    ⚠️ 三条都**按行锚**取数而不是全文扫：那份 refs 里还住着对话占比（45-65%）、
+    伤人性对话（35-45%）、对话条数/千字（12-18）这些**别的事**的数 —— 全文正则会把它们
+    一起抓进"爽点位置"那一格里，报出一个假的不一致（本口第一版就是这么红的）。
+    按行锚还有一层好处：判据抓到的是"那一行说的数"，与人的读法一致。
+    """
+    cap = SHORT_CAP.read_text(encoding="utf-8")
+    body = ref(SHORT_REF)
+
+    def triple(text: str) -> tuple:
+        per, gap, peak = set(), set(), set()
+        for line in text.splitlines():
+            if "小冲突" in line:
+                per |= set(re.findall(r"每\s*(\d+)\s*字", line))
+            if "间隔" in line:
+                gap |= set(re.findall(r"(\d+)\s*%", line))
+            if "爽点" in line and ("位置" in line or "落在" in line or "必须在" in line):
+                peak |= set(re.findall(r"(\d{2}-\d{2})", line))
+        return per, gap, peak
+
+    cap_per, cap_gap, cap_peak = triple(cap)
+    ref_per, ref_gap, ref_peak = triple(body)
+    assert cap_per == ref_per, f"每多少字一个小冲突两边不一致：{cap_per} vs {ref_per}"
+    assert cap_gap == ref_gap, f"虐点间隔两边不一致：{cap_gap} vs {ref_gap}"
+    assert cap_peak == ref_peak, f"最大爽点的位置区间两边不一致：{cap_peak} vs {ref_peak}"
+    assert cap_per and cap_gap and cap_peak, "三条里有任何一条彻底消失了 —— 那这条封条就是空转"
+    assert cap_per == {"300"} and cap_gap == {"30"} and cap_peak == {"70-85"}, (
+        f"三条阈值本身被改了（{cap_per} / {cap_gap} / {cap_peak}）"
+        "—— 改数值要过作者定形，不许顺着这条刀悄悄换数"
     )
