@@ -31,13 +31,18 @@ from app.services.analytics import (  # noqa: E402
     craft_loading_to_text,
 )
 from app.services.analytics.craft_loading import (  # noqa: E402
+    MIRROR_TIERS,
+    MIRROR_TIERS_USED,
     REASSESS_BELOW,
     first_reminder_ts,
+    mirror_calls,
+    mirror_rate,
     outcomes_by_tool,
     reminder_response_rate,
     rules_rate,
     split_by_reminder,
     totals,
+    unclassified_tools,
 )
 
 
@@ -51,6 +56,13 @@ def main(argv=None) -> int:
     if not root.is_dir():
         print(f"作品目录不存在：{root}", file=sys.stderr)
         return 2
+
+    # 镜子的分母来自注册表（`ToolCategory.INSPECT` 现拉），而注册表是启动时装载的 ——
+    # 脚本这条路径没走启动流程，不装载就会拿到空名单，读数只能报"无从谈起"。
+    # 这不是可省的样板：少这一步只会让镜子那一格静默变成 0，而那正是这一层要防的错。
+    from app.tools.loader import auto_load_tools
+
+    auto_load_tools()
 
     stats = compute_craft_loading(root)
     if args.json:
@@ -71,6 +83,17 @@ def main(argv=None) -> int:
             "after_reminder_rules_rate": rate_after,
             "reassess_eligible": bool(after),
             "reassess_triggered": None if not after else rate_after < REASSESS_BELOW,
+            # 镜子（自我评估）的读数。名单产地空着时必须报 `None` 而不是空表：
+            # "拉不到有几个镜子"与"一个都没被调过"在 JSON 里长成一样就是这一层自己的失效模式。
+            "mirror_roster": list(stats.mirror_roster) or None,
+            "mirror_rates": {
+                tier: mirror_rate(turns, tier) if stats.mirror_roster else None
+                for tier in MIRROR_TIERS
+            },
+            "mirror_counts_as_self_check": list(MIRROR_TIERS_USED),
+            "mirror_calls": mirror_calls(turns, stats.mirror_roster),
+            "mirror_prose_turns": totals(turns)["prose_turns"],
+            "mirror_unclassified_tools": list(unclassified_tools(stats.mirror_roster)),
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:

@@ -30,6 +30,11 @@
 · **动笔之后的下落也报**（待审 / 落盘 / 失败）。"停在待审"的判据用
   `chapter_proposal.PROPOSAL_MARKER` 这个既有字符串契约（运行层认闸门用的是同一个），
   不另发明一套说法。这一格是第二刀那条设计依据（"闸门那条路最常走"）的持续可复核版本。
+· **镜子（自我评估工具）按"射程"分档，名单从注册表现拉**。见下面 `MIRROR_TIERS`：
+  判据 T45 钉"四档的并集 == `ToolCategory.INSPECT` 全集"，所以这不是手抄的清单，
+  是一条会被机器核对的映射 —— 新增一个分析类工具就必须当场决定它算哪一档。
+  **只有回执 `ok` 才算照过镜子**：`error`/`lost` 让它冒充"评估过了"，正是这条读数
+  自己的失效模式（§E4 那条"把没测到印成测到 0"同族）。
 
 ## 形状上的四条纪律（前三条照 `decisions.py`，第四条是本模块特有）
 
@@ -66,6 +71,48 @@ logger = get_logger(__name__)
 #: 它**照样算一次动笔**（模型确实写了那段），但不许被算进"落盘"那一格。
 OUTCOMES = ("pending", "landed", "failed", "unknown")
 
+#: 一次镜子调用的下落，直接沿用 `transcript.ToolNode.state` 的四个取值
+#: （`running` 折成 `unknown`）。为什么不另发明一套说法：这份原料的 state 只有一个产地。
+MIRROR_OUTCOMES = ("ok", "error", "lost", "unknown")
+
+#: 分析类工具的**射程分档**。名单的产地是注册表里的 `ToolCategory.INSPECT`（现拉，见
+#: `inspect_tools()`），这四档的并集必须等于那个全集 —— 判据 T45 每次核对。
+#:
+#: 为什么只把前两档叫"镜子"：`稿级/书级` 是**对本作品已写内容给出判定**的工具，
+#: 也就是模型那句"我检查过了"在盘上唯一的凭据。剩下两档不是镜子但必须一起数，
+#: 否则读数为 0 时没人能分清"没人评估"与"评估的前置条件没满足"：
+#: · `索引基建` 是镜子的**前置条件**（`analyze_structure` 没有 L1 直接报错），
+#:   它被调多少次说明"料在不在/谁在造料"，不说明"有没有回看过"。
+#: · `射程不同` 那两个是一次性导入与读市场（对象不是自己的稿），0 次不算病 ——
+#:   把它们混进镜子率里就是把分母搞错，而分母错了率就没有解释力（本模块第一条口径）。
+MIRROR_TIERS: Dict[str, Tuple[str, ...]] = {
+    "稿级镜子": ("deslop_chapter",),
+    "书级镜子": ("analyze_structure",),
+    "索引基建": ("extract_chapter_l1", "index_status"),
+    "射程不同": ("reverse_import", "scan_market"),
+}
+
+#: 真正算"照过镜子"的那两档。
+MIRROR_TIERS_USED = ("稿级镜子", "书级镜子")
+
+
+def inspect_tools() -> Tuple[str, ...]:
+    """分析类工具名单的**产地**（注册表现拉，不写死）。
+
+    为什么要现拉：这一族清单已经在文档里抄出过两次漂移（§E6 第二刀补的 13/5、
+    第三刀·第一口的两处悬空引用）。类别是 `ToolSpec` 上的字段，有产地就必须从产地取。
+
+    ⚠️ 注册表没装载时这里返回空元组 —— 那是**真话**（"这一层现在拉不到名单"），
+    调用方必须把它当作"读数作废"处理，不许读成"一个分析类工具都没有"（判据 T44）。
+    """
+    from app.tools.base import ToolCategory
+    from app.tools.registry import get_tool_registry
+
+    return tuple(sorted(
+        spec.name for spec in get_tool_registry().list_tools()
+        if spec.category == ToolCategory.INSPECT
+    ))
+
 
 @dataclass(frozen=True)
 class TurnRecord:
@@ -82,6 +129,10 @@ class TurnRecord:
     prose_events: Tuple[Tuple[str, str], ...] = ()
     #: 本轮读过的工艺料路径，**按发生顺序、含重复**（顺序用来判"首次动笔之前"）
     craft_reads: Tuple[str, ...] = ()
+    #: 本轮调用过的分析类工具 `(工具名, 下落)`，按发生顺序；下落 ∈ `MIRROR_OUTCOMES`。
+    #: 同样**存事件不存计数**："调过镜子但镜子报错"与"没调过"是两个事实，
+    #: 只留一个次数的话，前者会冒充后者 —— 那正是这条读数要防的那类错。
+    mirror_events: Tuple[Tuple[str, str], ...] = ()
     #: 第一次动笔之前读过的那几份（`craft_reads` 的前缀切片）
     reads_before_first_prose: Tuple[str, ...] = ()
     #: 这一轮被系统提醒过（回执尾部那句话在场）
@@ -99,6 +150,9 @@ class CraftLoading:
     turns: Tuple[TurnRecord, ...] = ()
     #: 盘上有哪些料（`refs/…`、`rules/…`）—— "从未被读" 那张表的另一半，由读盘层给
     catalog: Tuple[str, ...] = ()
+    #: 读盘时注册表里的分析类工具名单（镜子的分母另一半）。空 = **名单没拉到，读数作废**，
+    #: 文案层必须说出来，不许让它和"一个镜子都没被调过"长得一样（同 `catalog` 那条纪律）。
+    mirror_roster: Tuple[str, ...] = ()
     #: 被血缘头剔掉的复制事件条数（分叉越多这个数越大，它是"为什么不数全文件"的凭据）
     seed_events_skipped: int = 0
     #: 读盘时坏掉/读不到的会话名（非空时上面那份数只算到能读到的部分）
@@ -160,6 +214,10 @@ def _is_pending_result(result: Optional[str]) -> bool:
     return bool(result) and str(result).startswith(PROPOSAL_MARKER)
 
 
+def _mirror_outcome(state: str) -> str:
+    return state if state in ("ok", "error", "lost") else "unknown"
+
+
 def fold_turn(
     session_id: str,
     turn: int,
@@ -167,11 +225,17 @@ def fold_turn(
     *,
     started_ts: str = "",
     voided: bool = False,
+    inspect_names: Sequence[str] = (),
 ) -> TurnRecord:
     """把一轮里**已经配对好**的工具节点折成 `TurnRecord`。
 
     `nodes` 就是 `transcript.fold()` 折出来的 `ToolNode`（配对靠 `call_id`，那份实现只有一
     个家，这里不重做）。**传入顺序 = 事件顺序**：判"首次动笔之前读没读"靠的就是这个顺序。
+
+    `inspect_names` 是这一轮该认作"分析类工具"的名单，**必须由调用方从注册表现拉**
+    （`inspect_tools()`）。为什么不在这里现拉：读数是一条会话一条会话折的，
+    拉一次和拉 61 次是两件事；更重要的是名单空着的时候，调用方能当场判定"读数作废"，
+    而在这里现拉失败只会静默折出"一个镜子都没调过"—— 那是最像真话的一种假话。
 
     ⚠️ 一个已知损失：投影里的 `result` 只留 600 字（`transcript._RESULT_INLINE_MAX`），
     而事件流存 4000 字。那句话挂在回执**尾部**，尾部正是先被裁掉的一段 ——
@@ -180,9 +244,11 @@ def fold_turn(
     """
     from app.services.craft.loading import CRAFT_PREFIXES, REMINDER_MARK
 
+    known = set(inspect_names)
     reads: List[str] = []
     rule_indices: List[int] = []      # 读 `rules/` 在 `reads` 里的下标（用来判"提醒之后有没有补读"）
     prose: List[Tuple[str, str]] = []
+    mirrors: List[Tuple[str, str]] = []
     reminded = False
     remind_after = -1                 # 提醒出现时已经发生过几次读料
     lost_tail = False
@@ -212,6 +278,9 @@ def fold_turn(
             else:
                 prose.append((name, "unknown"))
 
+        if name in known:
+            mirrors.append((name, _mirror_outcome(state)))
+
         if REMINDER_MARK in result:
             reminded = True
             remind_after = len(reads)
@@ -224,6 +293,7 @@ def fold_turn(
         voided=voided,
         prose_events=tuple(prose),
         craft_reads=tuple(reads),
+        mirror_events=tuple(mirrors),
         reads_before_first_prose=tuple(before),
         reminded=reminded,
         read_rules_after_reminder=reminded and any(i >= remind_after for i in rule_indices),
@@ -335,6 +405,69 @@ def never_read(turns: Sequence[TurnRecord], catalog: Sequence[str]) -> Tuple[str
     return tuple(sorted(p for p in catalog if p not in seen))
 
 
+# ── 镜子（自我评估工具）的读数 ──────────────────────────────
+
+
+def tier_tools(tier: str) -> Tuple[str, ...]:
+    return MIRROR_TIERS[tier]
+
+
+def unclassified_tools(roster: Sequence[str]) -> Tuple[str, ...]:
+    """注册表里是分析类、但 `MIRROR_TIERS` 没归档的工具。
+
+    非空时**镜子率是漏的**（那些调用被折进了原料，却没有任何一档数它们）。判据 T45 在
+    测试里钉这件事，但测试只护住仓库里跑得过的路径；读盘时现算一次是为了让作者在
+    真实作品上也能看见 —— 新增工具而没改分档，不该等到某次 CI 才暴露。
+    """
+    covered = {nm for names in MIRROR_TIERS.values() for nm in names}
+    return tuple(nm for nm in roster if nm not in covered)
+
+
+def mirrors_seen(t: TurnRecord, tier: str) -> bool:
+    """这一轮**真的照过**这一档的镜子：调用发生了，且回执是 `ok`。
+
+    `error` / `lost` 都不算。这不是苛刻 —— `analyze_structure` 的 description 里就写着
+    "目标章节没有 L1 时它直接报错"，一次报错的调用什么也没评估。把它算成"评估过了"，
+    这条读数就会替它自己造假。
+    """
+    names = MIRROR_TIERS[tier]
+    return any(nm in names and outcome == "ok" for nm, outcome in t.mirror_events)
+
+
+def mirror_rate(turns: Sequence[TurnRecord], tier: str) -> Optional[float]:
+    """动笔轮次里同轮真的照过这一档镜子的比例；没有动笔轮次 ⇒ `None`（不是 0%）。"""
+    prose = _prose(turns)
+    if not prose:
+        return None
+    return sum(1 for t in prose if mirrors_seen(t, tier)) / len(prose)
+
+
+def mirrors_in_prose(turns: Sequence[TurnRecord], tier: str) -> int:
+    prose = _prose(turns)
+    return sum(1 for t in prose if mirrors_seen(t, tier))
+
+
+def mirror_calls(
+    turns: Sequence[TurnRecord],
+    roster: Sequence[str] = (),
+) -> Dict[str, Dict[str, int]]:
+    """每个分析类工具的调用次数与下落（**全部轮次**，不只动笔轮）。
+
+    摊开到工具+下落两级是有必要的：只看率的话，"调了 8 次全报错"和"从没调过"
+    在文案上会长成同一句话（都是 0%），而那两件事的下一步动作完全不同。
+
+    传 `roster` 时名单里的工具**恒有一格**（从没调过 = 空 dict，不是缺键）——
+    与 `outcome_totals` 那条纪律同一件：缺格与零在 JSON 里必须能分开，
+    否则消费方得靠"这个键不见了"去猜"它是不是根本不存在"。
+    """
+    out: Dict[str, Dict[str, int]] = {nm: {} for nm in roster}
+    for t in turns:
+        for nm, outcome in t.mirror_events:
+            bucket = out.setdefault(nm, {})
+            bucket[outcome] = bucket.get(outcome, 0) + 1
+    return out
+
+
 def totals(turns: Sequence[TurnRecord]) -> Dict[str, int]:
     """摊平的计数（动笔次数、各下落、被提醒、提醒后补读、尾部可能被裁）。"""
     prose = _prose(turns)
@@ -415,6 +548,9 @@ def compute_craft_loading(project_path: Optional[Any]) -> CraftLoading:
         logger.warning(f"⚠️ 装载读数读不到事件流: {e}")
         return CraftLoading(unreadable=("事件流",))
 
+    # 名单只拉一次（也是唯一一次申报"这一层的分母有没有产地"的地方）
+    roster = inspect_tools()
+
     records: List[TurnRecord] = []
     skipped = 0
     unreadable: List[str] = []
@@ -431,11 +567,13 @@ def compute_craft_loading(project_path: Optional[Any]) -> CraftLoading:
             records.append(fold_turn(
                 session_id, t.turn, t.nodes,
                 started_ts=t.started_ts, voided=bool(t.voided),
+                inspect_names=roster,
             ))
     return replace(
         CraftLoading(
             turns=tuple(records),
             catalog=craft_catalog(),
+            mirror_roster=roster,
             seed_events_skipped=skipped,
             sessions_scanned=len(by_session),
         ),
@@ -494,6 +632,71 @@ def _reassessment_line(turns: Sequence[TurnRecord], after: Sequence[TurnRecord])
     )
 
 
+def _call_cell(name: str, row: Dict[str, int]) -> str:
+    """一格工具的调用账目。`row` 为空 = 从没调过 —— 这句话说出来，不靠缺键暗示。"""
+    called = sum(row.values())
+    if not called:
+        return f"{name} 从没调过"
+    bad = called - row.get("ok", 0)
+    return f"{name} 共 {called} 次（ok {row.get('ok', 0)}" + (f"、没照出东西 {bad}）" if bad else "）")
+
+
+def _mirror_lines(stats: CraftLoading) -> List[str]:
+    """自我评估的调用率：**"我检查过了"这句话在盘上有没有凭据**。
+
+    §E6 第一刀的设计依据是"模型读了料就会按料自检"，而自检这件事一直只有模型自己的说法。
+    分析类工具是系统里唯一留下回执的自检 —— 所以"动笔轮里同轮调过镜子"是一个能核对的读数。
+    读数本身不改任何行为、不加任何提醒（那是 E 条机制那一支，用户已定形押后）。
+
+    四档分开报，因为"0%"这句话有几种完全不同的病因：没人照镜子 / 镜子报错 / 前置条件没满足 /
+    那两件的射程根本不在这本书上。合成一个数就没法行动。
+    """
+    turns = list(stats.turns)
+    if not stats.mirror_roster:
+        return [(
+            "镜子（自我评估）：无从谈起 —— 注册表里分析类工具的名单**没拉到**，"
+            "连「有几个」都不知道（不许读成「一个都没被调过」）"
+        )]
+
+    calls = mirror_calls(turns, stats.mirror_roster)
+    prose_n = len(_prose(turns))
+    lines = [
+        f"镜子（自我评估）：分母 = 动笔 {prose_n} 轮"
+        f"｜名单现拉自注册表 inspect 类，共 {len(stats.mirror_roster)} 个"
+    ]
+    for tier in ("稿级镜子", "书级镜子", "索引基建", "射程不同"):
+        names = MIRROR_TIERS[tier]
+        hit = mirrors_in_prose(turns, tier)
+        detail = "、".join(_call_cell(nm, calls.get(nm, {})) for nm in names)
+        # 措辞跟着口径走：只有前两档能叫"照过镜子"，基建那档说"调过"——
+        # 用同一个动词会把"前置条件满足"混成"自我评估发生"，那正是分档想拆开的事。
+        is_mirror = tier in MIRROR_TIERS_USED
+        mark = "算镜子" if is_mirror else "不算镜子"
+        verb = "同轮真照过" if is_mirror else "同轮调过"
+        line = f"  {tier}（{mark}）：{verb} {hit}/{prose_n} = {_pct(mirror_rate(turns, tier))}｜{detail}"
+        if prose_n == 0:
+            line += "｜分母为 0，这个率不作数"
+        lines.append(line)
+
+    # "没照出东西"的分落已经印在每一档那一格里（`_call_cell`），这里不再另起一行 ——
+    # 同一个事实说两遍，两处就迟早会说不一样。细到 error/lost 的账在 `--json` 的
+    # `mirror_calls` 里，那才是给机器摊开的地方。
+    infra = sum(sum(calls.get(nm, {}).values()) for nm in MIRROR_TIERS["索引基建"])
+    book_hit = mirrors_in_prose(turns, "书级镜子")
+    if book_hit == 0 and infra:
+        lines.append(
+            f"⚠️ 造料的调了 {infra} 次，回看整本书的一次都没有：L1 在生成、生成完没人聚合读回。"
+            "这是两个事实，不许并成「索引建好了所以不缺分析」"
+        )
+    loose = unclassified_tools(stats.mirror_roster)
+    if loose:
+        lines.append(
+            f"⚠️ 有分析类工具没归档：{'、'.join(loose)} —— 它们的调用进了原料却没被任何一档数到，"
+            f"上面的率**是漏的**（去 `MIRROR_TIERS` 决定它算哪一档）"
+        )
+    return lines
+
+
 def craft_loading_to_text(stats: CraftLoading) -> str:
     turns = list(stats.turns)
     t = totals(turns)
@@ -528,6 +731,7 @@ def craft_loading_to_text(stats: CraftLoading) -> str:
             f"⚠️ 有 {t['mark_maybe_lost']} 轮回执尾部被裁过：那句话在尾部，"
             f"所以**上面的提醒次数是下界**（宁可少报，不猜）"
         )
+    lines.extend(_mirror_lines(stats))
     lines.append(
         f"动笔下落：{t['prose_calls']} 次调用 —— "
         f"停在待审 {t['pending']} / 落盘 {t['landed']} / 失败 {t['failed']}"

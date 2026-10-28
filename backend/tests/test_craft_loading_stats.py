@@ -17,14 +17,21 @@ from pathlib import Path
 
 from app.langgraph_agent.transcript import ToolNode
 from app.services.analytics.craft_loading import (
+    MIRROR_TIERS,
+    MIRROR_TIERS_USED,
     OUTCOMES,
     REASSESS_BELOW,
+    CraftLoading,
     any_craft_rate,
     compute_craft_loading,
     craft_catalog,
     craft_loading_to_text,
     fold_turn,
     first_reminder_ts,
+    inspect_tools,
+    mirror_calls,
+    mirror_rate,
+    mirrors_seen,
     never_read,
     outcome_totals,
     outcomes_by_tool,
@@ -35,6 +42,7 @@ from app.services.analytics.craft_loading import (
     rules_rate,
     split_by_reminder,
     totals,
+    unclassified_tools,
 )
 from app.services.chapter.chapter_proposal import PROPOSAL_MARKER
 from app.services.craft.loading import REMINDER_MARK
@@ -436,3 +444,166 @@ def test_the_gate_fires_once_there_is_a_sample(tmp_path):
     assert "不具备评估资格" not in gate and "已达条件" in gate, (
         f"上线后 0% 却被判成没资格：{gate}"
     )
+
+
+# ═══════ T44｜镜子的名单有产地：分档的并集必须等于注册表里的 inspect 全集 ═══════
+
+
+def _load_tools():
+    from app.tools.loader import auto_load_tools
+
+    auto_load_tools()
+
+
+def test_the_mirror_tiers_cover_exactly_what_the_registry_calls_inspect():
+    """`MIRROR_TIERS` 不许是一份手抄清单。它的**定义**是"把注册表的 inspect 全集分档"，
+    所以判据只能是"并集 == 全集"：多写一个不存在的名字（我上一轮就这么把
+    `consistency_check` 说成存在的镜子）、或者新加一个 inspect 工具没归档，都得当场红。
+
+    没归档的后果不是报错而是**静默漏数**：调用照样折进原料，却没有任何一档数它，
+    于是镜子率偏低而无人知晓 —— 那与 §E6 第三刀·第一口那两处悬空引用是同一族。
+    """
+    _load_tools()
+    roster = inspect_tools()
+    assert roster, "注册表没装载 ⇒ 这条判据失去意义，宁可红也不要空转通过"
+    covered = {nm for names in MIRROR_TIERS.values() for nm in names}
+    assert covered == set(roster), (
+        f"分档与产地已分叉：分档里多 {sorted(covered - set(roster))}、"
+        f"漏 {sorted(set(roster) - covered)}"
+    )
+    assert sum(len(v) for v in MIRROR_TIERS.values()) == len(covered), "同一工具不许被两档重复数"
+    assert set(MIRROR_TIERS_USED) <= set(MIRROR_TIERS), "写错档名不会报错，只会静默少算一档"
+    assert unclassified_tools(roster) == ()
+
+
+def test_a_new_inspect_tool_is_reported_as_unclassified_at_read_time():
+    """判据只护住仓库里跑得过的路径；真实作品上多出一个没归档的工具时，
+    读数必须**当场承认自己是漏的**，而不是安静地少算。"""
+    assert unclassified_tools(("deslop_chapter", "brand_new_mirror")) == ("brand_new_mirror",)
+    stats = CraftLoading(
+        turns=(fold([node("edit_file", {"file_path": CHAPTER}, result=LANDED)]),),
+        mirror_roster=("deslop_chapter", "brand_new_mirror"),
+    )
+    text = craft_loading_to_text(stats)
+    loose = next(ln for ln in text.splitlines() if "没归档" in ln)
+    assert "brand_new_mirror" in loose and "是漏的" in loose
+
+
+# ═════════════ T45｜只有回执 ok 才算照过镜子；分母是动笔轮次 ═════════════
+
+
+def test_a_mirror_that_errored_evaluated_nothing():
+    """一次报错的 `analyze_structure` 什么也没评估 —— 它连数据都没拿到（description 里
+    就写着"目标章节没有 L1 时它直接报错"）。把它算成"评估过了"，这条读数就替它自己造假，
+    而"我检查过了"正是这条读数要核对的那句话。"""
+    bad = fold(
+        [node("analyze_structure", {}, state="error", result="❌ 目标章节缺少 L1"),
+         node("edit_file", {"file_path": CHAPTER}, result=LANDED)],
+        inspect_names=("analyze_structure",))
+    lost = fold(
+        [node("analyze_structure", {}, state="lost"),
+         node("edit_file", {"file_path": CHAPTER}, result=LANDED)],
+        inspect_names=("analyze_structure",))
+    good = fold(
+        [node("analyze_structure", {}, result="节奏地图：冲突密度…"),
+         node("edit_file", {"file_path": CHAPTER}, result=LANDED)],
+        inspect_names=("analyze_structure",))
+
+    assert mirrors_seen(bad, "书级镜子") is False
+    assert mirrors_seen(lost, "书级镜子") is False
+    assert mirrors_seen(good, "书级镜子")
+    assert mirror_rate([bad], "书级镜子") == 0.0, "报错的调用不许冒充分子，也不许让分母消失"
+    assert mirror_rate([good], "书级镜子") == 1.0
+    assert mirror_calls([bad, lost, good])["analyze_structure"] == {
+        "error": 1, "lost": 1, "ok": 1}, "三种下落要能分开，否则下一步动作无法决定"
+
+
+def test_a_never_called_mirror_still_occupies_a_slot():
+    """`--json` 里"这个键不见了"不许是"它从没被调过"的表示法 —— 那与"名单里根本没这个工具"
+    在消费方眼里会长成同一个形状（`outcome_totals` 四个键恒在是同一条纪律）。"""
+    calls = mirror_calls([], ("deslop_chapter", "analyze_structure"))
+    assert set(calls) == {"deslop_chapter", "analyze_structure"}
+    assert calls["analyze_structure"] == {}
+    assert sum(calls["analyze_structure"].values()) == 0
+
+    text = craft_loading_to_text(CraftLoading(
+        turns=(fold([node("edit_file", {"file_path": CHAPTER}, result=LANDED)],
+                    inspect_names=("deslop_chapter",)),),
+        mirror_roster=("deslop_chapter", "analyze_structure"),
+    ))
+    book_line = next(ln for ln in text.splitlines() if ln.startswith("  书级镜子"))
+    assert "analyze_structure 从没调过" in book_line, "文案侧这句话也要说出来，不靠缺项暗示"
+    assert "deslop_chapter 从没调过" in next(
+        ln for ln in text.splitlines() if ln.startswith("  稿级镜子"))
+
+
+def test_the_mirror_rate_denominator_is_prose_turns_only():
+    """查资料的轮次不该进分母（本模块第一条口径）。一轮只读不写，镜子率必须报 `None`。"""
+    only_reading = fold(
+        [node("deslop_chapter", {"chapter_path": CHAPTER}, result="AI 味 3 处"),
+         node("read_file", {"file_path": RULES})],
+        inspect_names=("deslop_chapter",))
+    assert not only_reading.prose_events
+    assert mirror_rate([only_reading], "稿级镜子") is None, "分母为 0 ⇒ 没数据，不是 0%"
+    assert mirror_calls([only_reading])["deslop_chapter"]["ok"] == 1, "次数照数，只是不进率"
+
+
+def test_a_mirror_called_in_another_turn_is_not_this_turns_self_check():
+    """跨轮不算：这一轮写完没自查、下一轮才补一个 `deslop_chapter`，
+    分子记在后一轮 —— 同轮才是"这份稿子写完就被照过"。"""
+    wrote = fold([node("edit_file", {"file_path": CHAPTER}, result=LANDED)],
+                 inspect_names=("deslop_chapter",))
+    checked = fold([node("deslop_chapter", {"chapter_path": CHAPTER}, result="AI 味 3 处"),
+                    node("edit_file", {"file_path": CHAPTER}, result=LANDED)],
+                   inspect_names=("deslop_chapter",))
+    assert mirror_rate([wrote, checked], "稿级镜子") == 0.5
+
+
+# ══════════ T46｜名单拉不到 ⇒ 镜子那一格拒绝读数（不许与"一个没调过"混淆） ══════════
+
+
+def test_the_mirror_section_refuses_to_speak_without_a_roster():
+    """注册表没装载时 `inspect_tools()` 返回空 —— 那是"拉不到有几个"，不是"一个都没有"。
+    两者在文案里必须长成**不同的一句话**，否则脚本少一步装载就会静默产出一张假表
+    （而假表最像真话的样子就是一个整整齐齐的 0）。"""
+    one = fold([node("edit_file", {"file_path": CHAPTER}, result=LANDED)])
+    text = craft_loading_to_text(CraftLoading(turns=(one,)))
+    line = next(ln for ln in text.splitlines() if ln.startswith("镜子"))
+    assert "无从谈起" in line and "没拉到" in line
+    assert "= 0.0%" not in line and "0/" not in line, "拉不到名单时不许给出任何率"
+
+    loaded = craft_loading_to_text(CraftLoading(turns=(one,), mirror_roster=("deslop_chapter",)))
+    loaded_line = next(ln for ln in loaded.splitlines() if ln.startswith("镜子"))
+    assert "无从谈起" not in loaded_line, "名单在场时这一格必须真的读数"
+    assert any(ln.startswith("  稿级镜子") for ln in loaded.splitlines()), (
+        "读数不能只报一句'名单在场'，那一档的率必须真的打出来"
+    )
+
+
+# ══════════════ T47｜端到端：镜子的"造料 / 回看"是两个事实，分开报 ══════════════
+
+
+def test_the_readout_separates_making_the_material_from_looking_at_it(tmp_path):
+    """真实作品上的形状：`extract_chapter_l1` 被调 35 次（造料），
+    `analyze_structure` 0 次（回看整本书）。合起来说"索引都建好了所以不缺分析"就是假话，
+    所以这两件事必须在文案里分成两格，且**书级为 0 + 基建有数**时当场点出来。"""
+    _load_tools()
+    book = tmp_path / "造了料没人回看的书"
+    events = [
+        {"seq": 1, "ts": "2026-10-27T10:01:00", "type": "turn/start", "data": {"turn": 1}},
+        _tool_event("tool/call", "extract_chapter_l1", {}, "", 2, call_id="x"),
+        _tool_event("tool/result", "extract_chapter_l1", {}, "L1 已提取", 3, call_id="x"),
+        _tool_event("tool/call", "deslop_chapter", {"chapter_path": CHAPTER}, "", 4, call_id="d"),
+        _tool_event("tool/result", "deslop_chapter", {}, "AI 味 2 处", 5, call_id="d"),
+        _tool_event("tool/call", "edit_file", {"file_path": CHAPTER}, "", 6),
+        _tool_event("tool/result", "edit_file", {}, LANDED, 7),
+    ]
+    _write_session(book / ".novelai" / "agent" / "events", "sess_m", events)
+
+    stats = compute_craft_loading(book)
+    assert stats.mirror_roster, "名单没拉到就等于这条读数没落地"
+    text = craft_loading_to_text(stats)
+    assert "稿级镜子（算镜子）：同轮真照过 1/1 = 100.0%" in text
+    assert "书级镜子（算镜子）：同轮真照过 0/1 = 0.0%" in text
+    warn = next(ln for ln in text.splitlines() if "造料的调了" in ln)
+    assert "回看整本书的一次都没有" in warn and "不许并成" in warn
