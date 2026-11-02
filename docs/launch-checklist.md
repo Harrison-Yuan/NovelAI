@@ -2445,7 +2445,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
     清单里没有的那一项连出现在下拉里的资格都没有。
     🔨 落地时读出来的三件事：
     ① **分级只看"上次成功是什么时候"**，判据只住在
-      [`services/model_inventory.py`](../backend/app/services/model_inventory.py) 的 `availability_for`
+      ⚠️ [`services/model_inventory.py`](../backend/app/services/model_inventory.py) 的 `availability_for`（该产地文件现已不在仓里，这一行是当时那次施工的读数，不改写）
       一处；前端的 [`lib/modelCatalog.ts`](../frontend-electron/src/lib/modelCatalog.ts) 只做搬运与措辞，
       连"多旧算旧"都不自己判——窗口秒数来自后端。**这条不是洁癖**：文案里写死"一天"就是第二个窗口产地
       （`modelCatalog.test.ts` 专门钉了一条"那句话里的窗口长度取自后端"）。
@@ -2464,7 +2464,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
       静态事实里"定价"不在清单内（第 5 格才给），以及分发包里那张表还留不留。
       **它不影响上线的第一批用户**（平台不加新模型就碰不到），按"不影响上线的记录延后处理"的规矩
       记在这里，等 3d / 第 5 格时一并定——不许由"3b ☑"盖过去。
-    🔬 读数：后端 [`tests/test_desktop_inventory.py`](../backend/tests/test_desktop_inventory.py) 21 条
+    🔬 读数：后端 ⚠️ [`tests/test_desktop_inventory.py`](../backend/tests/test_desktop_inventory.py) 21 条（该测试文件现已不在仓里，这里留的是当时的读数）
       （含一条真 HTTP 走完整链：前端带 Authorization → 中间件绑进执行段 → 本机端点问网关 → 答给界面）
       + 前端 `src/lib/modelCatalog.test.ts` 13 条（`npm run test:lib` 共 100 条全绿）；
       变异 `/tmp/mutate_inventory.py` **17/17 全杀**（I1 超窗仍当可用、I6 换清单不换时间、
@@ -2560,7 +2560,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
       不兜底那条一字未动。
     ⇒ 据此拆两格：
     - [x] **3c-1 · agent 与请求内的出网**（2026-10-14 落地）：凭据的通路建成一条，产地各一处。
-      [`middlewares/auth_middleware.py`](../backend/app/middlewares/auth_middleware.py)（原先是个**空文件**）
+      ⚠️ [`middlewares/auth_middleware.py`](../backend/app/middlewares/auth_middleware.py)（原先是个**空文件**；该文件现已不在仓里，这一行留的是当时的读数）
       把 `Authorization` 绑进 [`gateway.py`](../backend/app/core/gateway.py) 里唯一的那个 contextvar，
       [`factory.py`](../backend/app/llm/factory.py) 在出网点读它、传进解析器，
       **`AINOVEL_GATEWAY_TOKEN` 配置项删除**。三个刻意的形状决定：
@@ -2644,7 +2644,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
       从提交段排队那条路看**今天照样能用**。jobs 队列只能靠"起跑段与快照无关"的场景（直接调
       `_run_task`）把差别逼出来；`story_state` 的"上一轮循环还活着、这一轮的正文是新排的"
       是真能逼出来的那种。逼不出来的部分用**形状封条**钉（三个起跑点必须同时出现"捕获"和"重绑"两个动作）。
-      🔬 读数：新增 [`tests/test_background_credential.py`](../backend/tests/test_background_credential.py) 14 条，
+      🔬 读数：新增 ⚠️ [`tests/test_background_credential.py`](../backend/tests/test_background_credential.py) 14 条（该测试文件现已不在仓里，只在 `__pycache__` 里留着 `.pyc`；这一行留的是当时的读数），
       全量 **1405 passed**，变异 **40 条全杀**（新增 G28–G40：不捕获、就地读环境、不重绑、凭据落盘、
       盘上复活、失败记成已处理、拒绝不单独认领、快照进进度字典、抛成普通 ValueError）；
       ruff 对本轮新改文件干净（`story_state.py` 的 E402 与 `test_understanding_scheduler.py` 的 F401

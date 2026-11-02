@@ -1,160 +1,57 @@
-# Scripts 目录说明
+# `backend/scripts/` 目录说明
 
-本目录包含项目的启动和管理脚本。
+这一页只写**今天真实存在**的东西。清单是 2026-11-02 从目录里现拉的（`ls backend/scripts/`），
+不是抄自记忆 —— 上一版这份 README 整篇在教三个早已不存在的入口，订正过程记在
+[docs/impact-surface.md](../../docs/impact-surface.md) §二十一。
 
-## 📜 脚本列表
+## 一、这个目录里有什么
 
-### start-services.sh
-启动所有基础服务 (PostgreSQL, MinIO, Redis, MailHog)
+| 文件 | 是什么 | 谁在用 |
+|---|---|---|
+| [check-services.sh](check-services.sh) | 检查 Docker 基础服务是否起着（容器名 + 端口 + 健康探测） | 手工。它查的 `ainovel-postgres / -minio / -redis / -mailhog / -pgadmin` 五个名字与 [../docker/docker-compose.local.yml](../docker/docker-compose.local.yml) 里声明的 `container_name` 逐个对得上（现跑对账） |
+| [build_backend.sh](build_backend.sh) | PyInstaller 打包后端为独立可执行文件（桌面端构建的一环） | 被 [../../scripts/build-electron.sh](../../scripts/build-electron.sh) 调用；它自己把 `PYINSTALLER_CONFIG_DIR` 指到仓内 `.cache/`（默认那个 `~/Library/Application Support/pyinstaller` 在受限环境里不可写，当日实测 `PermissionError`） |
+| [report_author_decisions.py](report_author_decisions.py) | 「作者到底点了什么」的读数报告 | 手工（影响面台账那一族要用它取数） |
+| [report_craft_loading.py](report_craft_loading.py) | 「动笔之前到底读没读写作规则」的读数报告 | 手工 |
+| [gen_license_keys.py](gen_license_keys.py) · [sign_license.py](sign_license.py) | Ed25519 许可密钥对生成 / 给一台设备签离线许可 | **只在运营侧机器上跑**（上线次序第 3 步），不该出现在开发机流程里 |
+| [verify_secret_key.py](verify_secret_key.py) | 打印校验 `SECRET_KEY` 是否能正常签验 JWT | 手工排查用 |
+| [analyze_trajectory.py](analyze_trajectory.py) | 轨迹分析（Lakeview 轻量版，对齐语义标签那套思路） | 手工 |
+| [analyze_yuewen_api.py](analyze_yuewen_api.py) | 用浏览器抓「创作模板」页面的网络请求 | 手工；⚠️ 它依赖 `playwright`，本机环境里没有这个包 ⇒ 现在跑不起来 |
+| [evaluate_ai_detection.py](evaluate_ai_detection.py) | AI 检测的评估基准（人类写作 vs AI 续写，算精确率/召回率/F1），样例住 `ai_detection_samples/` | 手工 |
+| [rebuild_ln_index.py](rebuild_ln_index.py) | 重建某本书的 Ln 索引（要传项目路径参数） | 手工 |
+| [migrate_storage.py](migrate_storage.py) · [migrate_hooks_to_split.py](migrate_hooks_to_split.py) · [migrate_wechat_user.py](migrate_wechat_user.py) | 一次性数据迁移工具（存储目录 / 伏笔拆成两文件 / 旧账号数据并到本地用户） | **已过时的一次性工具**：跑过一次就不该再跑，`migrate_wechat_user.py` 里那个「旧账号」还是另一台机器上的账号 |
 
-**注意:** 此脚本会自动初始化所有服务,包括:
-- 创建 PostgreSQL 数据库和扩展
-- 创建 MinIO buckets (ainovel-public, ainovel-private)
-- 配置服务健康检查
+## 二、今天怎么起后端（只有一条路）
 
-### check-services.sh
-检查所有基础服务的运行状态和健康状况
-
-**使用方法:**
-```bash
-backend/scripts/check-services.sh
-```
-
-### start_backend.sh
-启动后端应用程序 (用于本地开发调试)
-
-**自动执行的任务:**
-- ✅ 检查 uv 是否安装
-- ✅ 检查基础服务是否运行
-- ✅ 验证服务健康状态
-- ✅ 检查配置文件
-- ✅ 同步项目依赖
-- ✅ **自动执行数据库迁移** (alembic upgrade head)
-- ✅ **自动初始化 DeepSeek 模板**
-- ✅ 启动后端服务 (热重载模式)
-
-**如果服务未运行:**
-- 提示用户启动基础服务
-- 可选择自动启动基础服务
-
-**使用方法:**
-```bash
-# 从项目根目录或 backend 目录执行
-cd /path/to/novel
-backend/scripts/start-services.sh
-
-# 或从 backend 目录
-cd backend
-scripts/start-services.sh
-
-# 启动时包含管理工具 (PgAdmin)
-scripts/start-services.sh --with-admin
-
-# 查看服务状态
-scripts/start-services.sh status
-
-# 查看日志
-scripts/start-services.sh logs
-
-# 停止服务
-scripts/start-services.sh stop
-
-# 重启服务
-scripts/start-services.sh restart
-```
-
-### start_backend.sh
-启动后端应用程序 (用于本地开发调试)
-
-**使用方法:**
-```bash
-# 从 backend 目录执行
-cd backend
-scripts/start_backend.sh
-
-# 或使用完整路径
-backend/scripts/start_backend.sh
-```
-
-## 🚀 快速开始
-
-### 1. 启动基础服务
-```bash
-backend/scripts/start-services.sh
-```
-
-此命令会自动:
-- ✅ 启动 PostgreSQL 并创建数据库
-- ✅ 启动 MinIO 并创建 buckets
-- ✅ 启动 Redis
-- ✅ 启动 MailHog
-- ✅ **等待所有服务完全就绪** (自动健康检查)
-
-### 2. 启动后端应用 (自动初始化)
 ```bash
 cd backend
-scripts/start_backend.sh
+./start-dev.sh
 ```
 
-此命令会自动:
-- ✅ 检查基础服务状态
-- ✅ 同步项目依赖
-- ✅ **自动执行数据库迁移** (不需要手动运行 alembic)
-- ✅ **自动初始化应用模板**
-- ✅ 启动后端服务
+它做的事：建 `uv` 环境 → `uv sync` → **跑一次 `alembic upgrade head`** → 按 `AINOVEL_PORT`（默认 18888）
+起 `uvicorn app.main:app --reload`。
 
-**🎉 完全自动化，无需手动执行初始化命令！**
+⚠️ 那句 alembic 迁移**在本机每次都失败**，而脚本把它打印成「可能已是最新」：`alembic_version` 是空表 ⇒
+alembic 认为一个迁移都没跑过、要从 `<base>` 全量重放，第一个迁移 `afae0169b433_initial_schema.py:26`
+就 `rc=1`（`SQLiteDDLCompiler` 渲染不了 `ColumnComment`）。实测在**副本**上做（`alembic upgrade` 会写库，
+不许对活库试）。⇒ 这张库的形状由 `app/models` 那份 metadata 决定（服务启动时 `setup_db()` 的 `create_all`），
+**不由迁移决定**；要改表结构请改 metadata，照 `backend/alembic/versions/` 加迁移不会生效。
 
-## 📝 开发流程
+## 三、基础服务（PostgreSQL / MinIO / Redis / Elasticsearch / Qdrant）住哪
 
-日常开发时的标准流程:
+不在本目录，在 [../docker/](../docker/)：
 
 ```bash
-# 1. 启动基础服务 (只需启动一次)
-backend/scripts/start-services.sh
-
-# 2. 启动后端应用 (支持热重载)
-backend/scripts/start_backend.sh
-
-# 开发中...修改代码后会自动重载
-
-# 3. 停止后端 (Ctrl+C)
-
-# 4. 停止基础服务 (开发结束后)
-backend/scripts/start-services.sh stop
+cd backend/docker
+./start-search-services.sh                                    # ES + Qdrant（读 .env.local，模板见 env.local.example）
+docker compose -f docker-compose.local.yml up -d              # 全家桶（postgres / minio / redis / mailhog / pgadmin / es / qdrant）
+docker compose -f docker-compose.local.yml up -d elasticsearch
+cd ../ && ./scripts/check-services.sh                         # 回到这里查状态
 ```
 
-## 🔧 故障排除
+服务器侧另有 `docker-compose.auth.yml`（`docker/deploy-auth.sh` 用它）与 `docker-compose.prod.yml`；
+桌面端今天**不依赖任何 Docker 服务** —— 单人本地形态走 SQLite + 文件，所以上面这些只在服务器部署时才需要。
 
-### 端口冲突
-如果端口被占用,可以修改 `docker-compose.services.yml` 或环境变量。
+## 四、历史一句（为什么这一节留着）
 
-### 服务启动失败
-```bash
-# 查看服务状态
-backend/scripts/start-services.sh status
-
-# 查看详细日志
-backend/scripts/start-services.sh logs
-
-# 重启服务
-backend/scripts/start-services.sh restart
-```
-
-### 清理并重新开始
-```bash
-# 停止所有服务并删除数据卷
-cd /path/to/novel
-docker compose -f docker-compose.services.yml down -v
-
-# 重新启动
-backend/scripts/start-services.sh
-```
-
-## 📚 相关文档
-
-- [SERVICES_SETUP.md](../../SERVICES_SETUP.md) - 基础服务详细配置
-- [DATABASE_SETUP.md](../DATABASE_SETUP.md) - PostgreSQL 配置指南
-- [BACKEND_STARTUP.md](../BACKEND_STARTUP.md) - 后端启动指南
-- [README.md](../README.md) - 后端项目说明
-
+⚠️ 本目录曾有 `start_backend.sh` 与 `start-services.sh`，仓根曾有 `docker-compose.services.yml`，另有 `SERVICES_SETUP.md`、`DATABASE_SETUP.md`、`BACKEND_STARTUP.md` 三份文档 —— 它们都在 `489353ed5`「重构后端，新增桌面端」那一次被删了，而这一页直到 2026-11-02 之前还在教它们。
+现在起后端请只看第二节那一条路。

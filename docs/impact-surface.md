@@ -60,17 +60,18 @@
 | 19 | 同一个 `characters` 那一格，**三处三个词**：后端产地叫「人物」、前端面板与候选区叫「角色」、`StepCharacterConfig` 的**类文档串写「人物塑造」而它自己的字段说明写「角色列表」** | 模型可见面那份手抄会与产地漂；作者问「人物和角色是不是同一个东西」时系统答不出统一的那个词 | 🟦 | 刀 1c（§十七）：格名唯一产地 `ASSET_LABELS` 定名**「角色」**（作者原话「**前端角色和后端角色应该统一，不要有歧义**」）；三处手抄跟着改（能力正文那一行指路 + 两把工具描述），前端只改起名器那条（面板与候选区本来就对）；新判据扫的是**形状** ——「紧挨着 `characters` 的那个中文词必须等于产地」；**两处刻意不动并各钉一条**：权益功能名「人物关系图谱」是 graph 那件事、`readiness.py` 里**作者的引语**（改引语等于伪造证据） |
 | 20 | **agent 把自己提的建议改成「作者已采纳」**（条目上的采纳态） | 递给模型的「作者已定」那一批、常驻段那句判态、作者面板上「哪几条还没定」 | 🟦 | 刀 2（§十八）：条目多一格 `adoption`（作者定形「落盘后增加标识字段」，**五份资产仍是 json**）；可见性判据只有一个产地 `models.is_adopted`，`None` = 已采纳（否则作者盘上那 33 条一开面板就空）。四道一起堵：`edit_world_bible` 认不出这格（`SYSTEM_FIELDS`）、`create` 强制 `pending`、三个通用写盘点过 `assets.adoption_flip_reason`（含**抹掉这一格**那种最省事的自批）、作者那扇门是 `POST /bible/entry/adoption`。⚠️ 只封工具层等于没封 —— 契约 41 那条「判据不住工具层」今天有了反例形状的实证 |
 | 21 | **死 schema：`app/models` 还声明着 15 张没有任何代码读的表**（SQL 版角色关系 / 矛盾体系三张 / 情节三张 / 素材 / 设定两张 / DeepSeek 会话与调用 / 提示词模板 / 任务清单 / 作品矛盾体系），每次启动由 `setup_db()` 的 `create_all` 照着 metadata 再建一遍 | 作者问「这些数据住数据库还是 json」时那句答案的纯度、桌面端建表链、下一个读码人对"第二套存储"的想象 | 🟦 | 第 3 刀（§十九）：归因**必须做到符号级**（六个 ORM 类与 json 世界圣经的 Pydantic 模型**同名** —— 我第一版按文本 grep 数，把死的数成活、多的数出 16 处引用）。删 15 个 ORM 类 + 那批表生前的四件零读者配套件（`models/task_list.py` / `query/worldbuilding_search.py` / `middlewares/resource_ownership.py` / `db/query_filters.py`+`session.get_user_db`）。封条并进 `test_module_imports.py` 那一族 —— 那两次零读者清理（`973f5120e`、`017147b91`）**都没碰 `app/models`**（现跑对照：`git show --stat <sha> -- backend/app/models` 输出 0 行，同命令去掉路径过滤分别有 26 / 35 个文件）⇒ **删读者删不到被读的对象**。⚠️ 库里那 15 张表按作者定形**不 DROP**（新库不再建，老库留着，含 `prompt_templates` 那 10 行无主模板）；`characters`/`volumes`/`chapters` 那 8 张被保留侧 FK 牵着的不叫垃圾叫**僵尸**，本口不碰（`outline_import` 那条活端点还往 `outlines` 写，属 N10） |
-| 22 | **零读者的启动件**：仓里七个"看起来是初始化入口"的文件（`app/.env.py`、`fix_tool_executor.py`、`download_qwen_model.py`、`import_templates_to_db.py`、`init_outline_templates.py`、`init_desktop_db.py`、`scripts/create_task_lists_table.py`）与它们带出来的 `paths.ensure_all_dirs()` | 「启动会自动执行迁移 / 自动初始化模板」那句叙事、`~/.novelai` 目录骨架的第二套建法、下一个读码人以为还有一条独立的初始化通路 | 🟦 | 第 3 刀续口（§二十）：每一个都带一条**跑不起来**的硬凭据，不是"看着没用"——`dynaconf` / `huggingface-hub` 在 v4.11 撤出那 19 条依赖（现跑 import 直接失败）、`fix_tool_executor.py` 要改的 `tool_executor.py` 已不在仓里、两份写死 `/Users/harrison/…`（**别人机器**）、`import_templates_to_db.py` 的输入 `outline_templates_export.json` 现跑 glob 为零、`init_desktop_db.py` 的 `create_all` 与服务启动的 `setup_db()` 完全重复。封条 4 条 + **7 组变异，其中一组是反向的**：把同样的裸 SQL 建表写进 `alembic/versions` **必须不红** —— 豁免区也要验真。⚠️ 顺带查出一整族 Docker 时代遗留（`start_backend.sh`/`start-services.sh`/`docker-compose.services.yml` 早在 `489353ed5` 就删了，而 `scripts/README.md` 整篇、`backend/README.md` 四处还在教它，`check-services.sh` 成了检查不存在容器的孤儿）⇒ 记成 N41 新账，不塞进本口 |
+| 22 | **零读者的启动件**：仓里七个"看起来是初始化入口"的文件（`app/.env.py`、`fix_tool_executor.py`、`download_qwen_model.py`、`import_templates_to_db.py`、`init_outline_templates.py`、`init_desktop_db.py`、`scripts/create_task_lists_table.py`）与它们带出来的 `paths.ensure_all_dirs()` | 「启动会自动执行迁移 / 自动初始化模板」那句叙事、`~/.novelai` 目录骨架的第二套建法、下一个读码人以为还有一条独立的初始化通路 | 🟦 | 第 3 刀续口（§二十）：每一个都带一条**跑不起来**的硬凭据，不是"看着没用"——`dynaconf` / `huggingface-hub` 在 v4.11 撤出那 19 条依赖（现跑 import 直接失败）、`fix_tool_executor.py` 要改的 `tool_executor.py` 已不在仓里、两份写死 `/Users/harrison/…`（**别人机器**）、`import_templates_to_db.py` 的输入 `outline_templates_export.json` 现跑 glob 为零、`init_desktop_db.py` 的 `create_all` 与服务启动的 `setup_db()` 完全重复。封条 4 条 + **7 组变异，其中一组是反向的**：把同样的裸 SQL 建表写进 `alembic/versions` **必须不红** —— 豁免区也要验真。⚠️ 顺带查出一整族 Docker 时代遗留（`start_backend.sh`/`start-services.sh`/`docker-compose.services.yml` 早在 `489353ed5` 就删了，而 `scripts/README.md` 整篇、`backend/README.md` 四处还在教它，`check-services.sh` 我当场判成孤儿、**随后现跑对账推翻**（它查的五个容器名与 `docker-compose.local.yml` 声明的逐个对得上 ⇒ 它是活的）） ⇒ 记成 N41 新账，不塞进本口 |
+| 23 | **文档里指向不存在的东西**：两份 README 教着早已删除的入口与部署形态，全仓 md 的相对链接有 21 条点过去是空的 | 读者照着敲的每一条命令、下一个读码人对「今天怎么起后端 / 数据住哪 / 要不要配 MinIO」的第一判断、以及「文档写着 = 系统这么做了」这句默认信任 | 🟦 | 第 3 刀第三口（§二十一）：逐条现跑取证 —— `start_backend.sh` / `start-services.sh` / `docker-compose.services.yml` 早在 `489353ed5` 就删了；`backend/README.md` 那句「✅ 启动 Docker 基础服务（PostgreSQL, MinIO, Redis, MailHog）」与脚本自己说的正好相反（`start-dev.sh:83`「✨ 使用嵌入式服务 (无需Docker)」）；那一整节 MinIO 教的七个 `AINOVEL_MINIO_*` 键**在 `app/` 里零命中**，而 `minio` 恰好在 pyproject 第 10 行「v4.11 起不再装进环境的 14 条」里、环境里 `find_spec` 是 `None`；`/db-test` 不在 openapi 那 125 条路由里；结构图列的 `start_backend.sh` 与顶层 `Dockerfile` 一个不存在一个住错地方；示例端口写 8000 而真实是 `AINOVEL_PORT`（默认 18888）；三条 `alembic` 命令教的正是实测 `rc=1` 的那条。⇒ 两份 README 按现状重写（清单从目录现拉），死链 **21 → 违规 0**（剩 4 条 `launch-checklist` 里的历史产地链接，全部**同行带 ⚠️ 就地声明**）。新立一族判据 `tests/test_docs_links.py` **4 条**（两条正例：扫描集合 25～45 且必须含四份指定产地、抓到链接数 ≥100；一条反向验豁免）+ 变异 **6 组**（5 杀 + `m-j6` **期望不红**）。⚠️ **我上一口的一句错判在本口被推翻**：那句「`check-services.sh` 是检查不存在容器的孤儿」—— 现跑对账它 `check_container` 的五个名字与 `docker-compose.local.yml` 声明的 `container_name` **逐个对得上**，它是活的；我犯的是**推论先于对账**（与 §十九 那次"取错对象"同族），四处已写进文档的说法已就地订正 |
 
 第 9、12 两条合起来是本台账最难看的一格：**改坏了没人重算，想退回去也没有门。**
 第 18 格与第 9 格是**一对**，别把它们读成同一件事的两种说法：**"写得进去"与"写进去之后谁跟着算"是两条**，
 第 1 刀只收了前一条。第 18 格与第 20 格也是**一对**：前者给的是"agent 能写"，后者给的是
 "它写的东西不算作者定的" —— 少了后一条，前一条就是把冒充作者的通道开到了条目级。
 
-计数一句说清，别在别处再抄一份（**含 §十～§二十 落地后的状态，2026-11-02**）：
-**23 格 = 🟦 17 + 🟥 4 + ⬛ 2**（合计「没有方案」 **6** 格；盘点当日施工前是 14 格 = 6/6/2，
-第 5、6 格由 🟥 转 🟦，另新增 8b、15、16、17、18、19、20、21、22 九格）。
-⚠️ 这四个数（23/17/4/2）是**用脚本从表里数出来的**（复现第 9 条给了形状，`/tmp/count_ledger.py`），
+计数一句说清，别在别处再抄一份（**含 §十～§二十一 落地后的状态，2026-11-02**）：
+**24 格 = 🟦 18 + 🟥 4 + ⬛ 2**（合计「没有方案」 **6** 格；盘点当日施工前是 14 格 = 6/6/2，
+第 5、6 格由 🟥 转 🟦，另新增 8b、15、16、17、18、19、20、21、22、23 十格）。
+⚠️ 这四个数（24/18/4/2）是**用脚本从表里数出来的**（复现第 9 条给了形状，`/tmp/count_ledger.py`），
 不是手改的 —— 上一版就栽在"手改的计数与表格不一致"上。
 ⚠️ 第 9 格标 🟥 而 §七.3 把它列进"结构上没有位置"，两者不冲突：
 **表里那一格问的是"现在有没有代码负责"（没有）；§七 问的是"补一个触发能不能治好"（不能）** ——
@@ -1642,15 +1643,125 @@ alembic 那套在本机一次都没成功过」。这也把 §十九「仍未做
 ③ **Docker 时代的文档族**（本口新查出，只登记未动）：`start_backend.sh` / `start-services.sh` / `docker-compose.services.yml`
 早在 `489353ed5`「重构后端，新增桌面端」就删了（现跑 `ls` 全部 MISSING），而 [scripts/README.md](../backend/scripts/README.md)
 **整篇**还在教这套（PostgreSQL / MinIO / Redis / MailHog），[backend/README.md](../backend/README.md) 四处指着不存在的
-`DATABASE_SETUP.md` / `BACKEND_STARTUP.md` / `start_backend.sh`；`check-services.sh` 是这一族留下的**孤儿**
-（它检查的容器名与 compose 文件都不存在 ⇒ 永远只会报"Docker 未运行"）。
-本口**不动这两份 md** —— 半清比不清更难看，等作者定射程（含 `check-services.sh` 删不删）。
+`DATABASE_SETUP.md` / `BACKEND_STARTUP.md` / `start_backend.sh`；
+⚠️ **本段上一版还写着「`check-services.sh` 是这一族留下的孤儿（它检查的容器名与 compose 文件都不存在）」—— 现跑对账推翻**：
+它 `check_container` 的五个名字 `ainovel-postgres / -minio / -redis / -mailhog / -pgadmin`
+与 [docker/docker-compose.local.yml](../backend/docker/docker-compose.local.yml) 里声明的 `container_name`
+**逐个对得上**（探针输出「check 里落空的：[]」）。⇒ 它是活的，我那句话是**把"这族里有一只已删"推成"这族全死"**、
+没做名称对账就落进文档 —— 与本口 §二十 开头那条"取错对象"是同一族的错（推论先于对账）。
+本口**不动这两份 md**（半清比不清更难看），等作者定射程。
 ④ 四只零引用但**功能可用**的脚本（`evaluate_ai_detection.py` / `rebuild_ln_index.py` / `verify_secret_key.py` /
 `analyze_yuewen_api.py`）：它们不像那七只带"跑不起来"的凭据，属"要不要留工具"的取舍，等作者点头。
 ⑤ 8 张僵尸表 + `outline_import` 那条"写了没人读"的链路（N10）。
 ⑥ 2b 前端采纳按钮、D9 那句空着的话、D7 ② 的 L1 读侧闸门。
 ⑦ 两条同形异常（书 `372bf698` 的 sha、活库的字节 sha）仍等作者答一句；本口落盘 + 全量之后再取一次，
 三根与库**全部零变化**。
+
+---
+
+## 二十一、第 3 刀第三口「文档不许指向不存在的东西」施工回执（2026-11-02）
+
+作者两句话定的射程：上一口留下的 Docker 时代文档族 —— 选了「**文档 + 死链判据**」，
+豁免形态选了「**死链必须同行带 ⚠️ 就地声明**」；本口**不动任何 `.sh` / `.yml`**。
+
+### ⚠️ 第一件事实是我的上一口判错了
+
+上一口我在 §十九/§二十、台账第 22 格、`ARCHITECTURE.md` v2.28 头部与 N41 里都写了同一句话：
+「`check-services.sh` 是这一族留下的**孤儿**（它检查的容器名与 compose 文件都不存在 ⇒ 永远只会报 Docker 未运行）」。
+本口开工前对它现跑对账：
+
+```
+check-services.sh 检查：['ainovel-postgres', 'ainovel-minio', 'ainovel-redis', 'ainovel-mailhog', 'ainovel-pgadmin']
+compose 里声明的 container_name：docker-compose.local.yml 有 ainovel-postgres / -minio / -redis / -mailhog / -pgadmin（还有 es / qdrant / minio-init）
+⇒ check 里落空的：[]
+```
+
+⇒ **它不是孤儿，五个名字逐个对得上**。我犯的错是把「这一族里有一只已删」推成「这一族全死」，
+**推论先于对账** —— 与 §十九 那次拿 `sqlite_db.db` 当活库是同一族错（那次是取错对象，这次是没数就判）。
+五处已落进文档的说法全部就地订正（保留原句 + 写明被推翻的凭据，不改写成"我一直这么想"）。
+
+### 真实形状：不是"这批东西没了"，是"入口换了名字"
+
+| 文档里那句 | 现跑凭据 | 处置 |
+|---|---|---|
+| `backend/README.md:57`「✅ 启动 Docker 基础服务（PostgreSQL, MinIO, Redis, MailHog）」「等待所有服务就绪」「初始化应用模板」 | [start-dev.sh](../backend/start-dev.sh) 第 5 行写「使用嵌入式服务,无需Docker」、第 83-89 行自己打印 `✅ 数据库: SQLite (嵌入式)`；全脚本无一处起 docker；"初始化 DeepSeek 模板"那步确实撤了（`:120-121` 有注释交代） | 那段按脚本逐段重写成六步实况，并保留 ⚠️ 说明上一版错在哪 |
+| 一整节「MinIO 存储服务」+ 七个 `AINOVEL_MINIO_*` 键 + 「依赖已包含在 pyproject 中，运行 uv sync 即可安装」 | `app/` 里 `minio` 大小写不敏感**零命中**；`minio` 正在 [pyproject.toml](../backend/pyproject.toml) 第 10 行「v4.11 起不再装进环境的 14 条」名单里；`find_spec("minio")` 与 `boto3` 都是 `None` | 整节改成「今天没有对象存储这一层」，把三条凭据摊开；容器仍在 `docker-compose.local.yml` 里（服务器形态的历史配件），但后端没有一行代码用它 |
+| 三条 `alembic` 命令（`upgrade head` / `revision --autogenerate` / `downgrade -1`） | 上一口已在副本实测 `upgrade head` **rc=1**（`afae0169b433_initial_schema.py:26` 的 `ColumnComment`），`alembic_version` 空、三个 base 一个 head | 那一节改成「库的形状由 metadata 决定、不由迁移决定」，并保留副本实测的命令形状（**不许对活库跑**，它会写 `alembic_version`） |
+| 结构图里 `start_backend.sh`、顶层 `Dockerfile` | `ls backend/Dockerfile` 不存在（在 `docker/` 下）；`start_backend.sh` 早在 `489353ed5` 删 | 结构图重画（补 `tests/` `alembic/` `docker/` `scripts/` `langgraph_agent/`），并留 ⚠️ 说明上一版列错了什么 |
+| `--port 8000` 的手动启动示例 | 真实端口产地是 `AINOVEL_PORT`（默认 18888）；写死 8000 还会盖掉 `backend/.env` 里的值（`start-dev.sh:126-132` 那段注释正是为这个坑写的） | 示例改成 `--port "${AINOVEL_PORT:-18888}"` |
+| 「数据库测试：`/db-test`」 | 现跑 `openapi.json` 的 125 条 paths 里没有它（`/health` 有） | 删那一行，并留一句：`/docs` 是挂载的静态页、**不在** paths 里 —— 别拿"openapi 里没有"当它不存在（我差点把这条订正反） |
+| 全仓 md 相对链接 | 探针现数：**活 125 / 外链 60 / 死 21**（`backend/README.md` 14、`docs/launch-checklist.md` 4、`backend/scripts/README.md` 3） | 两份 README 按现状重写；launch-checklist 那 4 条**只加 ⚠️ 注**（历史读数不许改写、也不许删——删了没人知道它曾存在） |
+
+`backend/scripts/README.md` 整篇重写成「这一页只写今天真实存在的东西」：目录清单从 `ls` 现拉（14 只，逐只写它自述干什么
+—— docstring 是空的就从 argparse / print / Usage 行取，不凭记忆编）、第二节给唯一启动通路 + alembic 那句真相、
+第三节把基础服务的家指回 `docker/`、第四节留一段 ⚠️ 历史说明。
+
+### 落法（新判据一族 + 4 份文档）
+
+| 落在哪里 | 做了什么 |
+|---|---|
+| [tests/test_docs_links.py](../backend/tests/test_docs_links.py) | **新建一族 4 条**（为什么没并进 `test_module_imports.py`：那一族判据本体在 import 系统上，这一族在 md 链接语法上，两类的空转形状不同 —— 合在一起会让一类的正例替另一类说谎） |
+| [backend/README.md](../backend/README.md) | 七处订正（上表那张清单） |
+| [backend/scripts/README.md](../backend/scripts/README.md) | 整篇重写（159 行 → 一页现状） |
+| [docs/launch-checklist.md](../docs/launch-checklist.md) | 4 条历史链接各加一句同行 ⚠️ 注（**只加注不改读数**） |
+| [ARCHITECTURE.md](../ARCHITECTURE.md) + 本文 | 把上一口那句 `check-services.sh` 孤儿的错判在 5 处就地订正 |
+
+四条判据与各自挡住的空转：
+
+1. **扫描根对账**：自有 md 数量必须落在 `25～45`，且 `ARCHITECTURE.md` / `backend/README.md` /
+   `backend/scripts/README.md` / `docs/impact-surface.md` 四份**必须**在集合里。
+   三个现跑读数写进注释：排除清单生效 **30**、只摘 `deepseek-harness` **4791**、
+   只摘 `dist-electron` 或只摘 `_internal` **仍是 30**（这两条在 `.app/…/Resources/backend/_internal/**`
+   那条路径上**互为兜底** —— 是这一族目录的真实形状，不是冗余）。
+2. **死链不许存在，除非同行带 ⚠️**：并断言"确实抓到 ≥100 条相对链接"（订正前 125、本口补了真实产地后 164）
+   —— 没有这条正例，"零死链"与"一条链接都没抓到"长得一模一样。
+3. **两份 README 不许点名已删入口**（17 个名字的清单，逐个带死因）：死链判据抓不到 `backend/README.md`
+   项目结构图里 `├── start_backend.sh` 那种**裸文本**，而读者会照着敲 —— 这条补的就是那一档。
+4. **豁免本身要验真**：往 `tmp_path` 喂一份五行样本（活链 / 外链 / 锚点 / 不带注的死链 / 带 ⚠️ 的死链），
+   断言扫描器抓到后两条、而判据只把不带注那条算违规。**"该绿的绿"不验，豁免就等于"扫描根写漏了"**。
+
+变异 6 组（`/tmp/j_mutations.py`，影子 `/tmp/j_full`、pristine `/tmp/j_pristine`，每组还原 + 保护对象逐组指纹）：
+`m-j1` 插一条不带注的死链 → 红 1；`m-j2` 让整张排除清单失效 → 红 1（就是那条数量正例抓的）；
+`m-j3` 把链接正则写坏 → 红 2（死链那条 + 豁免验真那条一起抓，正是"分母为零"的形状）；
+`m-j4` 把豁免条件写反 → 红 1；`m-j5` 往**射程的第二份文件**里塞一行不带 ⚠️ 的 `start_backend.sh` → 红 1
+（证明它真覆盖 `scripts/README.md`，不是只对着 `backend/README.md`）；
+`m-j6` **反向**：把同一条死链写成带 ⚠️ 的历史声明 → **期望不红，实测红 0** ⇒ 豁免是真豁免。
+零存活、零误伤，还原后复跑 4 passed。
+
+⚠️ 本口我自己两脚（都写进复现第 25、26 条）：
+**其一**，`m-j2` 第一版写成"摘掉 `dist-electron` 一项"，跑出来**不红** —— 差点被我读成"尺子失效"；
+现数三个口径才知道那两项互为兜底、**这条变异本身不成立**，换成"整张清单失效"才测到该测的东西。
+**其二**，变异脚本把**影子树的 md 清单**当成了被保护对象，而本口的变异对象就是 md ⇒ 第一版一开工就被
+自己的硬闸拦下（`SHADOW_MD` 指纹变了 → `exit(3)`），而那次提前退出**绕过了还原**，
+把插进影子的死链留给下一轮 → 第二次跑读成"基线 1 failed"。保护对象应是被变异**碰不到**的那份
+（作者的书、活库、**真仓库**那 30 份文档），脚本现在开工先复位一次并写明理由。
+
+### 读数
+
+- 真仓库全量 **`2147 passed`**（2143+4），零 failed；`test_release_gate` 109 passed、`test_module_imports` 56 passed，
+  **棘轮没动台账**（新判据文件 ruff `F,E9` 干净，既有 9 条一项没少）。
+- 判据现跑：自有 md **30** 个 / 相对链接 **164** 条 / 死链 **4** 条，**4 条全部带 ⚠️ 就地声明、违规 0**。
+  （订正前那份读数是 活 125 / 死 21 / 违规 21 —— 125 → 164 是因为两份 README 补上了真实产地的链接。）
+- 影子树那份跑全量没意义（缺 `.git` / 仓内 `.venv` / eslint 那 10 条环境红，与上一口同族），
+  本口的影子只用于变异，测的是 `tests/test_docs_links.py` 一族（基线 4 passed）。
+- 被保护对象（本口定义成"变异碰不到的那三份"）：`372bf698` 142 / 《吞噬星空》 1526 / `index` 3 三根逐组比对
+  **一字不差**，活库 36 张表与逐张行数不变，真仓库那 30 份 md 在变异全程零变化（`REAL_MD` 指纹 `03dd7e…` 每组一致）。
+- 服务：`11:16:16` 现跑 `pgrep` 见 `pid 41882/41883` 在跑（`--reload`），`/docs` 200。本口**没有改 `app/` 里任何一行**，
+  新增的是一只 `tests/**.py` ⇒ 落盘不需要停机窗口（契约 42 那句"这一步的中间态能不能 import"在这里是显然的：
+  服务不 import tests）。
+
+### 仍未做（登记，不焊死）
+
+① **alembic 整条链**怎么处置（只删迁移 / 补一条真能跑的初始化迁移 / 撤掉 `start-dev.sh:113` 那一步）——
+本口只在两份文档里把它的真相写清了，**那一步本身还在每次启动静默失败**。
+② 四只零引用但功能可用的脚本 + 几只真零读者的 docker 配件（`docker/test-search-services.sh` 指着一份不存在的
+`SEARCH_SERVICES_SETUP.md`、`docker/env.prod.example`、`docker/docker-compose.desktop.yml`、`backend/check_elasticsearch.sh`）
+—— 现跑 readers=0，但都能跑，属"要不要留工具"的取舍。
+③ `docs/launch-checklist.md` 那 4 条带注死链的历史产地（`model_inventory.py` / `auth_middleware.py` /
+两个测试文件）**为什么没了**没查（`git log --diff-filter=D` 能指出来，那是另一口的账）；
+`backend/.env.example` 六个键名与代码所读不一致那条（L1-7）也还挂着。
+④ 库里 15 张孤儿表、8 张僵尸表 + N10、2b / D9 / D7② —— 都还是旧账。
+⑤ 两条同形异常仍等作者答一句；本口落盘后再取三根与库，全部零变化。
 
 ---
 
@@ -1778,6 +1889,22 @@ alembic 那套在本机一次都没成功过」。这也把 §十九「仍未做
     `app.db.session` 取 URL，所以改一个变量整条链就跟着走），再跑 `python -m alembic upgrade head` 看 rc 与 traceback。
     ⚠️ 顺带一条通用的：`if some_cmd; then ✅ else ⚠️「可能已是最新」` 这种写法会把**真失败**读成**正常状态** ——
     凡是启动脚本里带"失败可忽略"的分支，都要单独跑到 rc 为止，不能只看它打印了什么。
+25. **"这一族里有一只已删"不等于"这一族全死"——集合判断必须把两侧名单打出来求交集**（§二十一）：
+    上一口我把 `check-services.sh` 判成"检查不存在容器的孤儿"，凭据只是"它属于 Docker 那一族，而那族里的
+    `start-services.sh` 与 `docker-compose.services.yml` 已删"。这是**推论先于对账**。本口现跑的形状才是判据该有的形状：
+    从 `check-services.sh` 里正则抽出 `check_container "…"` 的五个名字，再从 `docker-compose*.yml` 抽出全部
+    `container_name`，打印**两个集合 + 交集 + 差集**（结果：`落空的：[]` ⇒ 它是活的）。
+    与本仓 v1.4「取错对象」、§十九「文本 grep 归因失真」是同一族错：**凡结论形如"某集合里没有/全都不存在"，
+    就得让脚本把两个集合都列出来，而不是我在两侧各看一眼就点头。**
+26. **变异脚本的保护对象必须是"变异碰不到的那一份"，且开工先复位一次**（§二十一）：本口变异改的就是影子树里的 md，
+    而我第一版把影子 md 的清单当成了被保护对象 ⇒ 第一组变异一落地就撞上自己的硬闸 `exit(3)`，
+    而那次提前退出**绕过了还原**，把插进影子的死链留给下一轮 → 第二次跑读成"基线 1 failed"，
+    看着像判据坏了一个下午。两处修法：① 保护对象改成 `Path.home()` 那三根 + 活库 + **真仓库**那份 md 清单；
+    ② `restore()` 在基线检查之前先跑一次（不依赖上一轮是否干净退出）。
+    ⚠️ 同一条律还纠出一次变异设计错误：`m-j2` 第一版写成"摘掉 `dist-electron` 排除项"，实测不红 ——
+    我差点把它读成"尺子失效"；现数三个口径（自有 30 / 只摘 `deepseek-harness` 4791 / 只摘 `dist-electron` 或
+    只摘 `_internal` 仍是 30）才知道那两项在 `.app/…/Resources/backend/_internal/**` 上**互为兜底**，
+    **这条变异本身不成立**，换成"整张清单失效"才测到该测的东西。⇒ 造变异之前先量"这个改动到底会不会改变读数"。
 
 
 ## 修订记录
@@ -1797,5 +1924,6 @@ alembic 那套在本机一次都没成功过」。这也把 §十九「仍未做
 | v1.10 | 2026-10-30 | **刀 1c「格名统一」落地，加 §十七；台账新增第 19 格**。我上一口把"三个词并存"登记成等作者点名的措辞决策，作者没给选型、给了判据：「**你认为人物和角色是不是同一个东西，是的话你就直接统一成角色**」⇒ 我答**是同一个东西**，而凭据在仓里不在我语感里：`StepCharacterConfig` **类文档串写「人物塑造配置」、它自己的字段说明写「角色列表」** —— 同一个类里两个词，一词两义不待跨端对账即自证（另五处：产地「人物」/ 面板与候选区「角色」/ 起名器「人物」/ 权益表同时挂「角色与设定管理」与「人物关系图谱」）。落地：格名唯一产地 `ASSET_LABELS["characters"]` 定名**「角色」**，一处改则 409 文案、改动卡 label、常驻段、两把工具回执、过程面板**全部跟着变** —— 昨天刀 1b 那句"桶名逐格取自产地"当场吃到红利：**统计桶里那一格没动一行代码就从「人物」变成「角色」**。模型可见面三份手抄一起改（能力正文那行指路 + 两把工具 description），前端只改起名器那条（候选区与面板本来就对）。⚠️ **两处刻意不动并各钉一条判据**（这一口最容易做错的地方）：权益功能名「人物关系图谱」指 graph 那件事、与端点 `require_feature` 同名同源，顺手扫掉等于借措辞统一做一场无关的权益表重构（m-f5 实测：判据红 **加** 端点 `KeyError`）；`readiness.py` 里那句「设定，人物，矛盾…」是**作者的原话引语**，改引语=伪造证据（m-f4 就是撤它）。判据 **5 条**（`tests/test_asset_label.py`，含一条**跨端对账**：读不到前端文件就红，不许用 skip 把"看不见"造成"通过"）+ 5 处测试字面跟产地 + 变异 **9 组全杀零存活**（`/tmp/f_mutations.py`）。⚠️ 两次沙箱形状的坑都记在 §十七：第一版只复制跨端判据要读的那两份 `.tsx`，基线 3 条红 —— 那**不是代码坏，是尺子读不到对象**；m-f5 第一次报"采集失败"是因为 `test_entitlement_gate.py` 在 collection 期就 `KeyError` 把整组吃掉，加 `--continue-on-collection-errors` 才见真红 ⇒ **"分开报采集失败"做到一半还不够，还得让判据真跑起来，否则"没跑到"会被读成"没杀掉"**。全量 **`2105 passed`**、ruff 干净、**前端 `npm run test:lib` 195 passed**；常驻前缀**两支 ±0 字**（复跑 5764 / 4660）。⚠️ **契约 42 这一口是现跑执行的**：动 `app/` 前 `pgrep` 于 14:07:22 确认零热重载，不是引用上一轮那句"停着"；哨兵按本轮重取的基线（142 / 1526 / 3）逐组比对，末次一字不差。§一 计数脚本数出 **20 格 = 🟦 14 + 🟥 4 + ⬛ 2**；§十六 那条"三个词并存"就地改口成已收口。仍未做：能力正文那行指路仍是手抄（只把词对齐了，由产地渲染排在第 3 刀）、作者说的「人设」我没往任何界面塞、`launch-checklist.md` 里念作「人物」的旧文案没全仓扫（历史读数不许改写，文档也不是这条判据的射程）。`ARCHITECTURE.md` 同步 v2.25 / N38。 |
 | v1.11 | 2026-10-30 | **刀 2「采纳态」落地，加 §十八；台账新增第 20 格 + 本文里一处重复残句订正**。作者定形三条（「采纳后才允许agent读」/ agent 自建的「也要等作者打标才可见」/ D8「落盘后增加标识字段，标注采纳状态即可」）落成 json 上一格 `adoption`（`None` / `pending` / `approved`，**两轴正交：`source` 说哪来的，`adoption` 说批没批**）；写侧**无默认值**、读侧 `None` 算已采纳（盘上那 33 条作者老条目不能被读成"没批"，否则他一开面板就空）。**四道一起堵**：`edit_world_bible` 认不出这格（`SYSTEM_FIELDS`）、`create` 强制 `pending`、`fill`/`delete` 找不到待批那一条（防撞名仍认**全量**，否则面板堆三份重复建议）、`write_file`/`edit_file`/`json_edit` 三个通用写盘点过 `assets.adoption_flip_reason`；作者那扇门是 `POST /bible/entry/adoption`（面板的标记与按钮是 2b，欠着）。⚠️ 三件必须单独记的事：**① 两步链** —— 「读不出来就承认判不了」这一支原本对称放行，而 `edit_file` 删掉 `"adoption": "pending"` 那一行会让整份 json 失焦 ⇒ 那一步"没判"却永久抹掉了「谁还待批」的凭据；改成**不对称**（改前有待批 + 改后读不出 ⇒ 拒；改前本来就坏 ⇒ 放行，不扩大对坏书的约束）⇒ 立**契约 43**。**② 一个变异活下来，根因是我自己的尺子在空转** —— `m-g13` 第一轮全绿：那条"子对象不算条目"的 fixture 里 `PlotThread` 少必填的 `type` ⇒ 整份读不出来 ⇒ **断言"放行"其实什么都没断言**；补成「这一格不在的不许进堆 **且** 真条目必须进堆」才杀掉，并把 `_buckets()`（自证 payload 读得出来）铺进每一条断言放行的判据（契约 37 **第八次**兑现；复现补第 17、18 条）。**③ 刀 2 拦住了刀 1 的 payload** —— `AGENT_DOC`（新增一卷）与 `AGENT_WB_DOC`（新增一个体系）正是 D7③ 要堵的形状，两处改为自带 `pending` 并**另立一条判据**钉这个交界（悄悄改别人的 fixture 让它绿 = 把两次施工的账混成一笔）。实测代价：**常驻段 ±0 字**（真书无待批条目，前后同为 1334 字符 / 3618 字节、counts 逐格一致）；**逐请求 tools 数组 6600 → 7119 字、18500 → 19034 字符**（作者选的"提前教它"，那句 `ASSET_WRITE_NOTE` 一处产地、三把工具各拼）。另记一条**没修**的不对称：大纲那一格的内容进上下文走 `outline_context_section`，**不过 `is_adopted`** ⇒ 卷上这一格管得住条目与判态、管不住念内容（与第 2 刀同族，登记）。判据 **27 条**（`tests/test_asset_adoption.py`）+ 变异 **18 组全杀**（`/tmp/g_mutations.py`，影子树 `/tmp/g_full` 带齐前端与 docs 对象、pristine `/tmp/g_pristine`，每组还原 + 被保护对象逐组指纹，基线先绿 153 passed）；真仓库全量 **`2132 passed`**（2105+27，含 release gate 那 11 条 git 依赖判据 —— 影子树里它们红是缺 `.git`/`.venv`/eslint，不是代码坏，报数分开说）。§一 计数脚本数出 **21 格 = 🟦 15 + 🟥 4 + ⬛ 2**；⚠️ 顺手订正上一轮留下的**重复残句**（那句「另新增 8b…18 五格）」是 v1.10 改计数时没删干净的旧行）。**契约 42 现跑执行**：`pgrep` 于 16:5x 见 `pid 32939/32940` 在跑 ⇒ 先取本轮授权再 `kill`、零进程才落盘；哨兵按本轮重取的基线（142 / 1526 / 3）逐组比对，末次一字不差；**后端当前零进程、18888 无监听 —— 授权里那半句"把后端启回来"我没做到**：沙箱不许写 `~/.novelai/logs/app_2026-10-30.log`（`setup_logging` 在建 file sink 时就 `PermissionError`，子进程 import 期即死，`curl /docs` 拿 `000`），换了申请沙箱外执行仍被拦 ⇒ 须作者自己跑 `backend/start-dev.sh`，**新代码在他启回之前不在活服务上**（取证见 §十八）。另：本轮回答并坐实了「这些数据住数据库还是 json」—— **纯 json**（五个面板端点零 DB 依赖；库里 `characters`/`outlines`/`work_worldbuilding`/`work_conflict_systems` 全 0 行；ORM 声明 35 张表而库里 22 张不存在，属第 3 刀清账）。`ARCHITECTURE.md` 同步 v2.26 / N39，`docs/backend-guardrails.md` 那两处现量数一并改。 |
 | v1.12 | 2026-11-02 | **第 3 刀「死 schema」落地，加 §十九；台账新增第 21 格，并订正本文一处取证错误**。作者一句话「**清理刚发现的垃圾schema和无用幽灵表**」+ 三个岔路点头（射程=15 张死表+3 个死模块 / **库里不 DROP 只删声明** / 封条并进 `test_module_imports.py` 那一族）。⚠️ **先订正上一口那句错读数**：「ORM 声明 35 张而库里 22 张不存在」是拿 `backend/sqlite_db.db` 量的 —— 那是 **2025-11-10 的遗留文件、躺在 `.gitignore` 里、engine 根本不通向它**（`settings.py:224` 给的活库是 `~/.novelai/novelai.db`）。活库真数：**36 张（35 声明 + `alembic_version`）与 metadata 一一对应零差集**，4 张非空、**31 张 0 行**；"内容不住数据库"这个结论一字未改，但它的凭据必须从活库拿。⇒ 垃圾的真实形状不是"库里缺表"，而是**「代码声明 35 张、代码自己只读 20 张」**，每次启动由 `setup_db()` 的 `create_all` 把那 15 张空表再建一遍。⚠️ **归因必须做到符号级**：`Character`/`CharacterCategory`/`CharacterRelationship`/`Conflict`/`Outline`/`Volume` 六个 ORM 类在 `world_bible/models.py` 里有**同名 Pydantic**，我第一版按文本 grep 数引用把死的数成活（报出 `characters_new.py` 等一堆"引用方"）；改成 AST 建 import 绑定表后，app/ 内真引用 ORM 类的只剩 14 个。落地：删 15 个 ORM 类 + 只服务它们的 `CallType`（`models/__init__.py` **1086 → 557 行**、metadata 35 → 20）+ 四件零读者配套件（`models/task_list.py` / `query/worldbuilding_search.py` / `middlewares/resource_ownership.py` 141 行 / `db/query_filters.py`+`session.get_user_db`）；**删除闭包算出危险边 0 条** ⇒ 保留侧一行没改。⚠️ 两处刻意没删：`import enum` 我按"独立词次数"判成未用差点删掉（`enum.Enum` 带点不成词，而 `PaymentStatus` 那批活枚举全靠它）⇒ 改交给 `ruff F401` 判，并把这件事做成变异 `m-h9`；`characters`/`volumes`/`chapters`/`chapter_characters`/`character_categories`/`works`/`work_worldbuilding`/`outlines` 那 8 张是**僵尸不是垃圾**（被保留侧 FK 牵着，`outlines` 还被 N10 那条活端点写着）。判据 **7 条**（三条是尺子的正例：清单 15∪20 必须等于 35、metadata 等值 + `configure_mappers()`、边遍历必须真扫到 ≥10 条）+ 变异 **11 组全杀**（`/tmp/h_mutations.py`，影子 `/tmp/h_full`、pristine `/tmp/h_pristine`）。⚠️ 另一处我自己犯的判据设计错误：第一版写成"代码里出现 `conflicts` 字符串就算违规"，**当场抓到 57 处全是假阳**（那些是 json 世界圣经那一侧的模块名）⇒ 收窄成 `Table("死表")` / `text("… 死表 …")` 两个形态并在同一判据里造反例验扫描器（契约 37 **第九次**兑现；复现补第 19～22 条）。全量 **`2139 passed`**（2132+7，release gate 那族真树 109 条全绿；影子里 10 条红是缺 `.git`/仓内 `.venv`/eslint，报数分开）、模型可见面**三个数一字不变**（常驻段 1334 字符 / 3618 字节、`description` 7119 字、工具 31）。⚠️ **棘轮抓到我一次，我按合法路径走**：删代码顺手消掉一条 `E402` ⇒ `test_committed_baseline_matches_the_tree_right_now` 红「台账比实际松：1 → 现在 0」⇒ 跑 `scripts/release_gate.py --update`，台账 **68 键 → 67 键**（diff 只少那一行），**没有放宽任何判据**。契约 42 现跑执行并**补出一个边界**：`pgrep` 于 08:58:22 见 `pid 41882/41883` 在跑，而这一口**没要停机窗口** —— 落盘顺序按"每一步中间态都能 import"排（先改 `models/__init__.py`、再摘三个 re-export、最后删文件），日志实测两次热重载各自走完 `setup_db` → 31 工具 → `应用启动完成`、`/docs` 全程 200；这不 generalize 到会执行写盘逻辑的那几刀。⚠️ **一条未定位异常如实登记**：`372bf698` 那本的聚合 sha 变了（`00fdd4…`→`bf4b60…`）而文件数仍 142，书目录内文件与**目录**的 mtime 在基线时刻之后**零命中**（无改、无增删），今天活服务日志里零作品写入 ⇒ 只列可能机制不判（保留 mtime 的 `copy2` 覆盖同名旧文件 / 外部工具按原时间戳落回），并把哨兵升级成逐文件 sha+mtime 清单（连取两次确认可复现）。⚠️ **同形异常有第二条**：活库 `novelai.db` 的字节 sha 也在两个读数之间变了一次（`a78ab18b…`→`80595d4d…`）而 **inode / size / mtime 全未变** ⇒ "表与行数一字不差"是我能证的、"整份文件没动"我不能证（只报前者）；两处共同点都是"内容变 / mtime 不变 / 计数不变"，且 `now2→now3`（落盘+文档+三遍全量之后）三根书与库**全部零变化** ⇒ 更像同一个外部机制（同步盘 / Time Machine / 迁移工具按原时间戳落回），但仍不落成结论，等作者答一句才能闭环。新账三笔：库里那 15 张表按作者定形留着、**死迁移**（`alembic` 只 create 过 7 张，其中 `chapter_abstracts`/`volume_abstracts`/`work_abstracts`/`plot_structure_indexes`/`outlines_backup` 连 metadata 都没有）、根目录那五个零调用脚本等作者点头。§一 计数脚本现数 **22 格 = 🟦 16 + 🟥 4 + ⬛ 2**。`ARCHITECTURE.md` 同步 v2.27 / N40，v2.26 头部与 N39 里那句"22 张不存在"就地订正。 |
-| v1.13 | 2026-11-02 | **第 3 刀续口「零读者启动件」落地，加 §二十；台账新增第 22 格**。作者一句话「**继续清**」，射程即 v1.12 末尾那笔第三账：七个文件（`app/.env.py` / `fix_tool_executor.py` / `download_qwen_model.py` / `import_templates_to_db.py` / `init_outline_templates.py` / `init_desktop_db.py` / `scripts/create_task_lists_table.py`）+ 被它们带出来的 `paths.ensure_all_dirs()`（唯一读者就是 `init_desktop_db.py`，只删文件会留下没读者的函数）。⚠️ **这一口换了一个对账方向**：反向 grep 只能证"没人用它"，证不了"它自己还能跑" ⇒ 加一条**正向依赖对账**（AST 收自有代码 import 的第三方名 → 现跑 `.venv` 能不能 import → pyproject 有没有直接声明），抓到 `dynaconf` / `playwright` / `huggingface_hub` 三处"跑就 ImportError"（`wechatpay` 在 `try/except` 里有兜底 ⇒ 不算），而 `huggingface-hub` 正在 `WITHDRAWN_DEPENDENCIES`（v4.11 撤 19 条）名单里。七只**逐个带硬凭据**（见 §二十 那张表），不是"看着没用"。判据 **4 条**（三条带正例：`setup_db` 仍可 import / 自有 `.py` >300 / 被删的那些**包**仍可 import）+ 变异 **7 组**：`m-i1`~`m-i6` 全杀（红 1~3），⚠️ **`m-i7` 是反向的** —— 把同样的裸 SQL 建表写进 `alembic/versions` **期望不红**，实测红 0 ⇒ 那条"豁免区"是真豁免，不是扫描根写漏了的假干净（契约 37 那一族**第十次**兑现：这次验的是**不判的那一侧**）。⚠️ **本口最重一脚踩在哨兵上**：变异脚本第一版把三根拼成 `REAL.parent/".novelai/…"`（= `/Users/bq_yuan/myDocument/.novelai`），三根全不存在 ⇒ 指纹 `(0, 'e3b0c44298')` **恒真地"通过"过一次** —— 与本仓 v1.4 同坑、而且栽在我刚写的第二个脚本上；修法不是加 assert，是**拒绝开工的硬闸**（书两根 ≥100/≥1000、`index` ≥1、库 ≥30 张、自有 `.py` ≥300 才开跑），复现补第 **23** 条。⚠️ **顺带实测出一条比文档过期更硬的事实**：为核 `scripts/README.md` 那句「自动执行数据库迁移」去查 `start-dev.sh` —— 撤掉的只有「初始化 DeepSeek 模板」那一步（`start-dev.sh:120-121`），`alembic upgrade head` **到今天仍在每次启动跑**（`start-dev.sh:113`）。在**副本**上实测（不敢碰活库，它会写 `alembic_version`；复现补第 **24** 条）：`rc=1`，崩在第一个迁移 `afae0169b433_initial_schema.py:26` 的 `UnsupportedCompilationError: SQLiteDDLCompiler can't render ColumnComment`，根因是 `alembic_version` 空表 ⇒ 从 `<base>` 全量重放，且 `history` 显示这条链有**三个 base 只有一个 head**；而那段 shell 写的是 `if … else ⚠️「可能已是最新」` ⇒ **每次启动都静默失败**。⇒ 桌面端 36 张表完全靠 `setup_db()` 的 `create_all`，alembic 那套在本机一次都没成功过（v1.12 那笔"死迁移"账从"5 张表 metadata 没有"升级成"整条链死的"）。⚠️ **又查出一整族 Docker 时代遗留**（只登记未动）：`start_backend.sh` / `start-services.sh` / `docker-compose.services.yml` 早在 `489353ed5`「重构后端，新增桌面端」就删了，而 `scripts/README.md` **整篇**、`backend/README.md` 四处还在教它，`check-services.sh` 成了检查不存在容器的孤儿 —— 本口不动那两份 md，半清比不清更难看。全量 **`2143 passed`**（2139+4，`test_module_imports` 现跑 `--collect-only` 52→56 为凭；影子那份 `2132 passed + 10 failed + 1 skipped` 收集数也是 2143 —— **同数是巧合**，差的 10 条是影子树缺 `.git`/仓内 `.venv`/eslint，报数分开）、`test_release_gate` 真树 **109 passed**、**棘轮这次没动台账**（`F,E9` 全仓仍 9 条既有项，七删没消掉任何一条 ⇒ 不需要 `--update`，与 v1.12 相反）、自有 `.py` backend **364→357**（+顶层 scripts 3 = 360）。契约 42 现跑执行：`pgrep` 于落盘前见 `pid 41882/41883` 在跑 ⇒ 按"先删七只（`ensure_all_dirs` 的读者必须先没）→ 再落 `paths.py` → 最后落测试"的顺序，服务没停机、日志 10:12:23 走到 `应用启动完成`、`/docs` 全程 200。被保护对象：活库 **36 张表 / 逐张行数 / 总 15 行 / size 737280 差集为空**，三根逐文件清单 **增 0 删 0 内容变 0**（`372bf698` 聚合 sha 仍是 `bf4b60…` ⇒ v1.12 那两条未定位异常没有再往前动一步，仍等作者答一句）。§一 计数脚本现数 **23 格 = 🟦 17 + 🟥 4 + ⬛ 2**。`ARCHITECTURE.md` 同步 v2.28 / N41，`docs/harness-alignment.md` §E6 续口补两条方法论。 |
+| v1.13 | 2026-11-02 | **第 3 刀续口「零读者启动件」落地，加 §二十；台账新增第 22 格**。作者一句话「**继续清**」，射程即 v1.12 末尾那笔第三账：七个文件（`app/.env.py` / `fix_tool_executor.py` / `download_qwen_model.py` / `import_templates_to_db.py` / `init_outline_templates.py` / `init_desktop_db.py` / `scripts/create_task_lists_table.py`）+ 被它们带出来的 `paths.ensure_all_dirs()`（唯一读者就是 `init_desktop_db.py`，只删文件会留下没读者的函数）。⚠️ **这一口换了一个对账方向**：反向 grep 只能证"没人用它"，证不了"它自己还能跑" ⇒ 加一条**正向依赖对账**（AST 收自有代码 import 的第三方名 → 现跑 `.venv` 能不能 import → pyproject 有没有直接声明），抓到 `dynaconf` / `playwright` / `huggingface_hub` 三处"跑就 ImportError"（`wechatpay` 在 `try/except` 里有兜底 ⇒ 不算），而 `huggingface-hub` 正在 `WITHDRAWN_DEPENDENCIES`（v4.11 撤 19 条）名单里。七只**逐个带硬凭据**（见 §二十 那张表），不是"看着没用"。判据 **4 条**（三条带正例：`setup_db` 仍可 import / 自有 `.py` >300 / 被删的那些**包**仍可 import）+ 变异 **7 组**：`m-i1`~`m-i6` 全杀（红 1~3），⚠️ **`m-i7` 是反向的** —— 把同样的裸 SQL 建表写进 `alembic/versions` **期望不红**，实测红 0 ⇒ 那条"豁免区"是真豁免，不是扫描根写漏了的假干净（契约 37 那一族**第十次**兑现：这次验的是**不判的那一侧**）。⚠️ **本口最重一脚踩在哨兵上**：变异脚本第一版把三根拼成 `REAL.parent/".novelai/…"`（= `/Users/bq_yuan/myDocument/.novelai`），三根全不存在 ⇒ 指纹 `(0, 'e3b0c44298')` **恒真地"通过"过一次** —— 与本仓 v1.4 同坑、而且栽在我刚写的第二个脚本上；修法不是加 assert，是**拒绝开工的硬闸**（书两根 ≥100/≥1000、`index` ≥1、库 ≥30 张、自有 `.py` ≥300 才开跑），复现补第 **23** 条。⚠️ **顺带实测出一条比文档过期更硬的事实**：为核 `scripts/README.md` 那句「自动执行数据库迁移」去查 `start-dev.sh` —— 撤掉的只有「初始化 DeepSeek 模板」那一步（`start-dev.sh:120-121`），`alembic upgrade head` **到今天仍在每次启动跑**（`start-dev.sh:113`）。在**副本**上实测（不敢碰活库，它会写 `alembic_version`；复现补第 **24** 条）：`rc=1`，崩在第一个迁移 `afae0169b433_initial_schema.py:26` 的 `UnsupportedCompilationError: SQLiteDDLCompiler can't render ColumnComment`，根因是 `alembic_version` 空表 ⇒ 从 `<base>` 全量重放，且 `history` 显示这条链有**三个 base 只有一个 head**；而那段 shell 写的是 `if … else ⚠️「可能已是最新」` ⇒ **每次启动都静默失败**。⇒ 桌面端 36 张表完全靠 `setup_db()` 的 `create_all`，alembic 那套在本机一次都没成功过（v1.12 那笔"死迁移"账从"5 张表 metadata 没有"升级成"整条链死的"）。⚠️ **又查出一整族 Docker 时代遗留**（只登记未动）：`start_backend.sh` / `start-services.sh` / `docker-compose.services.yml` 早在 `489353ed5`「重构后端，新增桌面端」就删了，而 `scripts/README.md` **整篇**、`backend/README.md` 四处还在教它，`check-services.sh` 我当时判成**孤儿** —— ⚠️ 这条在下一口被**现跑对账推翻**（它 `check_container` 的五个容器名与 `docker-compose.local.yml` 声明的 `container_name` 逐个对得上，它是活的；我犯的是"推论先于对账"，与本口开头那条取错对象同族，订正见 §二十一 与 N42）—— 本口不动那两份 md，半清比不清更难看。全量 **`2143 passed`**（2139+4，`test_module_imports` 现跑 `--collect-only` 52→56 为凭；影子那份 `2132 passed + 10 failed + 1 skipped` 收集数也是 2143 —— **同数是巧合**，差的 10 条是影子树缺 `.git`/仓内 `.venv`/eslint，报数分开）、`test_release_gate` 真树 **109 passed**、**棘轮这次没动台账**（`F,E9` 全仓仍 9 条既有项，七删没消掉任何一条 ⇒ 不需要 `--update`，与 v1.12 相反）、自有 `.py` backend **364→357**（+顶层 scripts 3 = 360）。契约 42 现跑执行：`pgrep` 于落盘前见 `pid 41882/41883` 在跑 ⇒ 按"先删七只（`ensure_all_dirs` 的读者必须先没）→ 再落 `paths.py` → 最后落测试"的顺序，服务没停机、日志 10:12:23 走到 `应用启动完成`、`/docs` 全程 200。被保护对象：活库 **36 张表 / 逐张行数 / 总 15 行 / size 737280 差集为空**，三根逐文件清单 **增 0 删 0 内容变 0**（`372bf698` 聚合 sha 仍是 `bf4b60…` ⇒ v1.12 那两条未定位异常没有再往前动一步，仍等作者答一句）。§一 计数脚本现数 **23 格 = 🟦 17 + 🟥 4 + ⬛ 2**。`ARCHITECTURE.md` 同步 v2.28 / N41，`docs/harness-alignment.md` §E6 续口补两条方法论。 |
+| v1.14 | 2026-11-02 | **第 3 刀第三口「文档不许指向不存在的东西」落地，加 §二十一；台账新增第 23 格，并推翻我自己上一口的一句错判**。作者两个答复：**射程 = 文档 + 死链判据**、**豁免形态 = 死链必须同行带 ⚠️ 就地声明**（本口不动任何 `.sh` / `.yml`）。⚠️ **先说错判**：上一口我在 §十九/§二十、台账 22 格、v2.28 头部与 N41 里写了「`check-services.sh` 是检查不存在容器的孤儿」—— 本口现跑求交集推翻（它 `check_container` 的 `ainovel-postgres/-minio/-redis/-mailhog/-pgadmin` 五个名字与 `docker-compose.local.yml` 声明的 `container_name` **逐个对得上**，`落空的：[]`），我犯的是**推论先于对账**（"这一族里有一只已删"≠"这一族全死"），五处已落文档的说法全部就地订正并保留原句，复现补第 **25** 条。现跑取证的七处谎：`backend/README.md` 说启动脚本会「启动 Docker 基础服务 / 等待服务就绪 / 初始化应用模板」而 [start-dev.sh:83](../backend/start-dev.sh) 自己打印「✨ 使用嵌入式服务 (无需Docker)」「数据库: SQLite (嵌入式)」；那一整节 MinIO 教的七个 `AINOVEL_MINIO_*` 键在 `app/` **零命中**、`minio` 正在 pyproject 第 10 行「v4.11 撤出的 14 条」里、`find_spec` 是 `None`（那句"依赖已包含在 pyproject，uv sync 即可安装"是错的）；「数据库测试 `/db-test`」不在 openapi 现拉的 125 条 paths 里（而 `/docs` 是挂载页**本来就不在** paths —— 这条我差点订正反）；结构图列 `start_backend.sh`（`489353ed5` 就删了）与顶层 `Dockerfile`（实际在 `docker/`）；手动启动示例端口写 8000（真产地是 `AINOVEL_PORT` 默认 18888，写死会盖掉 `.env`）；三条 `alembic` 命令教的正是上一口实测 `rc=1` 的那条；全仓 md 相对链接**活 125 / 外链 60 / 死 21**（`backend/README.md` 14、`launch-checklist` 4、`scripts/README.md` 3）。落地：两份 README 按现状重写（`scripts/README.md` 159 行整篇换成"只写今天真实存在的东西"，清单从 `ls` 现拉、逐只用途取自它自己的 docstring/argparse/print，空 docstring 的绝不编）、`launch-checklist` 那 4 条**只加同行 ⚠️ 注**（历史读数不许改写也不许删）、新建一族判据 [tests/test_docs_links.py](../backend/tests/test_docs_links.py) **4 条**（没并进 `test_module_imports.py`：那族判据本体在 import 系统上、这族在 md 链接语法上，两类空转形状不同，合起来会让一类的正例替另一类说谎）——① 扫描集合数量 25～45 且四份指定产地必须在里面 ② 死链不许存在除非同行带 ⚠️，且断言"真抓到 ≥100 条链接" ③ 两份 README 不许点名 17 个已删入口（补死链判据抓不到的**裸文本**那一档，如结构图里那行）④ 用 `tmp_path` 喂五行样本验"没带注必抓、带 ⚠️ 必豁免"两头。变异 **6 组**（`/tmp/j_mutations.py`，影子 `/tmp/j_full`、pristine `/tmp/j_pristine`）：`m-j1` 插不带注定量红、`m-j3` 写坏正则 → 红 2、`m-j4` 豁免写反 → 红 1、`m-j5` 往射程第二份文件塞点名 → 红 1、`m-j2` 排除清单整体失效 → 红 1，⚠️ **`m-j6` 反向**：把同一条死链写成带 ⚠️ 的历史声明**期望不红**（红 0 ⇒ 那条豁免是真豁免）；零存活零误伤。⚠️ 本口我自己两脚（复现第 **26** 条）：`m-j2` 第一版"摘掉 `dist-electron` 一项"实测不红，差点被我读成尺子失效 —— 现数三口径（自有 30 / 只摘 `deepseek-harness` **4791** / 只摘 `dist-electron` 或 `_internal` **仍是 30**）才知道那两条排除项在 `.app/…/Resources/backend/_internal/**` 上**互为兜底**、这条变异本身不成立；另一脚是把**影子 md 清单**当被保护对象，而本口变异改的就是 md ⇒ 一开工就撞自己的硬闸 `exit(3)`，那次提前退出**绕过还原**，把插进影子的死链留给下一轮、第二次跑读成"基线 1 failed" ⇒ 保护对象改成变异碰不到的那三份（书三根 / 活库 / **真仓库** 30 份 md），并把 `restore()` 提到基线检查之前。读数：真树全量 **`2147 passed`**（2143+4）、`test_release_gate` 109 passed、`test_module_imports` 56 passed、**棘轮没动台账**（新判据文件 ruff `F,E9` 干净）；判据现跑 自有 md 30 / 相对链接 **164**（补了真实产地后从 125 涨上来）/ 死链 4 条**全部带注**、违规 0；`11:16:16` 现跑 `pgrep` 见 `41882/41883` 在跑，本口**没改 `app/` 一行**、新增的只是 `tests/**` ⇒ 不需要停机窗口。§一 计数脚本现数 **24 格 = 🟦 18 + 🟥 4 + ⬛ 2**。`ARCHITECTURE.md` 同步 v2.29 / N42，`docs/harness-alignment.md` §E6 补「续口（三）」四条方法论。 |
 

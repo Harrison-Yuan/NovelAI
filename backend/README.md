@@ -13,16 +13,17 @@
 - 🎯 **上下文感知** - 理解小说创作上下文
 - 🌊 **流式生成** - 实时打字效果
 
-### 快速开始
+### 想读懂这套代码，从这里进
 
-1. **LangGraph Agent** (推荐) 🌟
-   - 完整文档: [`LANGGRAPH_COMPLETE_SUMMARY.md`](./LANGGRAPH_COMPLETE_SUMMARY.md)
-   - 架构设计: [`LANGGRAPH_ARCHITECTURE.md`](./LANGGRAPH_ARCHITECTURE.md)
-   - 实施指南: [`LANGGRAPH_IMPLEMENTATION_GUIDE.md`](./LANGGRAPH_IMPLEMENTATION_GUIDE.md)
+这里原本挂着一排文档链接，而它们**一份都不在仓里**——⚠️ `LANGGRAPH_COMPLETE_SUMMARY.md`、`LANGGRAPH_ARCHITECTURE.md`、`LANGGRAPH_IMPLEMENTATION_GUIDE.md`、`QUICK_START_AGENT.md`、`AGENT_USAGE_GUIDE.md` 五条全是死链（2026-11-02 现跑对账）。仓里真正在维护的那几份是：
 
-2. **Simple Agent** (备选)
-   - 快速体验: [`QUICK_START_AGENT.md`](./QUICK_START_AGENT.md)
-   - API 使用: [`AGENT_USAGE_GUIDE.md`](./AGENT_USAGE_GUIDE.md)
+- 架构与工程决策（含「每条债的现场与处置」那张 N 表）：[ARCHITECTURE.md](../ARCHITECTURE.md)
+- Agent 契约、上下文预算、harness 对齐：[docs/harness-alignment.md](../docs/harness-alignment.md)、[docs/agent-rules.md](../docs/agent-rules.md)
+- 会话事件溯源与投影：[docs/transcript-projection.md](../docs/transcript-projection.md)
+- 数据住在哪（文件 vs SQLite，逐条实测）：[docs/data-sources.md](../docs/data-sources.md)
+- 创作场景与不变量：[docs/creation-scenarios.md](../docs/creation-scenarios.md)
+- 改动影响面台账：[docs/impact-surface.md](../docs/impact-surface.md)
+- 后端护栏（工具层不许做什么）：[docs/backend-guardrails.md](../docs/backend-guardrails.md)
 
 ---
 
@@ -31,7 +32,9 @@
 ### 系统要求
 - Python 3.12+
 - [uv](https://github.com/astral-sh/uv) - 快速的 Python 包管理器
-- PostgreSQL 15+ (推荐) 或 Docker
+- 数据库：**开发/桌面形态不需要任何外部服务** —— 默认 SQLite（`~/.novelai/novelai.db`，
+  由 `app/core/settings.py:220` 的 `AINOVEL_DATABASE_TYPE` 决定，默认值就是 `sqlite`）。
+  PostgreSQL 只在服务器形态用（见下面「数据库配置」那一节的前提）
 
 ### 安装 uv
 
@@ -54,13 +57,21 @@ cd backend
 ./start-dev.sh
 ```
 
-脚本会自动：
-- ✅ 启动 Docker 基础服务（PostgreSQL, MinIO, Redis, MailHog）
-- ✅ 等待所有服务就绪
-- ✅ 执行数据库迁移
-- ✅ 初始化应用模板
-- ✅ **自动检测端口占用（默认 18888）**：占用者是本项目旧进程则清理，是其他项目的进程则报错中止
-- ✅ 启动后端服务（支持热重载）
+脚本实际做的事（2026-11-02 对着 [start-dev.sh](start-dev.sh) 逐段核过）：
+
+1. 检查 `uv` 是否装了；设线程数上限与 `ENV=development`
+2. 看 `backend/.env` 在不在（不在就用默认配置，**不会**替你创建）
+3. 打印它用的嵌入式形态：SQLite / 关键词扫描 + L1 索引 / L1 只读投影做图谱 / 内存缓存 / 本地文件
+4. `uv sync` 同步依赖 → 跑一次 `alembic upgrade head`
+5. 处理端口占用（默认 18888）：占用者是本项目旧进程就清理，是别人的进程就报错中止（不代杀）
+6. 起认证服务（嵌入式，另开一个 SQLite 后端）与主后端 `uvicorn app.main:app --reload`
+
+⚠️ 上一版这里写着「✅ 启动 Docker 基础服务（PostgreSQL, MinIO, Redis, MailHog）」「✅ 等待所有服务就绪」
+「✅ 初始化应用模板」三条 —— **脚本里没有这三件事**，它第 5 行和第 83 行自己写的正好相反
+（「使用嵌入式服务,无需Docker」）。「初始化 DeepSeek 模板」那一步确实曾存在，因它的读者
+`app/services/deepseek_service.py` 已在零读者清理里删除，脚本只留了一句注释交代（`start-dev.sh:120-121`）。
+⚠️ 第 4 步那句 alembic 迁移**在本机每次都失败**而脚本把它打印成「可能已是最新」，原因与取证见
+[scripts/README.md](scripts/README.md) 第二节：建表靠的是服务启动时 `setup_db()` 的 `create_all`，不靠迁移。
 
 ### 端口占用处理
 
@@ -82,36 +93,35 @@ export AINOVEL_PORT=28888 && ./start-dev.sh
 
 ### 数据库配置
 
-项目使用 **PostgreSQL** 作为数据库。
+**默认是 SQLite，不是 PostgreSQL。** `app/core/settings.py:220` 那个 `AINOVEL_DATABASE_TYPE` 的默认值
+就是 `sqlite`，库文件落在 `USER_DATA_DIR`（默认 `~/.novelai/novelai.db`，可由环境变量 `USER_DATA_DIR` 改家）。
+桌面端与本地开发到这一步就够了，**下面那些 PostgreSQL 的键在默认形态下根本不会被读**。
 
-**快速启动 (使用 Docker):**
-```bash
-docker run --name ainovel-postgres \
-  -e POSTGRES_USER=ainovel \
-  -e POSTGRES_PASSWORD=ainovel_password \
-  -e POSTGRES_DB=ainovel \
-  -p 5432:5432 \
-  -d postgres:15-alpine
-```
+要切到 PostgreSQL（服务器形态）必须显式设 `AINOVEL_DATABASE_TYPE=postgresql`，`settings.py:228-239`
+那一支才会去读这些键：
 
-**创建 `.env` 文件:**
 ```bash
-# 数据库配置
+AINOVEL_DATABASE_TYPE=postgresql
 AINOVEL_POSTGRES_SERVER=localhost
 AINOVEL_POSTGRES_PORT=5432
 AINOVEL_POSTGRES_USER=ainovel
 AINOVEL_POSTGRES_PASSWORD=ainovel_password
 AINOVEL_POSTGRES_DB=ainovel
 
-# 或使用完整URL (优先级更高)
+# 或者直接给完整 URL（优先级更高，给了就不拼上面那五个）
 # AINOVEL_DATABASE_URL=postgresql://ainovel:password@localhost:5432/ainovel
-
-# 其他配置
-ENV=development
-AINOVEL_SECRET_KEY=your-secret-key-here
 ```
 
-详细配置请参考 [DATABASE_SETUP.md](./DATABASE_SETUP.md)
+对应的容器（`ainovel-postgres` 等）由 [docker/docker-compose.local.yml](docker/docker-compose.local.yml) 起，
+状态用 [scripts/check-services.sh](scripts/check-services.sh) 查 —— 注意这一族的入口在 `docker/`，
+不在 `scripts/`（上一版把两处的关系说反了，订正见 [scripts/README.md](scripts/README.md)）。
+
+另外两个真实存在的键：`ENV`（默认 `development`，它同时决定 CORS 用哪一套）、
+`AINOVEL_SECRET_KEY` —— ⚠️ 不设它会退回 `settings.py:183` 里那个硬编码的
+`dev-secret-key-123`，任何要出这台机器的部署都必须显式设它。
+
+数据到底住在哪（章节 / 索引 / 资产 / 会话事件各住哪个文件），看
+[docs/data-sources.md](../docs/data-sources.md) —— 那一页是逐条实测出来的，本仓不再另写一份配置指南。
 
 ## 📦 依赖管理
 
@@ -132,22 +142,26 @@ uv remove package-name
 # 更新依赖
 uv sync --upgrade
 
-# 运行命令
-uv run python script.py
-uv run alembic upgrade head
-uv run pytest
+# 跑脚本 / 跑测试：本仓的规矩是**从 backend/.venv 里那个解释器起**，
+# 不是 `uv run python`（release gate 里有一条专门抓"门禁在用外部解释器"）
+backend/.venv/bin/python script.py
+backend/.venv/bin/python -m pytest
+
+# ⚠️ 这里原本还写着 `uv run alembic upgrade head` —— 那条命令在本机跑不通（rc=1），
+# 见下面「数据库迁移」那一节
 ```
 
 ### 手动启动（不推荐）
 
-如果需要手动启动：
+如果需要绕过 `start-dev.sh`：
 
 ```bash
 # 同步依赖
 uv sync
 
-# 启动服务
-uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+# 启动服务（端口与脚本同源：AINOVEL_PORT，默认 18888；上一版这里写的 8000 是错的，
+# 写死 8000 还会盖掉 backend/.env 里的 AINOVEL_PORT，表现成 CORS 与实际端口不一致）
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "${AINOVEL_PORT:-18888}" --reload
 ```
 
 ## 📝 开发指南
@@ -158,29 +172,39 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 backend/
 ├── app/                    # 应用代码
 │   ├── api/               # API 路由
-│   ├── core/              # 核心配置
-│   ├── models/            # 数据模型
-│   ├── schemas/           # Pydantic 模式
-│   ├── services/          # 业务逻辑
-│   └── main.py            # 应用入口
+│   ├── core/              # 核心配置（settings.py 是所有环境变量的唯一读法）
+│   ├── models/            # SQLAlchemy 模型（表结构由它决定，见下面那一节）
+│   ├── services/          # 业务逻辑（world_bible / summary / chapter 等）
+│   ├── langgraph_agent/   # Agent 主干与写作料（data/writing_references/*.md）
+│   └── main.py            # 应用入口（启动时 setup_db() 建表）
+├── tests/                 # 判据。本仓的规矩：改行为先改判据，判据要有正例
+├── alembic/               # ⚠️ 历史迁移，在本机跑不起来（见「数据库迁移」）
+├── docker/                # 服务器形态的 compose 与 Dockerfile（桌面端不用）
+├── scripts/               # 读数报告、许可工具、打包脚本（清单见 scripts/README.md）
 ├── pyproject.toml         # 项目配置和依赖
 ├── .python-version        # Python 版本
-├── start_backend.sh       # 启动脚本
-└── Dockerfile             # Docker 配置
+└── start-dev.sh           # 唯一的开发启动入口
 ```
 
-### 数据库迁移
+上一版这里列的是 ⚠️ `start_backend.sh`（该脚本连同 ⚠️ `start-services.sh`、⚠️ `docker-compose.services.yml` 早在 `489353ed5`「重构后端，新增桌面端」就删了）与顶层 `Dockerfile`（实际住在 `docker/` 下）。
+
+### 数据库迁移：这一节与上一版说的相反
+
+**这张库的表结构由 `app/models` 那份 metadata 决定** —— 服务启动时 `app/main.py` 的 `setup_db()`
+调 `create_all` 照着 metadata 建表。`backend/alembic/` 那套在本机**一次都没成功跑过**：
 
 ```bash
-# 创建新迁移
-uv run alembic revision --autogenerate -m "描述"
-
-# 应用迁移
-uv run alembic upgrade head
-
-# 回滚迁移
-uv run alembic downgrade -1
+# 想验证的话，别在活库上跑（它会写 alembic_version），拿副本：
+cp ~/.novelai/novelai.db /tmp/probe/novelai.db
+USER_DATA_DIR=/tmp/probe .venv/bin/python -m alembic upgrade head    # → rc=1
 ```
+
+`alembic_version` 是空表 ⇒ alembic 认为一个迁移都没执行过，要从 `<base>` 全量重放，
+第一个迁移 `afae0169b433_initial_schema.py:26` 就抛 `UnsupportedCompilationError`
+（`SQLiteDDLCompiler` 渲染不了 `ColumnComment`）；而 `alembic history` 显示这条链有**三个 `<base>`
+只有一个 `head`**（分叉也没合干净）。⇒ 加一张表请改 `app/models`，然后重启服务；
+照 `alembic/versions/` 加迁移**不会生效**，而 `start-dev.sh:113` 那一步每次启动都会静默失败
+（它把失败打印成「可能已是最新」）。那批旧迁移怎么处置属待决的一笔账（登记在影响面台账）。
 
 ### 运行测试
 
@@ -229,61 +253,44 @@ uv sync
 
 ### 数据库连接问题
 
-1. 检查 `.env` 文件中的 PostgreSQL 配置
-2. 确保 PostgreSQL 服务正在运行：`sudo systemctl status postgresql`
+1. 检查 `.env` 文件里的 PostgreSQL 配置（默认形态是 SQLite，见上面「数据库配置」那句前提）
+2. 确保 PostgreSQL 服务正在运行（服务器形态：`docker compose -f docker/docker-compose.local.yml ps`）
 3. 测试数据库连接：`psql -U ainovel -d ainovel`
-4. 查看详细配置指南：[DATABASE_SETUP.md](./DATABASE_SETUP.md)
+4. 数据住在哪、各住成什么形状：[docs/data-sources.md](../docs/data-sources.md)
 
 ## 🌐 API 访问
 
 默认访问地址：http://localhost:18888（可用 `AINOVEL_PORT` 覆盖）
 
-- **API 文档**：http://localhost:18888/docs
+- **API 文档**：http://localhost:18888/docs （Swagger UI 是挂载的静态页，不在 openapi 的 `paths` 里 —— 别拿"openapi 里没有 /docs"当它不存在的证据）
 - **健康检查**：http://localhost:18888/health
-- **数据库测试**：http://localhost:18888/db-test
+- ⚠️ 上一版这里还列着「数据库测试：`/db-test`」—— 该路由**不在 openapi 的 125 条里**（现跑比对），已删这一行
 
-## MinIO存储服务
+## 文件存储：今天没有对象存储这一层
 
-本项目集成了MinIO对象存储服务，用于存储和管理与小说创作相关的文件，如参考图片、素材资料等。
+上一版这里有一整节「MinIO 存储服务」，教你在 `.env` 里配七个 `AINOVEL_MINIO_*` 键。现跑三条凭据都反着：
 
-### 配置方法
+1. `app/` 目录里 `minio`（大小写不敏感）**零命中** —— 没有任何代码读那七个键；
+2. `minio` 恰好在 [pyproject.toml](pyproject.toml) 第 10 行那句「v4.11 起不再装进环境的 14 条」名单里，
+   本环境 `importlib.util.find_spec("minio")` 与 `boto3` 都是 `None` ⇒ 那句"依赖已包含在 pyproject 中，
+   运行 uv sync 即可安装"是错的；
+3. ⚠️ 那节末尾指的 `README.MinIO.md` 这份文档不在仓里（死链）。
 
-1. 复制`.env.example`为`.env`并配置MinIO参数：
-   ```
-   AINOVEL_MINIO_ENDPOINT=img.cosvast.cn
-   AINOVEL_MINIO_PORT=9000
-   AINOVEL_MINIO_ACCESS_KEY=harrison
-   AINOVEL_MINIO_SECRET_KEY=您的密码
-   AINOVEL_MINIO_SECURE=True
-   AINOVEL_MINIO_PUBLIC_BUCKET=ainovel-public
-   AINOVEL_MINIO_PRIVATE_BUCKET=ainovel-private
-   ```
-
-2. 依赖已包含在 `pyproject.toml` 中，运行 `uv sync` 即可安装
-
-详细说明请参考 [README.MinIO.md](README.MinIO.md)
+⇒ 今天的文件存储就是**本地文件系统**（`USER_DATA_DIR` 那一棵树；作品数据住在 `{USER_DATA_DIR}/projects/<书>/`）。
+MinIO 容器仍可以在 `docker/docker-compose.local.yml` 里起（服务器形态的历史配件），但**后端没有任何一行代码会用它**。
+`docker/docker-compose.prod.yml` 里那套 `MINIO_ROOT_USER` 是容器自己的凭据，与上面那七个 `AINOVEL_` 键无关。
 
 ## 🐳 Docker 部署
 
+镜像与 compose 都住在 [docker/](docker/) 而不是 backend 顶层（`ls backend/Dockerfile` 会扑空）：
+
 ```bash
-# 构建镜像
-docker build -t ainovel-backend .
-
-# 运行容器
-docker run -p 18888:18888 ainovel-backend
-
-# 或使用 docker-compose
-docker-compose up backend
+cd backend/docker
+docker build -f Dockerfile -t ainovel-backend .
+docker compose -f docker-compose.local.yml up -d          # 开发/自用的那套基础服务
+docker compose -f docker-compose.prod.yml up -d           # 服务器形态
+./deploy-auth.sh                                          # 认证服务那套（读 docker-compose.auth.yml）
 ```
-
-## 📚 更多文档
-
-- [DATABASE_SETUP.md](./DATABASE_SETUP.md) - PostgreSQL 配置和优化指南
-- [BACKEND_STARTUP.md](./BACKEND_STARTUP.md) - 详细的启动和使用指南
-- [UV_DEPLOYMENT.md](./UV_DEPLOYMENT.md) - 完整的部署指南
-- [PAYMENT_SYSTEM_BEST_PRACTICES.md](./PAYMENT_SYSTEM_BEST_PRACTICES.md) - 支付系统最佳实践
-- [PERFORMANCE_OPTIMIZATION.md](./PERFORMANCE_OPTIMIZATION.md) - 性能优化指南
-- [app/core/LOGGING_USAGE.md](./app/core/LOGGING_USAGE.md) - 日志使用指南
 
 ## 🤝 贡献指南
 
