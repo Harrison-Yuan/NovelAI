@@ -72,6 +72,9 @@ def _char_to_list_item(char: Character) -> dict:
         "character_status": char.current_state.status,
         "created_at": char.created_at.isoformat() if char.created_at else None,
         "updated_at": char.updated_at.isoformat() if char.updated_at else None,
+        # 采纳态。矛盾/伏笔/设定三格直接把模型 `.dict()` 交出去，这一格是手写的投影 ——
+        # 不补这一行就成了"五格里有一格说不出哪几条还没打标"，而面板正是要靠它画那个标记。
+        "adoption": char.adoption.value if char.adoption else None,
     }
 
 
@@ -94,6 +97,7 @@ def _char_to_detail(char: Character) -> dict:
         ],
         "created_at": char.created_at.isoformat() if char.created_at else None,
         "updated_at": char.updated_at.isoformat() if char.updated_at else None,
+        "adoption": char.adoption.value if char.adoption else None,
     }
 
 

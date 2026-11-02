@@ -35,9 +35,16 @@ from app.services.analytics import (
     compute_decisions_from_facts,
     decisions_to_text,
 )
-from app.services.analytics.decisions import ACCEPT_SOURCE, count_events
+from app.services.analytics.decisions import (
+    ACCEPT_SOURCE,
+    BIBLE_MANUSCRIPT,
+    BIBLE_OTHER,
+    BUCKETS,
+    count_events,
+)
 from app.services.chapter.chapter_proposal import ChapterProposalStore
 from app.services.chapter.chapter_store import ChapterStore
+from app.services.world_bible.assets import ASSET_LABELS, ASSET_MODULES
 from app.tools.atomic.file_tools import _edit_file_fn, _write_file_fn
 from app.tools.atomic.json_edit_tool import _json_edit_fn
 
@@ -89,7 +96,10 @@ def test_rejection_rate_counts_hunks_not_actions():
 def test_bucket_separates_the_things_an_author_cares_about():
     """同一层 `.novelai/` 里，"改掉人设"与"重算了一个索引"是两种完全不同的事。"""
     cases = {
-        ".novelai/world_bible/characters.json": "bible",
+        ".novelai/world_bible/characters.json": "characters",
+        ".novelai/world_bible/worldbuilding.json": "worldbuilding",
+        ".novelai/world_bible/conflicts.json": "conflicts",
+        ".novelai/world_bible/foreshadowing.json": "foreshadowing",
         ".novelai/world_bible/outline.json": "outline",
         ".novelai/creation/outline.json": "outline",
         ".novelai/indexes/l1_index/chapter_00001.json": "index",
@@ -105,7 +115,7 @@ def test_bucket_separates_the_things_an_author_cares_about():
 def test_bucket_follows_the_roots_it_is_given():
     """目录前缀是传进来的（产地是 StorageConfig），判据里不许硬写第二份路径。"""
     custom = WriteRoots(bible="data/lore", indexes="data/derived", storage="data")
-    assert bucket_of("data/lore/characters.json", custom) == "bible"
+    assert bucket_of("data/lore/characters.json", custom) == "characters"
     assert bucket_of("data/derived/l1/x.json", custom) == "index"
     assert bucket_of("data/chapters.json", custom) == "ledger"
     assert bucket_of(".novelai/world_bible/characters.json", custom) == "other"
@@ -115,6 +125,96 @@ def test_a_chapter_file_never_hides_in_other():
     """章节正文出现在这一类里，说明闸门对它的甄别漏了 —— 那必须单独成桶、必须被看见。"""
     assert bucket_of("chapters/chapter_00001_开局.md", ROOTS) == "manuscript"
     assert bucket_of("./chapters/x.md", ROOTS) == "manuscript"
+
+
+# ═════════ P2：作者定形「人设与设定是两个概念……矛盾和伏笔各自维护」（2026-10-30） ═════════
+
+def test_the_asset_partitions_each_get_their_own_bucket():
+    """并成一桶时，"改掉一个人物"与"补了一条世界观"在作者看到的账上长得一模一样 ——
+    那是**合并，不是分类**。作者当日定形要求它们各自一格。"""
+    labels = dict(BUCKETS)
+    assert labels, "桶表是空的 —— 下面那条负例就成了恒真"
+    for module in ASSET_MODULES:
+        path = f".novelai/world_bible/{module}.json"
+        assert bucket_of(path, ROOTS) == module, path
+    assert set(ASSET_MODULES) <= set(labels), "五格必须在给人看的名单里都出现"
+    assert "bible" not in labels, "旧的那一桶「人设与设定」又回来了"
+
+
+def test_the_asset_bucket_names_are_not_retyped_in_the_analytics_layer():
+    """格名只有一个产地（`ASSET_LABELS`）。统计那边抄一份中文，改一处就漂一处（契约 40）。
+
+    ⚠️ 等值断言抓不到"抄了一份"（抄的与取的值本来就相等），所以这条走 **AST**：
+    `ASSET_BUCKETS` 必须由 `ASSET_LABELS` / `ASSET_MODULES` 现推，且 `BUCKETS` 的字面量里
+    不许再出现任何一格的名字。尺子自己要有正例：拿一段"抄了名字"的假源码跑同一条判据，
+    必须抓得到。
+    """
+    def literals_of(node) -> list[str]:
+        return [x.value for x in ast.walk(node) if isinstance(x, ast.Constant) and isinstance(x.value, str)]
+
+    tree = ast.parse((APP / "services" / "analytics" / "decisions.py").read_text(encoding="utf-8"))
+    nodes = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                nodes[target.id] = node
+
+    derived = nodes.get("ASSET_BUCKETS")
+    assert derived is not None, "四格的名字必须由 ASSET_LABELS 现取（不再有那张手抄表）"
+    dumped = ast.dump(derived)
+    assert "ASSET_LABELS" in dumped and "ASSET_MODULES" in dumped, "桶名不是从产地推出来的"
+
+    labels = set(ASSET_LABELS.values())
+    assert len(labels) == len(ASSET_LABELS), "产地自己有重名，下面的负例就没牙了"
+    for name in ("BUCKETS", "ASSET_BUCKETS"):
+        copied = [s for s in literals_of(nodes[name]) if s in labels]
+        assert not copied, f"{name} 里抄了格名：{copied}"
+
+    # 正例：把名字抄回去，同一条判据必须抓得到（否则上面那三条断言是恒真的）
+    fake = ast.parse('BUCKETS = (("characters", "角色"), ("other", "其他"))').body[0]
+    assert [s for s in literals_of(fake) if s in labels] == ["角色"]
+
+
+def test_a_manuscript_never_borrows_an_asset_bucket():
+    """旧判据写的是 `"outline" in name` ⇒ `story_outline.md` 那份**手稿**会冒领「大纲」那一格的账，
+    而权威的那一份是 `outline.json`。同名不同后缀互相冒领，0b 在基线名那一层治过，这里是投影层。"""
+    assert bucket_of(".novelai/world_bible/outline.json", ROOTS) == "outline"        # 正例
+    for manuscript in ("story_outline.md", "outline_notes.md", "tech_base_v3.md"):
+        assert bucket_of(f".novelai/world_bible/{manuscript}", ROOTS) == BIBLE_MANUSCRIPT, manuscript
+    assert dict(BUCKETS)[BIBLE_MANUSCRIPT], "手稿那一格必须有给人看的名字"
+
+
+def test_the_system_accounts_are_not_counted_as_author_assets():
+    """`candidates_ignored.json` / `meta.json` 住同一个目录，但它们是系统自己的账 ——
+    「AI 动了你的设定」与「AI 记了一笔自己的账」混在一格，作者就没法分。"""
+    for account in ("candidates_ignored.json", "meta.json"):
+        assert bucket_of(f".novelai/world_bible/{account}", ROOTS) == BIBLE_OTHER, account
+    assert dict(BUCKETS)[BIBLE_OTHER]
+    # 正例：真资产不会被顺手归进系统账
+    assert bucket_of(".novelai/world_bible/worldbuilding.json", ROOTS) == "worldbuilding"
+
+
+def test_every_bucket_the_judgement_can_return_has_a_name():
+    """`bucket_lines()` 用 `labels.get(k, k)` 兜底 —— 判据多返回一个没登记的键时，
+    作者看到的就是 `bible_manuscript` 这种机器名。这条把「返回值 ⊆ 桶表」钉住。"""
+    probed = [f".novelai/world_bible/{m}.json" for m in ASSET_MODULES] + [
+        ".novelai/world_bible/story_outline.md",
+        ".novelai/world_bible/meta.json",
+        ".novelai/indexes/l1_index/chapter_00001.json",
+        ".novelai/chapters.json",
+        "chapters/chapter_00001.md",
+        "追踪/上下文.md",
+    ]
+    returned = {bucket_of(p, ROOTS) for p in probed}
+    missing = returned - set(dict(BUCKETS))
+    assert not missing, f"这些桶没有给人看的名字：{sorted(missing)}"
+    assert set(ASSET_MODULES) <= returned, "上面那组探针必须真覆盖到五格，否则这条是恒真的"
 
 
 def test_stats_are_idempotent_and_order_free():
@@ -419,7 +519,7 @@ def test_stats_read_the_facts_the_tools_produced(work):
 
     stats = compute_author_decisions(work)
     assert stats.nonchapter_writes == 3
-    assert stats.writes_by_bucket == {"bible": 1, "ledger": 1, "other": 1}
+    assert stats.writes_by_bucket == {"characters": 1, "ledger": 1, "other": 1}
     assert stats.writes_by_tool == {"write_file": 3}
     assert stats.turns == 0 and stats.sessions == 1
 
@@ -572,9 +672,15 @@ def test_the_instrumentation_has_exactly_one_producer():
         f"埋点入口长出了第二个定义：{definitions}"
     )
     assert sorted(callers) == [
+        "tools/atomic/bible_edit_tool.py",
         "tools/atomic/file_tools.py",
         "tools/atomic/json_edit_tool.py",
     ], f"非章节写入的埋点出现了新的产地：{sorted(callers)}"
+    # ^ 第三个产地是刀 1 的条目级写入口（`edit_world_bible`）。它**不自己 append**，
+    #   走的还是那一个定义 —— 这条封条防的是"长出第二个定义/第二份字段清单"，
+    #   不是"只许两处调用"。加进来是因为多一处就多一份口径：那张卡的原料现在有三个来源，
+    #   `test_the_baseline_defense_covers_exactly_the_instrumented_writers` 会同时要求
+    #   这一处也留得下基线（否则就是新开了一个能盖掉作者资产却不留底的口子）。
 
 
 def test_the_event_carries_exactly_the_declared_fields():

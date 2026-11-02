@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from app.core.logging_config import get_logger
+from app.services.world_bible.assets import ASSET_LABELS, ASSET_MODULES
 
 logger = get_logger(__name__)
 
@@ -78,16 +79,37 @@ def write_roots(project_path: Union[str, Path]) -> WriteRoots:
     )
 
 
-BUCKETS: Tuple[Tuple[str, str], ...] = (
-    ("outline", "大纲"),
-    ("bible", "人设与设定"),
+#: 作者 2026-10-30 的定形：「**人设与设定是两个概念**……**矛盾和伏笔各自维护，四格**」。
+#: 原来那一桶 `bible`「人设与设定」把五份资产并成一格，于是"改掉一个人物"与"补了一条世界观"
+#: 在作者看到的账上长得一模一样 —— 那是合并，不是分类。
+#:
+#: ⚠️ **四格的名字不许在这里再抄一遍中文**：逐格取自 `ASSET_LABELS`（对作者说话的名字
+#: 只有一个产地，契约 40）。由封条 `test_the_asset_bucket_names_are_not_retyped_here` 钉住 ——
+#: 在那一行写死中文字面量，判据当场红。
+ASSET_BUCKETS: Tuple[Tuple[str, str], ...] = tuple(
+    (module, ASSET_LABELS[module]) for module in ASSET_MODULES
+)
+
+#: 同一个目录里那些**不属于任何一格**的落点，各自留一格，不许冒充四格中的任何一格。
+#: · `bible_manuscript`：那一层的 `.md`（0b 之后在作者资产射程内）。它常常同时讲人设与设定，
+#:   替一份手稿判它是哪种内容属**内容判断**，不由路径判据替作者做。
+#: · `bible_other`：`meta.json`、`candidates_ignored.json` 这类系统自己的账 —— 作者素材与系统账
+#:   混在一格，"AI 动了你的设定"与"AI 记了一笔自己的账"就在这份统计里分不开了。
+BIBLE_MANUSCRIPT = "bible_manuscript"
+BIBLE_OTHER = "bible_other"
+
+BUCKETS: Tuple[Tuple[str, str], ...] = ASSET_BUCKETS + (
+    (BIBLE_MANUSCRIPT, "手稿（未分格）"),
+    (BIBLE_OTHER, "圣经目录里的系统账"),
     ("index", "派生索引"),
     ("ledger", "记账与事件流"),
     ("manuscript", "章节正文"),
     ("other", "其他"),
 )
 """桶的名字与给人看的说法。`manuscript` 出现即说明分类漏了一类章节文件 ——
-它宁可单独成桶也不并入"其他"，因为"AI 改了正文却没进闸门"是必须被看见的那种事。"""
+它宁可单独成桶也不并入"其他"，因为"AI 改了正文却没进闸门"是必须被看见的那种事。
+⚠️ 反过来这条同样成立：**判据返回的每一个键都必须在这张表里有个名字**，
+否则 `bucket_lines()` 会把机器名直接印给作者看（`labels.get(k, k)` 那一步是兜底，不是许可）。"""
 
 
 def bucket_of(relative_path: str, roots: WriteRoots) -> str:
@@ -103,10 +125,17 @@ def bucket_of(relative_path: str, roots: WriteRoots) -> str:
     if path.startswith(roots.indexes + "/"):
         return "index"
     if path.startswith(roots.bible + "/") or path.startswith(roots.creation + "/"):
-        # 大纲与人设都在 world_bible 里，靠文件名分家（`outline.json` 是大纲的权威位置）
-        if "outline" in name:
-            return "outline"
-        return "bible"
+        # 2026-10-30 作者定形：五份资产**各自一格**（人设与设定是两个概念、矛盾与伏笔各自维护）。
+        # 认的是**文件名等于模块名**那一份（`characters.json` 就是人物那一格），
+        # 不是"名字里含不含 outline" —— 旧判据会把 `story_outline.md` 那份手稿领进「大纲」那一格，
+        # 而它恰恰不是权威的那一份（`outline.json` 才是）。一份落点冒领另一格的账，
+        # 与 0b 治的"同名不同后缀互相冒领"是同一条病。
+        stem = name.split(".", 1)[0]
+        if stem in ASSET_MODULES:
+            return stem
+        if name.lower().endswith(".md"):
+            return BIBLE_MANUSCRIPT
+        return BIBLE_OTHER
     if path.startswith(roots.storage + "/") or path == roots.storage:
         return "ledger"
     return "other"

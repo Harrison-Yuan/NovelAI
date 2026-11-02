@@ -11,6 +11,7 @@ from app.api.endpoints import (
     # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
     bible_candidates,  # 📚 L1 → 圣经候选（采纳/忽略）
+    bible_adoption,  # ✅ 作者给已落盘的条目打标（采纳/退回）—— agent 可见性的唯一交付通道
     community,  # 📢 圈子（创作者社区：交流/反馈/建议）
     license_status,  # 🪪 本机档位与落回 FREE 的原因（判定点的元信息端点，见文件 docstring）
 )
@@ -65,6 +66,10 @@ api_router.include_router(outline.router, prefix="/outline", tags=["world-bible-
 api_router.include_router(outline_import.router, prefix="/outline", tags=["world-bible-outline"])
 # 📚 L1 → 圣经候选：候选列表 + 采纳 / 忽略（前端四个面板的候选区都走这里）
 api_router.include_router(bible_candidates.router, prefix="/bible", tags=["world-bible-candidates"])
+# ✅ 作者给**已落盘的条目**打标（采纳 / 退回）。与候选那条线分开：候选采纳是"把派生的东西
+# 变成一条条目"，这里是"作者对一条已经在盘上的条目定夺它算不算他认的"。共用一个前缀，
+# 因为两者都是"作者逐条定夺"这一族动作。
+api_router.include_router(bible_adoption.router, prefix="/bible", tags=["world-bible-adoption"])
 
 # 📢 圈子（创作者社区）
 api_router.include_router(community.router, prefix="/community", tags=["community"])

@@ -68,6 +68,11 @@ class Partition:
     reason: str = ""
     path: str = ""
     content: Mapping[str, List[Any]] = field(default_factory=dict)
+    #: 被这把筛子滤掉的条目数（与 `counts` 同口径 ⇒ 与判态、与念出来的数字对得上）。
+    #: 这一格存在的理由是把两种"空"分开：`empty` 既可能是"作者真的一条没定"，
+    #: 也可能是"有条目，但全是他还没批的 agent 建议"。不把后半句说出来，
+    #: 模型就会对作者讲"你还没定角色"，而他的面板上挂着三条待批 —— 那是新造的一句谎。
+    pending_content: int = 0
 
     @property
     def content_count(self) -> int:
@@ -129,6 +134,75 @@ def partition_state(
     return STATE_FILLED if content_count_of(module, counts) > 0 else STATE_EMPTY
 
 
+@dataclass(frozen=True)
+class Manuscript:
+    """圣经目录下的一份 **md 手稿**（五个 json 之外的那一类文件）。
+
+    ⚠️ 这里**故意不叫"设定"也不叫"资产"**：盘上有一堆这类文件，其中哪些算"作者写的设定"
+    需要一个还没被回答的定义（`docs/launch-checklist.md:454-460` 登记的那把"第二把尺子"，
+    与"大纲/细纲/章纲三层定义"同源，至今等作者书面确认）。我不替作者定，
+    所以这里只陈述**不需要先定义也算得出口**的那件事：这里有这些文件、通道读得到。
+    """
+
+    rel_path: str  # 相对作品根，照抄给 read_file 就能读到（由判据实测过这条通道）
+    name: str
+    bytes_: int    # 只报字节数：见 read_manuscripts 里那条 IO 账
+
+
+#: 一次最多念几份。再多只报数量 —— 与 `story_state_tools` 那份"上限几格、多的一行说清"同形。
+MANUSCRIPT_LIST_LIMIT = 5
+
+
+def read_manuscripts(project_path: Path) -> Tuple[List[Manuscript], int]:
+    """列出 `.novelai/world_bible/*.md`，返回（列出来的, 总份数）。
+
+    为什么要专门开这一格（实测，作者真书 `372bf698`，2026-10-28）：
+    那本书里有 `story_outline.md`（12077 字节）与 `tech_base_v3.md`（14932 字节），
+    前者第一行还写着「这份是给人读的……两份冲突时以这份为准」。而全仓 `app/` 里
+    **没有任何一处读它们**，地基四格也只看五个 json ⇒ 这 27009 字节（约一万字，
+    ⚠️ 不是"近三万字"——字节与汉字是 3:1，我在 v2.21 里把单位写错过）的内容
+    对整个 agent 不存在。
+    更糟的是发现通道：`_is_visible` 屏蔽作品内的 `.novelai/`，实测
+    `glob(".novelai/world_bible/*.md")` 回 `count=0`，而
+    `read_file(".novelai/world_bible/story_outline.md")` **能读到 4504 字符全文**。
+    ⇒ 缺的不是权限，是**指路**。这一格就是那句指路的事实来源。
+
+    ⚠️ 这两份**不是作者的正本**（2026-10-29 对着事件流考古）：那本书里它们的全部写入都是
+    agent 的 `write_file` 事件（`tech_base_v3.md` 6 次、`story_outline.md` 1 次），
+    作者原话里从未提过 md/人读版；那句「以这份为准」全仓找不到产地，是模型自铸的。
+    所以这一格只**报存在与体积**，归属一句都不说 —— 而"不说"还得配一句"别默认是作者写的"
+    （`builtin.py` 那段），否则模型读到自家旧草稿会转述成"作者已经定过了"。
+
+    三条自律：
+    ① **只枚举，不判归属**（上面 `Manuscript` 那条）；
+    ② **不读文件内容**：这一格进的是每轮都付的常驻段，读全文等于新造一笔随手稿体积
+       线性涨的 IO 账（`story_state` 那条"扫描必须有界"同一族），所以只 `stat` 拿字节数；
+    ③ 目录取 `WorldBibleStorage.wb_dir`，**不在这里拼 `.novelai/world_bible` 字符串** ——
+       那个目录已经有唯一一个权威产地，两处各拼一遍迟早有一处认得而另一处不认得。
+    """
+    from .storage import WorldBibleStorage
+
+    storage = WorldBibleStorage(project_path)
+    wb_dir = storage.wb_dir
+    if not wb_dir.is_dir():
+        return [], 0
+    root = Path(storage.project_path)
+    found: List[Manuscript] = []
+    for f in sorted(wb_dir.glob("*.md"), key=lambda p: p.name):
+        try:
+            size = f.stat().st_size
+            # 路径**由同一个锚推出来**，不在这里拼 `.novelai/world_bible/`：
+            # 上一行我刚写完"不拼字符串"就转头拼了一个，那正是这一族病的形状。
+            # 拼出来的那一份还会带来一种更难发现的错：目录 getter 改了名，
+            # 念给模型的路径就集体悬空（契约 29 那一族），而测试若也用同一个字符串，
+            # 两边一起错就一起绿。
+            rel = str(f.relative_to(root))
+        except (OSError, ValueError):
+            continue  # 刚被外部挪走 / 不在项目根下：不进清单，也不留下指向它的路径
+        found.append(Manuscript(rel_path=rel, name=f.name, bytes_=size))
+    return found[:MANUSCRIPT_LIST_LIMIT], len(found)
+
+
 def read_foundations(project_path: Path) -> Foundations:
     """读四格的现状。**只读**：一次查询之后作品目录里必须一个字节都没多（有测试实扫盘面）。
 
@@ -165,21 +239,30 @@ def read_foundations(project_path: Path) -> Foundations:
             continue
 
         model = getattr(storage, f"load_{module}")()
-        counts = {
-            name: len(getattr(model, name))
+        # 2026-10-30 作者定形「采纳后才允许 agent 读」⇒ 这一格递给模型的是**已采纳那一批**。
+        # 判据只有一个产地（`models.is_adopted`），这一处只是消费者。
+        # ⚠️ `counts` 与 `content` 必须过**同一个筛子**：分成两遍各判一次，就会长出
+        # "数字说 2 条、下面列出 5 条"那种同一份文件两种说法（N34 那族双消费者病）。
+        from .models import is_adopted
+
+        groups = {
+            name: list(getattr(model, name) or [])
             for name in type(model).model_fields
             if isinstance(getattr(model, name), list)
         }
+        counts = {name: sum(1 for item in group if is_adopted(item))
+                  for name, group in groups.items()}
         # 条目本体只带 `CONTENT_FIELDS` 点名的那几个（外壳不进上下文）；
         # 与 `counts` 同一次 `load_*` 里取，**不再读第二遍盘**。
         content = {
-            name: list(getattr(model, name) or [])
+            name: [item for item in groups.get(name, []) if is_adopted(item)]
             for name in CONTENT_FIELDS[module]
             if hasattr(model, name)
         }
+        pending = sum(len(group) - counts[name] for name, group in groups.items())
         partitions.append(
             Partition(module, label, partition_state(module, counts),
-                      counts=counts, content=content)
+                      counts=counts, content=content, pending_content=pending)
         )
     return Foundations(partitions)
 

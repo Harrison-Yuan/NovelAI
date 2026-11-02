@@ -44,28 +44,31 @@ async def _read_asset_version_diff_fn(
     """读取某份作者资产「某一版 ↔ 现在这一版」的 unified diff。
 
     Args:
-        module: 作者资产的模块名（outline / characters / conflicts / foreshadowing / worldbuilding）
+        module: 作者资产的落点名 —— 五个结构化分区给模块名（outline / characters /
+            conflicts / foreshadowing / worldbuilding），**手稿给文件名**（如
+            `story_outline.md`）。射程判据的产地是 `world_bible/assets.py`，这里不另判一遍。
         baseline: 基线文件名（改动卡与事件流里那个 `baseline`）；留空 = 最近落下的那一版
     """
+    from app.services.world_bible.assets import (
+        ASSET_MODULES, asset_label, target_from_name,
+    )
     from app.services.world_bible.storage import WorldBibleStorage
 
     project_path = _current_project_path()
     if not project_path:
         return fail("未打开项目，无法读取作者资产的历史差异", ErrorCode.PROJECT_CLOSED)
-    if not module:
-        return fail(
-            f"module 为必需，取值之一：{', '.join(ASSET_MODULES)}", ErrorCode.INVALID_INPUT
-        )
-    if module not in ASSET_MODULES:
+    target = target_from_name(module or "")
+    if target is None:
         # 报出可用值：否则模型只能猜，猜错就又是一次无效调用（章侧同一条理由）
         return fail(
-            f"未知的作者资产模块: {module}。可用："
-            + "、".join(f"{m}（{ASSET_LABELS[m]}）" for m in ASSET_MODULES),
+            f"未知的作者资产: {module}。可用："
+            + "、".join(f"{m}（{ASSET_LABELS[m]}）" for m in ASSET_MODULES)
+            + "，或 `world_bible/` 下的手稿文件名（如 story_outline.md）",
             ErrorCode.NOT_FOUND,
         )
 
-    result = WorldBibleStorage(project_path).baseline_diff(module, name=baseline or None)
-    label = ASSET_LABELS[module]
+    result = WorldBibleStorage(project_path).baseline_diff(target, name=baseline or None)
+    label = asset_label(target)
     reason = result.get("reason")
     if reason:
         return ok(
@@ -96,7 +99,7 @@ def _current_project_path():
 read_asset_version_diff_tool = Tool(
     name="read_asset_version_diff",
     description=(
-        "读取某份作者资产（大纲 outline / 人物 characters / 矛盾 conflicts / "
+        "读取某份作者资产（大纲 outline / 角色 characters / 矛盾 conflicts / "
         "伏笔 foreshadowing / 设定 worldbuilding）「改动之前那一版」与现在这一版的"
         "逐行差异（unified diff）。作者问「你改了什么」「改回了什么」「上一版什么样」时"
         "用这个工具取真答案，不要凭对话记忆复述——记忆里没有那些字段。\n"

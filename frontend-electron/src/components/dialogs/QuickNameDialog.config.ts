@@ -44,7 +44,7 @@ export interface SuffixFieldConfig {
 export const CATEGORY_CONFIGS: CategoryConfig[] = [
   {
     id: 'character',
-    name: '人物',
+    name: '角色',
     hasLocation: true,
     hasGender: true,
     hasWordCount: true,

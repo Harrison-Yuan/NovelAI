@@ -604,10 +604,18 @@ word_count_tool = Tool(
 ```bash
 cd backend
 
-# 工具总数与分布（应与 ARCHITECTURE.md §1.2 一致；2026-10-24 实测 30 = core 20 / knowledge 8 / web 2，
-# description 合计 5966 字、序列化后 tools 数组 17070 字符。这个数字历史上错过两次：
-# 27 少算 read_asset_version_diff、28 少算 use_capability —— 都是加完工具没回来改数）
+# 工具总数与分布（应与 ARCHITECTURE.md §1.2 一致）。⚠️ 这两个"字数/字符数"历史上错过四次：
+# 27 少算 read_asset_version_diff、28 少算 use_capability、30→31 期间漂移 222 字没被发现、
+# 刀 2 之后这句还停在 6600/18500 —— 都是加完/改完东西没回来改数，所以把两个数也做成现算的，
+# 别再抄文档里的旧值。
+# 最近一次实跑（2026-10-30，刀 2「采纳态」之后）：
+# TOTAL 31 = core 21 / knowledge 8 / web 2；description 合计 7119 字；序列化 tools 数组 19034 字符。
+# （上一次 2026-10-30 第 1 刀 `edit_world_bible` 之后：31 个，6600 字 / 18500 字符。
+#  这一口**工具总数没变**，涨的 519 字是 `ASSET_WRITE_NOTE` 那句被三把通用写盘工具各拼一次
+#  —— 作者定的"提前教模型"，产地一处、消费者三个。再往前 2026-10-24：30 = core 20 / knowledge 8 / web 2，
+#  5966 字 / 17070 字符。）
 .venv/bin/python -c "
+import json
 from collections import Counter
 from app.tools.loader import auto_load_tools
 from app.tools.registry import get_tool_registry
@@ -618,6 +626,9 @@ for k, v in sorted(Counter(t.category.value for t in ts).items()):
     print(f'{k:8} {v}')
 for k, v in sorted(Counter(t.skill for t in ts).items()):
     print(f'skill:{k:8} {v}')
+print('description 合计字数', sum(len(t.description) for t in ts))
+from app.langgraph_agent.tool_schemas import get_tool_schemas
+print('序列化 tools 数组字符数', len(json.dumps(get_tool_schemas(), ensure_ascii=False)))
 "
 
 # 路由总数（改端点/删端点后复核；文档里不冻结这个数字，只给实测入口）

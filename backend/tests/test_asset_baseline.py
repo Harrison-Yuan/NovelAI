@@ -41,6 +41,7 @@ from app.services.world_bible.assets import (
     ORIGIN_AGENT_WRITE,
     ORIGIN_USER_SAVE,
     asset_module_for,
+    target_for,
 )
 from app.services.world_bible.manager import WorldBibleManager
 from app.services.world_bible.storage import WorldBibleStorage
@@ -53,10 +54,14 @@ WB = ".novelai/world_bible"
 #: 作者原本那一版大纲（Volume 只要 id + title 就能解析）
 AUTHOR_DOC = {"volumes": [{"id": "v1", "title": "作者攒了三年的卷"}]}
 #: AI 重设的那一版 —— 故意与上一份长度不同，指纹（size + mtime_ns）必然变
+#: ⚠️ 新长出来的那一卷带 `"adoption": "pending"`（2026-10-30 刀 2）：agent 经通用写盘口
+#: **新建**的条目如果不自带待批标记，就当场变成"它自己读得到、看起来却像作者已定"的东西，
+#: 那条防线会拒这次写入。这一族测的是**基线**（覆盖可复原），不是采纳态 ——
+#: payload 合规之后它测的仍然是那件事；作者没打标之前，这一卷不进常驻段。
 AGENT_DOC = {
     "volumes": [
         {"id": "v1", "title": "AI 重设的一卷"},
-        {"id": "v2", "title": "AI 重设的二卷"},
+        {"id": "v2", "title": "AI 重设的二卷", "adoption": "pending"},
     ]
 }
 
@@ -84,13 +89,15 @@ def test_lookalike_paths_are_not_author_assets(tmp_path):
     """不做"路径里含 outline 就算"的模糊匹配。
 
     误抓的代价是作者看见一堆根本没发生的"改动防线"（那是"误报会让机制被无视"的另一面）：
-    `outline_notes.md` 是笔记，`.bak` 是备份，`outline_v2.json` 是作者在同一个目录里放的
-    另一份东西（它不是事实源，给它落基线等于替作者做了他没做的决定），`.history/` 里是副本本身，
-    子目录里的 JSON 不知道是什么，`creation/` 是另一个容器 —— 都不许进射程。
+    `.bak` 是备份，`outline_v2.json` 是作者在同一个目录里放的**另一份 json**（它不是那五个
+    事实源之一，给它落基线等于替作者决定"这份也算资产"），`.history/` 里是副本本身，
+    子目录里的不知道是什么，`creation/` 是另一个容器 —— 都不许当成结构化分区。
+
+    ⚠️ 这一条管的是**模块名**那一档（五个 json）。手稿 `.md` 走的是落点那一档，
+    认不认由 `test_every_manuscript_in_that_layer_is_protected` 明说，两档不许混着谈。
     """
     for relative in (
         "outline_notes.md",
-        f"{WB}/outline_notes.md",
         f"{WB}/outline.json.bak",
         f"{WB}/outline_v2.json",
         f"{WB}/my_outline.json",
@@ -396,6 +403,13 @@ def test_the_baseline_defense_covers_exactly_the_instrumented_writers():
     多一处埋点却没有基线 = 新开了一个能盖掉作者资产的写盘点，而它连"改前"都不留。
     把两件事绑在一起，不必等有人翻文档才记得配对（同 `test_author_decisions` 那条
     "埋点入口唯一性"是一个路子）。
+
+    ⚠️ 留底有**两条合法路子**，两条都算、但一条都不许少：
+    · 通用写盘点自己调 `_asset_baseline_before_overwrite(...)`（`write_file` / `edit_file` / `json_edit`）；
+    · 条目级入口把归属交给服务层 —— `save_module(..., origin=ORIGIN_AGENT_WRITE)`，
+      基线由 `WorldBible.save_module` 按真 origin 落（刀 1 的 `edit_world_bible` 走这条）。
+    第二条认的是**字面参数**，所以把 `origin=` 那一段删掉，这一处立刻从 `baselined` 里掉出去，
+    这条就当場红 —— 它不会因为我"多认一条路子"而变成恒真。
     """
     def files_calling(marker, definition):
         found = set()
@@ -408,8 +422,12 @@ def test_the_baseline_defense_covers_exactly_the_instrumented_writers():
     instrumented = files_calling("note_nonchapter_write(", "def note_nonchapter_write(")
     baselined = files_calling(
         "_asset_baseline_before_overwrite(", "def _asset_baseline_before_overwrite("
-    )
-    assert instrumented == {"tools/atomic/file_tools.py", "tools/atomic/json_edit_tool.py"}
+    ) | files_calling("origin=ORIGIN_AGENT_WRITE", "def nothing_calls_it_like_this")
+    assert instrumented == {
+        "tools/atomic/bible_edit_tool.py",
+        "tools/atomic/file_tools.py",
+        "tools/atomic/json_edit_tool.py",
+    }
     assert baselined == instrumented, f"埋点与基线脱钩：{instrumented ^ baselined}"
 
 
@@ -478,9 +496,12 @@ def test_a_normal_save_is_never_flagged_as_stale(work):
 
 AUTHOR_WB_DOC = {"power_systems": [{"id": "ps1", "name": "作者攒的体系", "type": "灵气"}]}
 #: 故意多一条，盘上那一份的指纹（size + mtime_ns）必然变
+#: ⚠️ 多出来那条带 `pending`（刀 2）：agent 经通用写盘口**新建**的条目必须自己声明"还没打标"，
+#: 否则那次写入会被采纳态防线拒掉 —— 而这一条测的是"拒绝出不出得了端点（409）"，
+#: 不是采纳态。payload 合规之后它测的仍然是原来那件事。
 AGENT_WB_DOC = {"power_systems": [
     {"id": "ps1", "name": "作者攒的体系", "type": "灵气"},
-    {"id": "ps2", "name": "AI 补的体系", "type": "星辰"},
+    {"id": "ps2", "name": "AI 补的体系", "type": "星辰", "adoption": "pending"},
 ]}
 
 
@@ -550,7 +571,7 @@ def test_the_three_late_wrappers_pass_the_refusal_through(work, monkeypatch):
     monkeypatch.setattr(WorldBible, "save_module", boom)
     monkeypatch.setattr(
         bible_candidates, "adopt_candidates",
-        lambda path, kind, keys: (_ for _ in ()).throw(_raise_out_of_date("人物")),
+        lambda path, kind, keys: (_ for _ in ()).throw(_raise_out_of_date("角色")),
     )
 
     cases = {
@@ -742,3 +763,133 @@ def test_the_refusal_has_exactly_one_producer_and_one_class():
                 raises.add(py.relative_to(APP).as_posix())
     assert defs == {"services/world_bible/manager.py"}, defs
     assert raises == {"services/world_bible/manager.py"}, raises
+
+
+# ═══════════════════════ M：手稿（那一层的 .md）进射程 ═══════════════════════
+#
+# 作者定形（2026-10-29）：「那两份 md 今天被工具整份覆盖时一份底都不留」→ 纳入作者资产射程。
+# 落这一刀之前我实测过它确实成立：`asset_module_for(<书>/story_outline.md) is None`，
+# 于是三个写盘点都当它是普通文件。而 D2 刚把这两份路径**念给模型**（模型现在知道它们存在、
+# 也会去读去改），风险面比 D2 之前更大 —— 这条不是在补旧账，是在补自己新挖的坑。
+#
+# ⚠️ 这一扩带来一个必须摊开的副作用：**那一层里所有 .md 都进射程**，包括作者随手放的笔记
+# （`outline_notes.md` 这种）。为什么不白名单化：白名单要逐份回答"这份算不算一份设定"，
+# 那是归属判断（第二把尺子），不在"射程"这一条的射程里。宁可多留一份底，不可漏留一份手稿 ——
+# 多留的代价是 `.history` 多几个文件、卡上多一行；漏留的代价是作者的原稿只有一次。
+
+MANUSCRIPT = f"{WB}/story_outline.md"
+AUTHOR_MD = "# 长夜无疆 · 故事大纲 v1.0（可读版）\n\n第一版：六卷因果链。\n"
+AGENT_MD = "# 长夜无疆 · 故事大纲 v2.0（可读版）\n\n第二版：AI 把它重写成五卷。\n"
+
+
+def _md_baselines(root, origin):
+    return sorted((root / WB / ".history").glob(f"*_{origin}.md"))
+
+
+def test_overwriting_a_manuscript_leaves_the_previous_version_behind(work):
+    """AI 整份盖掉一份手稿之前，改前那一版必须先变成一个能读回来的基线。"""
+    target = work / MANUSCRIPT
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(AUTHOR_MD, "utf-8")
+
+    result = asyncio.run(_write_file_fn(file_path=MANUSCRIPT, content=AGENT_MD))
+    assert result.success, result.error
+    assert target.read_text("utf-8") == AGENT_MD, "这次覆盖根本没发生，下面两句就都是空话"
+
+    made = _md_baselines(work, ORIGIN_AGENT_WRITE)
+    assert len(made) == 1, made
+    assert made[0].read_text("utf-8") == AUTHOR_MD
+    # 基线得带**真后缀**：落成 `.json` 的话，"这一份是什么"只能靠猜，而下面的读回口按后缀找它
+    assert made[0].suffix == ".md", made[0].name
+
+
+def test_the_manuscript_baseline_can_be_read_back(work):
+    """留了底还得**认得回来** —— 这条不是上一条的补充，是它的存在理由。
+
+    只放开写侧判据而读回口不认，会得到一种比"根本没底"更难查的状态：`.history` 里躺着
+    一份谁都不认领的备份，而改动卡与模型侧同时回答"这个名字不在射程里"。
+    这正是我在方案里点名的那个坑（"留了底，但那份底没人认"）。
+    """
+    target = work / MANUSCRIPT
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(AUTHOR_MD, "utf-8")
+    asyncio.run(_write_file_fn(file_path=MANUSCRIPT, content=AGENT_MD))
+
+    result = WorldBibleStorage(work).baseline_diff("story_outline.md")
+    assert result.get("reason") != "unknown_module", f"写侧认它、读回口不认它：{result}"
+    assert "diff" in result, result
+    assert "六卷因果链" in result["diff"] and "重写成五卷" in result["diff"], result["diff"]
+
+
+def test_a_manuscript_and_a_json_never_share_a_baseline_name(work):
+    """同 stem 不同后缀的两个落点必须互不冒领 —— 否则两份基线会说谎。
+
+    想当然的做法是只认 stem（`outline`）。真撞上 `outline.json` 与 `outline.md` 同时存在时，
+    `startswith("outline_")` 让两边的清理与读回互相认领：删手稿的旧版会数着 json 的名额，
+    而"这份底对应哪一版原稿"从文件名上就分不出来 —— 那张卡说的每一行都不可信了。
+    """
+    (work / WB).mkdir(parents=True, exist_ok=True)
+    (work / f"{WB}/outline.json").write_text(_dump(AUTHOR_DOC), "utf-8")
+    (work / MANUSCRIPT).write_text(AUTHOR_MD, "utf-8")
+
+    asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC)))
+    asyncio.run(_write_file_fn(file_path=MANUSCRIPT, content=AGENT_MD))
+
+    json_ones = _baselines(work, ORIGIN_AGENT_WRITE)
+    md_ones = _md_baselines(work, ORIGIN_AGENT_WRITE)
+    assert [p.name for p in json_ones] == [p.name for p in json_ones if p.name.startswith("outline_")]
+    assert [p.name for p in md_ones] == [p.name for p in md_ones if p.name.startswith("story_outline_")]
+    assert len(json_ones) == 1 and len(md_ones) == 1, (json_ones, md_ones)
+    # 各自的来源文件对得上：读错一份就等于替作者把另一份当成改前版本
+    assert json.loads(json_ones[0].read_text("utf-8"))["volumes"][0]["title"] == "作者攒了三年的卷"
+    assert md_ones[0].read_text("utf-8") == AUTHOR_MD
+
+
+def test_pruning_a_json_never_eats_the_manuscript_with_the_same_stem(work):
+    """同 stem 的两个落点**不共用清理名额** —— 上一条只钉了命名，这一条钉那个名额本身。
+
+    为什么上一条不够：M 组那条只检查"两份基线各自叫什么名、内容对不对"，
+    而名额这件事长在 `_cleanup_old_versions` 的认领逻辑里。
+    我按两种"只认 stem"的写法实测过（变异验真，不是推演）：
+    · 弱版（glob 去掉后缀 + `_ours` 去掉 `endswith(suffix)`，但 `middle` 仍按 `[-len(suffix):]` 切）
+      ⇒ **全部判据一条不红**（53 passed）。切片那一步替 md 挡了一下，认领恰好还是失败的。
+    · 完整版（再把 `middle` 改成不按后缀切，即真正"名字里认不出后缀"的那一种写法）
+      ⇒ 只有本条红，报"手稿的基线被一次 json 的覆盖清理掉了"。
+    后果正是这条防线存在的理由本身：作者的手稿历史被一次 json 的覆盖悄悄删掉。
+    所以这里给 `_ours` 那句 docstring 补上它自己缺的那把尺子。
+    """
+    (work / WB).mkdir(parents=True, exist_ok=True)
+    (work / f"{WB}/outline.json").write_text(_dump(AUTHOR_DOC), "utf-8")
+    history = work / WB / ".history"
+    history.mkdir(parents=True, exist_ok=True)
+
+    #: 两份**比下面所有 json 基线都旧**的手稿基线（文件名按 `{stem}_{stamp}_{origin}{suffix}`
+    #: 排，2020 年的 stamp 一定排在名额尾部 ⇒ "只认 stem"的实现会先吃掉它们）
+    manuscripts = []
+    for stamp in ("20200101_000000_000001", "20200101_000000_000002"):
+        f = history / f"outline_{stamp}_{ORIGIN_AGENT_WRITE}.md"
+        f.write_text(f"作者的手稿历史 {stamp}\n", "utf-8")
+        manuscripts.append(f)
+
+    storage = WorldBibleStorage(work)
+    for _ in range(12):                                # 超过 keep=10 才会触发清理
+        storage.baseline_before_overwrite("outline", origin=ORIGIN_AGENT_WRITE)
+
+    for f in manuscripts:
+        assert f.is_file(), f"手稿的基线被一次 json 的覆盖清理掉了：{f.name}"
+    kept_json = sorted(p.name for p in history.glob("outline_*.json"))
+    assert len(kept_json) == 10, kept_json
+
+
+def test_every_manuscript_in_that_layer_is_protected(tmp_path):
+    """射程明说不挑手稿：那一层里的 `.md` **一律**受保护，包括看着像笔记的那份。
+
+    这一条是把我上一轮那句"给它落基线等于替作者做决定"反过来讲清楚：
+    挑哪份算手稿 = 归属判断（要先回答"什么算一份设定"），不在射程这一条的射程里。
+    宁可多留底。⚠️ 副作用同时钉在这里，别让它以后被读成"顺手加的"。
+    """
+    for name in ("story_outline.md", "tech_base_v3.md", "outline_notes.md"):
+        assert target_for(tmp_path, tmp_path / WB / name) == name, name
+    # 而它**不**因此获得一个模块名或中文名 —— 那是归属那一档，见 test_asset_changes 的投影判据
+    for name in ("story_outline.md", "outline_notes.md"):
+        assert asset_module_for(tmp_path, tmp_path / WB / name) is None, name

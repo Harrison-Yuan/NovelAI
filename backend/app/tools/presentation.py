@@ -226,6 +226,24 @@ def _json_edit(args, result):
     return Presentation(KIND_EDIT, f"改了 {what} 的结构化字段", locs)
 
 
+def _edit_world_bible(args, result):
+    """作者资产的条目级写入：措辞必须跟着**有没有真的落盘**走。
+
+    `KIND_EDIT` 那一句会对作者说"改动了作品"，而这一条有三条不回盘的路
+    （撞见作者填过的字段整次拒绝 / 没找到那个条目 / 那一条没有空格可补）。
+    把它们也画成 edit，就是过程面板替 AI 作保 —— 与 `_land_pending` 立的是同一条规矩。
+    """
+    from app.services.world_bible.assets import ASSET_LABELS
+
+    module = str(args.get("module") or "")
+    label = ASSET_LABELS.get(module, "作者资产")
+    data = getattr(result, "data", None)
+    written = isinstance(data, dict) and bool(data.get("written"))
+    if not getattr(result, "success", False) or not written:
+        return Presentation(KIND_OTHER, f"{label}：这一次没有改动落地")
+    return Presentation(KIND_EDIT, f"改了{label}的条目")
+
+
 def _create_chapter(args, result):
     title = str(args.get("title") or "").strip()
     return Presentation(KIND_EDIT, f"新建了章节《{title}》" if title else "新建了一个章节")
@@ -352,6 +370,7 @@ PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "write_file": _write_file,
     "edit_file": _edit_file,
     "json_edit": _json_edit,
+    "edit_world_bible": _edit_world_bible,
     "create_chapter": _create_chapter,
     "land_pending_proposals": _land_pending,
     "deslop_chapter": _deslop,

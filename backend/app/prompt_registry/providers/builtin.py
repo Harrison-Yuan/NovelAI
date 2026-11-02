@@ -54,6 +54,20 @@ FOUNDATION_CONTENT_BUDGET = {
 }
 
 
+def _pending_note(partition) -> str:
+    """待打标那几条的申报。**唯一产地**（契约 38：段里每一句陈述都要实测，也要只有一个家；
+    契约 40：一条判据一个家 —— 三处出口都念这一句，不许哪一处自己再拼一遍数字与措辞）。
+
+    没有待批条目时返回空串 ⇒ 常驻段今天一个字都不多。有的时候必须说，
+    因为 `state` 已经把它们滤掉了：不说的话，`empty` 这一句就让"作者真的一条没定"与
+    "有条目、但全是他还没批的建议"两种事实共用同一句措辞 —— 那正是契约 41 禁的那类冒充。
+    """
+    if not partition.pending_content:
+        return ""
+    return (f"（另有 {partition.pending_content} 条**还没打标的建议**：没列进来，"
+            "我也不当它们已经定了 —— 要作者先在面板上采纳）")
+
+
 def foundation_section(state: dict) -> str:
     """作者地基（设定/人物/矛盾/大纲）在盘上的现状**与已写的内容** —— 阶段 1 给现状，
     阶段 2 把内容也念出来（L1-12）。
@@ -83,6 +97,7 @@ def foundation_section(state: dict) -> str:
         STATE_UNREADABLE,
         design_lines,
         read_foundations,
+        read_manuscripts,
         take_within_budget,
     )
 
@@ -110,7 +125,8 @@ def foundation_section(state: dict) -> str:
             shells = "、".join(f"{k} {v}" for k, v in partition.shells.items())
             lines.append(
                 f"- {partition.label}：还没有一条内容"
-                + (f"（只有外壳：{shells}，空壳不算内容）" if shells else "") + "。"
+                + (f"（只有外壳：{shells}，空壳不算内容）" if shells else "")
+                + _pending_note(partition) + "。"
             )
             continue
 
@@ -137,7 +153,8 @@ def foundation_section(state: dict) -> str:
         if not kept:
             # 一行都没拼出来：要么条目连名字都没有，要么预算小到装不下第一行。
             # 这一句必须说出来 —— 不说，模型看到的"有 5 条"与"有 5 行内容"是两件事。
-            lines.append(head + "，但这里念不出内容（条目缺名字，或预算装不下第一行）。")
+            lines.append(head + "，但这里念不出内容（条目缺名字，或预算装不下第一行）"
+                         + _pending_note(partition) + "。")
             continue
         lines.append(head + "：")
         lines.extend(f"  {line}" for line in kept)
@@ -149,8 +166,44 @@ def foundation_section(state: dict) -> str:
                 "我们没有作者真填过的「重要性」坐标，所以这里**不是**「重要的那些」；"
                 "要全部就 read_file 这一格对应的 JSON，路径见开头 [数据文件] 那份清单）"
             )
+        if partition.pending_content:
+            lines.append(f"  {_pending_note(partition)}。")
         if partition.module == "characters":
             lines.append("  （角色的「当前状态」在「角色当前状态」那一节，这里不重复。）")
+
+    # 五个 json 之外的那一类：圣经目录里的 md 手稿。它们**不在上面四格里**，
+    # 因为上面四格只认结构化条目；而实测作者真书里这类文件近两万七千字节（约一万字），
+    # 全仓没有一个读取方、`glob` 也发现不了 —— 于是模型既不知道存在，
+    # 又会据"四格都空"对作者说「你还没写设定」。这一段专门堵那一句。
+    # ⚠️ 体积的单位不许写成"字"：字节数与汉字数是 3:1 的关系，
+    #   我在 v2.21 与这段注释里都把它错说过成"近三万字"（实测订正见 `read_manuscripts`）。
+    manuscripts, ms_total = read_manuscripts(project_path)
+    if manuscripts:
+        lines.append("")
+        lines.append(
+            f"📄 另外，`world_bible/` 下还有 {ms_total} 份 **md 手稿**（不属于上面四格）："
+        )
+        for ms in manuscripts:
+            lines.append(f"  - `{ms.rel_path}`（{ms.bytes_} 字节）")
+        if ms_total > len(manuscripts):
+            lines.append(f"  （另有 {ms_total - len(manuscripts)} 份未列出）")
+        lines.append(
+            "  ⚠️ **`glob` / `grep` 看不见这一层**（作品内的 `.novelai/` 对它们是屏蔽的，"
+            "实测列出来是 0 条）—— 要看内容就**照上面那个路径** `read_file`，"
+            "读得到全文。别因为列不到就说这里没有东西。"
+        )
+        lines.append(
+            "  这些文件里写了什么、算不算「设定」，我没有判据也不替你定（那需要一个"
+            "还没确认的定义）；需要时先读它，再按读到的内容与作者对齐。"
+        )
+        # 归属的另一半：不判归属 ≠ 可以默认是作者写的。考古实测（`write_file` 事件逐条对过）
+        # 真书里那两份 md **全部由 agent 自己写就**，作者原话里从未提过它们；
+        # 而文件里那句「两份冲突时以这份为准」也是模型自铸的，不是作者说的。
+        # 少了下面这一句，模型会把自家旧草稿读成作者的正本，再向作者转述成"你已经定过了"。
+        lines.append(
+            "  ⚠️ 也**不要默认这些是作者亲手写的**：它们完全可能是我自己往期的草稿。"
+            "谁写的我这里没有判据，要当设计依据用，先读、再向作者确认哪一份算他的真值。"
+        )
 
     lines.append(
         "\n这四样是**并行、互相依赖**的设计素材，没有先后顺序，也不是动笔的前置条件。"

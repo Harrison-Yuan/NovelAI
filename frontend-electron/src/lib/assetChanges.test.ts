@@ -111,10 +111,10 @@ describe('总结句：空清单不许画一张空卡', () => {
   test('改与新建分开数，不合并成含糊的"改动 N 处"', () => {
     const line = assetSummaryLine([
       row({ module: 'outline', label: '大纲' }),
-      row({ module: 'characters', label: '人物', net: 'no_before', baseline: null }),
+      row({ module: 'characters', label: '角色', net: 'no_before', baseline: null }),
     ])
     assert.match(line, /改了 大纲/)
-    assert.match(line, /新建了 人物/)
+    assert.match(line, /新建了 角色/)
     assert.match(line, /2 份作者资产/)
   })
 

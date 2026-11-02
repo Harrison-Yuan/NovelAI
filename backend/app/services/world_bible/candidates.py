@@ -7,7 +7,11 @@ L1 索引是**派生缓存**，世界圣经是**用户资产**。两者之间不
 
 三条不变量：
   N1 派生永不覆盖手填 —— 采纳只新建条目；圣经里已有同名条目时只补出处章节。
-  N2 候选不落盘 —— 每次都从 l1_index 现算；圣经目录里只存已采纳条目 + 忽略名单。
+  N2 候选不落盘 —— 每次都从 l1_index 现算；圣经目录里存的是**作者采纳过的**条目 + 忽略名单。
+     ⚠️ 2026-10-30 刀 2 之后这句话要读准：盘上还会多出**agent 经 `edit_world_bible` 建的条目**
+     （`adoption=pending`，等作者打标）。"不落盘"说的是候选 —— 那种东西压根没有身份，
+     作者不采纳就每次现算、每次一样；落盘但待批的是**条目**，两件事不是一件事，
+     别拿这条去说"圣经里不该有 agent 写的东西"（那条通道就是这么设计的，见 `models.AdoptionState`）。
   N3 每条候选都带 origin_chapters（不可变 chapter_no），面板的"提及章节"就是它。
 
 候选与圣经的对应关系（一个 kind 一个明确来源，不混用）：
@@ -33,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import parse_id
-from app.services.summary.storage_config import StorageConfig
+from app.services.world_bible.fill import normalize_name
 from app.services.world_bible.manager import WorldBibleManager
 from app.services.world_bible.models import (
     Character,
@@ -82,9 +86,10 @@ class AdoptResult(BaseModel):
 
 # ==================== L1 读取 ====================
 
-def _norm(text: str) -> str:
-    """归一化匹配键：去空白 + 大小写折叠"""
-    return "".join((text or "").split()).casefold()
+#: 归一化匹配键（去空白 + 大小写折叠）。**判据本体在 `fill.normalize_name`**，这里只是引用：
+#: "采纳链认的同名条目"与"agent 写入口认的同一条目"必须是同一个判据，写两遍迟早分家 ——
+#: 现场就是作者书里同时躺着「季杳」与「 季 杳 」两条角色，而两边各说"这不是同一条"。
+_norm = normalize_name
 
 
 def _key(kind: str, name: str) -> str:
@@ -104,13 +109,16 @@ def _clamp(value: object, low: int = 1, high: int = 10) -> Optional[int]:
 
 
 def _load_units(project_path: Path) -> List[dict]:
-    """读取全部 L1 单元，按章节号升序。缺规范 unit_id 的跳过（不从文件名猜）。"""
-    l1_dir = StorageConfig.get_l1_index_dir(project_path, create=False)
-    if not l1_dir.exists():
-        return []
+    """读取**在册章**的 L1 单元，按章节号升序。缺规范 unit_id 的跳过（不从文件名猜）。
+
+    枚举必须经 `live_l1_files`：`indexes/l1_index/` 里的一份文件不会因为正文被删掉就
+    自己消失，而候选是这份目录的投影 —— 已删章节的设定会一直躺在候选面板里，
+    作者采纳一次就把幽灵写进了圣经（`docs/impact-surface.md` §三）。
+    """
+    from app.services.summary.l1_coverage import live_l1_files
 
     units: List[dict] = []
-    for path in sorted(l1_dir.glob("chapter_*.json")):
+    for path in live_l1_files(project_path)[0]:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:

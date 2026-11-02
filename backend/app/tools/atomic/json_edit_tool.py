@@ -20,8 +20,11 @@ from app.tools.base import (
     RiskLevel, ok, fail,
 )
 from app.tools.base import ErrorCode
+from app.services.world_bible.assets import ASSET_WRITE_NOTE
 from app.tools.atomic.file_tools import (
-    BaselineUnavailable, REFS_READONLY_REASON, _get_project_path, _resolve_safe_path,
+    AdoptionRejected, BaselineUnavailable, REFS_READONLY_REASON,
+    _derived_write_guard, _get_project_path,
+    _resolve_safe_path,
 )
 from app.core.logging_config import get_logger
 
@@ -40,36 +43,22 @@ def _relative_to(base: Path, target: Path) -> bool:
 def _protected_write_reason(resolved: Path, project_path: Path) -> Optional[str]:
     """这个 JSON 不许写？给出不许写的理由；可以写则返回 None。
 
-    三类东西绝不能被工具直接改：
-    - 后端 refs/rules 知识库：_resolve_safe_path 把它当只读白名单放行，
-      但 json_edit 的 set/add/remove 是真写盘 —— 不加这道判据，一次工具调用就能改掉
-      所有作品共用的写作规则，而且改的是安装目录，用户根本不知道去哪儿恢复。
-    - 派生索引（.novelai/indexes/**）：它们由章节正文重新算出来。手改一次就和正文
-      永久不一致，而下一次重建会静默把这次修改吃掉——模型看到"写入成功"，实际什么都没发生。
-    - 章节清单 chapters.json：编号分配与顺序的唯一入口是 ChapterManifest。绕过它写文件
-      能把已用过的 chapter_no 塞回去，"编号永不复用"这条身份前提就破了。
-    """
-    from app.services.summary.storage_config import StorageConfig
+    三类东西绝不能被工具直接改：后端 `refs`/`rules` 知识库、派生索引
+    （`.novelai/indexes/**`）、章节清单（`chapters.json`）。
+    ⚠️ **三句话的产地都不在这里**：前一类见 `file_tools.REFS_READONLY_REASON`，
+    后两类见 `file_tools._derived_write_guard`（连理由一起），本函数只做"落到哪一类"的分派。
 
+    为什么必须搬走：这句话原先**只住在这个文件里**，于是它只有 `json_edit` 这一个执行者，
+    而 `write_file`/`edit_file` 走同一个 `_resolve_safe_path`、写侧零拦截 ——
+    实测（`docs/impact-surface.md` §五）改 L1 回 `success=True` 且盘上真改了，
+    手改那一格 `story_state.characters` 之后账本立刻当真（角色 10→11）。
+    **一份目录里躺着两种措辞，就会有第三个点一句也不说**（§E6 契约 35）。
+    """
     root = Path(project_path).resolve()
     if not _relative_to(root, resolved):
-        # 这句话的产地在 `file_tools.REFS_READONLY_REASON`（三个写盘点共用一句），
-        # 以前只有这里拦得住，而 `write_file`/`edit_file` 直接改得动 —— 注释说"只读"，
-        # 代码没背书。现在三处都拦，所以话也只有一份。
         return REFS_READONLY_REASON
 
-    indexes_dir = StorageConfig.get_indexes_dir(project_path, create=False).resolve()
-    if _relative_to(indexes_dir, resolved):
-        return (
-            "indexes/ 下是派生索引，只能由正文重新提取生成。"
-            "改内容请改章节正文，改完用 extract_chapter_l1 重建这一章的索引。"
-        )
-    if resolved == StorageConfig.get_chapters_manifest_path(project_path).resolve():
-        return (
-            "chapters.json 是章节顺序与编号分配的唯一入口，"
-            "调整顺序请用 move_chapter，增删章节请用对应工具。"
-        )
-    return None
+    return _derived_write_guard(resolved, root)
 
 
 def _parse_jsonpath(expr: str):
@@ -105,24 +94,28 @@ def _save_json(resolved, data, pretty_print: bool, operation: str = "") -> None:
     先记不拦（§6.6 R5）：护栏该不该上、圈住哪几个目录，依据得是这份流量。
 
     两件先后有序的事：
-    · **落盘之前**给作者资产存基线（`json_edit` 常整份重写 `outline.json` 这类文件）。
-      基线存不下就抛 `BaselineUnavailable` —— 这次落盘根本不发生，调用方把实话回给模型。
-      与 `file_tools.write_file/edit_file` 同一道防线、同一个判据产地。
+    · **落盘之前**先过采纳态防线，再给作者资产存基线（`json_edit` 常整份重写
+      `outline.json` 这类文件）。两者都抛在写盘之前 —— 这次落盘根本不发生，
+      调用方把实话回给模型。与 `file_tools.write_file/edit_file` 同一道防线、
+      同一个判据产地。
     · **落盘之后**埋点：一次失败的写入不该留下一条"AI 改过设定"的假事实。
     """
     from app.tools.atomic.file_tools import (
-        _asset_baseline_before_overwrite, _display_rel_path,
+        _asset_adoption_guard, _asset_baseline_before_overwrite, _display_rel_path,
     )
 
     project_path = _get_project_path()
-    baseline = _asset_baseline_before_overwrite(
-        project_path, resolved, _display_rel_path(project_path, resolved)
-    )
-    resolved.write_text(
+    display = _display_rel_path(project_path, resolved)
+    payload = (
         json.dumps(data, indent=2, ensure_ascii=False) if pretty_print
-        else json.dumps(data, ensure_ascii=False),
-        encoding="utf-8",
+        else json.dumps(data, ensure_ascii=False)
     )
+    # 改前那一份直接问盘（`_load_json` 读过的那份已经是个改造中的对象，
+    # 拿它当基线会让"改前"与"改后"是同一份东西）。
+    old_text = resolved.read_text(encoding="utf-8") if resolved.exists() else ""
+    _asset_adoption_guard(project_path, resolved, old_text, payload, display)
+    baseline = _asset_baseline_before_overwrite(project_path, resolved, display)
+    resolved.write_text(payload, encoding="utf-8")
     from app.langgraph_agent.event_log import note_nonchapter_write
 
     note_nonchapter_write(
@@ -268,6 +261,9 @@ async def _json_edit_fn(
             return ok(data={"removed": count}, message=f"已删除 {count} 处: {json_path}")
 
         return fail(f"未知操作: {operation}（支持 view/set/add/remove）", ErrorCode.INVALID_INPUT)
+    except AdoptionRejected as e:
+        # 这次写入会把未打标的条目写成已采纳 ⇒ 落盘没发生。回一句实话，别让模型以为改成了。
+        return fail(str(e), ErrorCode.INVALID_INPUT)
     except BaselineUnavailable as e:
         # 改前那一份存不下来 ⇒ 这次落盘根本没发生。回一句实话，别让模型以为改成了。
         return fail(str(e), ErrorCode.INTERNAL)
@@ -287,6 +283,7 @@ json_edit_tool = Tool(
         "json_path='$.metadata.genre', value='\"玄幻\"')。"
         "比 write_file 全量覆盖更安全——只改目标字段，不破坏其他结构。"
         "派生索引（.novelai/indexes/**）与 chapters.json 只可 view，改动了会被拒。"
+        "\n" + ASSET_WRITE_NOTE
     ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,

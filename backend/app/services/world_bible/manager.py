@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from app.core.logging_config import get_logger
+from .assets import ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
 from .storage import WorldBibleStorage
 from .models import (
     WorldBibleMeta,
@@ -139,8 +140,15 @@ class WorldBible:
 
     # ==================== 保存 ====================
 
-    def save_module(self, module: str):
+    def save_module(self, module: str, origin: str = ORIGIN_USER_SAVE):
         """保存指定模块（只认已加载的那份，没加载就是没改过，不写盘）。
+
+        ⚠️ `origin` 是**归属**，不是格式：基线文件名里那一段说的就是"这一版是被谁写掉的"。
+        五个 `storage.save_*` 硬编码 `ORIGIN_USER_SAVE`（那正是作者点保存那条通路），
+        而 agent 的条目入口也走这个方法 —— 不透传的话，AI 改完设定，`.history` 里躺着一条
+        `..._user_save.json`，改动卡与统计都会对作者说"你自己存过一次"。**那是凭空造出来的
+        一次作者动作**（契约 30 的镜像面：不是冒充默认值，是冒充是人干的事）。
+        所以 agent 这一侧：基线由这里按真 origin 落，`storage.save_*` 那份重复动作关掉。
 
         落盘之前问盘两件事，**顺序有讲究**：
 
@@ -188,8 +196,21 @@ class WorldBible:
             from .assets import ASSET_LABELS
 
             raise AuthorAssetOutOfDate(ASSET_LABELS.get(module, module))
-        save(data)
+        baseline: Optional[str] = None
+        if origin == ORIGIN_AGENT_WRITE:
+            if module == "meta":
+                raise ValueError("meta 不是作者素材，也没有 agent 写它这条路")
+            # 基线由这里按**真 origin** 落，storage 那一侧的重复动作关掉。
+            baseline = self.storage.baseline_before_overwrite(module, origin=origin)
+            save(data, create_version=False)
+        else:
+            save(data)
         self._loaded_from[module] = self.storage.fingerprint(module)
+        # 把基线名交给调用方：埋点里那个 `baseline` 就是改动卡的"改前那一版"坐标。
+        # 不返回它，工具只能传空串，而空串在 `changes.py::_coordinate_of` 那一档说的是
+        # **"没有改前可看"** —— 于是卡会在一份早就存在、刚刚被改过的资产上写一句
+        # 「本轮新建」。那是凭空造出来的第二次假话（第一次是 origin 冒充作者）。
+        return baseline
 
 
 # ==================== 全局管理器 ====================

@@ -5,10 +5,44 @@
 提取链路永远不直接写它（见 app/services/world_bible/candidates.py）。
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import List, Optional
 from datetime import datetime
 from enum import Enum
+
+
+# ==================== 所有作者资产的共同底座 ====================
+
+class AssetModel(BaseModel):
+    """作者资产模型的**唯一**底座。它只做一件事，而且这件事是付过账才来的：
+
+    **`extra='allow'` —— 读不认识的键，不许在写回时吃掉。**
+
+    pydantic 的默认是 `extra='ignore'`：读的时候把模型里没有的键**丢掉**，
+    写的时候按丢完的那一份落盘。于是一次再普通不过的编辑会顺手删掉作者的数据，
+    而全链路没有任何一处会说这件事。实测（2026-10-29，真书《吞噬星空》副本）：
+
+        改一条 `concepts[0].description` → `save_module("worldbuilding")`
+        → 27 条 concepts 的 `properties` 与 `synced_from_l1` **全灭**，净丢 1245 字节。
+
+    那两列是已退役的 `ConceptAggregator` / `POST /worldbuilding/rebuild` 那条线留下的
+    （`data-sources.md` §十三 记着"模型没有的键被 pydantic 静默丢掉"）。列本身也许没用 ——
+    **但"没用"是读过之后才有资格下的判断，今天这条链连让人读到的机会都没给**，
+    而它删掉的东西不可复原（`.history` 里躺着的正是这份被删过的当前版）。
+
+    三条边界，免得这一格被读成"什么都能塞"：
+
+    1. **它不改变判态。** `readiness` 数条目走 `type(model).model_fields`（`read_foundations`
+       里那一圈），`model_fields` 不含 extra ⇒ 寄生的键不会把 `empty` 演成 `filled`，
+       也不会给常驻段多念一行。实测：加 allow 之后那本书仍是 `filled / concepts: 27`。
+    2. **它救不了必填缺失，这正是要的。** 作者真书 `372bf698` 的 `outline.json`
+       加了 allow 之后**依旧** 12 处 ValidationError（`volumes[].id/title` 是真缺），
+       所以常驻段那句「这份文件我们读不懂」还是真话 —— 不会被翻成「还没有一条内容」这句假话。
+    3. **它不是"这些键有语义"的承认。** 只是"我不删我不读的东西"。谁要按这些键做判断，
+       得先把它写进 `model_fields`（并按契约 30 交那三件事）。
+    """
+
+    model_config = ConfigDict(extra="allow")
 
 
 # ==================== 枚举类型 ====================
@@ -18,6 +52,75 @@ class DataSource(str, Enum):
     USER = "user"                   # 用户手动创建
     AGENT = "agent"                 # Agent 生成
     L1_EXTRACTED = "l1_extracted"   # 由 L1 提取候选经用户采纳写入
+
+
+#: 条目上"作者批没批"那一格的字段名。**唯一产地**：`fill.SYSTEM_FIELDS`、写侧防线
+#: （`assets.adoption_flip_reason`）、交付面都引它，不许各处再拼一遍 `"adoption"` 字面量
+#: —— 类里那个属性名与本常量不一致时，由 `test_the_adoption_field_is_where_the_guard_thinks_it_is` 亮红。
+ADOPTION_FIELD = "adoption"
+
+
+class AdoptionState(str, Enum):
+    """这一条**作者认不认**。
+
+    ⚠️ 它与 `DataSource` 是**两条正交的轴**，不许并成一个字段：`source` 说"这条哪来的"
+    （作者手填 / agent 建的 / L1 提取后经采纳写进来的），`adoption` 说"作者批没批"。
+    2026-10-30 作者定形「agent 要看到需要用户手动打标，采纳后才允许 agent 读」⇒
+    "批没批"必须能独立表达：并到 `source` 上，要么 agent 建的那条被当成作者已定（冒充），
+    要么作者手填的那条被判成待批（他一开面板就空掉）。
+    """
+    PENDING = "pending"     # 待作者打标 —— agent 读不到这一条
+    APPROVED = "approved"   # 作者认了
+
+
+def is_adopted(entry: object) -> bool:
+    """这一条算不算"作者已采纳" —— **agent 可见性的唯一产地**（契约 40：一条判据一个家）。
+
+    `None` 算已采纳。这不为省事：这个字段 2026-10-30 才存在，盘上作者已有的每一条
+    （手填的、采纳链写进来的）**都没有它**，把它们判成待批会让他的面板一开就空掉，
+    也会让常驻段说"这个人一条设定都没定" —— 那是把"我们没记过"读成"作者没同意"，
+    与契约 30 禁的那类冒充同源，只是方向反过来。
+
+    ⚠️ 只对**条目**调用。容器模型（`Characters` / `Worldbuilding` …）没有这个字段，
+    `getattr` 兜住不等于它参与了判断 —— 那种调用是错的，不该由这个函数掩护。
+    """
+    return getattr(entry, ADOPTION_FIELD, None) is not AdoptionState.PENDING
+
+
+def iter_adoption_entries(node: object):
+    """遍历一份资产，交出其中**真有 `adoption` 这一格**的条目（含嵌套在卷/篇章下面的）。
+
+    为什么以模型树为准，而不是"看 json 里有 id 就算一条"：带 `id` 的对象远不止这十个
+    条目类（`Act`、`PlotThread`、`CharacterCategory` 这些子对象也各有 id），按 id 扫会把
+    它们一起圈进来 —— 写侧会把"agent 加了一条情节线"误判成"新建了一条未标定的条目"。
+    模型树里哪里有这一格，射程就只到哪里，不多不少。
+
+    这条遍历**只有一份**，两个消费者共用它：
+    · `assets.adoption_flip_reason` —— 写侧防线（agent 不许自批）；
+    · `api/endpoints/bible_adoption` —— 交付面（作者给某一条打标）。
+    """
+    if isinstance(node, BaseModel):
+        if ADOPTION_FIELD in type(node).model_fields:
+            yield node
+        for name in type(node).model_fields:
+            yield from iter_adoption_entries(getattr(node, name, None))
+        for value in (node.model_extra or {}).values():
+            yield from iter_adoption_entries(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from iter_adoption_entries(item)
+
+
+def find_adoption_entry(model: object, entry_id: str):
+    """按 id 找到那一条**带采纳态的条目**；找不到 → None。
+
+    id 在同一格里应当是唯一的（`fill.py` 的 `by_id` 也按这个前提索引）。真出现重名重 id，
+    这里取第一个 —— 打标是作者的显式动作，不是我们替他猜哪一条。
+    """
+    for entry in iter_adoption_entries(model):
+        if getattr(entry, "id", None) == entry_id:
+            return entry
+    return None
 
 
 class EntityType(str, Enum):
@@ -57,7 +160,7 @@ class ForeshadowingStatus(str, Enum):
 
 # ==================== Meta 元数据 ====================
 
-class WorldBibleMeta(BaseModel):
+class WorldBibleMeta(AssetModel):
     """世界圣经元数据
 
     以前这里存着 project_id（项目的绝对路径）和 project_name（目录名）——
@@ -72,7 +175,7 @@ class WorldBibleMeta(BaseModel):
 
 # ==================== Outline 大纲 ====================
 
-class PlotPoint(BaseModel):
+class PlotPoint(AssetModel):
     """情节点"""
     id: str = Field(..., description="情节点ID")
     title: str = Field(..., description="标题")
@@ -82,11 +185,15 @@ class PlotPoint(BaseModel):
     order: int = Field(default=0, description="排序")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class Arc(BaseModel):
+class Arc(AssetModel):
     """篇章"""
     id: str = Field(..., description="篇章ID")
     title: str = Field(..., description="标题")
@@ -96,11 +203,15 @@ class Arc(BaseModel):
     plot_points: List[PlotPoint] = Field(default_factory=list, description="情节点列表")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class Volume(BaseModel):
+class Volume(AssetModel):
     """卷"""
     id: str = Field(..., description="卷ID")
     title: str = Field(..., description="标题")
@@ -109,12 +220,16 @@ class Volume(BaseModel):
     arcs: List[Arc] = Field(default_factory=list, description="篇章列表")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
 # 向后兼容别名
-class Act(BaseModel):
+class Act(AssetModel):
     """幕/篇章（兼容旧数据）"""
     id: str = Field(..., description="幕ID")
     act_num: int = Field(..., description="幕序号")
@@ -125,7 +240,7 @@ class Act(BaseModel):
     status: str = Field(default="planning", description="状态")
 
 
-class PlotThread(BaseModel):
+class PlotThread(AssetModel):
     """情节线（兼容旧数据）"""
     id: str = Field(..., description="情节线ID")
     name: str = Field(..., description="名称")
@@ -137,7 +252,7 @@ class PlotThread(BaseModel):
     conflicts: List[str] = Field(default_factory=list, description="相关矛盾")
 
 
-class Outline(BaseModel):
+class Outline(AssetModel):
     """大纲"""
     version: str = Field(default="1.0.0", description="版本")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
@@ -153,7 +268,7 @@ class Outline(BaseModel):
 
 # ==================== Character 角色 ====================
 
-class BasicInfo(BaseModel):
+class BasicInfo(AssetModel):
     """基本信息"""
     age: Optional[int] = Field(default=None, description="年龄")
     gender: Optional[str] = Field(default=None, description="性别")
@@ -161,13 +276,13 @@ class BasicInfo(BaseModel):
     occupation: Optional[str] = Field(default=None, description="职业")
 
 
-class Personality(BaseModel):
+class Personality(AssetModel):
     """性格"""
     traits: List[str] = Field(default_factory=list, description="性格特征")
     description: str = Field(default="", description="性格描述")
 
 
-class Background(BaseModel):
+class Background(AssetModel):
     """背景"""
     summary: str = Field(default="", description="背景摘要（前端文本字段）")
     birthplace: Optional[str] = Field(default=None, description="出生地")
@@ -175,7 +290,7 @@ class Background(BaseModel):
     education: Optional[str] = Field(default=None, description="教育")
 
 
-class CharacterCategory(BaseModel):
+class CharacterCategory(AssetModel):
     """角色分类"""
     id: str = Field(..., description="分类ID")
     name: str = Field(..., description="分类名称")
@@ -184,7 +299,7 @@ class CharacterCategory(BaseModel):
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class CurrentState(BaseModel):
+class CurrentState(AssetModel):
     """当前状态"""
     power_level: Optional[str] = Field(default=None, description="实力等级")
     location: Optional[str] = Field(default=None, description="所在地")
@@ -192,21 +307,21 @@ class CurrentState(BaseModel):
     last_appearance: Optional[int] = Field(default=None, description="最后出场章节")
 
 
-class CharacterRelationship(BaseModel):
+class CharacterRelationship(AssetModel):
     """角色关系"""
     target: str = Field(..., description="目标角色")
     type: str = Field(..., description="关系类型")
     description: str = Field(default="", description="关系描述")
 
 
-class CharacterDevelopment(BaseModel):
+class CharacterDevelopment(AssetModel):
     """角色发展"""
     chapter: int = Field(..., description="章节号")
     event: str = Field(..., description="事件")
     change: str = Field(..., description="变化")
 
 
-class Character(BaseModel):
+class Character(AssetModel):
     """角色"""
     id: str = Field(..., description="角色ID")
     name: str = Field(..., description="名称")
@@ -236,6 +351,10 @@ class Character(BaseModel):
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(
@@ -244,7 +363,7 @@ class Character(BaseModel):
     )
 
 
-class Characters(BaseModel):
+class Characters(AssetModel):
     """角色集合"""
     version: str = Field(default="1.0.0", description="版本")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
@@ -254,14 +373,14 @@ class Characters(BaseModel):
 
 # ==================== Conflict 矛盾 ====================
 
-class ConflictParticipant(BaseModel):
+class ConflictParticipant(AssetModel):
     """冲突参与者"""
     entity: str = Field(..., description="实体名称")
     role: str = Field(..., description="角色: 主角/对手/旁观者")
     stance: str = Field(default="", description="立场")
 
 
-class ConflictTimeline(BaseModel):
+class ConflictTimeline(AssetModel):
     """冲突时间线"""
     chapter: int = Field(..., description="章节号")
     event: str = Field(..., description="事件")
@@ -272,7 +391,7 @@ class ConflictTimeline(BaseModel):
 ConflictTimelineEvent = ConflictTimeline
 
 
-class Conflict(BaseModel):
+class Conflict(AssetModel):
     """矛盾"""
     id: str = Field(..., description="矛盾ID")
     name: str = Field(..., description="名称")
@@ -300,6 +419,10 @@ class Conflict(BaseModel):
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(
@@ -308,7 +431,7 @@ class Conflict(BaseModel):
     )
 
 
-class Conflicts(BaseModel):
+class Conflicts(AssetModel):
     """矛盾集合"""
     version: str = Field(default="1.0.0", description="版本")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
@@ -317,13 +440,13 @@ class Conflicts(BaseModel):
 
 # ==================== Foreshadowing 伏笔 ====================
 
-class ForeshadowingHint(BaseModel):
+class ForeshadowingHint(AssetModel):
     """伏笔提示"""
     chapter: int = Field(..., description="章节号")
     content: str = Field(..., description="内容")
 
 
-class Foreshadowing(BaseModel):
+class Foreshadowing(AssetModel):
     """伏笔"""
     id: str = Field(..., description="伏笔ID")
     title: str = Field(..., description="标题")
@@ -355,6 +478,10 @@ class Foreshadowing(BaseModel):
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(
@@ -363,7 +490,7 @@ class Foreshadowing(BaseModel):
     )
 
 
-class ForeshadowingCollection(BaseModel):
+class ForeshadowingCollection(AssetModel):
     """伏笔集合"""
     version: str = Field(default="1.0.0", description="版本")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
@@ -372,14 +499,14 @@ class ForeshadowingCollection(BaseModel):
 
 # ==================== Worldbuilding 设定 ====================
 
-class PowerLevel(BaseModel):
+class PowerLevel(AssetModel):
     """力量等级"""
     name: str = Field(..., description="等级名称")
     description: str = Field(default="", description="描述")
     requirements: str = Field(default="", description="要求")
 
 
-class PowerSystem(BaseModel):
+class PowerSystem(AssetModel):
     """力量体系"""
     id: str = Field(..., description="体系ID")
     name: str = Field(..., description="名称")
@@ -389,18 +516,22 @@ class PowerSystem(BaseModel):
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class Geography(BaseModel):
+class Geography(AssetModel):
     """地理信息"""
     region: Optional[str] = Field(default=None, description="地区")
     climate: Optional[str] = Field(default=None, description="气候")
     terrain: Optional[str] = Field(default=None, description="地形")
 
 
-class Location(BaseModel):
+class Location(AssetModel):
     """地点"""
     id: str = Field(..., description="地点ID")
     name: str = Field(..., description="名称")
@@ -419,11 +550,15 @@ class Location(BaseModel):
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class Organization(BaseModel):
+class Organization(AssetModel):
     """组织"""
     id: str = Field(..., description="组织ID")
     name: str = Field(..., description="名称")
@@ -438,11 +573,15 @@ class Organization(BaseModel):
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class Concept(BaseModel):
+class Concept(AssetModel):
     """概念（前端「设定」面板的数据源）"""
     id: str = Field(..., description="概念ID")
     name: str = Field(..., description="名称")
@@ -454,6 +593,10 @@ class Concept(BaseModel):
     
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(
+        default=None,
+        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
+    )
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(
@@ -462,7 +605,7 @@ class Concept(BaseModel):
     )
 
 
-class Worldbuilding(BaseModel):
+class Worldbuilding(AssetModel):
     """世界设定"""
     version: str = Field(default="1.0.0", description="版本")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")

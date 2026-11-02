@@ -1,0 +1,444 @@
+"""作者资产的「只补空格」—— agent 写入口的判据本体（**唯一产地**）。
+
+三条作者定形（2026-10-29，逐条原话，别在我的措辞里丢掉它们的形状）：
+
+· **「字段级：只补空格，不盖作者填过的值」** —— 一次写入只能把"空"变成"非空"。
+  已经非空的字段，agent 一个字都不许改；要改得由作者在面板上动手。
+· **「允许删 agent 自己建的（source=AGENT）」** —— 反过来：作者建的、采纳链建的，
+  agent 删不掉。**改名不在这一条里**（面板、出处记录、忽略名单的 key 都以名字/ID 为身份，
+  agent 改一个名字会让作者书里那些记录集体错位，见 N35），所以这里根本没有改名这个动作。
+· **outline 那一格先不开**（作者定形「卷只作为作者维护的概念，代码不维护」，
+  而 `Outline.volumes` / 三层树要**整格退出**）。先给一个要拆的形状开写入口 = 把它固化。
+
+为什么判据住在这里而不是工具里：`json_edit` / `edit_file` 也能写这几格（有意不封），
+而"只补空格"若长在某个工具里，换一条路就绕过它了 —— 与射程判据不许在三个写盘点各写一遍
+是同一条纪律（契约 40，`assets.py` 那份先例）。
+
+⚠️ **这条判据是保守方向的，代价要说清**：模型默认值与非空真值在盘上**分不出来**。
+`Conflict.intensity` / `Foreshadowing.importance` 的默认值是 `5`（`candidates.py` 的兜底也写 5），
+于是"作者真选了 5"与"谁都没填过、是默认值"长得一模一样，而这里一律当**作者填过**处理。
+结果就是 agent 改不动这些格子。这是**故意的**：宁可少补一格，不许拿默认值冒充作者的设计决策
+（契约 30），也不许 agent 悄悄把作者选的强度换掉。
+
+⚠️ 另一条同一族的账：**"补"与"改"对列表是同一件事的两难**。`aliases: []` 是空格子，
+agent 可以整份填上；`aliases: ["季杳"]` 非空，那么"再加一个别名"在这里算**改**，会被拒。
+不做逐项追加的判据（那需要回答"哪个别名是作者排的序"，是一把没有产地的新尺子）。
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Tuple, Type
+
+from pydantic import BaseModel, ValidationError
+
+from .models import (
+    AdoptionState,
+    Characters,
+    Conflicts,
+    DataSource,
+    ForeshadowingCollection,
+    Worldbuilding,
+    is_adopted,
+)
+
+#: **能写的格**。`outline` 不在这里，`meta` 也不（那是系统自己的账，不是作者的素材）。
+#: 这一行是作者定形"先不开大纲"的落点，由 `test_outline_is_not_writable_by_the_agent` 钉着。
+WRITABLE_MODULES: Tuple[str, ...] = (
+    "characters",
+    "conflicts",
+    "foreshadowing",
+    "worldbuilding",
+)
+
+#: 模块 → 容器模型。**这张表只许有这一个产地**：`manager.py` 的 `savers`、
+#: `storage.py` 的 `save_*` 各自还有一张，那张表的键必须**覆盖**这里每一个模块
+#: （由 `test_the_container_table_agrees_with_the_savers` 对账，漏一格当场红）。
+_CONTAINERS: Dict[str, Type[BaseModel]] = {
+    "characters": Characters,
+    "conflicts": Conflicts,
+    "foreshadowing": ForeshadowingCollection,
+    "worldbuilding": Worldbuilding,
+}
+
+#: 条目身份字段。找条目、防撞名都只认这一个名字；`candidates.py` 里那张 `_TARGETS`
+#: 第三元也是它 —— **不许有第二张**（`test_the_identity_field_has_one_home` 对账）。
+_IDENTITY_CANDIDATES: Tuple[str, ...] = ("name", "title", "id")
+
+#: 系统登记的字段：agent 传什么都不算（`source` 由动作决定，`adoption` 由作者决定，时间戳由 `save_*` 刷）。
+#: ⚠️ 这里**不静默吃掉**，而是在回执里说一句"这几个字段由系统登记"——
+#: 静默改模型给的值，正是契约 30 那条病的镜像面。
+#:
+#: ⚠️ **`adoption` 必须在这个名单里，否则刀 1 那个入口就是自批的后门**：
+#: `create` 时 agent 只要写 `"adoption":"approved"`，它新建的条目当场变成"作者已采纳"，
+#: 而作者根本还不知道。作者定形说的是"采纳后才允许 agent 读"，不是"agent 可以自己宣布已采纳"。
+SYSTEM_FIELDS: Tuple[str, ...] = ("source", "created_at", "updated_at", "adoption")
+
+
+class EntryEditError(ValueError):
+    """这一次写不进 Reasons 说得出是**哪一格哪一条哪个字段**。
+
+    它与 `AuthorAssetOutOfDate` / `unreadable_refusal` 是**不同的事实**，不许混：
+    那两个说"盘上的现状不支持这次写入"，这一个说"作者定形不许 agent 这么写"。
+    """
+
+    def __init__(self, reason: str, conflicts: Optional[List[str]] = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.conflicts = list(conflicts or [])
+
+
+def normalize_name(text: Any) -> str:
+    """条目名字的归一（防撞名、找同一条目都走这里）。
+
+    从 `candidates.py::_norm` 搬过来当**唯一产地**：采纳链认"同名"与本模块认"同一条目"
+    必须是同一个判据，否则会出现"adopt 说不是同一条、fill 说是同一条"那种两边各判一遍。
+    """
+    return "".join(str(text or "").split()).casefold()
+
+
+def is_blank(value: Any) -> bool:
+    """这一格**是不是作者没填过的空位**。唯一定义，别处不许再判一遍。
+
+    空 = `None` / 空字符串（含只有空白）/ 空列表 / 空字典。
+    ⚠️ **`0` 与 `False` 不是空** —— 那是有人写进去的值。把它们当"没填"，
+    agent 就能"好心"把作者的 `intensity=0` 改掉，而那正是这一条要避免的形状。
+    """
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple, set, dict)):
+        return len(value) == 0
+    return False
+
+
+def identity_field(entry_cls: Type[BaseModel]) -> str:
+    """这一格的条目靠哪个字段认身份（`name` → `title` → `id` 顺位）。"""
+    fields = entry_cls.model_fields
+    for candidate in _IDENTITY_CANDIDATES:
+        if candidate in fields:
+            return candidate
+    raise EntryEditError(f"{entry_cls.__name__} 没有任何可当身份的字段"
+                         f"（找过 {'/'.join(_IDENTITY_CANDIDATES)}）")
+
+
+def entry_collections(module: str) -> Dict[str, Type[BaseModel]]:
+    """这一格里**agent 能写的条目列表** —— 从容器模型的类型标注现推，不手写第二张表。
+
+    `worldbuilding` 不是一维的（`concepts` / `power_systems` / `locations` / `organizations`
+    各是一个列表），所以 agent 入口必须点名往哪一格放。手抄一张表的话，
+    以后加一类设定就会**在这里静默少一格**（`read_file` 看得到、这个入口写不进），
+    而那种漏法没有任何一条测试会红。
+
+    ⚠️ **只收声明了 `source: DataSource` 的那几类**。那个字段就是"这一条是谁建的"，
+    而作者定形的删除判据（「允许删 agent 自己建的」）整个吊在它上面 ——
+    没有它的条目类根本没法参与这套动作。现场是 `CharacterCategory`（角色分类）：
+    它没有 `source`，放开就等于 ① 让 agent 替作者定"我的角色怎么分类"（那是作者的分拣法），
+    ② 还要往一个不认这个字段的模型里塞 `source`，**造出第 0 刀刚治过的那种寄生键**。
+    筛选条件由类型标注现推，所以以后给某个条目类补上 `source` 字段，
+    它就自动进射程，不需要回来改这张表。
+    """
+    container = _CONTAINERS.get(module)
+    if container is None:
+        raise EntryEditError(f"这一格不在 agent 可写范围里: {module}")
+    out: Dict[str, Type[BaseModel]] = {}
+    for field_name, field in container.model_fields.items():
+        entry_cls = _list_item_type(field.annotation)
+        if entry_cls is None or not isinstance(entry_cls, type) \
+                or not issubclass(entry_cls, BaseModel):
+            continue
+        declared = entry_cls.model_fields.get("source")
+        if declared is None or declared.annotation is not DataSource:
+            continue
+        out[field_name] = entry_cls
+    if not out:
+        raise EntryEditError(f"{module} 的容器模型里推不出任何条目列表")
+    return out
+
+
+def _list_item_type(annotation: Any) -> Any:
+    """`List[Foo]` → `Foo`，其余 → None。"""
+    origin = getattr(annotation, "__origin__", None)
+    if origin is not list:
+        return None
+    args = getattr(annotation, "__metadata__", None) or getattr(annotation, "__args__", None)
+    if not args:
+        return None
+    first = args[0]
+    return None if first is Ellipsis else first
+
+
+def fill_blank_only(current: Dict[str, Any], incoming: Dict[str, Any],
+                    path: str = "") -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """把 `incoming` 里那些**当前为空**的位置填上，非空的一律不动。
+
+    返回 `(合并后的 dict, 填上的字段路径, 冲突的字段路径)`。
+    **它自己不拒** —— 要不要因为冲突整次不落盘是调用方（`apply_entry_edit`）的决定，
+    这样"部分能补"这一档在测试里才看得见，不会被一句异常糊掉。
+
+    三条递归规则（都在这里，别处不再判）：
+    · 当前**没有**这个键 ⇒ 允许新增（作者没写过这格，谈不上覆盖）。
+    · 当前有且**为空** ⇒ 取 `incoming` 的值（`incoming` 也空则不动，不制造空壳）。
+    · 当前有且**非空** ⇒ 字典继续往里递归；同值算无感；其余全部记成冲突。
+    · 当前有而 `incoming` 没提的键 ⇒ **原样保留**（与第 0 刀那条"读不懂的键不许吃掉"同一条）。
+    """
+    merged: Dict[str, Any] = dict(current)
+    filled: List[str] = []
+    conflicts: List[str] = []
+    for key, want in incoming.items():
+        here = f"{path}{key}"
+        if key not in current:
+            if not is_blank(want):
+                merged[key] = want
+                filled.append(here)
+            continue
+        have = current[key]
+        if is_blank(have):
+            if is_blank(want):
+                continue
+            merged[key] = want
+            filled.append(here)
+            continue
+        if isinstance(have, dict) and isinstance(want, dict):
+            sub, sub_filled, sub_conflicts = fill_blank_only(have, want, f"{here}.")
+            merged[key] = sub
+            filled.extend(sub_filled)
+            conflicts.extend(sub_conflicts)
+            continue
+        if _same(have, want):
+            continue
+        conflicts.append(here)
+    return merged, filled, conflicts
+
+
+def _same(a: Any, b: Any) -> bool:
+    """同值判据（幂等重放不算冲突：作者没填、agent 补过一次、再补一次是同一件事）。"""
+    if isinstance(a, (dict, list)) or isinstance(b, (dict, list)):
+        return _plain(a) == _plain(b)
+    return a == b
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, BaseModel):
+        return value.dict()
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
+
+
+class EditReport:
+    """这一次动了几条、每一条的下落。**回执要说得出没做成的那几件**。"""
+
+    def __init__(self) -> None:
+        self.module = ""
+        self.collection = ""
+        self.created: List[str] = []
+        self.filled: List[Tuple[str, List[str]]] = []
+        self.deleted: List[str] = []
+        self.missing: List[str] = []          # 找不到这一条（fill / delete）
+        self.conflicts: List[Tuple[str, List[str]]] = []   # 作者填过、agent 想改
+        self.not_agent: List[str] = []        # 想删但不是 agent 建的
+        self.system_fields: List[str] = []    # agent 传了系统登记的字段，已按定形忽略
+        #: 这一次**真的改了**内存里的那份吗。整次拒绝时它是 False ——
+        #: 而逐条攒下来的 `filled` / `created` 在拒绝那一支会被清空（见 `apply_entry_edit` 末尾）。
+        #: 这一格曾经说谎：撤掉总闸的变异（m-d7）打进来时，回执同时讲"拒了"与"补了 1 处"，
+        #: 两句都对不上盘上那个"一个字都没动"。一份事实两个家，早晚有人念错的那一个。
+        self.applied = False
+        self.refused = False
+
+    @property
+    def touched(self) -> bool:
+        return self.applied
+
+    def rejection_reason(self) -> Optional[str]:
+        """有冲突 / 有删不动的就返回那一句实话（整次不落盘）。"""
+        if self.conflicts:
+            who, paths = self.conflicts[0]
+            return (f"作者已经填过这些字段，agent 不许改：{who} 的 "
+                    + "、".join(paths[:8])
+                    + (f" 等 {len(paths)} 处" if len(paths) > 8 else ""))
+        if self.not_agent:
+            return ("只能删 agent 自己建的条目（source=agent），这些不是："
+                    + "、".join(self.not_agent[:8]))
+        return None
+
+    def summary(self) -> str:
+        bits = []
+        if self.created:
+            bits.append(
+                f"新建 {len(self.created)} 条（{'、'.join(self.created[:5])}）"
+                "**待作者打标，采纳之前你自己也读不到它们**")
+        if self.filled:
+            n = sum(len(p) for _, p in self.filled)
+            bits.append(f"补空格子 {n} 处（{len(self.filled)} 条）")
+        if self.deleted:
+            bits.append(f"删掉 agent 自己建的 {len(self.deleted)} 条")
+        if self.missing:
+            bits.append(f"没找到 {len(self.missing)} 条（{'、'.join(self.missing[:5])}）")
+        if self.system_fields:
+            bits.append(f"这几个字段由系统登记、你传的没算：{'、'.join(self.system_fields)}")
+        return "；".join(bits) if bits else "一个字都没动"
+
+
+def _reject_invented_keys(entry_cls: Type[BaseModel], row: Dict[str, Any]) -> None:
+    """**agent 不许发明形状**。
+
+    ⚠️ 这一条与第 0 刀那条 `extra='allow'` 不矛盾，两者管的是相反的方向：
+    · 盘上**已有**的模型外键（作者那份 `properties` / `synced_from_l1`）必须原样保住 —— 那是 0a；
+    · agent **新交上来**的模型外键必须当场拒 —— 因为 allow 之后 pydantic 不再报错，
+      它会静静收下 `he_wants`、`reveal_ladder` 这类键，而 N34 那份 12 处读不懂的大纲
+      正是这么长出来的。换句话说：**0a 把"吃掉作者的东西"治好了，同时把"收下列外的东西"
+      变得无声**，这个入口必须把后半截拦在门外，否则等于给那本坏书开了一个正门。
+
+    报错要把必填字段一起端出去：只说"这个键不认"，模型下一轮只会换个键名再猜。
+    """
+    unknown = sorted(set(row) - set(entry_cls.model_fields))
+    if not unknown:
+        return
+    required = [n for n, f in entry_cls.model_fields.items() if f.is_required()]
+    raise EntryEditError(
+        f"{entry_cls.__name__} 没有这些字段，不能收：{'、'.join(unknown)}\n"
+        f"  这一格的合法字段：{'、'.join(sorted(entry_cls.model_fields))}\n"
+        f"  其中必填：{'、'.join(required)}\n"
+        "  作者资产是**读得回来才算写成功**的：写一个系统不认的键，作者看到的就是一份读不懂的文件。"
+    )
+
+
+def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str,
+                     entries: List[Dict[str, Any]]) -> EditReport:
+    """在一次已加载的圣经实例上做条目级动作（作者写的通路 `adopt_candidates` 同形）。
+
+    ⚠️ 只改**内存里那份**并返回回执；落盘由调用方走 `save_module(module, origin=agent_write)`
+    —— 陈旧副本 409、读不懂 409、覆盖前落基线，这三道都住在 `save_module` 里，
+    这一层一份都不许自己实现（那会长出第二条绕过防线的写通路）。
+    """
+    report = EditReport()
+    report.module, report.collection = module, collection
+
+    collections = entry_collections(module)
+    if collection not in collections:
+        raise EntryEditError(
+            f"{module} 里没有 {collection} 这一格；可写的条目格：" + "、".join(sorted(collections))
+        )
+    entry_cls = collections[collection]
+    id_field = identity_field(entry_cls)
+    container = getattr(world_bible, module)
+    items: List[BaseModel] = getattr(container, collection)
+
+    # `known` 认**全量**（含待采纳那几条）：否则 agent 每轮都"没找到同名条目"⇒ 再建一条，
+    # 作者一开面板看到的是他自己书里冒出三份重复建议 —— 那正是 N1 防撞名要挡的形状。
+    known = {normalize_name(getattr(e, id_field, "")) for e in items}
+    # `by_id` 只索引**作者已采纳**的那些（agent 视角，判据只有一个产地：`models.is_adopted`）。
+    # ⇒ fill / delete 找不到的那一条会落进 `missing`，回执说的是实话而不是"作者没填"。
+    by_id: Dict[str, int] = {}
+    for index, item in enumerate(items):
+        key = normalize_name(getattr(item, id_field, ""))
+        if is_adopted(item):
+            by_id.setdefault(key, index)
+
+    payload: List[BaseModel] = []
+    replaces: Dict[int, BaseModel] = {}
+    drops: List[int] = []
+
+    for raw in entries:
+        if not isinstance(raw, dict):
+            raise EntryEditError(f"entries 的每一项必须是对象，收到 {type(raw).__name__}")
+        row = dict(raw)
+        named = str(row.get(id_field) or row.get("id") or "?").strip()
+
+        if action == "create":
+            if normalize_name(named) in known:
+                raise EntryEditError(
+                    f"已经有一条叫「{named}」的{collection}条目；agent 不许替作者合并或覆盖，"
+                    f"要补它的空格就用 action=fill。"
+                    f"（也可能那一条是**你自己之前提的、作者还没打标** —— 那种条目你读不到，"
+                    f"要作者先在面板上采纳它，别反复新建。）")
+            stripped = [f for f in SYSTEM_FIELDS if f in row]
+            for field in stripped:
+                row.pop(field, None)
+                if field not in report.system_fields:
+                    report.system_fields.append(field)
+            _reject_invented_keys(entry_cls, row)
+            try:
+                # `adoption` 由这一层赋，**不是**由调用方交上来的值决定（见 SYSTEM_FIELDS 那段：
+                # 让它穿过就是自批后门）。作者定形：agent 建的要先打标才允许它自己再读到。
+                item = entry_cls(**row, source=DataSource.AGENT, adoption=AdoptionState.PENDING)
+            except ValidationError as e:
+                raise EntryEditError(_schema_text(e, entry_cls)) from e
+            payload.append(item)
+            known.add(normalize_name(getattr(item, id_field)))
+            report.created.append(str(getattr(item, id_field)))
+            continue
+
+        index = by_id.get(normalize_name(named))
+        if index is None:
+            report.missing.append(named)
+            continue
+        current = items[index]
+
+        if action == "delete":
+            if getattr(current, "source", None) != DataSource.AGENT:
+                report.not_agent.append(named)
+                continue
+            drops.append(index)
+            report.deleted.append(named)
+            continue
+
+        if action != "fill":
+            raise EntryEditError(f"未知的 action: {action}（可用：create / fill / delete）")
+
+        stripped = [f for f in SYSTEM_FIELDS if f in row]
+        for field in stripped:
+            row.pop(field, None)
+            if field not in report.system_fields:
+                report.system_fields.append(field)
+        _reject_invented_keys(entry_cls, row)      # 只看模型**交上来的**键，盘上那份的 extras 合法
+        merged, filled, conflicts = fill_blank_only(_plain(current), row)
+        if conflicts:
+            report.conflicts.append((named, conflicts))
+            continue
+        if not filled:
+            report.missing.append(f"{named}（没有可补的空格）")
+            continue
+        try:
+            replaces[index] = entry_cls(**merged)
+        except ValidationError as e:
+            raise EntryEditError(_schema_text(e, entry_cls)) from e
+        report.filled.append((named, filled))
+
+    if report.conflicts or report.not_agent:
+        # 整次不落盘（作者定形「整次拒绝，报出冲突字段」）。
+        # 回执也必须改成"什么都没做" —— 否则它一边说拒了、一边列着"补了 2 处"，
+        # 而调用方（工具、呈现层）读的是这两份里的哪一份，全看谁排在前面。
+        report.refused = True
+        report.created.clear()
+        report.filled.clear()
+        report.deleted.clear()
+        return report
+
+    if replaces:
+        for index, item in replaces.items():
+            items[index] = item
+    if drops:
+        keep = {i for i in range(len(items)) if i not in set(drops)}
+        setattr(container, collection, [items[i] for i in sorted(keep)])
+    if payload:
+        items.extend(payload)
+    report.applied = bool(replaces or drops or payload)
+    return report
+
+
+def _schema_text(error: ValidationError, entry_cls: Type[BaseModel]) -> str:
+    """把 pydantic 的话翻成人话，并把**这一格要求的字段**端给模型。
+
+    N34 记的正是这一步缺失的后果：模型手上没有一个把 schema 端给它的入口，
+    于是自己编一套形状、编完自己读不回来。
+    """
+    lines = [f"{entry_cls.__name__} 的形状不对："]
+    for err in error.errors()[:8]:
+        where = ".".join(str(p) for p in err.get("loc", ())) or "?"
+        lines.append(f"  - {where}: {err.get('msg')}")
+    required = [n for n, f in entry_cls.model_fields.items() if f.is_required()]
+    lines.append("  必填字段：" + "、".join(required))
+    return "\n".join(lines)

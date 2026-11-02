@@ -13,6 +13,7 @@ from typing import Optional, Tuple
 
 from app.tools.base import Tool, ToolParameter, ToolResult, ParameterType, ToolCategory, RiskLevel
 from app.core.logging_config import get_logger
+from app.services.world_bible.assets import ASSET_WRITE_NOTE
 
 logger = get_logger(__name__)
 
@@ -24,6 +25,16 @@ class BaselineUnavailable(RuntimeError):
     长得一模一样，而丢掉的是不可逆的损失（上线三问第一条）。模型收到一句实话、
     这次改动没发生，好过改动成功而历史没了。定义放在这里（不是 `assets.py`），
     因为它是**写盘工具之间**的约定：`json_edit` 也抛同一个类型，三处写盘点一套话术。
+    """
+
+
+class AdoptionRejected(RuntimeError):
+    """agent 经通用写盘口把**未经作者打标**的条目写成已采纳 —— 这次落盘必须中止。
+
+    与 `BaselineUnavailable` 同一套约定（同一个文件、同一处捕获），因为它是同一族的
+    事：三处写盘点（`write_file` / `edit_file` / `json_edit`）共用一条判据，
+    一处拦得住而两处拦不住，等于给 agent 留了一个入口。
+    判据本体在 `services/world_bible/assets.py::adoption_flip_reason`。
     """
 
 
@@ -188,6 +199,29 @@ def _asset_baseline_before_overwrite(
             "请先确认磁盘可写，再重试这次修改。"
         ) from e
     return name or ""
+
+
+def _asset_adoption_guard(
+    project_path: Path, resolved: Path, old_text: str, new_text: str, display: str
+) -> None:
+    """通用写盘口改作者资产时，**不许顺手把未打标的条目写成已采纳**。会就抛。
+
+    为什么这道防线在这儿而不是只在 `edit_world_bible` 里：那个工具有自己的字段白名单
+    （`fill.SYSTEM_FIELDS` 把 `adoption` 挡在门外），而 `write_file` / `edit_file` /
+    `json_edit` 是**整份文本级**的口子 —— 它们能写盘上任何一格。只封一条路，
+    模型换一条路就绕过去了；而且模型真的会去走那些口子（2026-10-30 现跑：作者那 3 条
+    主会话的 282 次读写调用里，15 次打在 `.novelai/.../l1_index` 上且全部 `success=True`
+    —— 射程内没有一条资产，但那个伸手的方向是清楚的）。
+
+    位置在**任何副作用之前**（契约 35）：被拒的这次写入连基线都不该留 —— 留一份基线
+    等于在 `.history` 里记一笔"AI 改过这一格"，而它一个字都没改；那种假记录会让
+    改动卡上多出一条没人做过的事，比不拦更糟。
+    """
+    from app.services.world_bible.assets import adoption_flip_reason
+
+    reason = adoption_flip_reason(project_path, resolved, old_text, new_text)
+    if reason:
+        raise AdoptionRejected(f"未改动 {display}：{reason}")
 
 
 def _note_nonchapter_change(
@@ -457,6 +491,68 @@ def _refs_write_guard(file_path: str) -> Optional[str]:
     if _resolve_refs_path(file_path) is not None:
         return REFS_READONLY_REASON
     return None
+
+
+#: 「派生层只可由正文重算」这句话的产地。以前只有 `json_edit` 拦得住
+#: （`json_edit_tool._protected_write_reason`），`write_file`/`edit_file` 实测改得动
+#: `.novelai/indexes/l1_index/*.json` 与 `.novelai/chapters.json`，都回 success=True。
+#: 危害不是"盘上多了脏文件"：账本、图谱、圣经候选都是 L1 的投影，
+#: 手改那一格 `story_state.characters`，`read_story_state` 立刻把它当真（实测角色 10→11）
+#: —— **一次工具调用就能造出一条作者从没写过的剧情**，而模型接下来是照着它写的。
+#: 与 `REFS_READONLY_REASON` 同一条律：一句话三个写盘点共用，不许有两套话术。
+INDEXES_READONLY_REASON = (
+    "indexes/ 下全是**派生索引**，只能由章节正文重新提取生成，工具不能直接改。"
+    "要改剧情请改章节正文，然后调 extract_chapter_l1 重建这一章的索引"
+    "（正文写盘本身就会自动调度一次刷新）。"
+)
+CHAPTERS_MANIFEST_READONLY_REASON = (
+    "chapters.json 是章节顺序与编号发放的唯一入口，工具不许直接写。"
+    "新建用 create_chapter（它发号）、调整顺序用 move_chapter、删除走章节删除接口 —— "
+    "绕过它写文件能把已用过的编号塞回去，「编号永不复用」这条身份前提就破了。"
+)
+
+
+def _derived_write_guard(resolved: Path, project_path: Path) -> Optional[str]:
+    """这个文件是派生工件 / 章节清单吗？是 ⇒ 返回拒写的理由，否则 None。
+
+    判据是"落在哪个目录下 / 是不是那个文件"（与 `StorageConfig.get_indexes_dir`、
+    `get_chapters_manifest_path` 比），不是路径字符串里含不含 `indexes` —— 后者在作品名
+    本身带这几个字时会误判，也与 `_chapter_write_gate` 那套"按身份判、不按名字猜"的立场相反。
+
+    ⚠️ 必须在 `mkdir` 与任何写盘动作**之前**判（与 `_refs_write_guard` 同一位置理由）；
+    两个锚都取 `create=False` —— 一道拦写的闸门自己不许先把目录建出来。
+    """
+    from app.services.summary.storage_config import StorageConfig
+
+    root = Path(project_path).resolve()
+    indexes_dir = StorageConfig.get_indexes_dir(root, create=False).resolve()
+    try:
+        resolved.relative_to(indexes_dir)
+    except ValueError:
+        pass
+    else:
+        return INDEXES_READONLY_REASON
+
+    manifest = StorageConfig.get_chapters_manifest_path(root, create=False).resolve()
+    if resolved == manifest:
+        return CHAPTERS_MANIFEST_READONLY_REASON
+    return None
+
+
+def _write_boundary_guard(project_path: Path, file_path: str, resolved: Path) -> Optional[str]:
+    """每个写盘动作都要问一次的那道边界：这个路径工具写得吗？写不得 ⇒ 返回理由。
+
+    分成两支是两件不同的事，共用同一个入口才只有一个产地：
+    · `refs/`·`rules/` 是**所有作品共享的安装目录**（判前缀，判在 mkdir 之前）；
+    · `.novelai/indexes/**` 与 `chapters.json` 是**这一本书的派生层与身份表**
+      （判目录归属，必须判在 exists() 之前 —— 对受保护的路径回一句"文件不存在"，
+       模型会当成"那我先建一个"或换个名字再试，而"只能由正文重算"这句话才终结这个问题）。
+
+    ⚠️ 三个写盘点（`write_file`、`edit_file`、`json_edit`）**各调一次、只调这一处**。
+    上一口刚立的那条律在这里同样成立：一句话分给两个人说，就会有第三个人忘了说
+    —— 实测改造前 `json_edit` 拦得住而另两个直接改得动，且改了之后账本当真。
+    """
+    return _refs_write_guard(file_path) or _derived_write_guard(resolved, project_path)
 
 
 def _craft_loading_reminder(chapter_no: Optional[int], *, writing_chapter: bool) -> str:
@@ -978,8 +1074,9 @@ async def _write_file_fn(
     try:
         resolved = _resolve_safe_path(project_path, file_path)
 
-        # 🔥 后端知识库只读：必须在这之后第一件事 —— 下面的 mkdir 会先在安装目录里建目录
-        reason = _refs_write_guard(file_path)
+        # 🔥 写边界（知识库只读 + 派生层只可由正文重算）：必须在这之后第一件事
+        #    —— 下面的 mkdir 会先在安装目录/派生目录里建出目录来
+        reason = _write_boundary_guard(project_path, file_path, resolved)
         if reason is not None:
             return ToolResult(success=False, error=reason)
 
@@ -1023,14 +1120,19 @@ async def _write_file_fn(
                 turn_seq=turn_seq,
             )
 
+        # 🔥 采纳态防线：agent 不能经这个口子把自己提的建议改成"作者已采纳"。
+        # 判在基线之前 —— 被拒的这次写入不该在 `.history` 里留下一笔"AI 改过这一格"。
         # 🔥 作者资产基线：AI 整份盖掉大纲/设定之前，盘上那一份先变成可复原的基线。
         # 位置在审阅闸门之后（被拒绝的改动不该吃掉一个基线名额）、原子写入之前
         # （存不下就中止这次覆盖 —— 与章节侧对 save_version 同一立场）。
         try:
+            _asset_adoption_guard(
+                project_path, resolved, old_content, content, file_path
+            )
             baseline = _asset_baseline_before_overwrite(
                 project_path, resolved, file_path
             )
-        except BaselineUnavailable as e:
+        except (AdoptionRejected, BaselineUnavailable) as e:
             return ToolResult(success=False, error=str(e))
 
         # 🔥 原子写入：先写临时文件再 os.replace，防止写一半崩溃损坏文件
@@ -1163,6 +1265,7 @@ write_file_tool = Tool(
         "**新建章节不要用本工具**：chapters/ 下只能写已登记的章节，新章一律用 "
         "create_chapter —— 编号由 chapters.json 发放，文件名由「编号+标题」投影，"
         "自己拼名字要么写出索引认不出的孤儿文件，要么撞掉别人那一章的正文。"
+        "\n" + ASSET_WRITE_NOTE
     ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,
@@ -1388,13 +1491,18 @@ async def _apply_edit(
             turn_seq=turn_seq,
         )
 
+    # 🔥 采纳态防线：局部编辑同样能改到那一格（往回收 `approved` → `pending` 不算越权，
+    # 反过来把未打标的写成已采纳才是）。判在基线之前，理由同 `write_file`。
     # 🔥 作者资产基线：局部编辑同样会把盘上那一份换掉，落盘前先存基线。
     # 存不下就中止这次编辑（与 write_file、章节侧对 save_version 同一立场）。
     try:
+        _asset_adoption_guard(
+            project_path, resolved, original_content, new_content, file_path
+        )
         baseline = _asset_baseline_before_overwrite(
             project_path, resolved, file_path
         )
-    except BaselineUnavailable as e:
+    except (AdoptionRejected, BaselineUnavailable) as e:
         return ToolResult(success=False, error=str(e))
 
     # 原子写入
@@ -1492,10 +1600,10 @@ async def _edit_file_fn(
     try:
         resolved = _resolve_safe_path(project_path, file_path)
 
-        # 🔥 后端知识库只读（与 write_file 同一句产地）。判在 exists() **之前**：
+        # 🔥 写边界（与 write_file 同一句产地）。判在 exists() **之前**：
         # 对受保护的路径回一句"文件不存在"，模型会当成"那我先建一个"或换个名字再试，
-        # 而"只能读不能改"这句话才终结这个问题。
-        reason = _refs_write_guard(file_path)
+        # 而"只能读不能改 / 只能由正文重算"这句话才终结这个问题。
+        reason = _write_boundary_guard(project_path, file_path, resolved)
         if reason is not None:
             return ToolResult(success=False, error=reason)
 
@@ -1739,6 +1847,7 @@ edit_file_tool = Tool(
         "old_string 必须唯一匹配；空白字符（空格/空行）与磁盘不完全一致时会自动归一化匹配，"
         "但 old_string 越长越容易多处匹配，建议用含独特标点（句号/逗号/引号）的 1-2 句短锚点。"
         "new_string 必须与 old_string 不同；若文本无需修改，请不要调用本工具。比 write_file 更高效、更安全。"
+        "\n" + ASSET_WRITE_NOTE
     ),
     category=ToolCategory.MUTATE,
     risk_level=RiskLevel.MEDIUM,

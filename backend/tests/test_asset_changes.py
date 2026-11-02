@@ -39,6 +39,8 @@ from app.services.world_bible.assets import (
     _RELATIVE_WB,
     asset_module_for,
     module_from_relative_path,
+    target_for,
+    target_from_relative_path,
 )
 from app.services.world_bible.changes import (
     NET_MODIFIED,
@@ -132,20 +134,55 @@ def test_the_relative_prefix_is_the_real_getters_shape(tmp_path):
 
 
 def test_both_entries_agree_on_every_shape(tmp_path):
-    """绝对路径入口（写侧防线用）与相对路径入口（投影与卡用）必须给同一个答案。"""
+    """绝对路径入口（写侧防线用）与相对路径入口（投影与卡用）必须给同一个答案。
+
+    对账的是**落点本体** `target_from_relative_path` ↔ `target_for`（射程扩到手稿之后，
+    这两条才是真在判的那一条）；模块名那一档（`module_from_relative_path` ↔
+    `asset_module_for`）现在只是它的一个投影，一并核，投影错也当场红。
+    """
     book = tmp_path / "book"
     for relative in (
         ".novelai/world_bible/outline.json",
         ".novelai/world_bible/characters.json",
+        ".novelai/world_bible/story_outline.md",      # 手稿：认落点，不认模块
         ".novelai/world_bible/outline_v2.json",
         ".novelai/world_bible/outline.json.bak",
         ".novelai/world_bible/.history/outline_1_agent_write.json",
+        ".novelai/world_bible/.history/story_outline_1_agent_write.md",
         ".novelai/world_bible/draft/outline.json",
+        ".novelai/world_bible/draft/notes.md",
         ".novelai/creation/outline.json",
         "追踪/上下文.md",
         ".novelai/config/project.json",
     ):
+        assert target_from_relative_path(relative) == target_for(book, book / relative), relative
         assert module_from_relative_path(relative) == asset_module_for(book, book / relative), relative
+
+
+def test_the_module_name_is_a_projection_of_the_target_not_a_second_judgement():
+    """`module_from_relative_path` 必须是 target 的**投影**，不是第二条判据。
+
+    射程从"五个 json"扩到"json + 那一层的手稿"时，最容易走的错路是照原样再写一条
+    `md_from_relative_path`，两边各判各的 —— 那就会长出"写侧给手稿落了底，而卡不认"
+    这种两边都"没错"的裂缝。这条钉住：凡是 target 认的 json，模块名必须等于它的 stem；
+    凡 target 不认的，模块名也必不认。手稿则**只**有落点、没有模块名（那需要一个归属判断）。
+    """
+    for relative in (
+        ".novelai/world_bible/outline.json",
+        ".novelai/world_bible/characters.json",
+        ".novelai/world_bible/outline_v2.json",
+        ".novelai/world_bible/story_outline.md",
+        ".novelai/world_bible/outline_notes.md",
+        "追踪/上下文.md",
+    ):
+        target = target_from_relative_path(relative)
+        module = module_from_relative_path(relative)
+        if target is None:
+            assert module is None, f"target 不认而模块认：{relative}"
+        elif target.endswith(".json"):
+            assert module == Path(target).stem, f"投影与本体分家：{relative} -> {module}"
+        else:
+            assert module is None, f"手稿被安上了模块名（那是归属判断）：{relative}"
 
 
 def test_the_range_judgement_has_exactly_the_declared_consumers():
@@ -153,7 +190,12 @@ def test_the_range_judgement_has_exactly_the_declared_consumers():
 
     再多一处**自己写一份**"什么算大纲文件"，就是刀 1 那条判据防的病复发：
     写侧、投影、卡三处各认各的，作者迟早看见"卡说有改动、点开什么都没有"。
-    `assets.py` 自己那一处是绝对路径入口的**换算**（换算完也走这条本体），不算第三个判据。
+
+    射程现在有两个入口，各点名各的：
+    · `target_from_relative_path`（吃作品内相对路径）—— 事件流与卡拿到的就是相对路径；
+    · `target_from_name`（吃模块名或文件名）—— 写侧防线与两个读回口用它做归一。
+    `assets.py` 自己那几处是本体的**内部投影**（`module_from_relative_path` 与
+    绝对路径入口 `target_for` 都往下走同一条），不算第二个判据。
     """
     def calls(marker: str, definition: str) -> dict:
         found = {}
@@ -164,13 +206,23 @@ def test_the_range_judgement_has_exactly_the_declared_consumers():
                 found[str(py.relative_to(APP))] = n
         return found
 
-    where = calls("module_from_relative_path(", "def module_from_relative_path(")
-    assert set(where) == {
-        "services/world_bible/assets.py",      # 绝对路径入口的换算
+    relative_entries = calls("target_from_relative_path(", "def target_from_relative_path(")
+    assert set(relative_entries) == {
+        "services/world_bible/assets.py",      # 内部投影 + 绝对路径入口的换算
         "langgraph_agent/transcript.py",       # 计数（卡的出现判据）
         "services/world_bible/changes.py",     # 清单（卡的内容）
-    }, where
-    assert where["services/world_bible/assets.py"] == 1, "换算入口长出了第二处"
+    }, relative_entries
+
+    name_entries = calls("target_from_name(", "def target_from_name(")
+    assert set(name_entries) == {
+        "services/world_bible/storage.py",     # 落基线 + 读回 diff（两处共用一个归一）
+        "tools/atomic/asset_diff_tool.py",     # 模型侧读回口
+        "api/endpoints/project.py",            # 界面侧读回口
+    }, name_entries
+
+    # 反向自核：旧的模块判据不许还有人偷偷在判射程（它现在只是投影）
+    stale = calls("module_from_relative_path(", "def module_from_relative_path(")
+    assert not stale, f"射程判据长回了旧入口：{stale}"
 
 
 # ═══════════════════════ C：按轮聚合 ═══════════════════════
@@ -233,7 +285,7 @@ def test_a_brand_new_asset_is_listed_as_created(work):
         EventType.TURN_START, EventType.NONCHAPTER_WRITE
     ]
     row = describe_asset_changes(work, SESSION, [1]).changes[0]
-    assert (row.net, row.baseline, row.label) == (NET_NO_BEFORE, None, "人物")
+    assert (row.net, row.baseline, row.label) == (NET_NO_BEFORE, None, "角色")
 
 
 def test_a_write_recorded_before_the_defense_is_not_claimed_as_created(work):
@@ -466,6 +518,67 @@ def test_the_model_lane_never_blends_the_kinds_of_nothing(work):
     assert "在这套留档机制里没有基线" not in gone.message
 
 
+def test_the_model_lane_can_read_a_manuscript_too(work):
+    """模型侧必须也认手稿那个落点 —— 写侧留了底而这一侧读不回来，就是"有备份没人认"。
+
+    这条与界面那张卡不重复：它们走的是同一个 `baseline_diff`，但**入口的归一**
+    （`target_from_name`）是两处各有一套的。把这里退回"只认五个模块名"，
+    界面上的卡仍然列着手稿那一行（`changes.py` 有它自己的判据），而模型问一句
+    "我改了什么"会得到一句"未知的作者资产"—— 两边各对一半，谁都不红。
+    """
+    from app.tools.atomic.asset_diff_tool import _read_asset_version_diff_fn
+
+    manuscript = work / WB / "story_outline.md"
+    manuscript.parent.mkdir(parents=True, exist_ok=True)
+    manuscript.write_text("# 作者的原稿\n\n第一版：六卷因果链。\n", "utf-8")
+
+    log = _log(work)
+    set_current_event_log(log)
+    try:
+        log.record_turn_start("把手稿重编一版")
+        result = asyncio.run(_write_file_fn(
+            file_path=f"{WB}/story_outline.md", content="# 作者的原稿\n\n第二版：AI 收成三卷。\n"))
+        assert result.success, result.error
+    finally:
+        set_current_event_log(None)
+
+    read = asyncio.run(_read_asset_version_diff_fn(module="story_outline.md"))
+    assert read.success, read.error
+    assert "六卷因果链" in read.message and "收成三卷" in read.message, read.message
+    assert read.data["baseline"].endswith("_agent_write.md"), read.data["baseline"]
+
+    # 认错名字的模型要能看见手稿这一档，否则它只会反复试五个模块名
+    wrong = asyncio.run(_read_asset_version_diff_fn(module="story_outline"))
+    assert not wrong.success and "story_outline.md" in wrong.error, wrong.error
+
+
+def test_the_card_endpoint_accepts_a_manuscript_name(work):
+    """界面那个取差异的地址也必须认手稿 —— 它与模型车道共用取数口，但**白名单各写各的**。
+
+    这一格以前是手写的 `module not in ASSET_MODULES`：写侧给手稿落了底，
+    这个读口回一句 400，作者点开"看改了什么"什么也看不到。
+    它是"留了底但那份底没人认"在界面上的那一半，与上一条各守一个入口。
+    """
+    from fastapi import HTTPException
+
+    from app.api.endpoints.project import get_asset_change_diff
+
+    manuscript = work / WB / "story_outline.md"
+    manuscript.parent.mkdir(parents=True, exist_ok=True)
+    manuscript.write_text("# 作者的原稿\n\n第一版：六卷因果链。\n", "utf-8")
+    asyncio.run(_write_file_fn(
+        file_path=f"{WB}/story_outline.md", content="# 作者的原稿\n\n第二版：AI 收成三卷。\n"))
+
+    out = asyncio.run(get_asset_change_diff(module="story_outline.md", baseline=None))
+    assert out["success"] and "六卷因果链" in out["diff"], out
+    assert out["baseline"].endswith("_agent_write.md"), out["baseline"]
+
+    # 射程之外仍在入口就拒（这条不是给 md 开的后门）
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(get_asset_change_diff(module="tracking/上下文.md", baseline=None))
+    assert caught.value.status_code == 400, caught.value.status_code
+
+
 def test_the_projection_count_and_the_card_agree_on_the_range(work):
     """"要不要画这张卡"（投影现数）与"卡上列了哪几行"必须认同一条射程。
 
@@ -479,6 +592,10 @@ def test_the_projection_count_and_the_card_agree_on_the_range(work):
         (f"{WB}/outline.json", "write_file", "outline_x_agent_write.json"),
         ("追踪/上下文.md", "write_file", ""),
         (f"{WB}/worldbuilding.json", "json_edit", "worldbuilding_y_agent_write.json"),
+        # 手稿也在这一条判据的射程里（作者定形：md 纳入作者资产射程）。
+        # 把它放进**同一批**事件而不是单开一条测试，是因为这条测的是"两侧认不认同一条射程"：
+        # 任何一侧单独退回 `module_from_relative_path`（只认五个 json）就当场分家。
+        (f"{WB}/story_outline.md", "edit_file", "story_outline_z_agent_write.md"),
     ):
         log.append(
             EventType.NONCHAPTER_WRITE,
@@ -488,8 +605,32 @@ def test_the_projection_count_and_the_card_agree_on_the_range(work):
 
     turn = transcript.fold(log.read_all()).turns[0]
     rows = describe_asset_changes(work, SESSION, [1]).changes
-    assert turn.counts["asset_writes"] == len(rows) == 2, (turn.counts, rows)
-    assert [r.label for r in rows] == ["大纲", "设定"]
+    assert turn.counts["asset_writes"] == len(rows) == 3, (turn.counts, rows)
+    # 手稿没有中文名，卡上就报它的文件名 —— 那一档归属（"这份算不算一份设定"）不是这张卡定的
+    assert [r.label for r in rows] == ["大纲", "设定", "story_outline.md"], rows
+
+
+def test_two_manuscripts_never_merge_into_one_row(work):
+    """两份不同的手稿在卡上必须各成一行。
+
+    `changes.py` 里那行注释承诺的就是这件事（"作者看到'大纲改过 3 次'，而那 3 次里
+    两次改的是另一份文件"）。键如果取成中文名或对作者说一句归属话，两张手稿就会并成一行 ——
+    那张卡从此说的每一行都不再可核。
+    """
+    log = _log(work)
+    log.append(EventType.TURN_START, {"turn": 1})
+    for path, step in ((f"{WB}/story_outline.md", 2), (f"{WB}/tech_base_v3.md", 3)):
+        for _ in range(2):
+            log.append(
+                EventType.NONCHAPTER_WRITE,
+                {"path": path, "tool": "write_file", "operation": "",
+                 "baseline": f"{Path(path).stem}_x_agent_write.md", "turn": 1, "step": step},
+            )
+
+    rows = describe_asset_changes(work, SESSION, [1]).changes
+    assert [r.module for r in rows] == ["story_outline", "tech_base_v3"], rows
+    assert [r.writes for r in rows] == [2, 2], rows
+    assert [r.label for r in rows] == ["story_outline.md", "tech_base_v3.md"], rows
 
 
 def _urls_the_card_calls() -> list:
