@@ -375,3 +375,165 @@ def test_the_fact_and_the_sentence_have_one_producer_each():
                 sentence_sites.add(rel)
     assert fact_sites == {"services/world_bible/storage.py"}, fact_sites
     assert sentence_sites == {"services/world_bible/manager.py"}, sentence_sites
+
+
+# ═══════════════════════ P：无损投影（launch-checklist ④ 那一格） ═══════════════════════
+#
+# 这一格 2026-10-22 就登记了，当年押后的理由是（`launch-checklist.md:266-268` 原文）：
+# 「它要的是"模型容得下"或"迁移作者数据"，而这两条都要求先回答**数据形状分歧**
+# （AI 发明的 no/name/what_happens vs 模型的三层 volumes/arcs/plot_points）
+# ⇒ 归刀 3 的大纲面板那一格一起做，不在这里顺手做。」
+#
+# 2026-10-29 实测推翻了那个耦合：`extra='allow'` 与形状分歧**正交**。
+# 它让模型不认识的键原样进出，而**必填缺失该抛还是抛** —— 下面的
+# `test_allow_does_not_rescue_a_missing_required_field` 钉住这一半，
+# 凭的就是那件证物（真书 6 卷缺 id/title，加 allow 之后依旧 12 处读不懂）。
+#
+# ⚠️ 落这一组判据之前，我先被自己的工具骗过一次：拿 `python /tmp/probe.py` 跑探针，
+# `sys.path[0]` 是**脚本目录**而不是 cwd，于是它 import 到的是真仓库那份 pristine 模型，
+# 两次"对照"量的其实是同一份代码，报出来的差异是假的。判据必须跑在被测对象上才算尺子
+# （契约 37 那句「读不到被测对象的尺子比没有尺子更糟」，第四次兑现，这次是加载路径这一层）。
+
+#: 逐键抄自真书《吞噬星空》`worldbuilding.concepts[0]`（2026-10-29 只读探测）。
+#: ⚠️ 那两个模型外的键**不是垃圾**：`properties.importance = 10` 是作者给这条设定定的重要性，
+#: 而模型自己的 `importance` 默认 5。`extra='ignore'` 的现行为（实测）是：删掉装真值的那个键，
+#: 再写进一个 5 —— 于是"作者说 10、系统报 5"连一点痕迹都不留。契约 30 那一族的现成标本。
+PARASITE_CONCEPT = {
+    "id": "91cb86",
+    "name": "五心向天修炼法",
+    "category": "能力系统",
+    "description": "地球上唯一一种修炼基因原能的方法，通过五心向天吸收宇宙能量。",
+    "properties": {"importance": 10, "source_chapters": [12]},
+    "source": "user",
+    "created_at": "2026-08-28 17:52:38.572384",
+    "updated_at": "2026-08-28 17:52:38.572390",
+    "synced_from_l1": False,
+}
+
+
+def _write_json(root, name, doc):
+    target = root / WB / name
+    target.write_text(_dump(doc), encoding="utf-8")
+    return target
+
+
+def test_a_routine_save_keeps_the_keys_the_model_does_not_know(work):
+    """④ 的本体：改一个字段点一次保存，不许顺手删掉我们不认识的键。
+
+    这条必须是**走真通路**的（`save_module` → `storage.save_worldbuilding`），
+    不是拿 `model_dump()` 比字典：丢键这件事发生在落盘那一步，而落盘那一步还有
+    `default=str` 与 `.dict()` 这些形状，只比内存会把"其实没跑到"演成绿。
+    """
+    target = _write_json(work, "worldbuilding.json", {"concepts": [PARASITE_CONCEPT]})
+
+    manager = WorldBibleManager.get_instance(work)
+    manager.worldbuilding.concepts[0].description = "作者自己补了一句"
+    manager.save_module("worldbuilding")
+
+    after = json.loads(target.read_text(encoding="utf-8"))["concepts"][0]
+    # 正例锚：作者的改动确实落盘了。没有这一句，"整条根本没写"也能让上面两行看起来是绿的
+    assert after["description"] == "作者自己补了一句", "这次保存压根没落盘，下面两句都是空话"
+    assert after["properties"] == {"importance": 10, "source_chapters": [12]}, (
+        f"模型不认识的 `properties` 被这次保存删掉了：{sorted(after)}"
+    )
+    assert after["synced_from_l1"] is False, "同上，`synced_from_l1` 被删了"
+
+
+def test_the_no_loss_promise_holds_one_level_deeper_too(work):
+    """`allow` 是**逐类**挂的 ⇒ 漏一层，那一层底下就是个洞，而顶层判据照样绿。
+
+    这条是上一条的深度版本：寄生键藏在 `basic_info` 里面（`Character.basic_info`
+    是嵌套模型，不是 `Character` 自己的字段）。只给顶层分区模型挂 allow 的实现，
+    在这一条上必须红 —— 否则"六个分区都保住了"这句话是假的。
+    """
+    doc = {"characters": [{
+        "id": "k1", "name": "季杳",
+        "basic_info": {"age": 18, "handwritten_note": "作者在界面外自己加的一格"},
+    }]}
+    target = _write_json(work, "characters.json", doc)
+
+    manager = WorldBibleManager.get_instance(work)
+    manager.characters.characters[0].name = "季杳"      # 动一个模型认识的字段
+    manager.save_module("characters")
+
+    after = json.loads(target.read_text(encoding="utf-8"))["characters"][0]
+    assert after["basic_info"].get("handwritten_note") == "作者在界面外自己加的一格", (
+        f"嵌套层的模型外键被吃掉了：{after['basic_info']}"
+    )
+
+
+def test_parasite_keys_never_reach_the_resident_section(work, monkeypatch):
+    """`allow` 只保证「不删」，**不保证「念」**。
+
+    这一条防的是一个很好走的滑坡：既然"什么键都留得下"，下一步就有人把它念给模型。
+    寄生键不许进常驻段（每轮都付），也不许改变判态 —— 否则一本只有外壳的书会
+    因为寄生键的存在被报成"作者有内容了"（契约 30 那句"空壳不算内容"的反面）。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+    from app.services.world_bible.readiness import read_foundations
+
+    _write_json(work, "worldbuilding.json", {"concepts": [PARASITE_CONCEPT]})
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    text = foundation_section({"core": {}})
+    assert "source_chapters" not in text and "synced_from_l1" not in text, (
+        "模型外的寄生键被念进了每轮都付的常驻段"
+    )
+    partition = read_foundations(work).of("worldbuilding")
+    assert partition.counts == {
+        "power_systems": 0, "locations": 0, "organizations": 0, "concepts": 1,
+    }, f"判态被寄生键污染：{partition.counts}"
+
+
+def test_allow_does_not_rescue_a_missing_required_field(work):
+    """证物形状加 allow 之后**依旧** 12 处读不懂 —— 这条守的是那句真话。
+
+    拦的是一种很自然的走法：有人为了让那本真书的大纲"读得懂"，
+    顺手把 extra 调松（或把必填去掉）。那样常驻段那句
+    「这份文件我们读不懂，不许据此说作者没写」会翻成「还没有一条内容」——
+    一句假话，而它对面正是作者攒了多年的 6 卷。
+    """
+    _write_outline(work, AGENT_INVENTED_OUTLINE)
+
+    err = WorldBibleStorage(work).read_error("outline")
+    assert err is not None, "必填缺失被 extra 的宽松配置放过了：证物那一格已经不再报错"
+    assert "12" in err.reason, f"下落还在，但话术漂了：{err.reason}"
+
+
+def test_the_allow_policy_has_exactly_one_home():
+    """`extra` 这条配置只准有一个产地：`AssetModel`。
+
+    写成 AST 而不是文本搜索（契约 31/35 同一条律，理由也一样）：docstring 里谈
+    `extra='ignore'` 是正当的（本仓的规矩是把理由写在代码旁边），文本封条会逼人
+    为了过测去删注释。这里认两件事：① 谁在类体里定义了 `model_config`
+    ② 谁还直接继承着 `BaseModel`（那意味着它绕过了底座，将来新增一个类就会漏一个洞）。
+    """
+    import ast
+
+    def holes(source: str):
+        tree = ast.parse(source)
+        configs, bare = set(), set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            bases = [b.id if isinstance(b, ast.Name) else "" for b in node.bases]
+            if "BaseModel" in bases and node.name != "AssetModel":
+                bare.add(node.name)
+            if any(isinstance(s, ast.Assign)
+                   and any(isinstance(t, ast.Name) and t.id == "model_config" for t in s.targets)
+                   for s in node.body):
+                configs.add(node.name)
+        return configs, bare
+
+    source = (APP / "services/world_bible/models.py").read_text(encoding="utf-8")
+    configs, bare = holes(source)
+    assert configs == {"AssetModel"}, f"`extra` 有了第二个产地：{configs}"
+    assert not bare, f"这些类绕过了底座，直接继承 BaseModel：{bare}"
+
+    # 反向自核：这把尺子必须抓得到人造的漏（契约 29 那条同一条律，第三次用）。
+    # ⚠️ 它第一次跑就抓到了**这条判据自己的**错：`holes()` 返回 `(configs, bare)`，
+    # 我头一遍把第一个返回值当成了"抓到的类"，于是正例恒不通过 —— 一个假封条。
+    _, caught = holes("class Sneaky(BaseModel):\n    x: int\n")
+    assert caught == {"Sneaky"}, "封条抓不到裸 BaseModel ⇒ 上面那两句是恒真的"

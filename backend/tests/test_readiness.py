@@ -37,6 +37,7 @@ from app.services.world_bible.readiness import (
     design_lines,
     partition_state,
     read_foundations,
+    read_manuscripts,
     take_within_budget,
 )
 from app.services.world_bible.assets import ASSET_MODULES
@@ -574,4 +575,238 @@ def test_rendering_the_content_reads_the_partition_exactly_once(work, monkeypatc
     # 渲染内容**一次都不额外读盘**：整段的读次数 == 光判态的读次数
     assert sorted(calls) == alone, f"渲染内容多读了盘：{sorted(calls)} vs {alone}"
     assert (target.stat().st_size, target.stat().st_mtime_ns) == before, "渲染内容改了盘"
+
+
+# ═══════════════════ M：五个 json 之外的 md 手稿 ═══════════════════
+#
+# 实测（作者真书 `372bf698`，2026-10-28 只读探测）：`.novelai/world_bible/` 里躺着
+# `story_outline.md`（12077 字节）与 `tech_base_v3.md`（14932 字节），前者第一行写着
+# 「这份是给人读的……两份冲突时以这份为准」。而全仓 `app/` **没有一处读它们**，
+# 地基四格也只看五个 json ⇒ 近两万字内容对 agent 不存在。
+# ⚠️ 这一组只解决"存在且读得到"，**不解决"它算不算一份设定"** ——
+# 那把尺子（与"大纲/细纲/章纲三层定义"同源）至今等作者书面确认，见 `docs/launch-checklist.md:454-460`。
+
+
+def _point_channel_at(root, monkeypatch):
+    """让 `read_file` / `glob` 这两个通道认这本作品（判据要用**真通道**验指路）
+
+    ⚠️ 必须走 `monkeypatch`，不许直接赋值：`file_tools._get_project_path` 是全模块共用的
+    单一取路出口，直接改会漏给后面每一条测试——本仓同一条坑这一口刚踩过一次
+    （`book` 那个夹具撞名之后，三条毫不相关的判据当场解体）。
+    """
+    from app.tools.atomic import file_tools
+
+    monkeypatch.setattr(file_tools, "_get_project_path", lambda: root)
+    return file_tools
+
+
+def test_a_manuscript_is_listed_by_a_path_the_real_channel_can_read(work, monkeypatch):
+    """**这一条是这一组的本体**：念出去的路径，必须交给真 `read_file` 读到全文
+
+    契约 29 的加强版。光断"路径指向盘上存在的文件"挡不住一类真事故：路径拼对了，
+    但那条通道不认它（`.novelai/` 在可见性名单里是被屏蔽的）—— 那时模型照读会得到
+    "文件不存在"，而它会向作者汇报**系统坏了**。所以判据不比对字符串：
+    它把段里印出来的那个路径原样交给 `_read_file_fn`，要求读到正文全文。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+
+    body = "# 长夜无疆 · 故事大纲（可读版）\n\n一个在名单上被划掉的人。\n"
+    (work / WB / "story_outline.md").write_text(body, encoding="utf-8")
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    text = foundation_section({"core": {}})
+    assert "story_outline.md" in text, "段里没念出这份手稿"
+
+    # 从 bullet 里原样抽出**段里印出去的那些路径**（不自己拼、不用 [-1] 猜）：
+    # 判据要验的是"模型照抄这一段会得到什么"，所以取的必须是这一段本身。
+    listed_paths = [
+        line.strip().lstrip("- ").strip("`").split("`（")[0]
+        for line in text.split("\n")
+        if line.startswith("  - `")
+    ]
+    assert listed_paths == [f"{WB}/story_outline.md"], listed_paths
+    file_tools = _point_channel_at(work, monkeypatch)
+    for rel in listed_paths:
+        res = asyncio.run(file_tools._read_file_fn(file_path=rel))
+        assert res.success, f"念出去的路径通道读不到（模型会汇报『系统坏了』）: {rel} {res.error}"
+        assert body.strip() in (res.data or {})["content"], "读到了，但不是那份内容"
+
+
+def test_the_section_says_glob_cannot_see_it_and_says_so_by_measurement(work, monkeypatch):
+    """必须当场补一句"`glob` 看不见，照路径 read_file" —— 而且这句要实测，不许抄
+
+    少了这句的下场是具体的：模型 `glob(".novelai/world_bible/*.md")` 得到 0 条
+    （`_is_visible` 屏蔽作品内 `.novelai/`），于是它说"这里没有大纲文件"。
+    那比不知道存在更糟 —— 它现在会**带着证据**说没有。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+
+    (work / WB / "tech_base.md").write_text("# 设定集\n\n天上没有太阳。\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    text = foundation_section({"core": {}})
+    assert "glob" in text and "read_file" in text, "只念了路径，没说这条通道要走哪一层"
+
+    file_tools = _point_channel_at(work, monkeypatch)
+    g = asyncio.run(file_tools._glob_fn(pattern=f"{WB}/*.md"))
+    assert (g.data or {}).get("count") == 0, (
+        f"这句『看不见』不再属实（glob 实测能列到 {g.data}）—— 措辞要跟着改，别留着说谎"
+    )
+
+
+def test_no_manuscript_adds_not_a_single_line(work, monkeypatch):
+    """正例：盘上没有 md ⇒ 那一段**一个字都不许出现**
+
+    常驻段每轮都付（实测这份书上是 +344 字符）。指路不存在时还留一句"另有 0 份手稿"，
+    就是拿每轮的预算买一句废话，还会让模型去读一个空目录。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+
+    _write(work, "conflicts", {"conflicts": [{"id": "k1", "name": "主角与宗门"}]})
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    text = foundation_section({"core": {}})
+    assert "手稿" not in text and "world_bible/` 下" not in text, text
+
+
+def test_a_manuscript_is_never_called_the_author_s_asset(work, monkeypatch):
+    """归属没说：这些文件里写了什么、算不算「设定」，段里不许替作者定
+
+    作者界面没有这一格，`launch-checklist.md` 早登记过"什么算一份设定"是**第二把尺子**，
+    与"大纲/细纲/章纲"三层定义同源、至今等作者书面确认。
+    把它念成"作者已写的设定"就是把没定的定义当成定了（契约 30 那条"默认值不许冒充作者
+    的设计决策"的同一族，只是这次冒充的是**归属**）。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+
+    (work / WB / "story_outline.md").write_text("# 大纲\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    text = foundation_section({"core": {}})
+    assert "不属于上面四格" in text and "不替你定" in text
+    for wording in ("作者已写的设定", "作者的设定资产", "地基第五格"):
+        assert wording not in text, f"替作者定了归属：{wording}"
+
+
+def test_the_manuscript_section_says_it_might_be_my_own_draft(work, monkeypatch):
+    """不判归属 ≠ 可以默认是作者写的：段里必须把"可能是我自己往期草稿"这一半也说出来。
+
+    这一句是考古换来的，不是措辞偏好（2026-10-29 对着事件流逐条核过）：
+    真书 `372bf698` 里那两份 md 的**全部**写入都是 agent 的 `write_file` 事件
+    （`tech_base_v3.md` 6 次、`story_outline.md` 1 次），作者的原话里从未出现过
+    "md / 人读版 / JSON"这些词；而 `story_outline.md` 第一行那句
+    「两份冲突时以这份为准」在全仓**找不到任何产地** —— 那是模型自铸的一句话。
+    少了下面这一句，模型会把自家旧草稿读成作者的正本，再向作者转述成"你已经定过了"；
+    上面那条测试只挡了"替作者定成设定"，挡不住这个方向。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+
+    (work / WB / "story_outline.md").write_text("# 大纲\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    text = foundation_section({"core": {}})
+    assert "不要默认这些是作者亲手写的" in text, "归属只说不判，模型仍会默认往作者那一侧倒"
+    assert "往期的草稿" in text, text
+    # 而它不许反过来替作者判定"这是 AI 写的、不用理"（那同样是归属）
+    for wording in ("agent 自己写的", "AI 写的，可以不管", "不必理会"):
+        assert wording not in text, f"反向替作者定了归属：{wording}"
+
+
+def test_manuscripts_do_not_become_a_fifth_partition(work):
+    """枚举范围不许顺手扩成第五格：地基仍然只有四格
+
+    这一条挡的是一个看起来很自然的下一步——"既然有手稿，就把它并进 `FOUNDATION_MODULES`"。
+    并进去就会在一本没写过任何 md 的书上说"你缺手稿"，与刚删掉的 `detect_gaps` 同一类假警报
+    （伏笔那一格当年也是这么被有意排除的）。
+    """
+    (work / WB / "story_outline.md").write_text("# 大纲\n", encoding="utf-8")
+
+    foundations = read_foundations(work)
+    assert [p.module for p in foundations.partitions] == list(FOUNDATION_MODULES)
+    assert "manuscript" not in FOUNDATION_MODULES
+
+    listed, total = read_manuscripts(work)
+    assert (total, [m.name for m in listed]) == (1, ["story_outline.md"])
+
+
+def test_the_listing_is_bounded_and_says_what_it_dropped(work, monkeypatch):
+    """七份只列五份，而**没列出的几份要说出来**（不说就等于"作者只有这五份"）
+
+    与 `take_within_budget` 那句"另有几条没列出"同一条纪律：截断本身可以，
+    悄悄截断不行。这里的差额是**算给模型看的**，所以两头都要钉：列出的条数与那句数量。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+    from app.services.world_bible.readiness import MANUSCRIPT_LIST_LIMIT
+
+    for i in range(MANUSCRIPT_LIST_LIMIT + 2):
+        (work / WB / f"note_{i}.md").write_text(f"# 第 {i} 份\n\n正文。\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    listed, total = read_manuscripts(work)
+    assert total == MANUSCRIPT_LIST_LIMIT + 2
+    assert len(listed) == MANUSCRIPT_LIST_LIMIT, "枚举没有上界"
+
+    text = foundation_section({"core": {}})
+    assert f"{total} 份 **md 手稿**" in text, text
+    assert "另有 2 份未列出" in text, "截断没披露 —— 模型会以为作者只写了这些"
+    for ms in listed:
+        assert ms.name in text
+    assert "note_6.md" not in text, "被截掉的那份不该又出现"
+
+
+def test_reading_manuscripts_leaves_the_disk_alone(work):
+    """这一格也进了常驻段 ⇒ 它必须**真的只读**（作品目录一个字节都不许多）
+
+    与上面 R 组那条同一条纪律：判态与指路都不许有写副作用。手稿这一格尤其要单独验，
+    因为它是新加的一次目录遍历 —— 谁也不能保证下一个改这里的人不顺手 `mkdir`。
+    """
+    def digest() -> dict:
+        return {
+            str(p.relative_to(work)): ("d" if p.is_dir() else "f", p.lstat().st_size,
+                                       p.lstat().st_mtime_ns)
+            for p in sorted(work.rglob("*"))
+        }
+
+    (work / WB / "story_outline.md").write_text("# 大纲\n", encoding="utf-8")
+    before = digest()
+
+    assert read_manuscripts(work)[1] == 1
+    assert digest() == before, "只读的枚举改变了作品目录"
+
+
+def test_enumerating_manuscripts_never_reads_their_contents(work, monkeypatch):
+    """这一格只许 `stat`，**不许把手稿读进内存** —— 因为它每轮都跑
+
+    为什么这条必须是判据而不是注释里的自律：这一格进的是常驻段，作者的手稿只会越写越长。
+    改成"读全文数一遍字符数"的那一刻起，每次模型调用都固定多付一次「全书手稿总体积」的 IO，
+    而模型多半根本不会去读它们 —— §T20 那条"扫描必须有界"（当时是全量扫 12 MB 会话文件）
+    的同一个病，只是这次长在常驻注入上。
+
+    形状：把 `Path.read_text` 直接改成"一读就炸"。这条判据**不靠 monkeypatch 塞返回值**
+    （P0-a 那一口的假通过就是这么来的），它让被测代码真去走那条路径。
+    """
+    def _boom(self, *args, **kwargs):
+        raise AssertionError(f"常驻枚举读了手稿内容：{self} —— 每轮都付的 IO 账")
+
+    (work / WB / "story_outline.md").write_text("# 大纲\n\n正文。\n", encoding="utf-8")
+    (work / WB / "tech_base.md").write_text("# 设定集\n", encoding="utf-8")
+
+    # 造完夹具**再**下闸：`WorldBibleStorage.__init__` 实测不读任何文件
+    # （`_get_wb_dir` 走 `create=False`），所以这道闸只会炸在真正不该读的地方。
+    monkeypatch.setattr(Path, "read_text", _boom)
+
+    listed, total = read_manuscripts(work)
+    assert total == 2 and len(listed) == 2, "枚举本身没跑起来，这条就成了恒真"
 

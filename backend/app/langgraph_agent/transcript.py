@@ -657,10 +657,12 @@ class Projector:
             # 那种 agent 自己的账本会让每张卡都出现、又多数是空的 —— 空卡教会人的是
             # "这格不用看"，那比没有这格更坏。
             # 射程判据不在这里写第二遍：产地是 `world_bible/assets.py`（写侧防线与
-            # 改动卡读的是同一条），这里只是它的一个消费方。
-            from app.services.world_bible.assets import module_from_relative_path
+            # 改动卡读的是同一条）。⚠️ 走的是 **target**（落点文件名）那一条，不是
+            # `module_from_relative_path`：后者只认五个 json，用它计数就等于
+            # "AI 改了一整份设定集手稿，而这张卡对它无话可说"（v5.4 只读终验登记的那格）。
+            from app.services.world_bible.assets import target_from_relative_path
 
-            if module_from_relative_path(str(data.get("path") or "")) is not None:
+            if target_from_relative_path(str(data.get("path") or "")) is not None:
                 self._builder(turn).asset_writes += 1
             return None
 

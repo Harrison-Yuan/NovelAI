@@ -10,9 +10,13 @@
 · 原料是**已有的两份事实**：`nonchapter/write` 事件（谁、第几步、改了哪个相对路径、
   改前那份落在哪个文件）+ 盘上的两份快照（基线与当前）。这里**不落任何新东西** ——
   一次查询之后作品目录里必须一个字节都没多（有封条实扫盘面）。
-· 射程判据**不在这里写第二遍**：用的是 `world_bible/assets.py::module_from_relative_path`。
+· 射程判据**不在这里写第二遍**：用的是 `world_bible/assets.py::target_from_relative_path`
+  （认的是**落点**：五个 json + 那一层的 `.md` 手稿）。
   投影（`counts.asset_writes`）、这张卡、刀 1 的写侧防线三处认的是同一条判据；
   各处再拼一遍"什么算大纲文件"，迟早有一处认得而另一处不认得。
+  ⚠️ 三处必须都走 target 而不是旧的 `module_from_relative_path`：只让写侧认手稿、
+  卡和计数不认，就会出"AI 改了一整份手稿而这张卡对它无话可说"（v5.4 只读终验登记的那格）；
+  反过来只让计数认、清单不认，就会出"卡出现了、点开却没有那一行"——空卡比没卡更坏。
 · diff 不在这里算。这张卡只回答"这一轮动了哪几份资产、各自动了几次、净改动从哪一版起算"；
   逐行差异是**点开那一格**才现算的（`WorldBibleStorage.baseline_diff`），
   与章侧"撤回计划（by-task）/ 净改动内容（flow）分两个口、点开才查"同族。
@@ -35,7 +39,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 
-from .assets import ASSET_LABELS, module_from_relative_path
+from .assets import asset_label, target_from_relative_path
 
 logger = get_logger(__name__)
 
@@ -149,16 +153,20 @@ def describe_asset_changes(
         if _turn_of(data) not in wanted:
             continue
         path = str(data.get("path") or "")
-        module = module_from_relative_path(path)
-        if module is None:
+        target = target_from_relative_path(path)
+        if target is None:
             continue        # 账本、配置、索引：不是作者资产，这张卡不承诺能看见它们
+        # 键取**去掉后缀的落点名**：五个 json 它就是原来的模块名（一个字节都没变），
+        # 手稿它是文件名去掉 `.md`。两张不同的手稿必须各成一行 —— 合并成一行的话，
+        # 作者看到"大纲改过 3 次"，而那 3 次里两次改的是另一份文件。
+        module = Path(target).stem
 
         baseline, net = _coordinate_of(data)
         row = rows.get(module)
         if row is None:
             rows[module] = AssetChange(
                 module=module,
-                label=ASSET_LABELS[module],
+                label=asset_label(target),
                 path=path,
                 writes=1,
                 baseline=baseline,

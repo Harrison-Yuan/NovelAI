@@ -1651,16 +1651,21 @@ async def get_asset_change_diff(module: str, baseline: Optional[str] = None):
     """
     try:
         project_path = _require_project_path()
-        from app.services.world_bible.assets import ASSET_MODULES
+        from app.services.world_bible.assets import target_from_name
         from app.services.world_bible.storage import WorldBibleStorage
 
-        if module not in ASSET_MODULES:
-            # 入口就拒：这不是"那一版读不回来"，是这个名字根本不在射程里（判据产地 assets.py）。
+        # 白名单不在这里重写一遍：判据产地是 `world_bible/assets.py`，
+        # 而它认的是**落点**（五个 json + 手稿 md）。以前这里手写 `module not in ASSET_MODULES`
+        # ⇒ 写侧给手稿落了底，这个读口却说"这个名字不在射程里"，两份基线成了没人认的备份。
+        target = target_from_name(module)
+        if target is None:
+            # 入口就拒：这不是"那一版读不回来"，是这个落点根本不在射程里（判据产地 assets.py）。
             raise HTTPException(
                 status_code=400,
-                detail=f"module 必须是作者资产之一（{', '.join(ASSET_MODULES)}），收到: {module}",
+                detail=f"module 必须是作者资产的落点名（五个 json 的模块名，或 world_bible 下的"
+                       f" .md 手稿文件名），收到: {module}",
             )
-        result = WorldBibleStorage(project_path).baseline_diff(module, name=baseline)
+        result = WorldBibleStorage(project_path).baseline_diff(target, name=baseline)
         return {"success": True, **result}
 
     except HTTPException:
@@ -1709,8 +1714,12 @@ async def post_rollback_task(request: TaskRollbackRequest):
     • 本任务的待审提案 → 拒掉并留痕（下一轮要回告给模型，见 R3）
     • 这几轮的对话 → 从**模型上下文**里作废（`void_conversation`，默认开）
 
-    派生层（账本 / L1 / 图谱 / tracking）不需要额外动作：账本是 L1 的投影，
-    正文退回即全部跟着对。
+    派生层为什么不用在这里补：`store.delete` 就是"删一章"的**唯一入口**，
+    清 L1、重渲染追踪文件、排一轮树对账都在它里面（见 `ChapterStore.delete` 的 docstring）。
+    这句话以前写的是"派生层不需要额外动作：账本是 L1 的投影，正文退回即全部跟着对" ——
+    那句对**退回正文**成立，对**删掉一章**不成立：正文没了不会让 L1 自己消失，
+    而账本 fold 的是 `glob("chapter_*.json")`，于是删掉的章永久留在账里被当成事实。
+    实测作者真书就停在那个形状上（`docs/impact-surface.md` §三）。
 
     ⚠️ "作废对话"不是"删除聊天记录"：事件流仍然 append-only，只多出一条 `turn/voided`；
     作者那一侧照旧看得见那一轮（画成已作废），模型那一侧忘掉内容但通过 notice 知道
@@ -1828,9 +1837,13 @@ async def delete_chapter(chapter_id: str):
     """
     删除章节
 
-    删文件 + 把编号移出顺序表 + 清掉这一章的派生工件（L1 索引、图谱痕迹）。
+    只有一个动作：`ChapterStore.delete`。**不在这里补任何"顺手清一下派生"** ——
+    清 L1、重渲染追踪文件、排一轮树对账，全都住在那个方法里（为什么必须住在那儿：
+    这段清理以前住在下面这个端点的私有函数里，于是「撤回任务」那条删章链一个都没清，
+    已删章节的 L1 继续被账本折成事实 —— 见 `docs/impact-surface.md` §三）。
     编号不回退、永不复用 —— 否则新章会冒名领到旧章的历史（那是最难查的一类串号）。
-    版本历史**保留**：它是这一章最后已知内容的副本，用户反悔时是唯一能捞回来的东西。
+    版本历史**保留**，但今天**没有**从快照重建已删章节的入口（登记为 D4）：
+    `POST /chapter/rollback` 第一步 `_require_chapter_no` 就要求这一章还在。
 
     Args:
         chapter_id: 规范章节标识（chapter_00035）
@@ -1843,13 +1856,6 @@ async def delete_chapter(chapter_id: str):
 
         chapter_no = _require_chapter_no(project_path, chapter_id)
         _store(project_path).delete(chapter_no)
-        _purge_chapter_derived(project_path, chapter_no)
-
-        # 删章改变成员集合 → 排一轮树对账（去抖）：孤儿单元会被对账清掉，
-        # 受影响的弧与上层链在下轮重建（§6.5 T2/T3）。
-        from app.services.summary import understanding
-
-        understanding.ensure_understanding(project_path, reason="chapter_delete")
 
         return {
             "success": True,
@@ -1861,22 +1867,6 @@ async def delete_chapter(chapter_id: str):
     except Exception as e:
         logger.error(f"删除章节失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-
-
-def _purge_chapter_derived(project_path: Path, chapter_no: int) -> None:
-    """删掉一章之后，清掉以这一章为键的派生工件
-
-    只清可再生的东西（L1 索引）。不该清的留在原地：正文的历史版本是这一章最后
-    已知内容的副本，用户反悔时唯一能捞回来的就是它。
-
-    这里不需要"清图谱"这一步：图谱是 L1 的只读投影（app/services/graph/projection.py），
-    每次请求现算，删了 L1 就等于删了图。以前这里还要去 Kuzu 里 DELETE 一遍，
-    既可能失败留下孤儿节点，也不是图谱数据的真源。
-    """
-    from app.services.chapter.chapter_identity import format_id
-    from app.services.summary.l1_index_store import L1IndexStore
-
-    L1IndexStore(project_path).delete_l1(format_id(chapter_no))
 
 
 class CreateChapterRequest(BaseModel):

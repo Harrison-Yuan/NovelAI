@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 from app.core.exceptions import AuthorAssetUnreadable
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
-from .assets import ASSET_MODULES, ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
+from .assets import ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
 from .models import (
     WorldBibleMeta,
     Outline,
@@ -338,34 +338,51 @@ class WorldBibleStorage:
             return None
         return (stat.st_size, stat.st_mtime_ns)
 
-    def baseline_before_overwrite(self, module: str, origin: str) -> Optional[str]:
+    def baseline_before_overwrite(self, target: str, origin: str) -> Optional[str]:
         """把盘上那一份存成基线，返回它的文件名；文件不存在（新建）返回 None。
 
-        存不下就抛 —— 让调用方中止那次覆盖。"写成功但历史没了"正是这条防线要防的事，
+        `target` 可以是模块名（五个 `save_*` 传的 `outline`）或文件名
+        （三个写盘点传的 `story_outline.md`）—— 归一只在 `assets.target_from_name` 做，
+        这里不自己拼 `f"{name}.json"`。
+
+        存不下就抛 —— 让调用方中止这次覆盖。"写成功但历史没了"正是这条防线要防的事，
         所以它不许降级成 warning（`_create_version` 当年就是吞在 except 里，
         于是"有备份"这件事在失败的时候与成功的时候长得一模一样）。
         """
-        source_file = self.wb_dir / f"{module}.json"
+        from .assets import target_from_name
+
+        resolved_target = target_from_name(target)
+        if resolved_target is None:
+            # 不在射程里的名字**不静默返回 None**：那会让"这个文件被覆盖了但没留底"
+            # 与"这是份新文件，本来没有改前可比"长得一模一样（上面那段讲的就是这个坑）。
+            raise ValueError(f"不是受保护的作者资产落点，不该走这条防线: {target!r}")
+        source_file = self.wb_dir / resolved_target
         if not source_file.exists():
             return None
 
+        stem, suffix = Path(resolved_target).stem, Path(resolved_target).suffix
         self.history_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        version_file = self.history_dir / f"{module}_{stamp}_{origin}.json"
+        version_file = self.history_dir / f"{stem}_{stamp}_{origin}{suffix}"
         # 同微秒再撞名就加序号：基线被同名覆盖 = 这一份历史静默消失，
         # 而这次覆盖照样成功 —— 那正是我们要杜绝的形状。
         serial = 1
         while version_file.exists():
-            version_file = self.history_dir / f"{module}_{stamp}_{origin}_{serial}.json"
+            version_file = self.history_dir / f"{stem}_{stamp}_{origin}_{serial}{suffix}"
             serial += 1
 
         shutil.copy2(source_file, version_file)      # 连原始 mtime 一起留下（那一版是什么时候写的）
-        self._cleanup_old_versions(module, keep=10)
+        self._cleanup_old_versions(resolved_target, keep=10)
         logger.debug(f"作者资产基线: {version_file.name}")
         return version_file.name
 
-    def baseline_diff(self, module: str, name: Optional[str] = None) -> Dict[str, Any]:
+    def baseline_diff(self, target: str, name: Optional[str] = None) -> Dict[str, Any]:
         """某一版基线与盘上当前那一份，**现算** unified diff。差异从不落盘。
+
+        `target` 收模块名也收文件名（`outline` / `story_outline.md`），归一在
+        `assets.target_from_name` 一处做。**读侧必须与写侧认同一个落点** ——
+        写侧给手稿留了底而这里不认，就成了"有备份，但那份备份没人能读回来"，
+        比没留更难查（至少没留的时候没人以为它有）。
 
         `name=None` 取**最近落下的那一份**（按文件名 = 按落下的先后）——模型侧被作者问
         "你改了什么"时手上通常只有那个文件，没有坐标，这一档让它免猜就能答。
@@ -379,48 +396,62 @@ class WorldBibleStorage:
         · `current_missing` —— 资产本体不在盘上了（外部删的；今天没有删资产的工具）。
         两份一字不差时 `reason=unchanged`，与"没有可比的那一版"绝不共用一句话。
         """
-        if module not in ASSET_MODULES:
-            return {"reason": "unknown_module", "module": module}
+        from .assets import asset_label, target_from_name
+
+        resolved_target = target_from_name(target)
+        if resolved_target is None:
+            return {"reason": "unknown_module", "module": target}
+        label = asset_label(resolved_target)
+        stem, suffix = Path(resolved_target).stem, Path(resolved_target).suffix
 
         candidates = sorted(
-            (f for f in self.history_dir.glob(f"{module}_*.json") if self._ours(f.name, module)),
+            (f for f in self.history_dir.glob(f"{stem}_*{suffix}")
+             if self._ours(f.name, resolved_target)),
             key=lambda f: f.name,
             reverse=True,
         )
         if name is None:
             if not candidates:
-                return {"reason": "no_baselines", "module": module}
+                return {"reason": "no_baselines", "module": resolved_target}
             baseline_file = candidates[0]
         else:
             # 名字必须是这套机制自己落的形状，且在 `.history` 这一层里：
             # 事件流是盘上数据，一条被改坏/伪造的 `baseline` 不该让这个读口走到别处去。
-            if Path(name).name != name or not self._ours(name, module):
-                return {"reason": "baseline_missing", "module": module, "baseline": name}
+            if Path(name).name != name or not self._ours(name, resolved_target):
+                return {"reason": "baseline_missing", "module": resolved_target,
+                        "baseline": name}
             baseline_file = self.history_dir / name
             if not baseline_file.is_file():
-                return {"reason": "baseline_missing", "module": module, "baseline": name}
+                return {"reason": "baseline_missing", "module": resolved_target,
+                        "baseline": name}
 
-        current_file = self.wb_dir / f"{module}.json"
+        current_file = self.wb_dir / resolved_target
         if not current_file.is_file():
-            return {"reason": "current_missing", "module": module, "baseline": baseline_file.name}
+            return {"reason": "current_missing", "module": resolved_target,
+                    "baseline": baseline_file.name}
 
         old_text = baseline_file.read_text(encoding="utf-8", errors="replace")
         new_text = current_file.read_text(encoding="utf-8", errors="replace")
         if old_text == new_text:
-            return {"reason": "unchanged", "module": module, "baseline": baseline_file.name}
+            return {"reason": "unchanged", "module": resolved_target,
+                    "baseline": baseline_file.name}
 
         from app.tools.diff import compute_unified_diff, diff_stats
 
-        diff = compute_unified_diff(old_text, new_text, label=f"{module}.json")
+        diff = compute_unified_diff(old_text, new_text, label=f"{label}")
         return {
-            "module": module,
+            "module": resolved_target,
             "baseline": baseline_file.name,
             "diff": diff,
             "stats": diff_stats(diff),
         }
 
-    def _cleanup_old_versions(self, module: str, keep: int = 10):
+    def _cleanup_old_versions(self, target: str, keep: int = 10):
         """清理旧基线：**只清这套机制自己落下的那些**，按文件名排。
+
+        `target` 是落点**文件名**，所以 glob 带真后缀 —— `.json` 与 `.md` 各自一座名额。
+        这条不是洁癖：同 stem 的两份（假想的 `outline.json` 与 `outline.md`）若共用一个
+        glob，删手稿的旧版就会去数大纲的基线名额，反过来也一样，两边都会莫名其妙少几版。
 
         两个方向各有一条实测理由：
         · **按 `st_mtime` 排是错的** —— `copy2` 会把来源文件的 mtime 一起带过来，于是排的是
@@ -433,9 +464,11 @@ class WorldBibleStorage:
           **这条防线不许成为"删掉作者既有历史"的起因**（它防的正是不可逆损失）。
           旧格式不再有新的产地，留在盘上就是一份有限的存量，不占这个名额。
         """
+        stem, suffix = Path(target).stem, Path(target).suffix
         try:
             version_files = sorted(
-                (f for f in self.history_dir.glob(f"{module}_*.json") if self._ours(f.name, module)),
+                (f for f in self.history_dir.glob(f"{stem}_*{suffix}")
+                 if self._ours(f.name, target)),
                 key=lambda f: f.name,
                 reverse=True,
             )
@@ -446,10 +479,17 @@ class WorldBibleStorage:
             logger.warning(f"清理旧版本失败: {e}")
 
     @staticmethod
-    def _ours(name: str, module: str) -> bool:
-        """这个文件是 `baseline_before_overwrite` 落的吗？（认名字里的 origin，不做模糊匹配）"""
-        if not name.startswith(f"{module}_") or not name.endswith(".json"):
+    def _ours(name: str, target: str) -> bool:
+        """这份基线是 `baseline_before_overwrite` 落的吗？（认 stem + 真后缀 + 名字里的 origin，不做模糊匹配）
+
+        后缀必须一起认：只认 `startswith(stem_)` 的话，`outline.md` 那一份会被
+        `outline.json` 的清理误认领，两个落点就共用了一份不该共用的名额
+        （实测见 `test_pruning_a_json_never_eats_the_manuscript_with_the_same_stem`）。
+        """
+        stem, suffix = Path(target).stem, Path(target).suffix
+        if not name.startswith(f"{stem}_") or not name.endswith(suffix):
             return False
-        stem = name[: -len(".json")]
-        return any(f"_{origin}" in stem for origin in (ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE))
+        middle = name[len(stem) + 1: -len(suffix)]
+        return any(f"_{origin}" in middle
+                   for origin in (ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE))
 
