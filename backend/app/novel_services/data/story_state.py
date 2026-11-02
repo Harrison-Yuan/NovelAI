@@ -60,7 +60,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.core.logging_config import get_logger
 from app.core.model_config import MissingModelKey
 from app.services.chapter.chapter_identity import parse_id
-from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -436,10 +435,40 @@ def fold_updates(units: List[Tuple[int, Dict[str, Any]]]) -> Dict[str, Any]:
 # ═══════════════════════════════════════════════════════════
 
 def _l1_files(project_path: Path) -> List[Path]:
-    index_dir = StorageConfig.get_l1_index_dir(project_path, create=False)
-    if not index_dir.exists():
-        return []
-    return sorted(index_dir.glob("chapter_*.json"))
+    """盘上全部 L1 文件 —— 只用于**缓存的键**（选料走 `live_l1_files`）。
+
+    这里数全体而不是在册的那批，是为了让"某一章从在册变成孤儿"必定改动键的下半截
+    （`get_state` 的册面那一维）可被独立观察：两个性质各自有各自的输入，
+    才不会互相遮掩。glob 这个动作本身只住在 `l1_coverage.all_l1_files` 一处。
+    """
+    from app.services.summary.l1_coverage import all_l1_files
+
+    return all_l1_files(project_path)
+
+
+def live_chapter_nos(project_path: Path) -> Optional[set]:
+    """在册章编号集合 —— 账本的**准入名单**。读不到册面时返回 `None`（不是空集）。
+
+    为什么投影需要它：L1 是"以章为键"的派生数据，而 `indexes/l1_index/` 里的一份文件
+    不会因为对应正文被删掉就自己消失。删除动作少清一次，那一份就永久留在账里被 fold 成
+    事实 —— 而 AI 下一章是**读账本**写的（本文件头那条静默错误，`docs/impact-surface.md` §三
+    记了它在作者真书上的活标本：`chapters.json` 只剩 `[9]`，账本里 `computed_from_chapters`
+    是 `[7, 9]`，已删第 7 章的 7 条事件排在"最近事件"首位）。
+
+    本函数是**读侧的兜底**，不替代替写侧清理：删章仍要清 L1（`ChapterStore.delete` 里
+    `_purge_derived` 那一步；否则孤儿文件会喂给图谱、圣经候选这些别的消费方）。
+    两条都要有 —— 只修写侧，历史上已经漏掉的那条链（撤回任务）会把幽灵再请回来；
+    只修读侧，盘上那份垃圾还留着，而作者这本书现在就带着它。
+
+    ⚠️ `None` 与"空集"的分岔**不在这里判**，在 `chapter_utils.live_chapter_ids`
+    （改造前六处数 L1 的地方共用同一条规则，见那里的理由）。这里只把 id 换成编号。
+    """
+    from app.novel_services import chapter_utils
+
+    ids = chapter_utils.live_chapter_ids(project_path)
+    if ids is None:
+        return None
+    return {no for i in ids if (no := to_chapter_no(i)) is not None}
 
 
 def _fingerprint(files: List[Path]) -> Tuple[Tuple[str, int, int], ...]:
@@ -461,12 +490,22 @@ def compute_state(project_path: Path) -> Dict[str, Any]:
     这是账本唯一的真相来源。盘上那份 story_state.json 已经不读了 ——
     留一个"读不到投影时的兜底"就等于把旧数据重新变成权威，
     而那正是本模块要根治的病。
+
+    ⚠️ **只折叠在册章**，且"在册/孤儿"这条判据**不在这里写**（在
+    `l1_coverage.live_l1_files`，改造前六处数 `indexes/l1_index/` 的地方共用它）：
+    L1 文件不在册正文删掉之后不会自己消失，而 fold 只看目录里有什么 ——
+    于是"删掉一章"在账里什么都没删。被跳过的编号进 `orphan_l1_chapters` 报出去，
+    **不静默**：静默的过滤会让模型把"账里没有"读成"书里没有"，
+    而那正是本文件拒绝的另一种假话。
     """
+    from app.services.summary.l1_coverage import live_l1_files
+
     path = Path(project_path)
     units: List[Tuple[int, Dict[str, Any]]] = []
     newest_extracted_at = ""
+    live_files, orphans = live_l1_files(path)
 
-    for f in _l1_files(path):
+    for f in live_files:
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
@@ -490,6 +529,7 @@ def compute_state(project_path: Path) -> Dict[str, Any]:
     # updated_at 是派生值（最新那一章什么时候提的），不是"这次算的时间"：
     # 后者会让"两次重算结果相等"这条幂等判据永远不成立
     state["updated_at"] = newest_extracted_at
+    state["orphan_l1_chapters"] = sorted({o["chapter_no"] for o in orphans if o["chapter_no"]})
     return state
 
 
@@ -502,12 +542,23 @@ def get_state(project_path: Path) -> Dict[str, Any]:
 
     返回的是**副本** —— 调用方（``read_story_state`` 会截断时间线、
     渲染服务会读改）随手一改就会把缓存污染成第二份真相。
+
+    ⚠️ 缓存键**必须同时含在册章名单**，只有 L1 指纹是不够的：删掉一章时若没清 L1
+    （撤回任务那条链今天就是这样，见 `docs/impact-surface.md` §三），L1 一个字节没动、
+    mtime 也没动，而账本已经该变了 —— 于是这一格会把刚被过滤掉的幽灵**从缓存里原样端回去**，
+    读侧那道过滤在进程内等于没生效。这是"派生缓存的键必须覆盖它的全部输入"，
+    与本文件头那条"不比对内容哈希是因为提取器重写 L1 一定动 mtime"是同一段推理的另一半：
+    L1 那侧成立，册面这一侧不成立（删章既不写 L1 也不动它）。
     """
     import copy
 
     path = Path(project_path)
     key = str(path)
-    stamp = _fingerprint(_l1_files(path))
+    live = live_chapter_nos(path)
+    stamp = (
+        _fingerprint(_l1_files(path)),
+        None if live is None else tuple(sorted(live)),
+    )
 
     cached = _cache.get(key)
     if cached is not None and cached[0] == stamp:

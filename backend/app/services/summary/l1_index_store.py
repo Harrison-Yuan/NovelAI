@@ -6,7 +6,7 @@ L1 索引存储（JSON 文件）
 
 import json
 from pathlib import Path
-from typing import Dict, Optional, List
+from typing import Dict, Optional
 from datetime import datetime
 import logging
 
@@ -104,36 +104,47 @@ class L1IndexStore:
             logger.error(f"❌ 读取 L1 数据失败: {chapter_id}, 错误: {e}")
             return None
     
-    def get_all_l1(self) -> List[Dict]:
-        """获取所有 L1 数据"""
-        try:
-            l1_list = []
-            for filepath in sorted(self.index_dir.glob("chapter_*.json")):
-                with open(filepath, 'r', encoding='utf-8') as f:
-                    l1_data = json.load(f)
-                    l1_list.append(l1_data)
-            
-            logger.info(f"📚 读取了 {len(l1_list)} 个 L1 索引")
-            return l1_list
-            
-        except Exception as e:
-            logger.error(f"❌ 读取 L1 列表失败: {e}")
-            return []
-    
     def get_indexed_count(self) -> int:
-        """获取已索引的章节数量"""
-        files = list(self.index_dir.glob("chapter_*.json"))
-        count = len(files)
-        
-        # 调试日志
-        logger.info(f"📊 L1 索引统计: 目录={self.index_dir}, 文件数={count}")
+        """已索引的**章节**数量 —— 数的是在册章的 L1，不是目录里的文件数。
+
+        ⚠️ 这一条是本轮补上的（我上一轮写"五处 glob"时把它漏了，因为**凭记忆列了清单**：
+        `git show HEAD` 数出来是 **6 条 `glob("chapter_*.json")` 分布在 5 个文件里**，
+        而这个文件一个就占两条；我列的那五处里"覆盖度"其实**不在其中**
+        （它当时正向按章节查文件存在与否，根本不 glob），真正在数的这一处反倒没列进来。
+        ⇒ 清单要从产地数，不许背。
+
+        为什么这里必须按册面数而不是数文件：这个数是**侧栏"L1 进度"与"是否已建过索引"的分子**。
+        实测作者真书只登记了 1 章（`chapters.json=[9]`）而目录里有 2 份 L1
+        （`chapter_00007.json` 是删章没清干净的残留）—— 数文件会得到 2，
+        于是"1 章的书已索引 2 章"，而 `global_index.py:170` 那句 `> 0` 会把一本**空的**书
+        报成 `status="completed"`。**残留不是章节。**
+        """
+        from app.services.summary.l1_coverage import classify_orphans, live_l1_files
+
+        live, orphans = live_l1_files(self.project_path)
+        count = len(live)
+        # 分"残留 / ghost"两种说：前者会被开书对账自动清，后者那一章作者还认着，
+        # 混成一句"已不在书里"就把一次文件失踪说成一次删除（产地见 classify_orphans）
+        residue, ghost = classify_orphans(self.project_path, orphans)
+
+        logger.info(
+            f"📊 L1 索引统计: 目录={self.index_dir}, 在册={count}, "
+            f"残留={len(residue)}, ghost={len(ghost)}"
+        )
+        if residue:
+            # 说得出"有几个残留"却没说**是哪几章**，作者与模型都无从下手，所以报编号
+            logger.warning(
+                f"⚠️  {len(residue)} 份 L1 对应的章节已不在书里（不计入进度，开书时自动清）: "
+                f"{[o['file'] for o in residue]}"
+            )
+        if ghost:
+            logger.warning(
+                f"⚠️  {len(ghost)} 份 L1 的章节仍在清单上、只是正文文件不见了"
+                f"（不计入进度，但**不会被清掉**）: {[o['file'] for o in ghost]}"
+            )
         if count == 0:
-            logger.warning(f"⚠️  索引目录为空或不存在: {self.index_dir}")
-            logger.warning(f"   目录是否存在: {self.index_dir.exists()}")
-            if self.index_dir.exists():
-                all_files = list(self.index_dir.glob("*"))
-                logger.warning(f"   目录中的所有文件: {[f.name for f in all_files]}")
-        
+            logger.warning(f"⚠️  在册章节的索引为空或目录不存在: {self.index_dir}")
+
         return count
     
     def delete_l1(self, chapter_id: str):

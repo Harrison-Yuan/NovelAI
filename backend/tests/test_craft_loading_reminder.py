@@ -19,6 +19,7 @@
 
 import ast
 import asyncio
+import json
 import re
 from pathlib import Path
 
@@ -27,6 +28,7 @@ import pytest
 from app.api.endpoints import project as api
 from app.langgraph_agent import event_log as event_log_mod
 from app.novel_services.data import story_state
+from app.services.chapter.chapter_manifest import ChapterManifest
 from app.services.chapter.chapter_text import render
 from app.services.craft.loading import (
     REMINDER_MARK,
@@ -41,6 +43,8 @@ from app.tools.atomic import json_edit_tool
 from app.tools.atomic.file_tools import (
     REFS_DIRS,
     REFS_READONLY_REASON,
+    CHAPTERS_MANIFEST_READONLY_REASON,
+    INDEXES_READONLY_REASON,
     _edit_file_fn,
     _write_file_fn,
 )
@@ -353,6 +357,12 @@ def test_the_three_write_points_share_one_sentence():
     assert "工具只能读不能改" not in src.replace(REFS_READONLY_REASON, ""), (
         "json_edit 里残留了第二份措辞"
     )
+    # P0-b 同一条律：派生层那两句也只能有一份。搬走判据却留下理由的复述，
+    # 下次改理由的人只会改一处，而模型在两个工具里看到两种说法（契约 35）。
+    for wording in ("只能由章节正文重新提取生成", "章节顺序与编号发放的唯一入口"):
+        assert wording not in src.replace(INDEXES_READONLY_REASON, "").replace(
+            CHAPTERS_MANIFEST_READONLY_REASON, ""
+        ), f"json_edit 里残留了派生层的第二份措辞：{wording}"
 
 
 def test_json_edit_still_refuses_to_write_the_knowledge_base(tmp_path, monkeypatch):
@@ -367,6 +377,177 @@ def test_json_edit_still_refuses_to_write_the_knowledge_base(tmp_path, monkeypat
         json_path="$.priority", value="1",
     ))
     assert not res.success and REFS_READONLY_REASON in (res.error or ""), res.error
+
+
+# ═══════ T19b｜派生层也只有"由正文重算"这一条路（P0-b）═══════
+# `docs/impact-surface.md` §五 实测：改造前 `write_file`/`edit_file` 直接改得动
+# `.novelai/indexes/l1_index/chapter_00009.json` 与 `.novelai/chapters.json`（都回
+# success=True），手改那一格 `story_state.characters` 之后 `read_story_state` 立刻当真
+# （角色 10→11）。⇒ 一次工具调用就能造出一条作者从没写过的剧情，而模型接下来照着它写。
+# 判据形状沿用 §五 的取证：不看 success 的返回值，看**盘上字节变没变**。
+
+L1_REL = ".novelai/indexes/l1_index/chapter_00001.json"
+L1_ORIG = '{"chapter_id": "chapter_00001", "story_state": {"characters": [{"name": "李明"}]}}'
+
+
+@pytest.fixture
+def indexed_book(tmp_path, monkeypatch):
+    """一本有一章、且已经提取过 L1 的作品（L1 里有角色，方便验"手改当真"那条路被堵）。
+
+    ⚠️ 不叫 `book`：这个文件里已经有一个 `book` 夹具（返回 `(作品根, 事件流)`），
+    pytest 里后定义的会**顶掉**先定义的，撞名的代价是三条毫不相关的提醒判据当场解体。
+    """
+    (tmp_path / "chapters").mkdir(parents=True)
+    ChapterManifest(tmp_path).register(1)
+    (tmp_path / "chapters" / "chapter_00001_开局.md").write_text(ORIGINAL, encoding="utf-8")
+    l1 = tmp_path / ".novelai" / "indexes" / "l1_index"
+    l1.mkdir(parents=True)
+    (l1 / "chapter_00001.json").write_text(L1_ORIG, encoding="utf-8")
+    monkeypatch.setattr(project_context, "is_project_open", lambda: True)
+    monkeypatch.setattr(project_context, "get_project_path", lambda: tmp_path)
+    monkeypatch.setattr(file_tools, "_get_project_path", lambda: tmp_path)
+    monkeypatch.setattr(json_edit_tool, "_get_project_path", lambda: tmp_path)
+    return tmp_path
+
+
+def _tampered(marker: str) -> str:
+    """把 L1 里那个角色换成模型凭空造的 —— 与 §五 取证用的是同一个动作。"""
+    return L1_ORIG.replace("李明", marker)
+
+
+def test_write_file_cannot_overwrite_the_l1_index(indexed_book):
+    res = call(_write_file_fn(L1_REL, _tampered("探针虚构人")))
+
+    assert not res.success, "write_file 仍能直改派生索引 —— §五 第 1 条漏回来了"
+    assert res.error == INDEXES_READONLY_REASON, res.error
+    assert (indexed_book / L1_REL).read_text(encoding="utf-8") == L1_ORIG, "拒了却还是改了盘"
+
+
+def test_edit_file_cannot_patch_the_l1_index(indexed_book):
+    """§五 表里那一条 **success=True，盘上真的改了** 的本体：edit_file 局部替换。"""
+    res = call(_edit_file_fn(file_path=L1_REL, old_string="李明", new_string="探针虚构人"))
+
+    assert not res.success, "edit_file 仍能直改派生索引"
+    assert res.error == INDEXES_READONLY_REASON, res.error
+    assert (indexed_book / L1_REL).read_text(encoding="utf-8") == L1_ORIG
+
+
+def test_json_edit_still_refuses_the_l1_index(indexed_book):
+    """搬判据不许把原来唯一那个执行者搬漏：`json_edit` 必须照样拦得住。"""
+    res = call(_json_edit_fn(
+        operation="set", file_path=L1_REL, json_path="$.chapter_id", value="chapter_00007",
+    ))
+
+    assert not res.success, res.error
+    assert INDEXES_READONLY_REASON in (res.error or ""), res.error
+    assert (indexed_book / L1_REL).read_text(encoding="utf-8") == L1_ORIG
+
+
+def test_write_file_cannot_forge_the_chapter_manifest(indexed_book):
+    """§五 表里那一条 **`chapter_nos` 变成 `[7, 9]`** 的本体：把已用过的编号塞回去。
+
+    拦它的理由不是"盘上多了个脏文件"，是「编号永不复用」这条身份前提 —— 所以判据
+    要落在清单实际读出来的编号上，不只落在文件字节上。
+    """
+    raw = json.loads((indexed_book / ".novelai" / "chapters.json").read_text(encoding="utf-8"))
+    raw["chapter_nos"] = [1, 7]
+    forged = json.dumps(raw, ensure_ascii=False, indent=2)
+
+    res = call(_write_file_fn(".novelai/chapters.json", forged))
+
+    assert not res.success, "write_file 仍能直改 chapters.json"
+    assert res.error == CHAPTERS_MANIFEST_READONLY_REASON, res.error
+    assert "create_chapter" in res.error, "报错必须给出路，否则模型只会换工具再试一次"
+    assert ChapterManifest(indexed_book).chapter_nos() == [1], "幽灵编号进了清单"
+
+
+def test_refused_derived_write_leaves_no_directory_behind(tmp_path, monkeypatch):
+    """闸门自己不许有写副作用：判据必须落在 mkdir **之前**，取锚时也不许顺手建目录。
+
+    三条漏法都会被这一条抓到，而它们**各需要一次不同的拒写**才看得见：
+    ① 判据挪到 `resolved.parent.mkdir()` 之后 ⇒ 拒写了但 `indexes/ln_intermediate/` 已建出来；
+    ② 取 indexes 锚时用了 `get_indexes_dir(create=True)` ⇒ 拒写了但 `.novelai/` 已建出来；
+    ③ 取 chapters.json 锚时用了 `get_chapters_manifest_path(create=True)` ⇒ 同上，
+       而它藏在 indexes 那一支**之后**，只试派生索引这一条路径永远跑不到它。
+    拒写还留下目录，等于模型每试一次就在作品里堆一层空壳。
+    """
+    root = tmp_path / "空书"
+    (root / "chapters").mkdir(parents=True)
+    monkeypatch.setattr(project_context, "is_project_open", lambda: True)
+    monkeypatch.setattr(project_context, "get_project_path", lambda: root)
+    monkeypatch.setattr(file_tools, "_get_project_path", lambda: root)
+
+    res = call(_write_file_fn(".novelai/indexes/ln_intermediate/l2.md", "内容"))
+
+    assert not res.success and res.error == INDEXES_READONLY_REASON, res.error
+    assert not (root / ".novelai").exists(), (
+        "拒写之后作品里多出了 .novelai —— 拦写的闸门自己先把目录建出来了"
+    )
+
+    res2 = call(_write_file_fn(".novelai/chapters.json", '{"chapter_nos": [1, 7]}'))
+
+    assert not res2.success and res2.error == CHAPTERS_MANIFEST_READONLY_REASON, res2.error
+    assert not (root / ".novelai").exists(), (
+        "拦 chapters.json 的那一支自己建出了 .novelai —— 它的锚取了 create=True"
+    )
+
+
+def test_the_author_own_files_are_still_writable(indexed_book):
+    """正例：闸门只拦派生层与身份表，作者自己的资产与正文照常能写。
+
+    没有这一条，"撤掉整道 `_derived_write_guard`"这种变异照样全绿 ——
+    尺子自己要有正例（§E6 契约 31）。
+    后两条是**按名字猜**那种实现的正例：`.novelai/` 里一个名字叫 `indexes_*` 的兄弟目录、
+    以及正文之外任何含 `indexes` 字样的文件，都不该被拦。判据必须是目录归属，
+    否则作品名/作者自己的文件名撞上这几个字就被误锁（`notes/` 那一条同理）。
+    """
+    assert call(_write_file_fn(".novelai/tracking/context.md", "写到第 1 章")).success
+    assert call(_write_file_fn(".novelai/world_bible/characters.json", "{}")).success
+    assert call(_write_file_fn("notes/idea.md", "灵感")).success
+    assert call(_write_file_fn(REL1, "# 开局\n\n换了正文")).success
+    assert call(_write_file_fn(".novelai/indexes_backup/清单.md", "我自己记的索引清单")).success
+    assert call(_write_file_fn("notes/indexes_复盘.md", "为什么这一章要建索引")).success
+
+
+def test_the_derived_layer_has_one_guard_shared_by_the_three_write_points():
+    """封条：派生层那句判据只有一个产地，三个写盘点各调一次。
+
+    认**调用形状**不认注释。上一口刚立的律（契约 31：判据只有一个产地，消费方才可能一致）
+    在这里同样成立 —— 实测改造前 `json_edit` 拦得住而 `write_file`/`edit_file` 改得动，
+    就是因为这句话躺着两份实现，而其中一份只挂在一个点上。
+    """
+    src = (APP / "tools" / "atomic" / "file_tools.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+
+    def callers_of(fn_name: str) -> set:
+        """`app` 里哪些**函数**直接调用了 `fn_name`（按函数体找，不看注释）
+
+        两个写盘点都是 `async def` ⇒ 必须连 `AsyncFunctionDef` 一起认，
+        只认 `FunctionDef` 会得到空集，看着像"没人调用"而实际是数错了形状。
+        """
+        hit = set()
+        kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
+        for fn in [n for n in ast.walk(tree) if isinstance(n, kinds)]:
+            for c in [x for x in ast.walk(fn) if isinstance(x, ast.Call)]:
+                f = c.func
+                if (isinstance(f, ast.Name) and f.id == fn_name) or (
+                    isinstance(f, ast.Attribute) and f.attr == fn_name
+                ):
+                    hit.add(fn.name)
+                    break
+        return hit
+
+    assert callers_of("_write_boundary_guard") == {"_write_file_fn", "_edit_file_fn"}, (
+        f"调用 `_write_boundary_guard` 的是 {callers_of('_write_boundary_guard')}，"
+        f"应该是两个写盘点各一次"
+    )
+    # 派生层的判据不许在 file_tools 里被抄第二份：只有共享入口那一处能调它
+    assert callers_of("_derived_write_guard") == {"_write_boundary_guard"}, (
+        f"`_derived_write_guard` 被 {callers_of('_derived_write_guard')} 直接调用"
+    )
+
+    je = (APP / "tools" / "atomic" / "json_edit_tool.py").read_text(encoding="utf-8")
+    assert "_derived_write_guard(" in je, "json_edit 没有走共享判据（它可能又抄了一份）"
 
 
 # ═════════════ T20｜扫描必须有界（会话文件实测最大 12 MB）═════════════

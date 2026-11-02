@@ -193,12 +193,15 @@ class StorageConfig:
         return versions_dir
 
     @staticmethod
-    def get_chapters_manifest_path(project_path: Path) -> Path:
+    def get_chapters_manifest_path(project_path: Path, create: bool = True) -> Path:
         """章节清单文件路径（顺序与标题缓存的唯一事实源）
 
         路径：{project_path}/.novelai/chapters.json
+
+        `create=False` 供"只想比一下是不是这个文件"的调用方用（写入闸门）。
+        默认建目录是历史行为，改成默认不建会让所有只读调用点凭空少一层目录。
         """
-        storage_dir = StorageConfig.get_project_storage_dir(project_path)
+        storage_dir = StorageConfig.get_project_storage_dir(project_path, create=create)
         return storage_dir / "chapters.json"
 
     @staticmethod

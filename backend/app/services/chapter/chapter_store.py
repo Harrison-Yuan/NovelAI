@@ -263,15 +263,34 @@ class ChapterStore:
         return self._entry_or_raise(chapter_no)
 
     def delete(self, chapter_no: int) -> bool:
-        """删除章节：删文件 + 移出顺序表 + 清掉这一章的提案记录。编号不回退，永不复用。
+        """删除章节：正文文件 + 顺序表 + 提案 + **以这一章为键的全部可再生派生工件**。
+        编号不回退，永不复用。**这是"删一章"的唯一入口。**
+
+        ⚠️ 派生清理为什么必须住在这里，而不是让每个调用方自己记得：
+        它以前住在 HTTP 端点的一个私有函数里（`_purge_chapter_derived`），于是第二条
+        删章链——「撤回这次任务的改动」（`change_task.py` 的 `action == "delete"` 那一支）
+        **只调了 `store.delete`，一个派生都没清**。后果不是"盘上有垃圾"这么温和：
+        账本是 `glob("chapter_*.json")` 的投影，那份没人删的 L1 会被继续折成事实，
+        而 AI 下一章是**读账本**写的。实测作者真书此刻就是这个形状
+        （`chapters.json` 只剩 `[9]`、`l1_index/` 里还有 `chapter_00007.json`、
+        账本里挂着已删第 7 章的 7 条事件，而 `index_status` 报「1/1 全部可用」）——
+        见 `docs/impact-surface.md` §三。
+        **"一件事有几个来做的人"不由调用方决定，这条清理才成立。**
 
         版本目录保留：删章是用户动作，但历史快照留一手比立即销毁更可挽回，
         且编号不复用 ⇒ 它不可能被冒名成新章。
+        ⚠️ 但**别把这句读成"反悔有路"**：`POST /chapters/rollback` 第一步就要求
+        这一章还在（`_require_chapter_no` 对已删章直接 404），所以今天从快照捞回
+        已删章节**没有任何入口**。那句"唯一能捞回来的东西"是反话，登记为 D4。
 
         提案目录**必须**跟着清：那一章从此再没有任何界面能打开它，留在盘上的记录
         会被 `count_pending_by_chapter` 数成一个"再也无人可处理的待审计数"——
         侧栏角标挂着、点进去是空的。与保留版本快照的取向不冲突：版本是**作者写过的字**，
         提案是**等待作者表态的请求**，作者已经不在这条链上时，后者就是纯粹的垃圾。
+
+        ⚠️ 清的是**可再生的**那一半。圣经条目里 `origin_chapters` 那个出处章号**不删** ——
+        它是作者亲手采纳过的资产，不是派生缓存（口径见 `docs/impact-surface.md` D1：
+        派生的清、资产的只标不改），改由读侧如实说出"出处章已不在书里"。
         """
         entry = self._entry_or_raise(chapter_no)
         entry.path.unlink()
@@ -286,8 +305,57 @@ class ChapterStore:
             # 正文已经删了，回滚删除动作反而是更大的破坏；但这条假账会留下，必须看得见
             logger.warning(f"⚠️ 提案目录清理失败（会残留幽灵计数）: {entry.chapter_id}, {e}")
 
+        self._purge_derived(entry, chapter_no)
+
         logger.info(f"✅ 章节已删除: {entry.path.name} (chapter_no={chapter_no}，编号不复用)")
         return True
+
+    def _purge_derived(self, entry: ChapterEntry, chapter_no: int) -> None:
+        """删掉正文之后，清掉以这一章为键的派生工件：L1 → 追踪文件 → 分层摘要树。
+
+        **只有 L1 是真删**，另外两件都是"让投影自己跟上"：
+        · 图谱 / 账本 / 圣经候选是 L1 的只读投影，每次请求现算（`services/graph/projection.py`），
+          删了 L1 就等于删了图 —— 以前这里还要去 Kuzu 里 `DELETE` 一遍，既可能失败留下孤儿节点，
+          也不是图谱数据的真源；
+        · `tracking/*.md` 是账本的**渲染视图**，所以清法是把账本重新渲染一遍
+          （不重渲，那几行"最近: chapter_00007（已删除）"会一直挂在作者看得见的文件里）；
+        · 分层摘要树要排一轮对账：成员集合变了，孤儿单元得靠对账清掉，
+          受影响的弧与上层链在下轮重建（§6.5 T2/T3）。
+
+        三步各自 try、**互不阻断**：正文已经删了，退回删除动作是更大的破坏（对作者说
+        "没删成"而盘上那一章已经没了，是假账反着记）；但每一步失败都必须留一行
+        warning —— 残留是会被下一个读投影的人当成事实的那种债。
+
+        ⚠️ 这里以前在 L1 删失败时 `return`，理由是"后面两步都会读到那份 L1，做了也白做"。
+        那句推理在 P0-a 之后就失效了：账本与图谱现在**按在册面过滤**，那份孤儿 L1 根本
+        读不进投影，所以重渲与对账恰恰是有效的补救 —— 提前返回只会让作者看得见的那几行
+        追踪文件继续挂着已删章节的剧情。
+        """
+        from app.services.chapter.chapter_identity import format_id
+        from app.services.summary.l1_index_store import L1IndexStore
+
+        chapter_id = format_id(chapter_no)
+        try:
+            L1IndexStore(self.project_path).delete_l1(chapter_id)
+        except Exception as e:
+            logger.warning(f"⚠️ L1 索引清理失败（账本靠在册过滤兜底，盘上留着残留）: {chapter_id}, {e}")
+
+        try:
+            from app.novel_services.data.story_state import get_state
+            from app.services.character_state_service import CharacterStateService
+
+            CharacterStateService(self.project_path).render_from_state(
+                get_state(self.project_path)
+            )
+        except Exception as e:
+            logger.warning(f"⚠️ 追踪文件重渲染失败（会残留已删章节的剧情）: {chapter_id}, {e}")
+
+        try:
+            from app.services.summary import understanding
+
+            understanding.ensure_understanding(self.project_path, reason="chapter_delete")
+        except Exception as e:
+            logger.warning(f"⚠️ 分层摘要树对账调度失败（树会留着这一章的单元）: {chapter_id}, {e}")
 
     def move(self, chapter_no: int, target_order: int) -> ChapterEntry:
         """挪动显示位置。只改数组位置，不碰文件也不碰编号。"""

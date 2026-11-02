@@ -341,6 +341,29 @@ def test_extracted_l1_lands_the_emotion_engine_on_disk(book, monkeypatch):
     assert ee["core_emotion"] == "期待感" and ee["intensity"] == 8
 
 
+def test_load_l1_batch_skips_an_index_whose_chapter_is_gone(book):
+    """🔴 孤儿 L1 不进跨章统计：删掉的章节不该出现在节奏地图里
+
+    这条判据以前住在 `_load_l1_batch` 自己的那个 `if order is None` 里，
+    现在住在 `live_l1_files`（改造前六处数 `indexes/l1_index/` 的地方共用同一个产地，
+    `docs/impact-surface.md` §八 P0-a）。**判据换了产地，测试就得跟着钉一次** ——
+    否则下一次有人把它改回"各处自己 glob 完各自判断"，没有任何东西会挡住。
+
+    ⚠️ 上一台（零覆盖那台）顺带也证明了"三份都在册的 L1 能全读出来"，
+    所以这一台只补反方向：在册的一章都不能少，不在册的一章都不能多。
+    """
+    from app.tools.knowledge import structure_analysis_tool as sat
+
+    for no in (1, 2):
+        _write_l1(book, no, _old_shape(no))
+    _write_l1(book, 77, _old_shape(77))  # 书里没有第 77 章，只有它留下的索引
+
+    chapters = _run(sat._load_l1_batch(book))
+
+    assert [c["chapter_no"] for c in chapters] == [1, 2], "已删章节混进了跨章统计"
+    assert [c["order"] for c in chapters] == [1, 2], "显示位置是从册面算的，幽灵会把它挤乱"
+
+
 def test_analyze_structure_declares_zero_instead_of_printing_zero(book):
     """零覆盖时报告必须说"没有数据"，**不许**输出 `0 章` 或一张空表。
 

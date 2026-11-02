@@ -89,28 +89,49 @@ async def _read_story_state_fn(limit: int = 500) -> ToolResult:
 
 
 def _coverage_note(project_path, state: Dict[str, Any]) -> str:
-    """正文已有、但没进账本 fold 的那些章 —— 直说，别让它变成一个看不见的洞"""
+    """账本与正文之间的**两个方向**的差 —— 两个都是缺口，各说一句各的话。
+
+    以前这一格只有 `live - folded` 一个方向（"正文已有、没进账"），
+    于是另一个方向 `folded - live`（盘上有索引、书里没这一章）结构上不可能被报出来，
+    而它恰好是删章没清 L1 时唯一的事实来源。作者真书上的活标本：`index_status` 报
+    「1/1 全部可用，无缺口」的同时，账本里挂着已删第 7 章的 7 条事件
+    （`docs/impact-surface.md` §三）。
+    """
+    lines: list[str] = []
+
     try:
         from app.novel_services import chapter_utils
 
         live = {ch.chapter_no for ch in chapter_utils.list_chapters(project_path)}
     except Exception:  # noqa: BLE001
-        return ""
-    if not live:
-        return ""
-
+        live = set()
     folded = {c for c in (state.get("computed_from_chapters") or []) if isinstance(c, int)}
-    # 只报"这一章还在书里、却没进账"的：被删掉的章本就不该在账里，不是缺口
-    missing = sorted(live - folded)
-    if not missing:
-        return ""
-    shown = "、".join(str(c) for c in missing[:10])
-    more = f" 等 {len(missing)} 章" if len(missing) > 10 else ""
-    return (
-        f"\n⚠️ 账本里没有这些章的编号：{shown}{more}。"
-        "多半是还没提取过（不是没有内容），先用 index_status 看缺口、"
-        "按需 extract_chapter_l1 补齐，再据此判断剧情。"
-    )
+
+    if live:
+        # 只报"这一章还在书里、却没进账"的：那一章是还没提取，不是没有内容
+        missing = sorted(live - folded)
+        if missing:
+            shown = "、".join(str(c) for c in missing[:10])
+            more = f" 等 {len(missing)} 章" if len(missing) > 10 else ""
+            lines.append(
+                f"\n⚠️ 账本里没有这些章的编号：{shown}{more}。"
+                "多半是还没提取过（不是没有内容），先用 index_status 看缺口、"
+                "按需 extract_chapter_l1 补齐，再据此判断剧情。"
+            )
+
+    orphans = [c for c in (state.get("orphan_l1_chapters") or []) if isinstance(c, int)]
+    if orphans:
+        from app.services.chapter.chapter_identity import format_id
+
+        shown = "、".join(format_id(c) for c in orphans[:10])
+        more = f" 等 {len(orphans)} 个" if len(orphans) > 10 else ""
+        lines.append(
+            f"\n👻 盘上这些章还有索引，但书里已经没有这一章了：{shown}{more}。"
+            "它们的剧情**已经被排除在本账之外**（不是这一章没写，是它被删了没清干净）。"
+            "据此判断剧情时不要把它们当事实；要对作者说明就说「索引残留」，"
+            "不要说「这本书里没有这些情节」——那些情节是写过又删掉的。"
+        )
+    return "".join(lines)
 
 
 read_story_state_tool = Tool(

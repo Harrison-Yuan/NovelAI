@@ -73,7 +73,9 @@ class ProjectContext:
             
             # 尝试重新打开项目
             logger.info(f"🔄 检测到上次打开的项目，尝试恢复: {project_path}")
-            success = self.open_project(project_path)
+            # sweep=False：进程启动时的"恢复上次项目"不是作者点了打开，
+            # 不该在这种没人看日志的时刻删他的文件（理由见 open_project 的 docstring）
+            success = self.open_project(project_path, sweep=False)
             
             if success:
                 logger.info(f"✅ 项目状态已恢复: {state.get('work_name')}")
@@ -84,15 +86,26 @@ class ProjectContext:
         except Exception as e:
             logger.warning(f"恢复项目状态失败: {e}")
     
-    def open_project(self, project_path: str) -> bool:
+    def open_project(self, project_path: str, sweep: bool = True) -> bool:
         """
         打开项目
-        
+
         Args:
             project_path: 项目路径
-            
+            sweep: 要不要顺手清 L1 残留（见下面那条 ⚠️）
+
         Returns:
             是否成功
+
+        ⚠️ `sweep` 默认 True，但**只有作者真的在开书时才该是 True**。
+        这条不是谨慎过剩，是 2026-10-28 的一次实伤：`_restore_last_project()` 在
+        单例 **import 期**就调 `open_project()`，而开发机上那个
+        `uvicorn --reload` 后端**一直在跑** —— 我把清理逻辑存盘的那一刻（16:51:01），
+        重载进程 import、恢复上次项目、执行新代码，**一秒之内就把作者真书里的
+        `chapter_00007.json` 删了**（那条 L1 对应的章节确实早就不在书里，
+        内容上正是作者要求自动清的东西；但"存一次盘 = 对真实作品执行一次写侧新逻辑"
+        这件事本身不可接受：下一次写侧改动如果判据写错，删的就是还活着的章）。
+        ⇒ 启动恢复这条路径不许带写侧副作用；删除只发生在作者主动开书（HTTP 打开作品）时。
         """
         try:
             project_path = Path(project_path)
@@ -177,6 +190,30 @@ class ProjectContext:
                         f"ℹ️ {len(problems['drift'])} 章文件名与标题不符（可修复），"
                         f"例: {problems['drift'][:3]}"
                     )
+
+                # 🔥 L1 残留自动清理（作者定形 2026-10-28：不该让作者手动清）。
+                # 必须排在 reconcile 之后：那条刚把"磁盘有正文、清单没登记"的章补进清单，
+                # 先清后补会拿着一张还不完整的册面做删除决定。
+                # 判据与"为什么 ghost 不许清"住在 `l1_coverage.purge_orphan_l1`，这里只发起与申报。
+                # ⚠️ 只在 `sweep=True`（作者主动开书）时做 —— 见本函数 docstring 里那次实伤。
+                if sweep:
+                    from app.services.summary.l1_coverage import purge_orphan_l1
+
+                    account = purge_orphan_l1(project_path)
+                    if account["purged"]:
+                        # 申报是这条的一半：清掉的 L1 只能靠一次 LLM 重提回得来，
+                        # 系统动了作者的书而不说，与静默失败同级。
+                        logger.info(
+                            f"🧹 开书对账清掉 {len(account['purged'])} 份 L1 残留: "
+                            f"{[o['file'] for o in account['purged']]}"
+                        )
+                    if account["kept_ghost"]:
+                        logger.warning(
+                            f"⚠️ {len(account['kept_ghost'])} 份 L1 未清（清单仍登记那一章，"
+                            "属于『正文暂时不见了』而不是『删掉了』）"
+                        )
+                    if account["failed"]:
+                        logger.warning(f"⚠️ {len(account['failed'])} 份 L1 残留清理失败")
             except Exception as e:
                 logger.warning(f"⚠️ 章节清单对账失败（不影响打开）: {e}")
             

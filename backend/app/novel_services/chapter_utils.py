@@ -42,7 +42,36 @@ __all__ = [
     "reconcile_chapters",
     "chapter_problems",
     "repair_chapter_projections",
+    "live_chapter_ids",
 ]
+
+
+# ==================== 在册面 ====================
+
+
+def live_chapter_ids(project_path: Path) -> Optional[set]:
+    """在册章的规范 id 集合（`chapter_00042` 这种，不是文件名）。读不出来 → `None`。
+
+    为什么这条规则由这里持有，而不是每个读 L1 的地方自己 glob 完各自判断：
+    改造前 `glob("chapter_*.json")` 这条动作在 `app/` 里有 **6 处**（`git show HEAD` 数出来的，
+    分属 5 个文件：账本、图谱、圣经候选、跨章统计，以及 `L1IndexStore` 一个文件占两处），
+    于是"这一章还算不算数"有六个各自的答案。而"L1 还在不在册"只有两个值是有意义的 ——
+    空集是"这本书真的一章都没有"，`None` 是"我们没读到册面"。把后者当前者，
+    一次目录读抖动就会被演成"整本书没有剧情"，而模型会照这句话向作者汇报。
+    **这两个值不许合并，而它们唯一的分岔点只能有一处。**
+
+    消费方拿到的语义：
+    · `set`（含空集）→ 按它过滤，不在册的 L1 是删除没清干净的残留；
+    · `None` → **不要过滤**（宁可带着可疑的派生继续算，也不许清空）。
+    """
+    try:
+        return {e.chapter_id for e in list_chapters(project_path)}
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"⚠️ 在册章清单读不出来，这一轮的派生不按册面过滤: {e}")
+        return None
+
+
+# ==================== 读 ====================
 
 
 def _index(project_path: Path) -> ChapterIndex:

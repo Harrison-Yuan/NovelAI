@@ -23,6 +23,7 @@ import os
 import pytest
 
 from app.novel_services.data import story_state
+from app.services.chapter.chapter_identity import format_id
 from app.services.chapter.chapter_store import ChapterStore
 from app.services.summary.storage_config import StorageConfig
 
@@ -30,6 +31,24 @@ from app.services.summary.storage_config import StorageConfig
 def make_project(tmp_path, titles):
     store = ChapterStore(tmp_path)
     return [store.create(t, "正文内容。").chapter_no for t in titles]
+
+
+def delete_text_only(project, chapter_no):
+    """只删正文文件 + 退出顺序表，**L1 原地留着** —— 造出"删章没清派生"的残局。
+
+    ⚠️ 这一台夹具以前用 `ChapterStore.delete` 造孤儿，P0-a2 之后那个入口会连 L1 一起清
+    （清理搬进了本体，见 `chapter_store._purge_derived`），前提就不成立了。
+    留下的这三条测的正是**残局**：历史上那条漏清理的链已经造出的孤儿、
+    作者真书上今天还躺着的那份 `chapter_00007.json`、以及清理动作本身失败的场景
+    —— 读侧那道过滤不许因为"写侧以后会清"就撤掉。
+
+    另外单靠 `manifest.remove` 也造不出孤儿：`ChapterIndex.entries()` 会把
+    "磁盘上有、清单里没登记"的章照样列出来（`registered=False`），必须连正文一起删。
+    """
+    from app.novel_services import chapter_utils
+
+    chapter_utils.get_chapter(project, chapter_no).path.unlink()
+    ChapterStore(project).manifest.remove(chapter_no)
 
 
 def write_l1(project, chapter_no, block, events=None, extracted_at="2026-01-01T00:00:00"):
@@ -172,20 +191,30 @@ def test_compute_state_skips_l1_without_a_usable_identity(tmp_path):
     """认不出规范身份的 L1 跳过，但**不许**为它编一个章号
 
     拿文件名下标或"第N章"凑数，会把一章的内容记到另一章头上 —— 那比少一章糟得多。
+
+    ⚠️ 夹具的两处改动都是被在册过滤逼出来的，而且改完才真的测到东西：
+    ① 旧版把坏文件与好文件写在**同一个文件名**上（`chapter_00009.json`），后写的把前写的
+       覆盖了 —— 那条"坏身份被跳过"的分支其实一次都没跑到，断言绿的是"好文件进了账"。
+       现在坏身份落在甲章、好 L1 落在乙章，两条路径各走各的。
+    ② 旧版全程没有 `chapters/`，也就是说那两份 L1 都是孤儿；身份判据与在册判据撞在
+       一起，分不清是谁跳过的。现在两章都在册，只有身份这一条能解释结果，
+       而 `orphan_l1_chapters == []` 明说**身份坏 ≠ 孤儿**，两条判据不许互相顶名。
     """
+    from app.services.chapter.chapter_identity import format_id
+
     p = tmp_path
-    (p / "l1").mkdir()
+    nos = make_project(p, ["甲", "乙"])
     StorageConfig.get_l1_index_dir(p).mkdir(parents=True, exist_ok=True)
-    (StorageConfig.get_l1_index_dir(p) / "chapter_00009.json").write_text(
+    (StorageConfig.get_l1_index_dir(p) / f"{format_id(nos[0])}.json").write_text(
         json.dumps({"unit_id": "", "story_state": {"characters": [{"name": "幽灵", "status": ""}]}}),
         encoding="utf-8",
     )
-    write_l1(p, 9, ch(characters=[{"name": "林九", "status": "清醒"}]))
+    write_l1(p, nos[1], ch(characters=[{"name": "林九", "status": "清醒"}]))
 
     state = story_state.compute_state(p)
-    # 同一章号：坏文件被跳过，好文件照常进账
-    assert state["computed_from_chapters"] == [9]
+    assert state["computed_from_chapters"] == [nos[1]]
     assert [c["name"] for c in state["characters"]] == ["林九"]
+    assert state["orphan_l1_chapters"] == [], "身份残缺被当成了孤儿：两条判据在互相顶名"
 
 
 # ═══════════════════════════════════════════════════════════
@@ -368,7 +397,7 @@ def test_deleting_a_chapter_removes_its_ledger_entries(tmp_path):
 
     StorageConfig.get_l1_index_file(
         tmp_path, "chapter_00002"
-    ).unlink()  # 删章时 _purge_chapter_derived 删的就是这个
+    ).unlink()  # 删章时 `ChapterStore._purge_derived` 删的就是这个
 
     state = story_state.compute_state(tmp_path)
     assert [e["chapter"] for e in state["timeline"]] == [1]
@@ -464,9 +493,14 @@ def test_updated_at_is_derived_so_recomputation_is_deterministic(tmp_path):
 
     后者会让"两次重算结果相等"这条幂等判据永远不成立 —— 一个字段就能让整个
     可重算性测试变成噪声，所以单独钉一条。
+
+    ⚠️ 夹具要先 `make_project`：账本现在只折叠**在册章**（见 `live_chapter_nos`），
+    一份没有正文的 L1 是孤儿、不进账。旧夹具恰好就是那种形状，
+    所以它当时测的是"实现没读到正文也不在乎" —— 那不该是投影的行为。
     """
-    write_l1(tmp_path, 1, CH1, extracted_at="2026-03-04T05:06:07")
-    write_l1(tmp_path, 2, CH2, extracted_at="2026-03-05T00:00:00")
+    nos = make_project(tmp_path, ["一", "二"])
+    write_l1(tmp_path, nos[0], CH1, extracted_at="2026-03-04T05:06:07")
+    write_l1(tmp_path, nos[1], CH2, extracted_at="2026-03-05T00:00:00")
 
     a = story_state.compute_state(tmp_path)
     b = story_state.compute_state(tmp_path)
@@ -542,16 +576,22 @@ def test_state_shape_is_the_documented_schema(tmp_path):
 
     `read_story_state` 把它整个返回给模型、`CharacterStateService.render_from_state`
     按这些键读。键名漂了不会报错，只会渲染出空账本 —— 那种失败最难查，所以钉在这。
+
+    ⚠️ `orphan_l1_chapters` 在这一格里是**双向**的钉子：它既必须存在（读侧靠它说话），
+    又必须在正常书上是空的 —— 断言写在下面那条 `== []`。少了前者，"删章没清 L1"
+    这件事没人能报；少了后者，任何夹具里残留的孤儿都会被当成正常状态放过。
     """
-    write_l1(tmp_path, 1, CH1, events=EV_CH1)
+    nos = make_project(tmp_path, ["一"])
+    write_l1(tmp_path, nos[0], CH1, events=EV_CH1)
     state = story_state.compute_state(tmp_path)
 
     assert state["schema_version"] == story_state.STORY_STATE_SCHEMA_VERSION
     assert set(state) == {
         "schema_version", "computed_from_chapters", "last_chapter", "updated_at",
         "characters", "locations", "items", "organizations",
-        "timeline", "foreshadowing",
+        "timeline", "foreshadowing", "orphan_l1_chapters",
     }
+    assert state["orphan_l1_chapters"] == []
     assert set(state["characters"][0]) == {
         "name", "current_status", "last_seen_chapter", "aliases",
     }
@@ -611,3 +651,163 @@ def test_copy_of_state_survives_independent_mutation():
     clone["characters"][0]["current_status"] = "被改过"
 
     assert state["characters"][0]["current_status"] == "清醒"
+
+
+# ═══════════════════════════════════════════════════════════
+# 在册过滤：删章没清 L1 时，账本不许把幽灵折成事实
+# （docs/impact-surface.md §三 —— 这一组的第一份证据是作者真书上的活标本）
+# ═══════════════════════════════════════════════════════════
+
+def test_an_l1_left_by_a_deletion_is_not_folded_as_fact(tmp_path):
+    """删正文、**没**删 L1 → 那一章不许进账
+
+    与 `test_deleting_a_chapter_removes_its_ledger_entries` 是同一条性质的两条来路，
+    差别全在"盘上有没有那份 L1"：那条走真实删章入口（清理已搬进本体，P0-a2），
+    这一条测的是**残局** —— 历史上那条只调 `store.delete` 的撤回链已经造出的孤儿、
+    作者真书上今天还躺着的那份 `chapter_00007.json`、以及清理本身失败的场景。
+    写侧修好不等于读侧可以撤：残留不会自己消失，而账本是每次都重算的投影。
+
+    实测作者真书改造前的形状：`chapters.json` 只剩 `[9]`，而 `l1_index/` 里还有
+    `chapter_00007.json`，账本里那 7 条事件排在"最近事件"首位。
+    """
+    nos = make_project(tmp_path, ["一", "二"])
+    write_l1(tmp_path, nos[0], CH1, events=EV_CH1)
+    write_l1(tmp_path, nos[1], CH2, events=EV_CH2)
+    assert len(story_state.compute_state(tmp_path)["timeline"]) == 2
+
+    delete_text_only(tmp_path, nos[1])  # 只删正文，L1 留在原地
+
+    state = story_state.compute_state(tmp_path)
+    assert [e["summary"] for e in state["timeline"]] == ["林九开棺"]
+    assert state["computed_from_chapters"] == [nos[0]]
+    assert state["last_chapter"] == nos[0], "游标还指着被删那一章，下一章就会照着幽灵写"
+    assert state["orphan_l1_chapters"] == [nos[1]], "过滤了却没记下来 = 静默丢事实"
+    assert [f["planted_chapter"] for f in state["foreshadowing"]] == [nos[0]]
+
+
+def test_the_real_delete_entry_also_clears_the_l1(tmp_path):
+    """🔴 P0-a2 的正判据：走真实删章入口，L1 与追踪文件一起跟上，盘上不留残局
+
+    上面那台是兜底，这一台才是根治。改造前清理住在 HTTP 端点的私有函数里，
+    于是第二条删章链（`change_task.py` 的 `action == "delete"` 只调 `store.delete`）
+    一个派生都没清 —— **"一件事有几个来做的人"不由调用方决定**，所以清理必须住在本体。
+    断言只看两件事：那份 L1 没了，账本里也没有这一章（追踪文件另有专测）。
+    """
+    nos = make_project(tmp_path, ["一", "二"])
+    write_l1(tmp_path, nos[0], CH1, events=EV_CH1)
+    write_l1(tmp_path, nos[1], CH2, events=EV_CH2)
+
+    ChapterStore(tmp_path).delete(nos[1])
+
+    l1_path = StorageConfig.get_l1_index_file(tmp_path, format_id(nos[1]))
+    assert l1_path.exists() is False, "删章入口没清 L1：残局会被账本之外的消费方读到"
+
+    state = story_state.compute_state(tmp_path)
+    assert state["computed_from_chapters"] == [nos[0]]
+    assert state["orphan_l1_chapters"] == [], "清干净了却仍报孤儿：申报与盘上不符"
+
+
+def test_the_real_delete_entry_re_renders_the_tracking_files(tmp_path):
+    """🔴 P0-a2 的第二步：追踪文件是账本的**渲染视图**，删完一章那几行也得跟着没
+
+    这一步不是"顺手重渲一下"：`tracking/*.md` 是作者会直接打开看的文件，
+    里面留着"最近: 第2章 遗迹（已删除）"这样的行，就等于当着作者的面说假话。
+    清法与图谱不同 —— 它没有独立存储，把账本重渲一遍就是清它。
+    """
+    from app.services.character_state_service import CharacterStateService
+
+    nos = make_project(tmp_path, ["开局", "遗迹"])
+    write_l1(tmp_path, nos[0], CH1)
+    write_l1(tmp_path, nos[1], CH2)
+    assert CharacterStateService(tmp_path).render_from_state(
+        story_state.get_state(tmp_path)
+    )
+    tracking = tmp_path / ".novelai" / "tracking"
+    assert "第2章 遗迹" in (tracking / "character_state.md").read_text(encoding="utf-8")
+
+    ChapterStore(tmp_path).delete(nos[1])
+
+    chars = (tracking / "character_state.md").read_text(encoding="utf-8")
+    assert "第2章 遗迹" not in chars, "删章后追踪文件仍写着那一章：作者看得见的那份在撒谎"
+    assert "第1章 开局" in chars, "重渲把还在册的那一章也弄没了"
+
+
+def test_get_state_does_not_serve_the_ghost_from_cache(tmp_path):
+    """缓存键必须含在册/孤儿的切分：只按 L1 指纹缓存会把幽灵从缓存里原样端回来
+
+    这条是残局那台的**另一半**，而且单独跑不出问题：删章而没清 L1 时，
+    那个文件既不写也不动 mtime，所以 `_fingerprint(_l1_files(...))` 前后完全相等
+    —— 读侧那道过滤在进程内等于没生效。
+    界面上"删了一章、账本照旧"要一直撑到下一次 L1 被重写才消失，
+    而那可能是几十轮以后，也可能永远不来（作者不再改任何一章）。
+    """
+    nos = make_project(tmp_path, ["一", "二"])
+    write_l1(tmp_path, nos[0], CH1, events=EV_CH1)
+    write_l1(tmp_path, nos[1], CH2, events=EV_CH2)
+
+    before = story_state.get_state(tmp_path)
+    assert [e["chapter"] for e in before["timeline"]] == nos
+
+    delete_text_only(tmp_path, nos[1])
+
+    l1_path = StorageConfig.get_l1_index_file(tmp_path, format_id(nos[1]))
+    assert l1_path.exists(), "前提没了：这条测的就是 L1 还留着的情形"
+
+    after = story_state.get_state(tmp_path)
+    assert [e["chapter"] for e in after["timeline"]] == [nos[0]]
+    assert after["orphan_l1_chapters"] == [nos[1]]
+
+
+def test_orphans_are_said_out_loud_not_dropped_in_silence(tmp_path):
+    """过滤之后必须**当着模型说**：静默的过滤会把"账里没有"变成"书里没有"
+
+    这与 `test_missing_l1_is_visible_as_a_gap_not_as_absence_of_content` 是同一条律的
+    反方向：那个方向缺的是"有正文没索引"，这个方向多的是"有索引没正文"。
+    两个方向都只许在各自的句子里说话，措辞还不能互相借用 ——
+    对前者该说"还没提取过"，对后者说这句话就是假的了。
+    """
+    from app.tools.atomic.story_state_tools import _coverage_note
+
+    nos = make_project(tmp_path, ["一", "二"])
+    write_l1(tmp_path, nos[0], CH1, events=EV_CH1)
+    write_l1(tmp_path, nos[1], CH2, events=EV_CH2)
+    delete_text_only(tmp_path, nos[1])
+
+    note = _coverage_note(tmp_path, story_state.compute_state(tmp_path))
+    assert format_id(nos[1]) in note, "孤儿没被报出来"
+    assert "已不在书里" in note or "书里已经没有这一章" in note
+    assert "还没提取" not in note.split("👻")[1], "把残留说成待补：模型会去重提已删章节的剧情"
+
+
+def test_an_unreadable_chapter_face_never_empties_the_ledger(tmp_path, monkeypatch):
+    """读不出册面时**不按册面过滤**：宁可带着可疑的 fold，也不许宣布"这本书是空的"
+
+    `live_chapter_nos` 返回 `None`（读不出）与返回空集（一本书真的一章都没有）
+    是两件事，合成一件的代价是把一次 IO 抖动演成"整本书没有角色、没有剧情"，
+    而模型会照这句话向作者汇报。空集那条支路已有测试
+    （`test_missing_l1_is_visible_as_a_gap_not_as_absence_of_content`），这一条钉 `None`。
+
+    ⚠️ 这条被测出过一次**假通过**：第一版是 `monkeypatch.setattr(live_chapter_nos, → None)`，
+    直接把返回值塞成 None，于是 `try/except` 那一段**一行都没跑**，
+    把 `return None` 改成 `return set()` 照样全绿（M4 存活）。现在改成让底层
+    `list_chapters` 真的抛，异常路径与 `None` 的消费各被走一遍。
+    """
+    from app.novel_services import chapter_utils
+
+    nos = make_project(tmp_path, ["一", "二"])
+    write_l1(tmp_path, nos[0], CH1, events=EV_CH1)
+    write_l1(tmp_path, nos[1], CH2, events=EV_CH2)
+
+    def _boom(*_a, **_kw):
+        raise OSError("章节目录读不到（模拟一次 IO 抖动）")
+
+    monkeypatch.setattr(chapter_utils, "list_chapters", _boom)
+    state = story_state.compute_state(tmp_path)
+
+    assert state["computed_from_chapters"] == nos, "读不出册面却把整本账清空了"
+    assert state["orphan_l1_chapters"] == [], "读不出册面却造出了一堆孤儿"
+    # 最后一行把"分岔"本身钉住：异常这一支必须落成 `None`（读不出），
+    # 不许落成空集（读出来了、真的没有）—— 这两个值在上一行是同一个断言的两半，
+    # 少了它，把 `return None` 写成 `return set()` 只会被上面那行**碰巧**抓到。
+    assert story_state.live_chapter_nos(tmp_path) is None, "异常没被认成\"读不出\""
+

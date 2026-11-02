@@ -15,6 +15,7 @@ import pytest
 
 from app.api.endpoints import bible_candidates as api
 from app.services.chapter.chapter_identity import format_id
+from app.services.chapter.chapter_store import ChapterStore
 from app.services.summary.storage_config import StorageConfig
 from app.services.world_bible.candidates import (
     adopt_candidates,
@@ -34,8 +35,21 @@ def project(tmp_path):
     WorldBibleManager.clear_cache()
 
 
+def ensure_chapter(project, chapter_no):
+    """把第 chapter_no 章登记在册（连带补齐它前面的编号）
+
+    候选是 L1 的投影，而投影只折叠**在册**章（`live_l1_files`，P0-a）：
+    这个夹具以前只写 L1、不写正文，于是造出来的是"一本书都没有却有一堆索引"的形状。
+    孤儿场景另有专门的测试。
+    """
+    store = ChapterStore(project)
+    while store.manifest.load()["next_chapter_no"] <= chapter_no:
+        store.create("占位章", "正文。")
+
+
 def write_l1(project, chapter_no, story_state=None, tree_data=None):
-    """写一个最小可用的 L1 单元（只要 unit_id + 两个分区）"""
+    """写一个最小可用的 L1 单元（只要 unit_id + 两个分区），并让这一章在册"""
+    ensure_chapter(project, chapter_no)
     l1_dir = StorageConfig.get_l1_index_dir(project)
     (l1_dir / f"{format_id(chapter_no)}.json").write_text(
         json.dumps(
@@ -73,6 +87,31 @@ def test_character_candidate_merges_chapters_and_keeps_latest_state(project):
     assert by_name(items)["陆沉"].description == "觉醒重写能力"
     assert by_name(items)["陆沉"].aliases == ["小陆"]
     assert len(items) == 2, "不同角色不许被归并成一条"
+
+
+def test_a_candidate_from_a_deleted_chapter_never_reaches_the_panel(project):
+    """🔴 删了正文却没删 L1 → 那份设定不许再冒出来当候选
+
+    危害与账本那两台同型而更直接：候选面板是作者逐条"采纳"的地方，
+    一次误采纳就把已删章节的剧情**写进了圣经**（资产），从此派生清不掉它。
+    判据与账本、图谱同源（都走 `live_l1_files`）—— 改造前六处各写一遍就有六个答案，
+    实测改造前正是账本已过滤、图谱仍投影出已删第 7 章（`docs/impact-surface.md` §三）。
+    """
+    from app.novel_services import chapter_utils
+
+    write_l1(project, 1, story_state={"characters": [{"name": "陆沉", "status": "开棺"}]})
+    write_l1(project, 2, story_state={"characters": [{"name": "崖底那位", "status": "重伤"}]})
+    assert {c.name for c in collect_candidates(project, kind="characters")} == {
+        "陆沉", "崖底那位",
+    }
+
+    chapter_utils.get_chapter(project, 2).path.unlink()  # 只删正文，L1 原地留着
+    ChapterStore(project).manifest.remove(2)
+
+    items = collect_candidates(project, kind="characters")
+
+    assert [c.name for c in items] == ["陆沉"]
+    assert all(2 not in c.origin_chapters for c in items), "已删章节仍挂在出处里"
 
 
 def test_concept_candidate_keeps_category_and_importance(project):

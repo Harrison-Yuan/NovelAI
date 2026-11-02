@@ -14,13 +14,13 @@ import json
 import pytest
 
 from app.api.endpoints import graph_relationships as api
-from app.api.endpoints.project import _purge_chapter_derived
 from app.novel_services import chapter_utils
 from app.services.chapter.chapter_identity import format_id
 from app.services.chapter.chapter_store import ChapterStore
 from app.services.graph import projection as proj
 from app.services.project.project_context import project_context
 from app.services.summary.esm_graph_builder import ESMGraphBuilder
+from app.services.summary.l1_index_store import L1IndexStore
 from app.services.summary.storage_config import StorageConfig
 from app.services.summary.unified_index_extractor import prefix_ids_with_chapter
 from app.services.world_bible.manager import WorldBibleManager
@@ -112,9 +112,34 @@ RELATIONS = [
 ]
 
 
+def seed_chapters(project, count):
+    """真的建 count 章正文（编号 1..count）—— 投影现在只折叠**在册**章。
+
+    这个夹具以前只写 L1、不写正文（"图谱是 L1 的投影"，于是测试只造 L1 就够了）。
+    册面判据接进投影之后，那种夹具造出来的是"一章都不存在、盘上却有两份索引"的书
+    —— 而那正是 P0-a 要拦的形状，于是全体 L1 被判成孤儿、投影变空。
+    夹具必须还原成一本正常的书，孤儿的场景另有专门的测试。
+    """
+    store = ChapterStore(project)
+    return [store.create(f"第{i}章", "正文。").chapter_no for i in range(1, count + 1)]
+
+
 def seed_two_chapters(project):
+    seed_chapters(project, 2)
     write_l1(project, 1, CHAPTER_1_EVENTS, CHAPTER_1_ENTITIES)
     write_l1(project, 2, CHAPTER_2_EVENTS, CHAPTER_2_ENTITIES, RELATIONS)
+
+
+def delete_text_only(project, chapter_no):
+    """只删正文 + 退出顺序表，**不碰 L1** —— 复刻历史上那条漏清理的删章链。
+
+    ⚠️ 单靠 `manifest.remove` 造不出孤儿：`ChapterIndex.entries()` 会把"磁盘上有、
+    清单里没登记"的章追加在末尾（`registered=False`），册面照旧认它。
+    必须连正文文件一起删掉，那一章才真的从册上退下去。
+    """
+    store = ChapterStore(project)
+    chapter_utils.get_chapter(project, chapter_no).path.unlink()
+    store.manifest.remove(chapter_no)
 
 
 # ==================== 投影内容 ====================
@@ -189,6 +214,7 @@ def test_relation_endpoint_keeps_its_own_entity_type(project):
     旧端点把所有非事件节点一律叫 person，前端按 type 配色，
     于是"净化司"这种机构在图上长得跟角色一模一样。
     """
+    seed_chapters(project, 1)
     write_l1(
         project, 1,
         events=[{"id": "evt_0001", "summary": "陆沉领了净化司的差", "type": "Setup",
@@ -217,7 +243,13 @@ def test_entity_keeps_the_richer_description_across_chapters(project):
 
 
 def test_unit_without_canonical_id_is_skipped(project):
-    """没有规范 unit_id 的 L1 单元直接跳过：宁可图上少个点，也不拿文件名反推章节"""
+    """没有规范 unit_id 的 L1 单元直接跳过：宁可图上少个点，也不拿文件名反推章节
+
+    ⚠️ 那份坏索引**必须**对应一本在册的章（这里连建 9 章正文）：若第 9 章不在册，
+    它会被册面过滤先拦掉，这条"缺 unit_id 就跳过"的判据根本没被执行 ——
+    把那段跳过逻辑删掉测试照样绿，那是一条假测试。
+    """
+    seed_chapters(project, 9)
     write_l1(project, 1, CHAPTER_1_EVENTS, CHAPTER_1_ENTITIES)
     l1_dir = StorageConfig.get_l1_index_dir(project)
     (l1_dir / "chapter_00009.json").write_text(
@@ -228,6 +260,54 @@ def test_unit_without_canonical_id_is_skipped(project):
     p = proj.build_projection(project)
 
     assert p.chapters == (1,)
+
+
+def test_an_l1_whose_chapter_is_gone_is_not_projected(project):
+    """删了正文却没删 L1 → 图上不许还有这一章（作者真书的活标本）
+
+    这条与账本那台 `test_an_l1_left_by_a_deletion_is_not_folded_as_fact` 是同一件事
+    在第二个消费方上的形状。判据不是各处自己写的，都走 `live_l1_files` ——
+    实测改造前：账本已经过滤掉了，`build_projection().chapters` 仍是 `(7, 9)`，
+    挂着已删第 7 章的 7 个事件（`docs/impact-surface.md` §三 / §八 P0-a）。
+
+    这里刻意**不**走 `ChapterStore.delete`（那条链现在会连 L1 一起清，见
+    `test_deleting_a_chapter_deletes_its_part_of_the_graph`），而是低层只退正文，
+    复刻历史上那条漏清理的链与"清理失败"留下的残局。
+    """
+    nos = seed_chapters(project, 2)
+    write_l1(project, nos[0], CHAPTER_1_EVENTS, CHAPTER_1_ENTITIES)
+    write_l1(project, nos[1], CHAPTER_2_EVENTS, CHAPTER_2_ENTITIES, RELATIONS)
+    assert proj.build_projection(project).chapters == (1, 2)
+
+    delete_text_only(project, nos[1])  # 正文退了册，L1 原地留着
+
+    p = proj.build_projection(project)
+    assert p.chapters == (1,), "已删章节又被投影成图上的一章"
+    assert all(not e.event_id.startswith(f"{format_id(nos[1])}_") for e in p.events)
+    assert p.relationships == ()
+
+
+def test_projection_cache_does_not_serve_the_ghost_from_cache(project):
+    """缓存键必须含册面切分：只按 L1 指纹会把刚被过滤掉的幽灵从缓存里端回来
+
+    上一台测的是 `build_projection`（不经缓存），这一台测的是 `get_projection`
+    —— 而删章既不写 L1 也不动它的 mtime，所以指纹前后完全相等。
+    这条单独跑不出问题：少了它，界面上"图里还有那一章"会一直撑到下一次 L1 被重写，
+    而那可能永远不来。
+    """
+    nos = seed_chapters(project, 2)
+    write_l1(project, nos[0], CHAPTER_1_EVENTS, CHAPTER_1_ENTITIES)
+    write_l1(project, nos[1], CHAPTER_2_EVENTS, CHAPTER_2_ENTITIES, RELATIONS)
+
+    first = proj.get_projection(project)
+    assert first.chapters == (1, 2)
+    assert proj.get_projection(project) is first, "册面与 L1 都没动就该复用"
+
+    delete_text_only(project, nos[1])
+
+    after = proj.get_projection(project)
+    assert after is not first
+    assert after.chapters == (1,)
 
 
 # ==================== 缓存与"删章即删图" ====================
@@ -251,16 +331,38 @@ def test_deleting_a_chapter_deletes_its_part_of_the_graph(project):
     取代旧测试 test_kuzu_graph_is_cleared_when_chapter_deleted ——
     那条断言的是"记得去图库 DELETE 一次"，而漏删、删失败、删了另一部书的图
     都有机会发生，且发生时无人知晓。
+
+    ⚠️ 这里刻意只清 L1、不走 `ChapterStore.delete`：清 L1 的入口已经搬进
+    `ChapterStore.delete`（`docs/impact-surface.md` P0-a2），走那条链就同时改了册面，
+    本测试要验的是"图跟不跟着 L1 走"这一件事，别的变量得按住。
     """
     seed_two_chapters(project)
     assert proj.build_projection(project).chapters == (1, 2)
 
-    _purge_chapter_derived(project, 2)
+    L1IndexStore(project).delete_l1(format_id(2))
 
     p = proj.build_projection(project)
     assert p.chapters == (1,)
     assert p.relationships == (), "第 2 章提取出的关系边跟着 L1 一起消失"
     assert p.causalities and all(c.to_id.startswith("chapter_00001") for c in p.causalities)
+
+
+def test_store_delete_takes_the_chapter_off_the_graph(project):
+    """真实删章入口（`ChapterStore.delete`）删完，图上不许再剩这一章 —— 两条链合流的那半
+
+    上一条按住册面只验 L1，这一条走完整的删除动作：正文 + 顺序表 + L1 一起清。
+    改造前它清的是"端点记得调私有函数"这一半，而「撤回任务」那条链根本没调
+    （`docs/impact-surface.md` §三：作者真书 `chapters.json=[9]`，图谱 `chapters=(7,9)`）。
+    """
+    nos = seed_chapters(project, 2)
+    write_l1(project, nos[0], CHAPTER_1_EVENTS, CHAPTER_1_ENTITIES)
+    write_l1(project, nos[1], CHAPTER_2_EVENTS, CHAPTER_2_ENTITIES, RELATIONS)
+
+    ChapterStore(project).delete(nos[1])
+
+    assert proj.build_projection(project).chapters == (nos[0],)
+    assert (StorageConfig.get_l1_index_dir(project) / f"{format_id(nos[1])}.json").exists() \
+        is False, "删章没清 L1：盘上留着一份会被别的消费方读到的残留"
 
 
 # ==================== 手填关系并进投影 ====================
@@ -312,8 +414,6 @@ def open_project(monkeypatch, path):
 
 def test_chapter_graph_nodes_and_edges(project, monkeypatch):
     """限定某一章：事件给全、人物取该章参与者、边只连两端都在图上的节点"""
-    store = ChapterStore(project)
-    store.create("开棺", "雨夜。")
     seed_two_chapters(project)
     open_project(monkeypatch, project)
 

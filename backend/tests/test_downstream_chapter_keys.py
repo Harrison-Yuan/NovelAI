@@ -125,7 +125,11 @@ def test_event_seq_is_position_within_chapter_only(tmp_path):
 
     复合序（chapter_no*100+idx）曾在三处各拼各的，插一章之后新旧序同时存在，
     时间轴按哪个排全看运气。
+
+    用第 10 章正是为了暴露"乘以 100"那类写法；夹具连建 10 章正文，
+    因为投影只折叠在册章（`live_l1_files`）。
     """
+    seed(tmp_path, [f"第{i}章" for i in range(1, 11)])
     write_l1_graph(tmp_path, 10, events=[
         {"id": "evt_0001", "summary": "甲", "type": "Setup", "importance": 5, "participants": []},
         {"id": "evt_0002", "summary": "乙", "type": "Climax", "importance": 5, "participants": []},
@@ -202,10 +206,16 @@ def test_ln_builder_range_from_metadata_not_unit_id_regex():
 
 
 def test_bible_candidates_skip_units_without_canonical_id(tmp_path, monkeypatch):
-    """候选聚合不从文件名兜底反推章节"""
+    """候选聚合不从文件名兜底反推章节
+
+    ⚠️ 两份 L1 **都必须在册**（这里连建 9 章正文）：若第 9 章不在册，它会被
+    册面过滤（`live_l1_files`）先拦掉，"缺规范 unit_id 就跳过"这条判据根本没被执行 ——
+    把那段跳过逻辑删掉测试照样绿，那是一条假测试。
+    """
     from app.services.summary.storage_config import StorageConfig
     from app.services.world_bible.candidates import collect_candidates
 
+    seed(tmp_path, [f"第{i}章" for i in range(1, 10)])
     l1_dir = StorageConfig.get_l1_index_dir(tmp_path)
     (l1_dir / "chapter_00007.json").write_text(
         json.dumps({"unit_id": "chapter_00007",

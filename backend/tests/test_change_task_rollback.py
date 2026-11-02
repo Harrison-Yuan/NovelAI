@@ -236,6 +236,26 @@ def test_new_chapter_is_deleted_not_restored(book):
     assert "AI 新写的章" not in [e.title for e in ChapterStore(book).index.entries()]
 
 
+def test_rolling_back_a_created_chapter_clears_its_derived_too(book):
+    """🔴 两条删章链合流：撤回任务这一条也必须把 L1 清掉，不再各清各的
+
+    改造前清理住在 HTTP 端点的私有函数里，而这一条链只调 `store.delete` ——
+    作者真书上那份 `chapter_00007.json` 就是这么留下的（`docs/impact-surface.md` §三）。
+    读侧那道在册过滤能兜住账本，但兜不住"盘上躺着一份会被别处读到的残留"，
+    所以判据要钉在盘上：**撤回之后那份 L1 必须不存在**。
+    """
+    from app.services.summary.storage_config import StorageConfig
+
+    created = ai_create(book, "AI 新写的章", AI_DRAFT, (SESS, 1))
+    l1 = StorageConfig.get_l1_index_file(book, created.chapter_id)
+    l1.parent.mkdir(parents=True, exist_ok=True)
+    l1.write_text(json.dumps({"unit_id": created.chapter_id}), encoding="utf-8")
+
+    change_task.rollback_task(book, SESS, turn=1)
+
+    assert l1.exists() is False, "撤回链没清派生：两条链又有两种结局，残留会被别处读成事实"
+
+
 def test_created_then_rewritten_in_same_task_still_deletes(book):
     """本轮建章、本轮又改了一次 → 仍然要删章
 

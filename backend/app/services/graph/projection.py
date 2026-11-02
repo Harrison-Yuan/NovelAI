@@ -14,8 +14,9 @@ TRIGGERS_EMOTION·MOTIVATED_BY·CHANGES_STATE·关系 六类边）。
   3. 嵌入式图库带文件写锁：应用后端在跑的时候，任何第二个进程
      （重建脚本、诊断脚本、测试）都打不开它。
 
-缓存策略与 ``ChapterIndex`` 同构：以 l1_index 目录下各文件的
-``(name, size, mtime_ns)`` 指纹为键，指纹一致就复用现算结果。
+缓存策略与 ``ChapterIndex`` 同构：以**在册章**的 L1 文件 ``(name, size, mtime_ns)``
+指纹 + 孤儿名单为键，一致就复用现算结果。册面必须是键的一部分 ——
+删一章既不写 L1 也不动它的 mtime，只按文件指纹缓存会把幽灵从缓存里端回去。
 """
 
 from dataclasses import dataclass
@@ -25,7 +26,6 @@ from typing import Dict, List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import parse_id
-from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -113,15 +113,23 @@ class Projection:
 
 # ==================== 构建 ====================
 
-def _l1_files(project_path: Path) -> List[Path]:
-    index_dir = StorageConfig.get_l1_index_dir(project_path, create=False)
-    if not index_dir.exists():
-        return []
-    return sorted(index_dir.glob("chapter_*.json"))
+def _live_units(project_path: Path) -> Tuple[List[Path], List[str]]:
+    """（在册的 L1 文件，孤儿 L1 的章号名单）—— 枚举只准经 `live_l1_files`。
+
+    以前这里也是一处裸 `glob("chapter_*.json")`（改造前六处之一），于是"删掉一章之后
+    那一章还算不算数"这件事，账本、图谱、圣经候选、跨章统计、`L1IndexStore` 各有一个答案。
+    实测作者真书：账本已经过滤掉了，`build_projection().chapters` 仍是 `(7, 9)`，
+    挂着已删第 7 章的 7 个事件 —— 判据不留一个产地，消费方就永远对不齐
+    （`docs/impact-surface.md` §三、§八 P0-a）。
+    """
+    from app.services.summary.l1_coverage import live_l1_files
+
+    live, orphans = live_l1_files(project_path)
+    return live, sorted({str(o["chapter_id"]) for o in orphans})
 
 
 def _fingerprint(files: List[Path]) -> Tuple[Tuple[str, int, int], ...]:
-    """投影缓存的键：文件名 + 大小 + 修改时间，与 ChapterIndex 同一套路。
+    """指纹：文件名 + 大小 + 修改时间，与 ChapterIndex 同一套路。
     不比对内容哈希是因为便宜 —— 提取器重写 L1 一定动 mtime。"""
     stamp = []
     for f in files:
@@ -131,6 +139,23 @@ def _fingerprint(files: List[Path]) -> Tuple[Tuple[str, int, int], ...]:
         except OSError:
             continue
     return tuple(stamp)
+
+
+def _cache_stamp(project_path: Path) -> Tuple:
+    """投影缓存的键 = **盘上全部 L1 的指纹 + 在册/孤儿的切分**。
+
+    指纹取全体文件（不是只在册的那批）而切分单独进键，是为了让"某一章从在册变成
+    孤儿"这一件事必定改动键：只按在册文件算指纹，也能算出来，但那条判据就同时负责
+    了失效与选料 —— 选料的判据一动，失效行为就跟着变，两个性质互相遮掩。
+
+    为什么必须有册面这一半：删一章而没清 L1 时，那个文件一个字节没动、mtime 也没动，
+    键不变就会把刚被过滤掉的幽灵**从缓存里原样端回去**（与账本 `get_state` 同一条律：
+    **派生缓存的键必须覆盖它的全部输入**，这里第二个输入是册面而不是正文）。
+    """
+    from app.services.summary.l1_coverage import all_l1_files
+
+    _, orphans = _live_units(project_path)
+    return (_fingerprint(all_l1_files(project_path)), tuple(orphans))
 
 
 def _entity_name(node: dict) -> str:
@@ -253,10 +278,10 @@ def _build(units: List[Tuple[int, dict]]) -> Projection:
 
 
 def build_projection(project_path: Path) -> Projection:
-    """扫全部 L1 单元现算投影（不经缓存，测试与重建脚本用它）"""
+    """扫**在册章**的 L1 单元现算投影（不经缓存，测试与重建脚本用它）"""
     path = Path(project_path)
     units: List[Tuple[int, dict]] = []
-    for f in _l1_files(path):
+    for f in _live_units(path)[0]:
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
@@ -278,10 +303,10 @@ _cache: Dict[str, Tuple[Tuple, Projection]] = {}
 
 
 def get_projection(project_path: Path) -> Projection:
-    """取投影：L1 没动就直接用上一次现算的结果。"""
+    """取投影：在册 L1 没动就直接用上一次现算的结果。"""
     path = Path(project_path)
     key = str(path)
-    stamp = _fingerprint(_l1_files(path))
+    stamp = _cache_stamp(path)
 
     cached = _cache.get(key)
     if cached is not None and cached[0] == stamp:

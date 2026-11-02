@@ -187,6 +187,42 @@ def test_create_many_with_nothing_is_a_noop(tmp_path):
 # ==================== delete / move ====================
 
 
+def test_a_failed_derived_purge_never_undoes_the_deletion(tmp_path, monkeypatch):
+    """🔴 清理失败 ≠ 删除失败：正文已经删了，报错回滚是更大的破坏；各步还互不阻断
+
+    这里把**提案清理与 L1 清理同时**打爆，两个 `except` 分支各钉一件事：
+    ① 不许把异常抛给调用方 —— "没删成"而盘上那一章已经没了，是假账反着记，
+       比留一份残留更难收拾（作者会再点一次删除，或以为编号还在）；
+    ② L1 清理失败之后，追踪重渲与排树对账**照旧要跑**。这里以前是 `return`，
+       理由是"后面两步都会读到那份 L1，做了也白做"；而 P0-a 之后投影按在册面过滤，
+       那份孤儿根本读不进账本 —— 提前返回只会让作者看得见的追踪文件继续挂着已删章节。
+
+    ⚠️ 第一版只打爆了 L1 那一步，于是"提案清理失败改成 raise"这条变异活着：
+    没被执行过的 `except` 分支里的代码，删掉与改掉都不会有任何差别。
+    """
+    from app.services.character_state_service import CharacterStateService
+    from app.services.summary.l1_index_store import L1IndexStore
+
+    nos = seed(tmp_path, ["一", "二"])
+    fake_l1(tmp_path, nos[1])
+
+    def _boom(self, *_a, **_kw):
+        raise OSError("盘被占用（模拟清理失败）")
+
+    rendered = []
+    monkeypatch.setattr(L1IndexStore, "delete_l1", _boom)
+    monkeypatch.setattr(
+        "app.services.chapter.chapter_proposal.ChapterProposalStore.purge_chapter", _boom
+    )
+    monkeypatch.setattr(
+        CharacterStateService, "render_from_state",
+        lambda self, state: rendered.append(state) or True,
+    )
+
+    assert ChapterStore(tmp_path).delete(nos[1]) is True
+    assert rendered, "L1 没清成就跳过重渲：作者看得见的那份还在说已删的章节"
+
+
 def test_delete_removes_file_and_order_entry(tmp_path):
     seed(tmp_path, ["a", "b"])
 

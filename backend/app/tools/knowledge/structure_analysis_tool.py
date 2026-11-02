@@ -22,7 +22,6 @@ from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, Parame
 from app.core.entitlements import check_feature
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import format_id
-from app.services.summary.storage_config import StorageConfig
 
 logger = get_logger(__name__)
 
@@ -44,6 +43,7 @@ async def _load_l1_batch(project_path: Path, chapter_range: Optional[str] = None
     """
     from app.novel_services import chapter_utils
     from app.services.chapter.chapter_identity import parse_id
+    from app.services.summary.l1_coverage import live_l1_files
 
     position_by_no = {e.chapter_no: e.order for e in chapter_utils.list_chapters(project_path)}
     if not position_by_no:
@@ -56,16 +56,16 @@ async def _load_l1_batch(project_path: Path, chapter_range: Optional[str] = None
         if m:
             start, end = int(m.group(1)), int(m.group(2))
 
-    l1_dir = StorageConfig.get_l1_index_dir(project_path)
-    if not l1_dir.exists():
-        return []
+    # 枚举经 `live_l1_files`（单一口）：已删章节留下的孤儿索引不该进跨章统计，
+    # 而这条判据不许这里再算一遍 —— 改造前六处各算一次就有六个答案（P0-a）。
+    files, _orphans = live_l1_files(project_path)
 
     results = []
-    for fp in sorted(l1_dir.glob("chapter_*.json")):
+    for fp in files:
         chapter_no = parse_id(fp.stem)
         order = position_by_no.get(chapter_no) if chapter_no is not None else None
         if order is None:
-            # 编号解析不出，或这一章已经删掉只剩孤儿索引——都不该进跨章统计
+            # 编号解析不出（文件名不是规范 chapter_NNNNN）—— 不该进跨章统计
             continue
         if not start <= order <= end:
             continue

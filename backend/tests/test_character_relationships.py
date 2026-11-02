@@ -163,7 +163,14 @@ def test_unknown_character_is_404_not_silently_saved(project):
 
 
 def test_saved_relationship_shows_up_on_the_graph(project):
-    """闭环：面板写进去的那份，就是图谱读出来的那份（同一存储，两条断言）"""
+    """闭环：面板写进去的那份，就是图谱读出来的那份（同一存储，两条断言）
+
+    ⚠️ 这一章的正文必须真存在：投影只折叠**在册**章的 L1（`live_l1_files`），
+    光往 `l1_index/` 里塞一份文件，造出来的是"删章没清派生"的残局而不是正常的一章。
+    """
+    from app.services.chapter.chapter_store import ChapterStore
+
+    ChapterStore(project).create("第一章 开棺", "正文。")
     l1_dir = StorageConfig.get_l1_index_dir(project)
     (l1_dir / f"{format_id(1)}.json").write_text(
         json.dumps({
