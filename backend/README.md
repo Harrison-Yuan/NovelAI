@@ -162,7 +162,10 @@ uv sync
 
 # 启动服务（端口与脚本同源：AINOVEL_PORT，默认 18888；上一版这里写的 8000 是错的，
 # 写死 8000 还会盖掉 backend/.env 里的 AINOVEL_PORT，表现成 CORS 与实际端口不一致）
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "${AINOVEL_PORT:-18888}" --reload
+# 绑 127.0.0.1 与 start-dev.sh、桌面打包产物（electron/backend-manager.js 传 --host 127.0.0.1）
+# 同档：这台后端的消费者是本机。容器里那一处必须是 0.0.0.0（docker/Dockerfile 的 CMD），
+# 那是有意不同，不是漏改。
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "${AINOVEL_PORT:-18888}" --reload
 ```
 
 ## 📝 开发指南

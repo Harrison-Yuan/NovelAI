@@ -63,7 +63,8 @@
 | 22 | **零读者的启动件**：仓里七个"看起来是初始化入口"的文件（`app/.env.py`、`fix_tool_executor.py`、`download_qwen_model.py`、`import_templates_to_db.py`、`init_outline_templates.py`、`init_desktop_db.py`、`scripts/create_task_lists_table.py`）与它们带出来的 `paths.ensure_all_dirs()` | 「启动会自动执行迁移 / 自动初始化模板」那句叙事、`~/.novelai` 目录骨架的第二套建法、下一个读码人以为还有一条独立的初始化通路 | 🟦 | 第 3 刀续口（§二十）：每一个都带一条**跑不起来**的硬凭据，不是"看着没用"——`dynaconf` / `huggingface-hub` 在 v4.11 撤出那 19 条依赖（现跑 import 直接失败）、`fix_tool_executor.py` 要改的 `tool_executor.py` 已不在仓里、两份写死 `/Users/harrison/…`（**别人机器**）、`import_templates_to_db.py` 的输入 `outline_templates_export.json` 现跑 glob 为零、`init_desktop_db.py` 的 `create_all` 与服务启动的 `setup_db()` 完全重复。封条 4 条 + **7 组变异，其中一组是反向的**：把同样的裸 SQL 建表写进 `alembic/versions` **必须不红** —— 豁免区也要验真。⚠️ 顺带查出一整族 Docker 时代遗留（`start_backend.sh`/`start-services.sh`/`docker-compose.services.yml` 早在 `489353ed5` 就删了，而 `scripts/README.md` 整篇、`backend/README.md` 四处还在教它，`check-services.sh` 我当场判成孤儿、**随后现跑对账推翻**（它查的五个容器名与 `docker-compose.local.yml` 声明的逐个对得上 ⇒ 它是活的）） ⇒ 记成 N41 新账，不塞进本口 |
 | 23 | **文档里指向不存在的东西**：两份 README 教着早已删除的入口与部署形态，全仓 md 的相对链接有 21 条点过去是空的 | 读者照着敲的每一条命令、下一个读码人对「今天怎么起后端 / 数据住哪 / 要不要配 MinIO」的第一判断、以及「文档写着 = 系统这么做了」这句默认信任 | 🟦 | 第 3 刀第三口（§二十一）：逐条现跑取证 —— `start_backend.sh` / `start-services.sh` / `docker-compose.services.yml` 早在 `489353ed5` 就删了；`backend/README.md` 那句「✅ 启动 Docker 基础服务（PostgreSQL, MinIO, Redis, MailHog）」与脚本自己说的正好相反（`start-dev.sh:83`「✨ 使用嵌入式服务 (无需Docker)」）；那一整节 MinIO 教的七个 `AINOVEL_MINIO_*` 键**在 `app/` 里零命中**，而 `minio` 恰好在 pyproject 第 10 行「v4.11 起不再装进环境的 14 条」里、环境里 `find_spec` 是 `None`；`/db-test` 不在 openapi 那 125 条路由里；结构图列的 `start_backend.sh` 与顶层 `Dockerfile` 一个不存在一个住错地方；示例端口写 8000 而真实是 `AINOVEL_PORT`（默认 18888）；三条 `alembic` 命令教的正是实测 `rc=1` 的那条。⇒ 两份 README 按现状重写（清单从目录现拉），死链 **21 → 违规 0**（剩 4 条 `launch-checklist` 里的历史产地链接，全部**同行带 ⚠️ 就地声明**）。新立一族判据 `tests/test_docs_links.py` **4 条**（两条正例：扫描集合 25～45 且必须含四份指定产地、抓到链接数 ≥100；一条反向验豁免）+ 变异 **6 组**（5 杀 + `m-j6` **期望不红**）。⚠️ **我上一口的一句错判在本口被推翻**：那句「`check-services.sh` 是检查不存在容器的孤儿」—— 现跑对账它 `check_container` 的五个名字与 `docker-compose.local.yml` 声明的 `container_name` **逐个对得上**，它是活的；我犯的是**推论先于对账**（与 §十九 那次"取错对象"同族），四处已写进文档的说法已就地订正 |
 | 24 | **开发启动脚本里那步「自动执行数据库迁移」**：`uv run alembic upgrade head` 每次启动都失败，而 `if … else` 把失败打印成「可能已是最新」（撤掉它） | 「改表结构该动哪里」的判断、`pyproject` 里那句"命令行走法"的注释、下一份 README 会不会又把它当现状教回去 | 🟦 | 第 3 刀第四口（§二十二）：先量清**撤掉谁会失去东西** —— 撤之前 `start-dev.sh:113` 是**全仓唯一**调用 alembic 的地方（`docker/Dockerfile:52` 的 CMD 只跑 `uv run --no-sync uvicorn app.main:app`，`docker/` 里 `alembic` 零命中，`build_backend.spec:46` 只有 `collect_data_files('alembic')`＝"把包带上"不是"跑它"）⇒ 撤它不影响任何形态建表，因为表从来由 `setup_db()` 的 `Base.metadata.create_all`（`app/main.py:46`）+ 那段幂等 ALTER 补列（`:47` 起）决定。封条新立一族 `tests/test_bootstrap_paths.py` **3 条**：① 三条会执行的东西（`start-dev.sh` / `docker/Dockerfile` / `scripts/build_backend.sh`）**非注释行**里不许再出现它，且正例钉"这三只文件在、各自的真命令在场"（否则"没有 alembic"是整个文件没了的假绿）；② 真通路必须在场，判法是**真调一次 `setup_db()` 再看盘上长出哪些表**，不是读源码文本；③ `alembic` 依赖与 `backend/alembic/` **同进同退**（半撤会留下"声明了没人读"或"目录在依赖没了"）。⚠️ ②那条是本轮最值得的一条：我第一版写成"自己在 tmp 库里 `create_all` 一遍"，那是拿 **SQLAlchemy 能不能建表** 替 **本仓这条通路会不会建表** 作证 —— `m-k2`（把那句包进 `if False:`）实测**文本判据不红、真调 setup_db 的红**，也正是这个区别救了我没把上一口那个错重犯一遍；顺带钉住一条：`setup_db()` 整个包在 `try / except Exception` 里，失败只 log 不抛 ⇒ **靠"没抛异常"判它成功是无效的**。⚠️ 另两条如实：`m-k1`/`m-k4` 两组的**变异设计本身错过**（锚 `echo ""` 在脚本里出现 18 次、`m-k4` 第一版只抹一个迁移文件而另外 7 个仍在读 ⇒ 判据不红是对的）；文档里那句「它仍在每次启动跑」在本口撤掉后自己就成了新谎，6 处现在时说法就地标注（`data-sources` / `harness` / 本文 3 处 / `ARCHITECTURE` 2 处 + N42 那笔账结清）。全量 **`2150 passed`**（2147+3），被保护对象（三根书 / 活库 / 真仓库那份代码）变异逐组零变化 —— 包括那条会真的建表的判据：conftest 把 `USER_DATA_DIR` **覆盖**到临时目录（`tests/conftest.py:18-21`），判据自己还钉了这一条 |
-| 25 | **作者给已落盘条目打标的那个动作在界面上不存在**（后端 `POST /bible/entry/adoption` 早就在，五格读路里有一格连这一格都没交出来） | 「agent 读不到待批那一条」这句承诺能不能兑现、常驻段那句「另有 N 条还没打标」有没有对应可点的按钮、面板与后端对同一条目说的是不是同一个态 | 🟦 | 主线 2b 首口（§二十三）：先现跑量清**读侧**再说做不做 —— 六类条目走**面板实际调的那条 HTTP 路**建→打标→重读，角色/矛盾/伏笔/大纲四格原样读回 `pending`，而**设定格面板用的 `/api/settings/list` 只吐 `{id, name, category_id}`**（盘上写侧明明是 `pending`）⇒ 那一格的读路漏了一格，`test_asset_adoption.py` E 组那条"面板看得见状态"为什么没抓住：它钉的是**模型 `.dict()` 与角色格那两个手写投影函数**，而面板调的是另一条通路。落法：`settings.py` 三处手写投影补 `adoption`（单一产地 `_adoption_of`）+ 前端 `lib/entryAdoption.ts`（三态判据与措辞唯一产地：`null`≠待批、`undefined`=读不到必须 disable）+ `bible-adoption.api.ts`（认回执）+ `AdoptionMark.tsx`（列表徽标与行内「采纳」、详情「退回待批」与状态句）+ 四面板四详情接线与四处类型补字段。新立一族判据 `tests/test_frontend_bible_routes.py` **10 条**（逐格跑真路由、三态各断一头、"我钉的这条读路面板还在不调"、全仓前端 104 条调用点对账 `app.routes`、三条死通路带注**双向**豁免、零读者影子被接上即红、格名与中文名逐字对 `ASSET_MODULES`/`ASSET_LABELS`）+ 前端 `lib/entryAdoption.test.ts` **26 条**；变异 **19 组**（n 组 10 + p 组 9，含 4 组反向验豁免），⚠️ 其中 `m-p4` 当场抓到**我新写的尺子有一个洞**（前端只钉中文名表、没钉类型联合）⇒ 补一条重跑；另记本会话**第三次**栽在同一个表达式上：保护闸门 `REAL.parent/".novelai"` 路径错 ⇒ "零漂移"空对空通过一次，改法是 assert 存在 + **重跑整个 n 组**（复现第 28、29 条）。⚠️ 两条如实：① 只拷 `backend/` 的影子跑这条新判据会 skip（尺子读不到前端），**skip 不是通过**，报数必须分开；② 顺带查出 `settings.py` 那 9 条端点**零鉴权零权益挂点**而 dev 服务绑 `0.0.0.0` ⇒ 与本口那条边无关，记成 N45 新账不顺手改。射程按作者定形**四格**：大纲那一格仍欠（N39 那条不对称：大纲内容进上下文走 `outline_context_section` 不过 `is_adopted`，按钮做了也兑现不了） |
+| 25 | **作者给已落盘条目打标的那个动作在界面上不存在**（后端 `POST /bible/entry/adoption` 早就在，五格读路里有一格连这一格都没交出来） | 「agent 读不到待批那一条」这句承诺能不能兑现、常驻段那句「另有 N 条还没打标」有没有对应可点的按钮、面板与后端对同一条目说的是不是同一个态 | 🟦 | 主线 2b 首口（§二十三）：先现跑量清**读侧**再说做不做 —— 六类条目走**面板实际调的那条 HTTP 路**建→打标→重读，角色/矛盾/伏笔/大纲四格原样读回 `pending`，而**设定格面板用的 `/api/settings/list` 只吐 `{id, name, category_id}`**（盘上写侧明明是 `pending`）⇒ 那一格的读路漏了一格，`test_asset_adoption.py` E 组那条"面板看得见状态"为什么没抓住：它钉的是**模型 `.dict()` 与角色格那两个手写投影函数**，而面板调的是另一条通路。落法：`settings.py` 三处手写投影补 `adoption`（单一产地 `_adoption_of`）+ 前端 `lib/entryAdoption.ts`（三态判据与措辞唯一产地：`null`≠待批、`undefined`=读不到必须 disable）+ `bible-adoption.api.ts`（认回执）+ `AdoptionMark.tsx`（列表徽标与行内「采纳」、详情「退回待批」与状态句）+ 四面板四详情接线与四处类型补字段。新立一族判据 `tests/test_frontend_bible_routes.py` **10 条**（逐格跑真路由、三态各断一头、"我钉的这条读路面板还在不调"、全仓前端 104 条调用点对账 `app.routes`、三条死通路带注**双向**豁免、零读者影子被接上即红、格名与中文名逐字对 `ASSET_MODULES`/`ASSET_LABELS`）+ 前端 `lib/entryAdoption.test.ts` **26 条**；变异 **19 组**（n 组 10 + p 组 9，含 4 组反向验豁免），⚠️ 其中 `m-p4` 当场抓到**我新写的尺子有一个洞**（前端只钉中文名表、没钉类型联合）⇒ 补一条重跑；另记本会话**第三次**栽在同一个表达式上：保护闸门 `REAL.parent/".novelai"` 路径错 ⇒ "零漂移"空对空通过一次，改法是 assert 存在 + **重跑整个 n 组**（复现第 28、29 条）。⚠️ 两条如实：① 只拷 `backend/` 的影子跑这条新判据会 skip（尺子读不到前端），**skip 不是通过**，报数必须分开；② 顺带查出 `settings.py` 那 9 条端点**零鉴权零权益挂点**而 dev 服务绑 `0.0.0.0` ⇒ 与本口那条边无关，记成 N45 新账不顺手改。射程按作者定形**四格**：大纲那一格仍欠（N39 那条不对称：大纲内容进上下文走 `outline_context_section`，不过 `is_adopted`，按钮做了也兑现不了） |
+| 26 | **开发启动脚本把这台桌面后端整个敞给局域网**（`start-dev.sh` 两处 `--host 0.0.0.0`：主服务 18888 与一个目录都不存在的 auth-service 分支），而仓里**没有任何一处判过"这部书是不是你的"** | 当前打开那部作品的机密与完整性、四处文档与两条通路对"绑哪个地址"给出的不同答案、"多用户隔离"这句默认信任 | 🟦 | 主线 2b 第二口「绑址收口」（§二十四，作者定形「先只收口」）：先量**谁因此在失去东西**（现跑：`backend-manager.js:52,87` 桌面两条分支传的都是 `--host 127.0.0.1`、`app/main.py:360` 入口缺省也是 `127.0.0.1`、四处文档写的都是 `127.0.0.1`、`env.example` 三份与 `client.ts:7`/`sse.client.ts:45`/`frontend-web` 缺省全是 `localhost:18888`、全仓 `192.168.`/`10.0.` 零命中 ⇒ **零个消费者需要非本机地址**）⇒ 这次收口不是新增约束，是**把开发脚本拉回桌面通路已有的做法**。判据三条（`test_bootstrap_paths.py` 3→6）：① 四个绑址产地（含跨仓那份 `backend-manager.js`）必须全是本机地址且**读数 ≥4** ② ⚠️ **反向钉**：`docker/Dockerfile` 的 CMD **必须仍是 `0.0.0.0`**（容器有独立 netns，绑本机宿主映射不到 —— 那是必须不同，不是漏改；豁免必须有自己一条判据，否则"统一口径"顺手就把它改了） ③ README 那条示例的 host 必须**等于**脚本的值（上一口 README 就是照抄脚本才把谎穿整齐）。⚠️ 判据 ③ 第一版被变异 `m-q7` 逼出一个洞：`re.search` 扫整份文件 ⇒ 注释里那句"容器用 0.0.0.0"会被当成示例读出去 ⇒ 改成逐行扫并跳过 `#` 行（**认动作不认文本提及**同一条立场），改完重跑全部 8 组。变异 **8 组**（`/tmp/q_mutations.py`，影子 `/tmp/q_full`；`m-q1`~`q4` 各红 2 条=绑址违规 + 四处答案不再唯一、`m-q5` 红 1 条、`m-q8` 摘产地红 1 条=数量正例兜空转、`m-q6`/`m-q7` 反向不红）；被保护对象 8 根**先 assert 存在再取指纹**（上一口"零漂移空对空通过一整轮"同族错误的第一个修正落地）。⚠️ **这条只收暴露面，不收归属**：`/api/characters/list` 那类端点仍"要 token 但不看 `project_path` 绑给谁"、`settings.py` 那 9 条仍零鉴权 —— 作者定形「要不要真做多用户隔离」留在能单独决定的一格里（N45 状态改为**部分修**）。另：`--host` 只在**下次启动**生效，作者此刻那个活服务仍听 `0.0.0.0`（本口不擅自重启他的进程） |
 
 第 9、12 两条合起来是本台账最难看的一格：**改坏了没人重算，想退回去也没有门。**
 第 18 格与第 9 格是**一对**，别把它们读成同一件事的两种说法：**"写得进去"与"写进去之后谁跟着算"是两条**，
@@ -1932,6 +1933,96 @@ compose 里声明的 container_name：docker-compose.local.yml 有 ainovel-postg
 
 ---
 
+## 二十四、主线 2b 第二口「把这台桌面后端收回本机」施工回执（2026-11-02）
+
+> 起因是作者一句追问：「**你的意思是不同用户的操作现在没有隔离？**」—— 我上一口那句
+> "同网段任何人可读写你的设定"说得太粗，被这一问逼着把"隔离到底在哪一层"重新现跑了一遍。
+> 作者随后定形：**先只收口（绑 127.0.0.1）**，"要不要真做多用户隔离"留在它能单独决定的一格里。
+
+### ① 先答那个问题：本仓从来没有"多用户隔离"这个功能，只有一份登记和一个没接线的校验件
+
+现跑三条凭据（都不靠推断）：
+
+1. **登记在，但它是记录不是闸门。** `UserLocalProject`（`user_id ↔ project_path`）确实存在，
+   `project.py:27-46` 在建/开作品时写它、`/project/list` 按 `user_id` 过滤读它。但
+   `POST /project/open` 用 `get_optional_current_user`，绑定失败照旧打开 —— `project.py:350-351`
+   那句自己写着「绑定项目到账号失败（不影响打开）」。
+2. **八只圣经/设定端点里零处判归属。** 现跑 grep：`characters_new` / `conflicts_new` /
+   `foreshadowing` / `worldbuilding` / `outline` / `settings` / `bible_adoption` / `bible_candidates`
+   这八只文件里 `UserLocalProject`、`user_id`、`binding` **零命中**。分层看：
+
+   | 层 | 今天实际拦什么 | 谁能动 |
+   |---|---|---|
+   | 五格面板端点 | 一个有效 token + `require_feature` | 而 `project_path` 是**调用方自由填的绝对路径** ⇒ 任何登录账号可读写这台机器上服务进程够得到的**任意一部书** |
+   | `settings.py` 那 9 条 | 什么都不拦（无 token 实测 `200`） | 用的是**进程级"当前打开的作品"** ⇒ 谁打到 18888，谁就在动当前窗口那部书 |
+
+   ⇒ 上一口说"同网段任何人可读写你的设定"只是**最弱那一格**，我说窄了：其余四格也只是"认得你登录了"，不认"这部书是不是你的"。
+3. **本该做归属的那个件从来没接上线。** 第 3 刀删掉的 `app/middlewares/resource_ownership.py`
+   （`ResourceOwnershipValidator` / `validate_resource_ownership`），在删除前的那一版 `git grep`
+   全 backend 只出现在两处：它自己 + `middlewares/__init__.py` 的一行 re-export —— `main.py`
+   从没 `add_middleware` 它，没有任何端点调过 `validate_resource_ownership`。
+   ⇒ **今天没有隔离不是我撤出来的**，是它一直是断的；这是 N40 那条「删读者删不到被读的对象」的**反面形状**：一个写了却没接线的隔离件。
+
+还要分清一件事实，否则这条账会被读成"平台在漏"：**平台多用户之间今天没有这条通路** ——
+网关角色（`AINOVEL_ROLE=gateway`）只挂 `router.py:98` 那张白名单（只有 inference），圣经这几格
+只在桌面角色挂载（`routers_for_role`）。所以这个缺口的现实形状是"**别的进程 / 同网段的人动你这台机器上当前那部书**"，不是"平台上甲看得到乙的书"。
+边界条件也别记错：`--host 0.0.0.0` 才是暴露面；CORS 在 development 只放行 `localhost:5888/5173` 等本机源，
+但 CORS 只约束浏览器里的跨源 JS，**拦不住 curl、本机进程、同网段客户端**；`ENV=production` 那份 origins 是占位值 `["https://yourdomain.com"]`，没人改过。
+
+### ② 收口之前先量"谁因此在失去东西"（这条律在 §二十二 用过一次，形状相同）
+
+| 消费者 | 现跑读数 |
+|---|---|
+| 桌面打包 / 开发两条分支 | `electron/backend-manager.js:52` 与 `:87` 传的都是 `--host 127.0.0.1` |
+| `app/main.py::__main__` 入口缺省 | `:360` `host = "127.0.0.1"`（而 `__main__` 的唯一消费者就是打包后的桌面后端，注释自己写着） |
+| 四处文档的手动启动示例 | `README.md:59`、`README_CN.md:58`、`frontend-electron/README.md:63`、`docs/launch-checklist.md:1595` **全都写的就是 `--host 127.0.0.1`** |
+| 前端 base_url | `client.ts:7` / `sse.client.ts:45` / `frontend-web/fetchClient.ts:4` 缺省全是 `http://localhost:18888`；`env.example`（electron / frontend-web / env.local.example 三份）也是 `localhost:18888`，没有任何一份指过 LAN 地址 |
+| LAN 硬编码 | 全仓 `192.168.` / `10.0.` **零命中** |
+
+⇒ **只有 `start-dev.sh` 两处（主服务 + 一个 `auth-service` 分支，而该目录现跑 `ls` 不存在）与 `backend/README.md:164` 那一行（上一口我照脚本抄的）说 `0.0.0.0`。** 所以这一口不是新增约束，而是**把开发脚本拉回桌面通路早就在用的做法**；"谁会失去东西"的答案是**代码面上零个消费者**。
+⚠️ 不可证的那一半如实说：代码面证伪不了"你有过用手机/另一台设备连本机后端的用法"。这条要作者自己认 —— 若确有这种用法，正确解法不是留 `0.0.0.0`，是给那条用法一个显式的开关与一份说明。
+
+### ③ 落法与三条判据（`test_bootstrap_paths.py` 3 → 6）
+
+`start-dev.sh` 两处 → `127.0.0.1`（auth 那处带注释说明为何同档）、`backend/README.md` 那行 → `127.0.0.1`，判据三条：
+
+1. **桌面侧四个绑址产地必须全是本机地址**，且**读数 ≥4**（正例兜空转）。产地清单含**跨仓那份**
+   `backend-manager.js` —— 少扫一处就会出"脚本收了、桌面产物还听网段"那种半收口，
+   而它正是 §二十二 那条假通路同族的形状。
+2. ⚠️ **反向钉**：`docker/Dockerfile` 的 CMD **必须仍是 `0.0.0.0`**。容器有独立网络命名空间，
+   进程绑 `127.0.0.1` 时宿主的端口映射答不上来 —— 那一处不是漏改，是**必须不同**。
+   上一族的豁免靠"跳过注释行"区分，这一族的豁免靠"跳过某个文件"区分，
+   **所以它必须有自己的判据**：有人"顺手统一口径"把容器也改掉，这里当场红（契约 37：不判那一侧也要验真）。
+3. **README 那条示例的 host 必须等于脚本实际用的值**，且四处产地**不许有两种本机拼法**
+   （`127.0.0.1` 与 `localhost` 的 IPv6 回退行为不一样）。死链判据管"点过去有没有东西"，管不了"值对不对"——
+   上一口 README 正是照抄脚本才把那句谎穿得比原来更整齐，这条把"抄"变成"对账"。
+
+### ④ 变异 8 组（`/tmp/q_mutations.py`，影子 `/tmp/q_full` = `backend/` 排除 `.venv` + `frontend-electron/electron/`）
+
+`m-q1`~`m-q4` 各红 **2 条**（绑址违规 + "四处答案不再唯一"一起亮）：主服务那行、auth 那行、
+`main.py` 缺省、`backend-manager.js` 开发分支 —— **每组各自证明一个产地在射程里**；
+`m-q5` 把 Dockerfile 也"统一"成 127.0.0.1 → 红 1 条（反向钉住豁免）；
+`m-q8` 摘掉一个产地 → 红 1 条（那条 `≥4` 的正例兜住了空转）；
+⚠️ `m-q6`/`m-q7` 两组**期望不红**：只在注释行里写 `--host 0.0.0.0`（脚本与 README 各一处）必须不红 ——
+`m-q7` 正是这一口第二次逼出自己的洞：**判据 ③ 第一版用 `re.search` 扫整份 README**，
+会把注释里那句"容器那条才是 `uvicorn app.main:app --host 0.0.0.0`"当成示例读出去。
+改成逐行扫 + 跳过 `#` 行（**认动作不认文本提及**，与上一口 `m-k6` 那档同一条立场），**改完重跑全部 8 组**。
+被保护对象 8 根（书整树 / 活库 / 真仓库那 6 份同源文件）**先逐一 assert 存在再取指纹** ——
+这是上一口那条「零漂移空对空通过一整轮」的修正第一次落到新脚本里；末次一字不差。
+
+### ⑤ 读数与仍然欠着的那半
+
+真树全量 **`2163 passed`**（2160+3）、`test_docs_links` 4 条仍绿、`tsc` / `test:lib` 本口未动前端代码（221 不变）。
+⚠️ **本口不生效于作者此刻那个活服务**：`--host` 是启动参数，那个 `--reload` 的 uvicorn 仍听 `0.0.0.0`
+直到下一次启动 —— 我**没有擅自重启他的进程**（那会打断他正在写的那一章），要不要现在生效由作者决定。
+仍欠（N45 状态改为**部分修**）：① **归属那道闸** —— 五格的 `project_path` 与 `settings.py` 九条都没判过
+"这部书绑给谁"，`UserLocalProject` 还停在"记录"；② `settings.py` 那 9 条**连 token 都不要**（收口之后
+只有本机能打，但本机任何进程仍然能打）；③ 上一口那句"生产 CORS 那份 origins 是占位值"没动。
+另：`app/middlewares/` 里"写了没接线"这一族只多不少，本口只把 `resource_ownership` 那一个例子内情写清，
+没去数这一族还有几只。
+
+---
+
 ## 复现
 
 本文的每一格都能这样重跑（全部只读或跑在副本上）：
@@ -2102,6 +2193,27 @@ compose 里声明的 container_name：docker-compose.local.yml 有 ainovel-postg
     ① 被保护对象**取基线前先 assert 存在**（书 / 活库 / 真仓库那 9 份逐一 assert）；
     ② **整个 n 组重跑**，回执里报的读数只取重跑那一轮。⇒ 与本仓 v1.4（`sqlite_db.db` 取错对象）、
     v1.13（`(0, 'e3b0c44298')` 空文件指纹）同族，**第三次栽在同一个表达式上**。
+30. **收一条通路之前，先把"谁在用它"打出来求交集**（§二十四）：这一口改的是绑址，最省事的说法是
+    "`0.0.0.0` 不安全所以要收"，但那句不是凭据。现跑三件（全部只读）：① 全仓扫 `--host` 与
+    `0.0.0.0` / `192.168.` / `10.0.` —— 会同时看到**桌面通路早就在 127.0.0.1**
+    （`backend-manager.js:52,87`、`app/main.py:360`）与**四处文档也早就写 127.0.0.1**，
+    于是这条改口的真实形状是"两处漏网的开发通路"，不是"新加约束"；② 扫消费者的 base_url
+    （`client.ts` / `sse.client.ts` / `frontend-web` / 三份 `env.example`）确认全是 `localhost`；
+    ③ **代码面证伪不了"从另一台设备连本机"这种用法** —— 那一句必须如实留给作者认，不许写成"零影响"。
+    ⚠️ 同一次扫描顺带把"隔离到底在哪一层"量清了：八只圣经/设定端点里
+    `UserLocalProject` / `user_id` / `binding` **零命中**，`/project/open` 用 `get_optional_current_user`
+    且绑定失败「不影响打开」（`project.py:350-351`），而本该做归属的 `resource_ownership`
+    在删除前的那一版 `git grep` 全 backend 只有它自己 + 一行 re-export ⇒
+    **"没有多用户隔离"不是这次撤出来的，是它一直断着**；这与 §十九 那条"删读者删不到被读的对象"
+    正好是**反面形状**（写了却没接线）。
+31. **豁免必须有一条自己的判据，否则它下次会被"顺手统一"抹掉**（§二十四 ③ 与 ④）：这一口的豁免
+    靠**文件**区分（`docker/Dockerfile` 那一处必须仍是 `0.0.0.0`，容器有独立 netns，绑本机宿主映射不到），
+    上一口那条靠**注释行**区分。两种豁免都要用反向变异验真：`m-q5` 把 Dockerfile 改成 `127.0.0.1`
+    **期望红**（不红就说明这条判据只是句装饰），`m-q6`/`m-q7` 只在注释里写 `0.0.0.0` **期望不红**。
+    ⚠️ `m-q7` 当场逼出一个洞：判据 ③ 第一版 `re.search(r"uvicorn app\.main:app --host (\S+)", 整份 README)`
+    —— 注释里那句"容器那条才是 `--host 0.0.0.0`"会被当成示例读出去。改成**逐行扫并跳过 `#` 行**，
+    改完**重跑全部 8 组**。⇒ 与契约 37 那一族同源：**"扫整份文件"这种粗法几乎总会把解释当成动作**，
+    而解释一被算成违规，下一个改代码的人就会把解释删掉。
 
 
 ## 修订记录
@@ -2125,4 +2237,5 @@ compose 里声明的 container_name：docker-compose.local.yml 有 ainovel-postg
 | v1.14 | 2026-11-02 | **第 3 刀第三口「文档不许指向不存在的东西」落地，加 §二十一；台账新增第 23 格，并推翻我自己上一口的一句错判**。作者两个答复：**射程 = 文档 + 死链判据**、**豁免形态 = 死链必须同行带 ⚠️ 就地声明**（本口不动任何 `.sh` / `.yml`）。⚠️ **先说错判**：上一口我在 §十九/§二十、台账 22 格、v2.28 头部与 N41 里写了「`check-services.sh` 是检查不存在容器的孤儿」—— 本口现跑求交集推翻（它 `check_container` 的 `ainovel-postgres/-minio/-redis/-mailhog/-pgadmin` 五个名字与 `docker-compose.local.yml` 声明的 `container_name` **逐个对得上**，`落空的：[]`），我犯的是**推论先于对账**（"这一族里有一只已删"≠"这一族全死"），五处已落文档的说法全部就地订正并保留原句，复现补第 **25** 条。现跑取证的七处谎：`backend/README.md` 说启动脚本会「启动 Docker 基础服务 / 等待服务就绪 / 初始化应用模板」而 [start-dev.sh:83](../backend/start-dev.sh) 自己打印「✨ 使用嵌入式服务 (无需Docker)」「数据库: SQLite (嵌入式)」；那一整节 MinIO 教的七个 `AINOVEL_MINIO_*` 键在 `app/` **零命中**、`minio` 正在 pyproject 第 10 行「v4.11 撤出的 14 条」里、`find_spec` 是 `None`（那句"依赖已包含在 pyproject，uv sync 即可安装"是错的）；「数据库测试 `/db-test`」不在 openapi 现拉的 125 条 paths 里（而 `/docs` 是挂载页**本来就不在** paths —— 这条我差点订正反）；结构图列 `start_backend.sh`（`489353ed5` 就删了）与顶层 `Dockerfile`（实际在 `docker/`）；手动启动示例端口写 8000（真产地是 `AINOVEL_PORT` 默认 18888，写死会盖掉 `.env`）；三条 `alembic` 命令教的正是上一口实测 `rc=1` 的那条；全仓 md 相对链接**活 125 / 外链 60 / 死 21**（`backend/README.md` 14、`launch-checklist` 4、`scripts/README.md` 3）。落地：两份 README 按现状重写（`scripts/README.md` 159 行整篇换成"只写今天真实存在的东西"，清单从 `ls` 现拉、逐只用途取自它自己的 docstring/argparse/print，空 docstring 的绝不编）、`launch-checklist` 那 4 条**只加同行 ⚠️ 注**（历史读数不许改写也不许删）、新建一族判据 [tests/test_docs_links.py](../backend/tests/test_docs_links.py) **4 条**（没并进 `test_module_imports.py`：那族判据本体在 import 系统上、这族在 md 链接语法上，两类空转形状不同，合起来会让一类的正例替另一类说谎）——① 扫描集合数量 25～45 且四份指定产地必须在里面 ② 死链不许存在除非同行带 ⚠️，且断言"真抓到 ≥100 条链接" ③ 两份 README 不许点名 17 个已删入口（补死链判据抓不到的**裸文本**那一档，如结构图里那行）④ 用 `tmp_path` 喂五行样本验"没带注必抓、带 ⚠️ 必豁免"两头。变异 **6 组**（`/tmp/j_mutations.py`，影子 `/tmp/j_full`、pristine `/tmp/j_pristine`）：`m-j1` 插不带注定量红、`m-j3` 写坏正则 → 红 2、`m-j4` 豁免写反 → 红 1、`m-j5` 往射程第二份文件塞点名 → 红 1、`m-j2` 排除清单整体失效 → 红 1，⚠️ **`m-j6` 反向**：把同一条死链写成带 ⚠️ 的历史声明**期望不红**（红 0 ⇒ 那条豁免是真豁免）；零存活零误伤。⚠️ 本口我自己两脚（复现第 **26** 条）：`m-j2` 第一版"摘掉 `dist-electron` 一项"实测不红，差点被我读成尺子失效 —— 现数三口径（自有 30 / 只摘 `deepseek-harness` **4791** / 只摘 `dist-electron` 或 `_internal` **仍是 30**）才知道那两条排除项在 `.app/…/Resources/backend/_internal/**` 上**互为兜底**、这条变异本身不成立；另一脚是把**影子 md 清单**当被保护对象，而本口变异改的就是 md ⇒ 一开工就撞自己的硬闸 `exit(3)`，那次提前退出**绕过还原**，把插进影子的死链留给下一轮、第二次跑读成"基线 1 failed" ⇒ 保护对象改成变异碰不到的那三份（书三根 / 活库 / **真仓库** 30 份 md），并把 `restore()` 提到基线检查之前。读数：真树全量 **`2147 passed`**（2143+4）、`test_release_gate` 109 passed、`test_module_imports` 56 passed、**棘轮没动台账**（新判据文件 ruff `F,E9` 干净）；判据现跑 自有 md 30 / 相对链接 **164**（补了真实产地后从 125 涨上来）/ 死链 4 条**全部带注**、违规 0；`11:16:16` 现跑 `pgrep` 见 `41882/41883` 在跑，本口**没改 `app/` 一行**、新增的只是 `tests/**` ⇒ 不需要停机窗口。§一 计数脚本现数 **24 格 = 🟦 18 + 🟥 4 + ⬛ 2**。`ARCHITECTURE.md` 同步 v2.29 / N42，`docs/harness-alignment.md` §E6 补「续口（三）」四条方法论。 |
 | v1.15 | 2026-11-02 | **第 3 刀第四口「撤掉那步每次都失败的迁移」落地，加 §二十二；台账新增第 24 格**。作者一句话「**`start-dev.sh:113` 那步静默失败的 alembic 是干嘛的，没用就撤了**」。撤之前先量**谁会失去东西**（这是撤一个通路唯一该问的问题，不是"它有没有用"）：`start-dev.sh:113` 是**全仓唯一**调用点 —— `docker/` 里 `alembic`/`migrate`/`upgrade head` 零命中、`Dockerfile:52` 的 CMD 只跑 `uv run --no-sync uvicorn app.main:app`、`build_backend.spec:46` 只是 `collect_data_files('alembic')`（把包带上≠跑它）；建表从来走 `app/main.py:41-56` 的 `setup_db()` ⇒ `Base.metadata.create_all` + 那段**幂等 ALTER 补列**。⇒ 撤的不是"一条偶尔失败的通路"，是**一条每次都被当成成功执行的假通路**。落法：`start-dev.sh` 撤那 8 行留一段死因注释、`pyproject.toml` 那句「`alembic upgrade` 是迁移的命令行走法」注释同步改口（**撤完不改它就是本口新造的一句谎**）、两份 README 那一步删掉、6 处"仍在每次启动跑"的现在时说法就地标注（`data-sources` / `harness` 续口（二）/ 本文 §十九② 与 §二十 与 v1.13 / `ARCHITECTURE` v2.28 头部与 N41），N42 那笔"那步还在"的账标为结清。新立一族判据 `tests/test_bootstrap_paths.py` **3 条**：① 三条会执行的东西非注释行里不许再出现 `alembic`（+ 正例：三只文件都在、uvicorn 那条在、`CMD` 在 —— 否则"没出现"是整个文件不见了的假绿）② 真通路在场，判法是**真调 `setup_db()` 再 `inspect(engine)` 对表集合** ③ `alembic` 依赖与 `backend/alembic/` **同进同退**（半撤两种形状都红）。⚠️ **② 这一条纠正了我自己的替代品错误**：第一版写成"自己在 `tmp_path` 里开库 `create_all` 一遍"，那验的是 SQLAlchemy 能不能建表、不是本仓这条通路会不会建表 —— 而这一口撤掉的正是一条"看着在跑其实每次失败"的通路，**拿不自证的替代品替它作证就是把上一口的错重犯一遍**；改成真跑之后变异 `m-k2`（`create_all` 包进 `if False:`）立刻显出**文本判据不红、真跑那条红**，顺带钉住 `setup_db()` 包在 `try/except Exception` 里失败只 log 不抛 ⇒ **靠"没抛异常"判成功是无效的**，以及"当前 `DATABASE_PATH` 必须不是作者真库"（隔离产地 `tests/conftest.py:18-21` 的**覆盖**）。变异 **6 组**（`/tmp/k_mutations.py`，影子 `/tmp/k_full` 只拷 `backend/`）：`m-k1` 加回那步红 1、`m-k2` 如上、`m-k3` 只撤依赖红 1、`m-k4` 抹掉全部迁移的 `from alembic import op` 红 1、`m-k5` 往 Dockerfile 塞 `RUN alembic upgrade` 红 1（射程覆盖第二份执行文件）、⚠️ **`m-k6` 反向**：把 `alembic` 写进**注释行**期望不红（红 0 ⇒ "跳过注释"是真豁免不是漏扫）；零存活，被保护对象逐组零变化。⚠️ 两处**变异设计**错误如实记（复现第 27 条）：`m-k1` 的锚 `echo ""` 在脚本里出现 **18 次**被自己的断言拒绝；`m-k4` 第一版只抹一个文件、另外 7 个仍在读 ⇒ 判据不红是**对的**，那是变异不足不是尺子失效。另记一条影子边界：只拷 `backend/` 的影子让 `test_docs_links.py` 那族两条正例当场红（集合 14 个 / 34 条链接）—— **尺子读不到对象**（复现第 16 条同族），所以本口影子只跑 `test_bootstrap_paths.py`，影子全量不作数。真树全量 **`2150 passed`**（2147+3）、棘轮未动台账；本口没改 `app/` 一行、`start-dev.sh` 只在作者下次启动才生效 ⇒ 不需要停机窗口。§一 计数脚本现数 **25 格 = 🟦 19 + 🟥 4 + ⬛ 2**。`ARCHITECTURE.md` 同步 v2.30 / N43，`harness-alignment.md` §E6 补「续口（四）」。**下一口回主线：2b 前端四个面板的待批标记与采纳按钮。** |
 | v1.16 | 2026-11-02 | **主线 2b 首口「作者点得动那一格」落地，加 §二十三；台账新增第 25 格**。作者三条定形：射程=**四面板（角色/矛盾/伏笔/设定）**、交互=**列表行徽标 + 行内采纳，详情头部也带**、`world-bible.api.ts` 那三组零读者影子=**立判据不删码**。⚠️ **开工先量读侧，量出一条后端已经做了而作者拿不到的洞**：逐格走 `建 → POST /bible/entry/adoption → clear_cache → GET 面板实际调的那条读路`，角色/矛盾/伏笔/大纲四格原样读回 `pending`，而**设定面板调的 `/api/settings/list` 只吐 `{id, name, category_id}`**（同一趟实测盘上写侧真是 `AdoptionState.PENDING`、写侧日志说打标 200）⇒ 按钮做出来也点不出反馈。`test_asset_adoption.py` E 组那条"面板看得见状态"为什么没抓住：它钉**模型 `.dict()` 与角色格那两个手写投影**，而这一格面板走的是 `settings.py` 里第三份手写投影 —— §二十二 那条「验一条通路要跑那条通路本身」本口推广到**读侧与跨仓**（复现第 **28** 条）。另两条现跑事实：`/api/worldbuilding` **零读者** ⇒ `PowerSystem`/`Location`/`Organization` 这三类带 `adoption`、被 `is_adopted` 拦着而**没有任何面板能看见**（比"看得见点不动"更糟一档，本口不补视图，记账）；`router.py:59` 那句「前端 world-bible.api.ts 调用这些路由」现在只对一半（五组 api 只有两组有读者），全仓前端 **104** 条调用点里 **3** 条指向根本没挂的路径，全在那只半死影子里。落法：后端 `settings.py` 三处投影补这一格（单一产地 `_adoption_of`，写侧一行没动）+ 前端 `lib/entryAdoption.ts`（三态判据与**全部措辞**唯一产地：`null`≠`pending`≠`undefined`，`undefined` 那句「采纳态读不到」并把按钮 **disable** —— 照 `adoptionAction` 走会送出 `pending`，等于在作者眼前什么都没显示过的情况下收走他本来读得到的一条）、`api/bible-adoption.api.ts`（认回执、失败不叠 toast）、`components/bible/AdoptionMark.tsx`（三枚零件 + `busy` 拒连点）、四处类型与两处 `.map()` 搬运、四面板四详情接线（打完标只回写那一条那一格，不重拉列表）。判据**分居两仓各造一套**：后端 `tests/test_frontend_bible_routes.py` **10 条**（逐格三态、列表与详情必须说同一个数、"我钉的这条读路面板还在不调"、104 条调用点对账 `create_app().routes` 运行时枚举、3 条死通路带注**双向**豁免、零读者影子被接上即红、格名与中文名逐字对 `ASSET_MODULES`/`ASSET_LABELS`）+ 前端 `lib/entryAdoption.test.ts` **26 条**（无 React 夹具 ⇒ 封条读源码；含「判 pending 只有一个家」——组件里出现 `=== 'pending'` 即红，`codeOnly()` 剥注释 ⇒ 认动作不认文本提及；防撞词：措辞里不许出现候选区那个「已收录」）。变异 **19 组**（`/tmp/n_mutations.py` 10 + `/tmp/p_mutations.py` 9，影子 `/tmp/n_full` = `backend/` 排除 `.venv` + `frontend-electron/src`；含 4 组反向验豁免，零存活零误伤；p 组把**两侧分开数**：`m-p1`/`p2`/`p6` 只有前端红、`m-p7` 只有后端红、`m-p3`/`p4`/`p5` 两侧都红 ⇒ 单侧有尺子的方向正是跨仓那条边最容易漏的）。⚠️ **本口两次抓到我自己**：① `m-p4`（把 `BibleGrid` 里的 `foreshadowing` 拼成 `foreshadows`）后端红 2 条而**前端不红** —— 我新写那条只断了 `Object.keys(GRID_LABEL)`、没钉类型联合 ⇒ 补一条重跑，当场红（契约 37 **第十三次**兑现，量的正是我刚写完的尺子）；② 两个脚本都把被保护对象写成 `REAL.parent/".novelai/…"`（少一层 home）⇒ 三根全不存在、基线与末次同取一个哨兵字符串，**「零漂移」空对空通过了一整轮 n 组**，与 v1.4 / v1.13 同坑、**第三次栽在同一个表达式上** ⇒ 改成取基线前逐一 assert 存在 + **整个 n 组重跑**，本口报的读数全部来自重跑那一轮（复现第 **29** 条）。⚠️ 三条如实：① 后端单独检出（无 `frontend-electron/`）时相关几条 skip —— **skip 不是通过**（契约 43），本口报数一律来自真树；② `Setting` 与 `Foreshadowing` 这两个形状各有两份同名接口（面板与详情/`world-bible.api.ts` 各写一遍，是本口之前就存在的重复）⇒ 本口只保证两处都带上这一格并各钉一条，不顺手合并；③ 顺带查出 `settings.py` 那 **9 条端点零鉴权零权益挂点**而同族其他四格都要 token，且 dev 服务绑 `0.0.0.0` ⇒ 与本口那条边无关、记成 **N45** 等新账（借口补鉴权=把一场权益/鉴权重构塞进另一条射程，v1.10 那条立场）。契约 42 现跑执行：`12:4x` 见 `41882/41883` + 整套 electron 在跑 ⇒ 本口只加投影不改结构、每一步中间态都能 import ⇒ **没停机**，热重载后 `/docs` `200`、`/api/settings/list` 现答新那份投影；**变异因此一律只在影子里跑**。读数：真树全量 **`2160 passed`**（2150+10）、前端 `test:lib` **`221 passed`**（195→+26）、`tsc --noEmit` 0 error、`eslint` 新文件 0 error（5 条 `any` warning 全在既有行，全仓 145 条与 `--max-warnings 0` 的既有状态不变）、`test_docs_links` 4 条仍绿、**棘轮未动台账**。§一 计数脚本现数 **26 格 = 🟦 20 + 🟥 4 + ⬛ 2**。⚠️ 上一口末尾那句「在按钮做出来之前作者看得见却点不动」本口之后**只对大纲那一格成立**（N39 那条不对称不结清，做了按钮也兑现不了）。`ARCHITECTURE.md` 同步 v2.31 / N44 + 新账 N45，`harness-alignment.md` §E6 补「2b 首口」四条方法论。 |
+| v1.17 | 2026-11-02 | **主线 2b 第二口「把这台桌面后端收回本机」落地，加 §二十四；台账新增第 26 格，并把 N45 的口径重写一遍**。起因是作者一句追问「**你的意思是不同用户的操作现在没有隔离？**」—— 我上一口那句"同网段任何人可读写你的设定"说得太粗，被这一问逼着现跑清"隔离到底在哪一层"：① `UserLocalProject`（`user_id ↔ project_path`）在，但它是**记录不是闸门**（`/project/open` 用 `get_optional_current_user`，`project.py:350-351` 那句自己写着「绑定失败（不影响打开）」）；② 八只圣经/设定端点里 `UserLocalProject`/`user_id`/`binding` **零命中** ⇒ 五格只是"要 token"而 `project_path` 由调用方自由填，`settings.py` 那 9 条连 token 都不要（无 token 实测 200）；③ 本该做归属的 `app/middlewares/resource_ownership.py` 在第 3 刀删除前的那一版 `git grep` 全 backend **只出现在它自己 + `middlewares/__init__.py` 一行 re-export**，`main.py` 从没 `add_middleware` ⇒ **今天没有隔离不是我撤出来的，是它一直断着**（N40 那条"删读者删不到被读的对象"的**反面形状**：写了却没接线）。还分清一件事实以免读成"平台在漏"：网关角色只挂 `GATEWAY_ROUTERS` 那张白名单，圣经这几格**只在桌面角色挂载** ⇒ 现实形状是"别的进程/同网段的人动你这台机器上当前那部书"，不是"平台上甲看得到乙的书"。作者定形**先只收口**。⚠️ 收之前先量**谁因此在失去东西**（§二十二 那条律的第二次使用，复现第 **30** 条）：`backend-manager.js:52,87` 桌面两条分支、`app/main.py:360` 入口缺省、四处文档示例（`README.md:59`/`README_CN.md:58`/`frontend-electron/README.md:63`/`launch-checklist.md:1595`）、前端与 `frontend-web` 的 base_url 与三份 `env.example` —— **全是 127.0.0.1 / localhost**，全仓 `192.168.`/`10.0.` 零命中 ⇒ 只有 `start-dev.sh` 两处（其中一处 `auth-service` 目录现跑 `ls` 根本不存在）与上一口我照脚本抄进 `backend/README.md` 的那一行说 `0.0.0.0`。**所以这口不是新增约束，是把开发脚本拉回桌面通路早就在用的做法**；不可证的那半如实留给作者认（代码面证伪不了"从另一台设备连本机"）。落法：`start-dev.sh` 两处 + `backend/README.md` 一行 → `127.0.0.1`；判据 `test_bootstrap_paths.py` **3 → 6 条**：① 四个绑址产地（**含跨仓那份 `backend-manager.js`**）必须全是本机地址且读数 ≥4（兜空转）② ⚠️ **反向钉**：`docker/Dockerfile` 的 CMD **必须仍是 `0.0.0.0`**（容器独立 netns，绑本机宿主映射不到 —— 那是必须不同不是漏改；**豁免必须有自己一条判据**，否则下次被"顺手统一"抹掉，复现第 **31** 条）③ README 那条示例的 host 必须**等于**脚本的值，且桌面侧不许有两种本机拼法（死链判据管"点过去有没有东西"，管不了"值对不对"—— 上一口 README 正是照抄脚本才把谎穿整齐，这条把"抄"变成"对账"）。变异 **8 组**（`/tmp/q_mutations.py`，影子 `/tmp/q_full`）：`m-q1`~`q4` 各红 **2 条**（绑址违规 + 答案不唯一一起亮，每组各证一个产地在射程里）、`m-q5` 把容器"统一"掉红 1 条、`m-q8` 摘产地红 1 条（那条 `≥4` 正例接住）、⚠️ `m-q6`/`m-q7` **期望不红**（只在注释行写 `0.0.0.0`）—— 其中 `m-q7` 当场逼出**判据 ③ 第一版那个洞**：`re.search` 扫整份 README 会把注释里"容器那条才是 `--host 0.0.0.0`"当成示例读出去 ⇒ 改成逐行扫 + 跳过 `#` 行（**认动作不认文本提及**，与 `m-k6` 同档），**改完重跑全部 8 组**。被保护对象 8 根**先逐一 assert 存在再取指纹** —— 这是上一口那条「零漂移空对空通过一整轮」的修正第一次落到新写的脚本里，末次一字不差。读数：真树全量 **`2163 passed`**（2160+3）、`test_docs_links` 4 条仍绿、本口未动前端（`test:lib` 221 不变）、棘轮未动台账。§一 计数脚本现数 **27 格 = 🟦 21 + 🟥 4 + ⬛ 2**。⚠️ 三条如实：① **本口不生效于作者此刻那个活服务**（`--host` 只在下次启动生效，那个 `--reload` 的 uvicorn 仍听 `0.0.0.0`）—— 我没有擅自重启他的进程（那会打断他正在写的一章），要不要立刻生效由作者定；② **只收暴露面不收归属**，N45 状态改判为**部分修**（五格 `project_path` 不判归属、`settings.py` 九条仍零鉴权，收口后只有本机能打但本机任何进程都能打）；③ 生产 CORS 那份占位 origins 没动、`app/middlewares/` 里"写了没接线"这一族只多不少，本口只把 `resource_ownership` 一个例子的内情写清没去数全族。`ARCHITECTURE.md` 同步 v2.32 并改写 N45，`harness-alignment.md` §E6 补「绑址收口」两条方法论。 |
 

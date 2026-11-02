@@ -190,7 +190,12 @@ if [ -d "$AUTH_SERVICE_DIR" ]; then
     mkdir -p "$AUTH_SERVICE_DIR/logs"
 
     # 在后台启动认证服务
-    (cd "$AUTH_SERVICE_DIR" && ENV=development AINOVEL_DATABASE_TYPE=sqlite uv run uvicorn app.main:app --host 0.0.0.0 --port $AUTH_PORT) > "$AUTH_SERVICE_DIR/logs/embedded.log" 2>&1 &
+    # 绑 127.0.0.1 与下面主服务同一档：这台后端的唯一消费者是本机的 electron
+    # （`electron/backend-manager.js:52,87` 传的就是 --host 127.0.0.1）。
+    # 判据 `tests/test_bootstrap_paths.py` 钉"桌面侧不许绑非本机地址"，
+    # 而 `docker/Dockerfile` 那一处**必须仍是 0.0.0.0**（容器里不绑它宿主访问不到）——
+    # 那份豁免由同一条判据反向钉住，不许有人"顺手统一"。
+    (cd "$AUTH_SERVICE_DIR" && ENV=development AINOVEL_DATABASE_TYPE=sqlite uv run uvicorn app.main:app --host 127.0.0.1 --port $AUTH_PORT) > "$AUTH_SERVICE_DIR/logs/embedded.log" 2>&1 &
     AUTH_PID=$!
 
     echo -e "${GREEN}  ✅ Auth Service 已启动 (PID: $AUTH_PID)${NC}"
@@ -208,4 +213,8 @@ echo -e "${GREEN}🚀 启动后端服务...${NC}"
 echo -e "${BLUE}💡 单进程模式 + 热重载${NC}"
 echo -e "${BLUE}💾 对话历史已持久化到 SQLite${NC}"
 echo ""
-uv run uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload --reload-exclude '.venv/*' --reload-exclude '_*.py'
+# 绑 127.0.0.1（原来是 0.0.0.0）：桌面后端的唯一消费者是本机 electron 与浏览器里的
+# `http://localhost:18888`（`src/api/client.ts:7`），而 `--host 0.0.0.0` 把 18888 对整个
+# 网段敞开 —— 同网段任何人能动当前打开的那部书。改动的原因与豁免见
+# tests/test_bootstrap_paths.py 与 docs/impact-surface.md §二十四。
+uv run uvicorn app.main:app --host 127.0.0.1 --port ${BACKEND_PORT} --reload --reload-exclude '.venv/*' --reload-exclude '_*.py'
