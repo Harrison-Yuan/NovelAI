@@ -65,6 +65,21 @@ def _short_uuid() -> str:
     return uuid_lib.uuid4().hex[:6]
 
 
+def _adoption_of(c: Concept) -> Optional[str]:
+    """这一条设定的采纳态怎么递给前端（**这一个文件里只有一个写法**）。
+
+    设定面板是本仓五格里唯一不走 `模型.dict()` 的那一格：列表与详情各在这里手写了一遍投影，
+    所以这一格最容易"某一处漏了 adoption"。实测漏过：盘上写侧真是 `pending`
+    （`POST /bible/entry/adoption` 200 落盘），而 `/api/settings/list` 只吐
+    `{id, name, category_id}` ⇒ 面板画不出待批标记。封条见
+    `tests/test_bible_read_projection.py`。
+
+    `None` 原样说 `None`，不在这里替后端那条唯一判据（`models.is_adopted`）做"没记过＝待批"
+    或"没记过＝已采纳"的翻译 —— 前端按三态自己说人话。
+    """
+    return c.adoption.value if c.adoption else None
+
+
 def _concept_to_dict(c: Concept) -> dict:
     """Concept → dict（前端设定面板的字段）"""
     return {
@@ -74,6 +89,7 @@ def _concept_to_dict(c: Concept) -> dict:
         "description": c.description,
         "importance": c.importance,
         "source_chapters": c.origin_chapters,
+        "adoption": _adoption_of(c),
     }
 
 
@@ -167,7 +183,8 @@ async def get_settings():
             {
                 "id": c.id,
                 "name": c.name,
-                "category_id": c.category
+                "category_id": c.category,
+                "adoption": _adoption_of(c),
             }
             for c in wb.worldbuilding.concepts
         ]
@@ -197,7 +214,8 @@ async def get_setting(setting_id: str):
                 "category_id": d["category"],
                 "content": d["description"],
                 "source_chapters": d["source_chapters"],
-                "importance": d["importance"]
+                "importance": d["importance"],
+                "adoption": d["adoption"]
             }
         }
     except HTTPException:

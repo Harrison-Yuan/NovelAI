@@ -1,6 +1,6 @@
 /**
  * 伏笔编辑器（全新模块 - 使用世界圣经 API）
- * 
+ *
  * 功能：
  * 1. 基本信息编辑（标题、描述、埋下章节、上下文）
  * 2. 状态管理（活跃/已解决/已放弃）
@@ -15,26 +15,31 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { ChevronLeft, Plus, Trash2, Lightbulb } from 'lucide-react'
 import type { Foreshadowing } from './ForeshadowingPanel'
+import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 
 interface ForeshadowingEditorProps {
   foreshadowing: Foreshadowing
   onClose?: () => void
   onFieldChange?: (foreshadowingId: string, updates: Partial<Foreshadowing>) => void
+  /** 打完标回写这一条那一个字段（走 `POST /bible/entry/adoption`，与上面那条内容保存无关） */
+  onAdoptionFlipped: (next: EntryAdoption) => void
 }
 
 export function ForeshadowingEditor({
   foreshadowing,
   onClose,
-  onFieldChange
+  onFieldChange,
+  onAdoptionFlipped,
 }: ForeshadowingEditorProps) {
   const [editedForeshadowing, setEditedForeshadowing] = useState<Foreshadowing>(foreshadowing)
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [activeTab, setActiveTab] = useState<'info' | 'hints' | 'resolution'>('info')
-  
+
   // 新提示表单
   const [newHint, setNewHint] = useState({
     chapter: 1,
-    content: ''
+    content: '',
   })
 
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
@@ -47,53 +52,62 @@ export function ForeshadowingEditor({
   // 清理定时器
   useEffect(() => {
     return () => {
-      Object.values(debounceTimers.current).forEach(timer => clearTimeout(timer))
+      Object.values(debounceTimers.current).forEach((timer) => clearTimeout(timer))
     }
   }, [])
 
   // 实际保存函数
-  const saveField = useCallback(async (updates: Partial<Foreshadowing>) => {
-    if (!onFieldChange || !foreshadowing.id) return
-    
-    try {
-      setSavingStatus('saving')
-      await onFieldChange(foreshadowing.id, updates)
-      setSavingStatus('saved')
-      
-      setTimeout(() => setSavingStatus('idle'), 2000)
-    } catch (error) {
-      console.error('保存失败:', error)
-      setSavingStatus('idle')
-    }
-  }, [foreshadowing.id, onFieldChange])
+  const saveField = useCallback(
+    async (updates: Partial<Foreshadowing>) => {
+      if (!onFieldChange || !foreshadowing.id) return
+
+      try {
+        setSavingStatus('saving')
+        await onFieldChange(foreshadowing.id, updates)
+        setSavingStatus('saved')
+
+        setTimeout(() => setSavingStatus('idle'), 2000)
+      } catch (error) {
+        console.error('保存失败:', error)
+        setSavingStatus('idle')
+      }
+    },
+    [foreshadowing.id, onFieldChange]
+  )
 
   // 防抖保存函数
-  const handleFieldChange = useCallback((field: string, value: any) => {
-    setEditedForeshadowing(prev => ({ ...prev, [field]: value }))
-    
-    if (debounceTimers.current[field]) {
-      clearTimeout(debounceTimers.current[field])
-    }
-    
-    debounceTimers.current[field] = setTimeout(() => {
-      saveField({ [field]: value })
-    }, 1500)
-  }, [saveField])
+  const handleFieldChange = useCallback(
+    (field: string, value: any) => {
+      setEditedForeshadowing((prev) => ({ ...prev, [field]: value }))
+
+      if (debounceTimers.current[field]) {
+        clearTimeout(debounceTimers.current[field])
+      }
+
+      debounceTimers.current[field] = setTimeout(() => {
+        saveField({ [field]: value })
+      }, 1500)
+    },
+    [saveField]
+  )
 
   // 失焦保存函数
-  const handleFieldBlur = useCallback((field: string, value: any) => {
-    if (debounceTimers.current[field]) {
-      clearTimeout(debounceTimers.current[field])
-      delete debounceTimers.current[field]
-    }
-    saveField({ [field]: value })
-  }, [saveField])
+  const handleFieldBlur = useCallback(
+    (field: string, value: any) => {
+      if (debounceTimers.current[field]) {
+        clearTimeout(debounceTimers.current[field])
+        delete debounceTimers.current[field]
+      }
+      saveField({ [field]: value })
+    },
+    [saveField]
+  )
 
   // 添加提示
   const handleAddHint = () => {
     if (newHint.content.trim()) {
       const newHints = [...editedForeshadowing.hints, newHint]
-      setEditedForeshadowing(prev => ({ ...prev, hints: newHints }))
+      setEditedForeshadowing((prev) => ({ ...prev, hints: newHints }))
       saveField({ hints: newHints })
       setNewHint({ chapter: 1, content: '' })
     }
@@ -102,7 +116,7 @@ export function ForeshadowingEditor({
   // 删除提示
   const handleRemoveHint = (index: number) => {
     const newHints = editedForeshadowing.hints.filter((_, i) => i !== index)
-    setEditedForeshadowing(prev => ({ ...prev, hints: newHints }))
+    setEditedForeshadowing((prev) => ({ ...prev, hints: newHints }))
     saveField({ hints: newHints })
   }
 
@@ -129,6 +143,12 @@ export function ForeshadowingEditor({
               <span className="text-xs text-success shrink-0">已保存</span>
             )}
           </div>
+          <AdoptionFlipButton
+            grid="foreshadowing"
+            entryId={foreshadowing.id}
+            adoption={foreshadowing.adoption}
+            onFlipped={onAdoptionFlipped}
+          />
         </div>
 
         {/* 标签页 */}
@@ -180,6 +200,10 @@ export function ForeshadowingEditor({
                 onChange={(e) => handleFieldChange('title', e.target.value)}
                 onBlur={(e) => handleFieldBlur('title', e.target.value)}
               />
+              {/* 这一条现在 agent 读不读得到：判据与措辞在 lib/entryAdoption，这里只摆出来 */}
+              <p className="text-[11px] mt-1.5">
+                <AdoptionStateLine adoption={foreshadowing.adoption} />
+              </p>
             </div>
 
             {/* 描述 */}
@@ -206,7 +230,9 @@ export function ForeshadowingEditor({
 
             {/* 埋下上下文 */}
             <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">埋下上下文</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">
+                埋下上下文
+              </label>
               <Textarea
                 value={editedForeshadowing.planted_context}
                 onChange={(e) => handleFieldChange('planted_context', e.target.value)}
@@ -266,7 +292,10 @@ export function ForeshadowingEditor({
               ) : (
                 <div className="space-y-2">
                   {editedForeshadowing.hints.map((hint, index) => (
-                    <div key={index} className="p-3 border border-line-1 rounded-lg bg-white dark:bg-[#1c1c1e]">
+                    <div
+                      key={index}
+                      className="p-3 border border-line-1 rounded-lg bg-white dark:bg-[#1c1c1e]"
+                    >
                       <div className="flex items-start justify-between mb-2">
                         <div className="flex-1">
                           <div className="text-xs font-medium text-brand-500 mb-1">
@@ -297,7 +326,9 @@ export function ForeshadowingEditor({
                   type="number"
                   placeholder="章节"
                   value={newHint.chapter}
-                  onChange={(e) => setNewHint({ ...newHint, chapter: parseInt(e.target.value) || 1 })}
+                  onChange={(e) =>
+                    setNewHint({ ...newHint, chapter: parseInt(e.target.value) || 1 })
+                  }
                 />
                 <Textarea
                   placeholder="提示内容"
@@ -327,8 +358,18 @@ export function ForeshadowingEditor({
               <Input
                 type="number"
                 value={editedForeshadowing.resolved_at || ''}
-                onChange={(e) => handleFieldChange('resolved_at', e.target.value ? parseInt(e.target.value) : undefined)}
-                onBlur={(e) => handleFieldBlur('resolved_at', e.target.value ? parseInt(e.target.value) : undefined)}
+                onChange={(e) =>
+                  handleFieldChange(
+                    'resolved_at',
+                    e.target.value ? parseInt(e.target.value) : undefined
+                  )
+                }
+                onBlur={(e) =>
+                  handleFieldBlur(
+                    'resolved_at',
+                    e.target.value ? parseInt(e.target.value) : undefined
+                  )
+                }
                 placeholder="伏笔解决的章节"
               />
             </div>

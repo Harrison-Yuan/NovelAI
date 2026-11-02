@@ -10,6 +10,8 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Trash2, Zap, ChevronLeft } from 'lucide-react'
 import { deleteConflict } from '@/api/conflict.api'
+import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 import type { Conflict } from '@/types/conflict.types'
 
 interface ConflictDetailProps {
@@ -17,9 +19,17 @@ interface ConflictDetailProps {
   conflict: Conflict
   onClose: () => void
   onDelete: () => void
+  /** 打完标回写这一条（列表与详情共用面板那份状态） */
+  onAdoptionFlipped: (next: EntryAdoption) => void
 }
 
-export function ConflictDetail({ projectPath, conflict, onClose, onDelete }: ConflictDetailProps) {
+export function ConflictDetail({
+  projectPath,
+  conflict,
+  onClose,
+  onDelete,
+  onAdoptionFlipped,
+}: ConflictDetailProps) {
   const getTypeLabel = (type: string) => {
     const labels: Record<string, string> = {
       internal: '内在矛盾',
@@ -65,15 +75,23 @@ export function ConflictDetail({ projectPath, conflict, onClose, onDelete }: Con
           </button>
           <h2 className="text-[13px] font-semibold text-ink-primary truncate">矛盾详情</h2>
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={handleDelete}
-          className="h-7 w-7 p-0 text-ink-tertiary hover:text-error shrink-0"
-          title="删除矛盾"
-        >
-          <Trash2 className="w-4 h-4" />
-        </Button>
+        <div className="flex items-center gap-1 shrink-0">
+          <AdoptionFlipButton
+            grid="conflicts"
+            entryId={conflict.id}
+            adoption={conflict.adoption}
+            onFlipped={onAdoptionFlipped}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={handleDelete}
+            className="h-7 w-7 p-0 text-ink-tertiary hover:text-error shrink-0"
+            title="删除矛盾"
+          >
+            <Trash2 className="w-4 h-4" />
+          </Button>
+        </div>
       </div>
 
       <ScrollArea className="flex-1">
@@ -83,6 +101,8 @@ export function ConflictDetail({ projectPath, conflict, onClose, onDelete }: Con
             <h3 className="text-[15px] font-semibold text-ink-primary mb-1">{conflict.name}</h3>
             <div className="flex items-center gap-2 text-[13px] text-ink-secondary">
               <span>{getTypeLabel(conflict.type)}</span>
+              <span className="text-ink-tertiary">·</span>
+              <AdoptionStateLine adoption={conflict.adoption} />
             </div>
           </div>
 

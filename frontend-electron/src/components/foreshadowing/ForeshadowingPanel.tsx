@@ -14,7 +14,16 @@
  */
 
 import { useState, useEffect } from 'react'
-import { Plus, Search, Lightbulb, Clock, Trash2, CheckCircle, XCircle, GitBranch } from 'lucide-react'
+import {
+  Plus,
+  Search,
+  Lightbulb,
+  Clock,
+  Trash2,
+  CheckCircle,
+  XCircle,
+  GitBranch,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -22,6 +31,8 @@ import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { foreshadowingApi } from '@/api/world-bible.api'
 import { ForeshadowingEditor } from './ForeshadowingEditor'
+import { AdoptionRowMark } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast.store'
 import { confirmDialog } from '@/components/ui/feedback'
@@ -43,6 +54,8 @@ export interface Foreshadowing {
   resolution?: string
   resolved_at?: number
   source: 'user' | 'l1_extracted' | 'agent'
+  // 采纳态：与 `source` 是两条正交的轴（那说的是"这条哪来的"），判据在 lib/entryAdoption
+  adoption?: EntryAdoption
   created_at: string
   updated_at: string
 }
@@ -136,6 +149,12 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
       item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.description?.toLowerCase().includes(searchQuery.toLowerCase())
   )
+
+  /** 打完标只回写那一条的 `adoption` 那一格（列表与详情共用同一份 foreshadowing 状态） */
+  const applyAdoption = (id: string, next: EntryAdoption) => {
+    setForeshadowing((prev) => prev.map((f) => (f.id === id ? { ...f, adoption: next } : f)))
+    setSelectedForeshadowing((cur) => (cur && cur.id === id ? { ...cur, adoption: next } : cur))
+  }
 
   // 处理创建伏笔
   const handleCreateForeshadowing = async () => {
@@ -285,6 +304,14 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
                     {getStatusLabel(item.status)}
                   </span>
                   <span className="text-[11px] text-ink-secondary">第{item.planted_at}章</span>
+                  <div className="ml-auto flex items-center">
+                    <AdoptionRowMark
+                      grid="foreshadowing"
+                      entryId={item.id}
+                      adoption={item.adoption}
+                      onFlipped={(next) => applyAdoption(item.id, next)}
+                    />
+                  </div>
                 </div>
 
                 {/* 重要性条 */}
@@ -345,6 +372,7 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
           foreshadowing={selectedForeshadowing}
           onClose={() => setSelectedForeshadowing(null)}
           onFieldChange={handleFieldChange}
+          onAdoptionFlipped={(next) => applyAdoption(selectedForeshadowing.id, next)}
         />
       ) : (
         renderList()

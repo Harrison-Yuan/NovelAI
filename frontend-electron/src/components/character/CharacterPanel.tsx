@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
+import { AdoptionRowMark } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 import { CharacterEditPanel } from './CharacterEditPanel'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { useNovelStore } from '@/stores/novel.store'
@@ -36,6 +38,8 @@ export interface Character {
   other?: string
   relationship?: string // 与主角的关系
   status?: string // 当前状态
+  // 采纳态：判据与措辞在 `lib/entryAdoption`（后端那条是 `models.is_adopted`）
+  adoption?: EntryAdoption
 }
 
 interface CharacterPanelProps {
@@ -112,6 +116,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
           other: char.other,
           relationship: char.character_relationship,
           status: char.character_status,
+          adoption: char.adoption,
         }))
 
         setCharacters(loadedCharacters)
@@ -135,6 +140,12 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   })
 
   // 按分类分组
+  /** 打完标只回写那一条的 `adoption` 那一格（列表与详情共用同一份 characters 状态） */
+  const applyAdoption = (id: string, next: EntryAdoption) => {
+    setCharacters((prev) => prev.map((c) => (c.id === id ? { ...c, adoption: next } : c)))
+    setSelectedCharacter((cur) => (cur && cur.id === id ? { ...cur, adoption: next } : cur))
+  }
+
   const groupedCharacters = categories.map((category) => ({
     ...category,
     characters: filteredCharacters.filter((char) => char.categoryId === category.id),
@@ -411,6 +422,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
           onClose={() => setSelectedCharacter(null)}
           onSave={handleSaveCharacter}
           onFieldChange={handleFieldChange}
+          onAdoptionFlipped={(next) => applyAdoption(selectedCharacter.id, next)}
         />
       ) : (
         <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
@@ -509,6 +521,12 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                           <span className="text-[13px] font-medium text-ink-primary truncate">
                             {character.name}
                           </span>
+                          <AdoptionRowMark
+                            grid="characters"
+                            entryId={character.id}
+                            adoption={character.adoption}
+                            onFlipped={(next) => applyAdoption(character.id, next)}
+                          />
                         </div>
                       ))}
                     </div>

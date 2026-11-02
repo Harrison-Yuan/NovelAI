@@ -7,6 +7,8 @@ import { ChevronLeft, BookOpen, Lightbulb } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 
 export interface Setting {
   id: string
@@ -15,18 +17,24 @@ export interface Setting {
   content?: string
   source_chapters?: number[]
   importance?: number
+  // 采纳态。⚠️ 这个 `Setting` 与 `SettingPanel.tsx` 里那个同名接口是**两处各写一遍的同一形状**
+  // （本口之前就存在，不在这里顺手合并）；两处都得带上这一格，少一处就是详情看不见标记。
+  adoption?: EntryAdoption
 }
 
 interface SettingEditPanelProps {
   setting: Setting
   onClose: () => void
   onFieldChange: (settingId: string, field: string, value: string) => void
+  /** 打完标回写这一条那一个字段（走 `POST /bible/entry/adoption`，不是内容那条写路） */
+  onAdoptionFlipped: (next: EntryAdoption) => void
 }
 
 export function SettingEditPanel({
   setting,
   onClose,
-  onFieldChange
+  onFieldChange,
+  onAdoptionFlipped,
 }: SettingEditPanelProps) {
   const [editedSetting, setEditedSetting] = useState<Setting>(setting)
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
@@ -39,7 +47,7 @@ export function SettingEditPanel({
   // 处理字段变化（带防抖）
   const handleFieldChange = (field: keyof Setting, value: string) => {
     // 更新本地状态
-    setEditedSetting(prev => ({ ...prev, [field]: value }))
+    setEditedSetting((prev) => ({ ...prev, [field]: value }))
 
     // 清除之前的定时器
     if (debounceTimers.current[field]) {
@@ -55,7 +63,7 @@ export function SettingEditPanel({
   // 组件卸载时清除所有定时器
   useEffect(() => {
     return () => {
-      Object.values(debounceTimers.current).forEach(timer => clearTimeout(timer))
+      Object.values(debounceTimers.current).forEach((timer) => clearTimeout(timer))
     }
   }, [])
 
@@ -82,6 +90,14 @@ export function SettingEditPanel({
           <ChevronLeft className="w-4 h-4" />
         </button>
         <h2 className="text-[13px] font-semibold text-ink-primary">设定详情</h2>
+        <div className="ml-auto flex items-center gap-1 shrink-0">
+          <AdoptionFlipButton
+            grid="worldbuilding"
+            entryId={setting.id}
+            adoption={setting.adoption}
+            onFlipped={onAdoptionFlipped}
+          />
+        </div>
       </div>
 
       {/* 内容区域 */}
@@ -89,25 +105,29 @@ export function SettingEditPanel({
         <div className="p-4 space-y-4">
           {/* 设定名称 */}
           <div>
-            <label className="block text-xs font-medium text-ink-primary mb-1.5">
-              设定名称
-            </label>
+            <label className="block text-xs font-medium text-ink-primary mb-1.5">设定名称</label>
             <Input
               value={editedSetting.name}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => handleFieldChange('name', e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                handleFieldChange('name', e.target.value)
+              }
               placeholder="输入设定名称..."
               className="h-8 text-[13px]"
             />
+            {/* 这一条现在 agent 读不读得到：判据与措辞在 lib/entryAdoption，这里只摆出来 */}
+            <div className="mt-1.5 text-[11px]">
+              <AdoptionStateLine adoption={setting.adoption} />
+            </div>
           </div>
 
           {/* 设定内容 */}
           <div>
-            <label className="block text-xs font-medium text-ink-primary mb-1.5">
-              设定内容
-            </label>
+            <label className="block text-xs font-medium text-ink-primary mb-1.5">设定内容</label>
             <Textarea
               value={editedSetting.content || ''}
-              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => handleFieldChange('content', e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                handleFieldChange('content', e.target.value)
+              }
               placeholder="输入设定内容..."
               rows={8}
               className="font-mono text-[13px]"
@@ -128,12 +148,8 @@ export function SettingEditPanel({
           {/* 重要性 */}
           {editedSetting.importance && (
             <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">
-                重要性
-              </label>
-              <div className="text-xs text-ink-secondary">
-                {editedSetting.importance}/10
-              </div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">重要性</label>
+              <div className="text-xs text-ink-secondary">{editedSetting.importance}/10</div>
             </div>
           )}
         </div>

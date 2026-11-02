@@ -1,10 +1,18 @@
 /**
  * 世界圣经 API 客户端
- * 
+ *
  * 调用新的世界圣经后端 API
+ *
+ * ⚠️ 这只文件今天只有两组有人在用：`foreshadowingApi`（伏笔面板）与 `outlineApi`（大纲面板）。
+ * `characterApi` / `conflictApi` / `worldbuildingApi` 与文件末尾那个聚合导出**实测零读者**
+ * —— 角色/矛盾/设定三格的面板走的是 `character.api.ts` / `conflict.api.ts` / `setting.api.ts`。
+ * 其中 `characterApi` 那组还指着三条后端**根本没挂**的路径，所以它一被接上就会当场报错。
+ * 账记在 `backend/tests/test_frontend_bible_routes.py`（豁免名单 + 零读者封条各钉一边）；
+ * 摘不摘由作者定，**别在摘之前把它接上面板**。
  */
 
 import { apiClient } from './client';
+import type { EntryAdoption } from '@/lib/entryAdoption';
 
 // ==================== 类型定义 ====================
 
@@ -70,6 +78,8 @@ export interface Foreshadowing {
   }>;
   resolution?: string;
   resolved_at?: number;
+  // 采纳态（`null`=没记过，agent 读得到；缺席=这条读路没交这一格）。判据见 lib/entryAdoption
+  adoption?: EntryAdoption;
 }
 
 // ==================== 角色 API ====================

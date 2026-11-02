@@ -16,9 +16,11 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
+import { AdoptionRowMark } from '@/components/bible/AdoptionMark'
 import { getConflicts } from '@/api/conflict.api'
 import { useNovelStore } from '@/stores/novel.store'
 import type { Conflict } from '@/types/conflict.types'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 import { ConflictDetail } from './ConflictDetail'
 import { cn } from '@/lib/utils'
 
@@ -105,10 +107,18 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
   const filteredConflicts = conflicts.filter((conflict) => {
     const q = searchQuery.toLowerCase()
     const matchSearch =
-      conflict.name.toLowerCase().includes(q) ||
-      conflict.description?.toLowerCase().includes(q)
+      conflict.name.toLowerCase().includes(q) || conflict.description?.toLowerCase().includes(q)
     return matchSearch && (!statusFilter || conflict.status === statusFilter)
   })
+
+  /**
+   * 打完标只回写那一条的 `adoption` 那一格（列表与详情都改：两处说的是同一个数）。
+   * 不重拉整张列表 —— 后端一次一条，改的就是眼前这一格；重拉会把作者正在看的滚动位置弄丢。
+   */
+  const applyAdoption = (id: string, next: EntryAdoption) => {
+    setConflicts((prev) => prev.map((c) => (c.id === id ? { ...c, adoption: next } : c)))
+    setSelectedConflict((cur) => (cur && cur.id === id ? { ...cur, adoption: next } : cur))
+  }
 
   // 列表视图（单栏全宽；选中某条后由详情视图替换，与角色/设定/伏笔同一套）
   const renderList = () => (
@@ -171,6 +181,12 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
                     <Zap className="w-3 h-3" />
                     {conflict.intensity}/10
                   </span>
+                  <AdoptionRowMark
+                    grid="conflicts"
+                    entryId={conflict.id}
+                    adoption={conflict.adoption}
+                    onFlipped={(next) => applyAdoption(conflict.id, next)}
+                  />
                 </div>
               </div>
             ))}
@@ -211,6 +227,7 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
           projectPath={projectPath}
           conflict={selectedConflict}
           onClose={() => setSelectedConflict(null)}
+          onAdoptionFlipped={(next) => applyAdoption(selectedConflict.id, next)}
           onDelete={() => {
             loadConflicts()
             setSelectedConflict(null)

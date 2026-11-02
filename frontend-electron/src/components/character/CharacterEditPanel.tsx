@@ -10,16 +10,26 @@ import { Network, Lightbulb, ChevronLeft } from 'lucide-react'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
 import { CharacterRelationshipDialog } from './CharacterRelationshipDialog'
+import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 
 interface CharacterEditPanelProps {
   character: Character
-  characters: Character[]  // 所有角色列表，用于关系网
+  characters: Character[] // 所有角色列表，用于关系网
   onClose?: () => void
   onSave: (character: Character) => void
   onFieldChange?: (characterId: string, field: string, value: string) => void
+  /** 打完标回写这一条那一个字段（走 `POST /bible/entry/adoption`，与内容那条自动保存无关） */
+  onAdoptionFlipped: (next: EntryAdoption) => void
 }
 
-export function CharacterEditPanel({ character, characters, onClose, onFieldChange }: CharacterEditPanelProps) {
+export function CharacterEditPanel({
+  character,
+  characters,
+  onClose,
+  onFieldChange,
+  onAdoptionFlipped,
+}: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
@@ -59,53 +69,62 @@ export function CharacterEditPanel({ character, characters, onClose, onFieldChan
   // 清理定时器
   useEffect(() => {
     return () => {
-      Object.values(debounceTimers.current).forEach(timer => clearTimeout(timer))
+      Object.values(debounceTimers.current).forEach((timer) => clearTimeout(timer))
     }
   }, [])
 
   // 实际保存函数
-  const saveField = useCallback(async (field: string, value: string) => {
-    if (!onFieldChange || !character.id) return
-    
-    try {
-      setSavingStatus('saving')
-      await onFieldChange(character.id, field, value)
-      setSavingStatus('saved')
-      
-      // 2秒后恢复idle状态
-      setTimeout(() => setSavingStatus('idle'), 2000)
-    } catch (error) {
-      console.error('保存失败:', error)
-      setSavingStatus('idle')
-    }
-  }, [character.id, onFieldChange])
+  const saveField = useCallback(
+    async (field: string, value: string) => {
+      if (!onFieldChange || !character.id) return
+
+      try {
+        setSavingStatus('saving')
+        await onFieldChange(character.id, field, value)
+        setSavingStatus('saved')
+
+        // 2秒后恢复idle状态
+        setTimeout(() => setSavingStatus('idle'), 2000)
+      } catch (error) {
+        console.error('保存失败:', error)
+        setSavingStatus('idle')
+      }
+    },
+    [character.id, onFieldChange]
+  )
 
   // 防抖保存函数（输入时触发）
-  const handleFieldChange = useCallback((field: string, value: string) => {
-    setEditedCharacter(prev => ({ ...prev, [field]: value }))
-    
-    // 清除该字段的旧定时器
-    if (debounceTimers.current[field]) {
-      clearTimeout(debounceTimers.current[field])
-    }
-    
-    // 设置新的防抖定时器（1.5秒后保存）
-    debounceTimers.current[field] = setTimeout(() => {
-      saveField(field, value)
-    }, 1500)
-  }, [saveField])
+  const handleFieldChange = useCallback(
+    (field: string, value: string) => {
+      setEditedCharacter((prev) => ({ ...prev, [field]: value }))
+
+      // 清除该字段的旧定时器
+      if (debounceTimers.current[field]) {
+        clearTimeout(debounceTimers.current[field])
+      }
+
+      // 设置新的防抖定时器（1.5秒后保存）
+      debounceTimers.current[field] = setTimeout(() => {
+        saveField(field, value)
+      }, 1500)
+    },
+    [saveField]
+  )
 
   // 失焦保存函数（立即保存）
-  const handleFieldBlur = useCallback((field: string, value: string) => {
-    // 清除防抖定时器
-    if (debounceTimers.current[field]) {
-      clearTimeout(debounceTimers.current[field])
-      delete debounceTimers.current[field]
-    }
-    
-    // 立即保存
-    saveField(field, value)
-  }, [saveField])
+  const handleFieldBlur = useCallback(
+    (field: string, value: string) => {
+      // 清除防抖定时器
+      if (debounceTimers.current[field]) {
+        clearTimeout(debounceTimers.current[field])
+        delete debounceTimers.current[field]
+      }
+
+      // 立即保存
+      saveField(field, value)
+    },
+    [saveField]
+  )
 
   return (
     <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] border-r border-line-1 flex flex-col h-full">
@@ -138,17 +157,25 @@ export function CharacterEditPanel({ character, characters, onClose, onFieldChan
             )}
           </div>
           {/* 关系网按钮 */}
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 px-2 text-xs shrink-0"
-            onClick={() => setShowRelationshipDialog(true)}
-          >
-            <Network className="w-3.5 h-3.5 mr-1" />
-            查看关系网
-          </Button>
+          <div className="flex items-center gap-1 shrink-0">
+            <AdoptionFlipButton
+              grid="characters"
+              entryId={character.id}
+              adoption={character.adoption}
+              onFlipped={onAdoptionFlipped}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs shrink-0"
+              onClick={() => setShowRelationshipDialog(true)}
+            >
+              <Network className="w-3.5 h-3.5 mr-1" />
+              查看关系网
+            </Button>
+          </div>
         </div>
-        
+
         {/* Tab 切换 */}
         <div className="flex border-t border-line-1">
           <button
@@ -178,130 +205,116 @@ export function CharacterEditPanel({ character, characters, onClose, onFieldChan
       <div className="flex-1 overflow-auto p-4 space-y-4">
         {activeTab === 'info' ? (
           <>
-        {/* 角色名称 */}
-        <div>
-          <label className="block text-xs font-medium text-ink-primary mb-1.5">
-            角色名称
-          </label>
-          <Input
-            value={editedCharacter.name}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              handleFieldChange('name', e.target.value)
-            }
-            onBlur={(e: React.FocusEvent<HTMLInputElement>) =>
-              handleFieldBlur('name', e.target.value)
-            }
-            placeholder="输入角色名称"
-          />
-          <p className="text-xs text-ink-secondary mt-1 flex items-center gap-1">
-            <Lightbulb className="h-3 w-3" />
-            修改名称会自动更新提及关系，但不会修改章节内容
-          </p>
-        </div>
+            {/* 角色名称 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">角色名称</label>
+              <Input
+                value={editedCharacter.name}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  handleFieldChange('name', e.target.value)
+                }
+                onBlur={(e: React.FocusEvent<HTMLInputElement>) =>
+                  handleFieldBlur('name', e.target.value)
+                }
+                placeholder="输入角色名称"
+              />
+              <p className="text-xs text-ink-secondary mt-1 flex items-center gap-1">
+                <Lightbulb className="h-3 w-3" />
+                修改名称会自动更新提及关系，但不会修改章节内容
+              </p>
+              {/* 这一条现在 agent 读不读得到：判据与措辞在 lib/entryAdoption，这里只摆出来 */}
+              <p className="text-[11px] mt-1">
+                <AdoptionStateLine adoption={character.adoption} />
+              </p>
+            </div>
 
-        {/* 与主角的关系 */}
-        <div>
-          <label className="block text-xs font-medium text-ink-primary mb-1.5">
-            与主角的关系
-          </label>
-          <select
-            value={editedCharacter.relationship || ''}
-            onChange={(e) => handleFieldChange('relationship', e.target.value)}
-            className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
-          >
-            <option value="">请选择</option>
-            <option value="Mentor">导师</option>
-            <option value="Enemy">敌人</option>
-            <option value="Family">家人</option>
-            <option value="Lover">恋人</option>
-            <option value="Friend">朋友</option>
-            <option value="Rival">对手</option>
-          </select>
-        </div>
+            {/* 与主角的关系 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">
+                与主角的关系
+              </label>
+              <select
+                value={editedCharacter.relationship || ''}
+                onChange={(e) => handleFieldChange('relationship', e.target.value)}
+                className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
+              >
+                <option value="">请选择</option>
+                <option value="Mentor">导师</option>
+                <option value="Enemy">敌人</option>
+                <option value="Family">家人</option>
+                <option value="Lover">恋人</option>
+                <option value="Friend">朋友</option>
+                <option value="Rival">对手</option>
+              </select>
+            </div>
 
-        {/* 当前状态 */}
-        <div>
-          <label className="block text-xs font-medium text-ink-primary mb-1.5">
-            当前状态
-          </label>
-          <select
-            value={editedCharacter.status || ''}
-            onChange={(e) => handleFieldChange('status', e.target.value)}
-            className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
-          >
-            <option value="">请选择</option>
-            <option value="Alive">存活</option>
-            <option value="Deceased">已故</option>
-            <option value="Missing">失踪</option>
-          </select>
-        </div>
+            {/* 当前状态 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">当前状态</label>
+              <select
+                value={editedCharacter.status || ''}
+                onChange={(e) => handleFieldChange('status', e.target.value)}
+                className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
+              >
+                <option value="">请选择</option>
+                <option value="Alive">存活</option>
+                <option value="Deceased">已故</option>
+                <option value="Missing">失踪</option>
+              </select>
+            </div>
 
-        {/* 背景 */}
-        <div>
-          <label className="block text-xs font-medium text-ink-primary mb-1.5">
-            背景
-          </label>
-          <textarea
-            value={editedCharacter.background || ''}
-            onChange={(e) => handleFieldChange('background', e.target.value)}
-            placeholder="角色的背景故事、经历等"
-            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-          />
-        </div>
+            {/* 背景 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">背景</label>
+              <textarea
+                value={editedCharacter.background || ''}
+                onChange={(e) => handleFieldChange('background', e.target.value)}
+                placeholder="角色的背景故事、经历等"
+                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+              />
+            </div>
 
-        {/* 性格 */}
-        <div>
-          <label className="block text-xs font-medium text-ink-primary mb-1.5">
-            性格
-          </label>
-          <textarea
-            value={editedCharacter.personality || ''}
-            onChange={(e) => handleFieldChange('personality', e.target.value)}
-            placeholder="角色的性格特点、行为习惯等"
-            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-          />
-        </div>
+            {/* 性格 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">性格</label>
+              <textarea
+                value={editedCharacter.personality || ''}
+                onChange={(e) => handleFieldChange('personality', e.target.value)}
+                placeholder="角色的性格特点、行为习惯等"
+                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+              />
+            </div>
 
-        {/* 外貌 */}
-        <div>
-          <label className="block text-xs font-medium text-ink-primary mb-1.5">
-            外貌
-          </label>
-          <textarea
-            value={editedCharacter.appearance || ''}
-            onChange={(e) => handleFieldChange('appearance', e.target.value)}
-            placeholder="角色的外貌特征、穿着打扮等"
-            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-          />
-        </div>
+            {/* 外貌 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">外貌</label>
+              <textarea
+                value={editedCharacter.appearance || ''}
+                onChange={(e) => handleFieldChange('appearance', e.target.value)}
+                placeholder="角色的外貌特征、穿着打扮等"
+                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+              />
+            </div>
 
-        {/* 其他 */}
-        <div>
-          <label className="block text-xs font-medium text-ink-primary mb-1.5">
-            其他
-          </label>
-          <textarea
-            value={editedCharacter.other || ''}
-            onChange={(e) => handleFieldChange('other', e.target.value)}
-            placeholder="其他补充信息"
-            className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-          />
-        </div>
+            {/* 其他 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">其他</label>
+              <textarea
+                value={editedCharacter.other || ''}
+                onChange={(e) => handleFieldChange('other', e.target.value)}
+                placeholder="其他补充信息"
+                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+              />
+            </div>
           </>
         ) : (
           <div className="space-y-2">
-            <p className="text-xs text-ink-secondary mb-3">
-              该角色出现的章节列表（自动检测）
-            </p>
-            
+            <p className="text-xs text-ink-secondary mb-3">该角色出现的章节列表（自动检测）</p>
+
             {loadingChapters ? (
-              <div className="text-xs text-ink-tertiary text-center py-8">
-                加载中...
-              </div>
+              <div className="text-xs text-ink-tertiary text-center py-8">加载中...</div>
             ) : mentionedChapters.length === 0 ? (
-              <div className="text-xs text-ink-tertiary text-center py-8">
-                暂无提及章节
-              </div>
+              <div className="text-xs text-ink-tertiary text-center py-8">暂无提及章节</div>
             ) : (
               <div className="space-y-1">
                 {mentionedChapters.map((chapter) => (
@@ -309,9 +322,7 @@ export function CharacterEditPanel({ character, characters, onClose, onFieldChan
                     key={chapter.id}
                     className="px-3 py-2 text-xs bg-surface-2 hover:bg-surface-3 rounded cursor-pointer transition-colors"
                   >
-                    <div className="font-medium text-ink-primary">
-                      {chapter.title}
-                    </div>
+                    <div className="font-medium text-ink-primary">{chapter.title}</div>
                     <div className="text-ink-secondary mt-0.5">第 {chapter.order} 章</div>
                   </div>
                 ))}

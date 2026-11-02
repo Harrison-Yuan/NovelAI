@@ -20,6 +20,8 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { SettingEditPanel } from './SettingEditPanel'
+import { AdoptionRowMark } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption } from '@/lib/entryAdoption'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { toast } from '@/stores/toast.store'
 import { confirmDialog } from '@/components/ui/feedback'
@@ -39,6 +41,9 @@ export interface Setting {
   content?: string
   source_chapters?: number[]
   importance?: number
+  // 采纳态：判据与措辞在 `lib/entryAdoption`。⚠️ 这一格在 API 那边叫 `worldbuilding`
+  // （后端 `assets.ASSET_LABELS` 给它起的名字是「设定」），打标时要按那个键送。
+  adoption?: EntryAdoption
 }
 
 interface SettingPanelProps {
@@ -114,6 +119,8 @@ export function SettingPanel(_props: SettingPanelProps) {
           categoryId: setting.category_id || loadedCategories[0]?.id,
           parentName: setting.parent_name,
           content: setting.content,
+          // 后端 `/api/settings/list` 交出这一格之前，面板上永远不会有待批标记
+          adoption: setting.adoption,
         }))
 
         setSettings(loadedSettings)
@@ -135,6 +142,12 @@ export function SettingPanel(_props: SettingPanelProps) {
   })
 
   // 按分类分组
+  /** 打完标只回写那一条的 `adoption` 那一格（列表与详情共用同一份 settings 状态） */
+  const applyAdoption = (id: string, next: EntryAdoption) => {
+    setSettings((prev) => prev.map((s) => (s.id === id ? { ...s, adoption: next } : s)))
+    setSelectedSetting((cur) => (cur && cur.id === id ? { ...cur, adoption: next } : cur))
+  }
+
   const groupedSettings = categories.map((category) => ({
     ...category,
     settings: filteredSettings.filter((setting) => setting.categoryId === category.id),
@@ -342,6 +355,7 @@ export function SettingPanel(_props: SettingPanelProps) {
           setting={selectedSetting}
           onClose={() => setSelectedSetting(null)}
           onFieldChange={handleFieldChange}
+          onAdoptionFlipped={(next) => applyAdoption(selectedSetting.id, next)}
         />
       ) : (
         <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
@@ -452,6 +466,12 @@ export function SettingPanel(_props: SettingPanelProps) {
                             <span className="text-[13px] font-medium text-ink-primary truncate">
                               {setting.name}
                             </span>
+                            <AdoptionRowMark
+                              grid="worldbuilding"
+                              entryId={setting.id}
+                              adoption={setting.adoption}
+                              onFlipped={(next) => applyAdoption(setting.id, next)}
+                            />
                           </div>
                         ))}
                       </div>
