@@ -38,6 +38,18 @@ _LEGACY_NOTE = (
     "旧行不改写 —— 它们是历史，作者认得自己当时看见过什么。"
 )
 
+#: 已删章节在追踪文件里的**唯一**标记写法。判「这一行指的是已经不存在的章」只许问这一个常量：
+#: 实测（2026-11-02，作品 372bf698）同一只 `chapter_00011`，`append_timeline` 落新行时标的是
+#: 这个串，而删章后没有任何一步回得去旧行 —— 于是作者看得见的那只文件里，已删章照样是活章。
+DELETED_MARK = "（已删除）"
+
+_DELETED_NOTE = (
+    f"> ⚠️ 下面标了「{DELETED_MARK}」的行，那一章**已经不在书里了**：它不再有任何显示位置"
+    "（第二列当初写的那个号属于当时的顺序，现在归别的章，或者谁都不归），"
+    "标题也只是当时落下的名字。**别拿这些行当「写到哪了」，更不要拿它们的标题当新章的章名。**"
+    "行本身保留不删 —— 那一章确实写过、作者确实删掉了，这段历史是账。"
+)
+
 
 def _has_offsetless_rows(text: str) -> bool:
     """这份已存在的文件里，是否还留着不标偏移的旧时刻行。
@@ -64,10 +76,30 @@ _TIMELINE_TEMPLATE = """# 时间线
 
 > 最后更新：{timestamp}
 
-{note}| 章节 | 位置 | 标题 | 字数 | 核心事件 | 写入时间 |
+{legacy_note}{deleted_note}| 章节 | 位置 | 标题 | 字数 | 核心事件 | 写入时间 |
 |------|------|------|------|---------|---------|
 {entries}
 """
+
+#: 时间线条目的形状：`| chapter_00003 | 第3章 | 坠舰 | 2988 | … | 2026-09-07 02:48 |`。
+#: 第一列是不可变标识（身份），第二列是显示位置（投影）—— 只有第一列能拿来判"这章还在不在"。
+_ROW_ID_RE = re.compile(r"^\|\s*chapter_(\d+)\s*\|")
+#: 前两列（身份 + 位置）。位置那一列是**要改的那一列**，所以只认到它为止，
+#: 后面的标题/事件列里出现 `|` 也不会把行切错（按 `split("|")` 数格子就会）。
+_ROW_HEAD_RE = re.compile(r"^\|\s*(chapter_\d+)\s*\|\s*([^|]*)\|")
+#: `context.md` 里那句"当前章节"。这份文件只有一个地方承载位置，就是这一行。
+_CONTEXT_REF_RE = re.compile(r"^>\s*当前章节：\s*(chapter_\d+)", re.MULTILINE)
+
+
+def _row_is_marked_deleted(row: str) -> bool:
+    """这一行是不是已经标成"那一章不在书里了"。判这件事**只有这一处写法**。
+
+    问的是**位置那一列**，不是"整行里有没有那个串"：标题里出现同一个串的书并不是不可能
+    （作者真把一章叫做「（已删除）」时，按整行找就会给一份没有删过章的书挂上假警告）。
+    第一列拿不到身份的旧行也回 False —— 判不了就不谎报。
+    """
+    m = _ROW_HEAD_RE.match(row)
+    return m is not None and m.group(2).strip() == DELETED_MARK
 
 # ═══════════════════════════════════════════════════════════
 # 核心服务
@@ -200,7 +232,7 @@ class TrackingStateService:
 
         ts = file_stamp()
         entry = chapter_utils.get_chapter(self._project_path(), chapter_no)
-        position = f"第{entry.order}章" if entry else "（已删除）"
+        position = f"第{entry.order}章" if entry else DELETED_MARK
         new_line = (
             f"| {format_id(chapter_no)} | {position} | {chapter_title} | "
             f"{word_count} | {core_event[:60]} | {ts} |"
@@ -210,14 +242,30 @@ class TrackingStateService:
         if self.timeline_file.exists():
             rows = self._entry_rows(self.timeline_file.read_text(encoding="utf-8"))
         rows.append(new_line)
+        self._write_timeline(rows, ts)
+        logger.info(f"⏱️ 时间线已更新: {format_id(chapter_no)} {chapter_title}")
 
+    def _write_timeline(self, rows: list[str], ts: str) -> None:
+        """时间线**唯一的落盘口**：页眉与两句说明都由行内容现判。
+
+        之所以只留一个口：`append_timeline`（追加）与 `reconcile_after_delete`（对账回填）
+        写的是同一份文件，两处各自拼页眉迟早拼出两种形状 —— 而这两句说明是**给读的人
+        判"这一行还能不能信"用的**，漏挂一句就把已删章说成活章，多挂一句就在崭新的书上撒谎。
+        """
         body = "\n".join(rows)
-        note = _LEGACY_NOTE + "\n" if any(_has_offsetless_rows(r) for r in rows) else ""
+        legacy_note = _LEGACY_NOTE + "\n" if any(_has_offsetless_rows(r) for r in rows) else ""
+        deleted_note = (
+            _DELETED_NOTE + "\n" if any(_row_is_marked_deleted(r) for r in rows) else ""
+        )
         self.timeline_file.write_text(
-            _TIMELINE_TEMPLATE.format(timestamp=ts, note=note, entries=body),
+            _TIMELINE_TEMPLATE.format(
+                timestamp=ts,
+                legacy_note=legacy_note,
+                deleted_note=deleted_note,
+                entries=body,
+            ),
             encoding="utf-8",
         )
-        logger.info(f"⏱️ 时间线已更新: {format_id(chapter_no)} {chapter_title}")
 
     @staticmethod
     def _entry_rows(text: str) -> list[str]:
@@ -231,13 +279,143 @@ class TrackingStateService:
             if line.strip().startswith("|---") or line.strip().startswith("|------"):
                 return [ln for ln in lines[i + 1:] if ln.strip()]
         return []
+
+    # ─── 删章之后：把这两份"agent 自己记的流水"对上在册面 ───
+
+    @staticmethod
+    def _mark_row_deleted(row: str) -> str:
+        """把一条时间线行的**位置列换成**「已删除」，其余各列**逐字不动**。
+
+        只改第二列：那一列写的是"第几章"，是显示顺序的投影，章一删它就没有所指了
+        （那个号现在归另一章，或者谁都不归）—— 留着比标掉更坏，那是把一句谎留在账上。
+        标题、字数、核心事件、写入时间都是**当时的事实**，不动。
+
+        这里是**整格替换**而不是往后追加，所以它天然幂等：已经标过的行再标一次还是那一格
+        （实测：去掉任何"是否已标注"的预判分支，两次对账的字节完全一致 —— 那条分支是空转，
+        留着只会让人以为幂等靠它，而真正兜住幂等的是 `reconcile_after_delete` 里
+        `marked != rows` 那一句"没什么要修就不落盘"）。
+
+        第一列不是 `chapter_xxxxx` 的行（2026-10-23 之前的旧格式，第一列直接写"第1438章"）
+        原样返回：那类行拿不到身份，判不了它指的是哪一章 —— 判不了就不标，
+        标错比不标更坏（会把一章还在的进度说成没了）。
+        """
+        m = _ROW_HEAD_RE.match(row)
+        if m is None:
+            return row
+        return row[:m.start(2)] + DELETED_MARK + " " + row[m.end(2):]
+
+    def reconcile_after_delete(
+        self, removed_no: int, live_nos: list[int]
+    ) -> None:
+        """删章之后对齐那两份**不在账本投影射程里**的追踪文件。
+
+        为什么要单独一步（实测 2026-11-02，作品 372bf698）：`tracking/` 四只文件里只有
+        `character_state.md` / `foreshadowing.md` 是账本的渲染视图，删章时会被
+        `CharacterStateService.render_from_state` 重渲；`context.md` / `timeline.md` 是本模块
+        自己写的流水，没有任何一步回头改它们。于是作者手删一章之后，`context.md` 仍然写着
+        「当前章节：chapter_00011（第3章「坠舰」）」—— 而那一章已经从 `chapters.json` 里没了；
+        `timeline.md` 里已删章的行仍然带着「第3章」这个不再属于它的显示位置。
+        这两只文件**恰好是能力正文教模型去读的那两只**（`chapter-dialogue` 第 47/71/74 行），
+        压缩时 `build_context_summary` 也真把 `context.md` 的位置段端回给模型 —— 陈旧指针不是
+        难看，它会被当成事实续写。盘上的读数：那部书连着三次建新章，第二次复用「清场夜」
+        （已删的 chapter_00002 的标题）、第三次复用「坠舰」（已删的 chapter_00003 的标题）。
+
+        两份文件各自**先读后判**：指的是还在的章就一个字不动（幂等，也不谎报"我修过它"）。
+
+        ⚠️ 两半**各自 try、互不阻断**：这只方法治的就是"射程漏了一只文件"，
+        如果时间线那半写失败就把位置指针也一起跳过，那就是在本口里重新长出同一个病
+        （`_purge_derived` 外面那一层 try 只能证"这一步没把删章搞崩"，证不了两只都被对过）。
+        每半失败都必须留下一行 warning —— 残留的已删章进度会被下一个读它的人当成事实。
+
+        Args:
+            removed_no: 刚被删掉的章节编号（只用于说清楚是哪一次删除）
+            live_nos: **删完之后**的在册编号，按显示顺序（来自 `ChapterManifest.chapter_nos()`）
+        """
+        from app.core.clock import file_stamp
+
+        ts = file_stamp()
+        live = list(live_nos)
+
+        try:
+            self._reconcile_timeline(removed_no, live, ts)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"⚠️ timeline.md 对账失败（已删章节的行还会被当成进度读）: {e}")
+
+        try:
+            self._reconcile_context(removed_no, live, ts)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"⚠️ context.md 位置指针未对账（它还会指着一条已经不存在的章）: {e}")
+
+    def _reconcile_timeline(self, removed_no: int, live_nos: list[int], ts: str) -> None:
+        """时间线：逐行标注，行不删、历史不改。"""
+        from app.services.chapter.chapter_identity import format_id
+
+        if not self.timeline_file.exists():
+            return
+        live = set(live_nos)
+        rows = self._entry_rows(self.timeline_file.read_text(encoding="utf-8"))
+        marked = []
+        for row in rows:
+            m = _ROW_ID_RE.match(row)
+            if m is not None and int(m.group(1)) not in live:
+                marked.append(self._mark_row_deleted(row))
+            else:
+                marked.append(row)
+        if marked == rows:
+            return
+        self._write_timeline(marked, ts)
+        logger.info(f"⏱️ 时间线已对账: {format_id(removed_no)} 之后的行标为{DELETED_MARK}")
+
+    def _reconcile_context(self, removed_no: int, live_nos: list[int], ts: str) -> None:
+        """位置指针：不许指着一本里不存在的章。"""
+        from app.services.chapter.chapter_identity import format_id
+
+        if not self.context_file.exists():
+            return
+        ctx = self.context_file.read_text(encoding="utf-8")
+        found = _CONTEXT_REF_RE.search(ctx)
+        if found is None:
+            # 读不出位置（旧格式或被人手改过）就不动它：重写一份我读不懂的文件，
+            # 等于用"我修好了"盖掉一段我并不知道内容的账。
+            logger.warning("⚠️ context.md 里读不出「当前章节」，对账跳过（不重写读不懂的文件）")
+            return
+        if int(found.group(1)[len("chapter_"):]) in set(live_nos):
+            return
+
+        removed_id = format_id(removed_no)
+        if live_nos:
+            tail = live_nos[-1]
+            chapter_ref = self._chapter_ref(tail)
+            recent_ops = (
+                f"[章节删除] {removed_id} → 指针挪到书里现存的最后一章 {format_id(tail)}"
+            )
+            summary = (
+                f"这里给的是**书里现存的最后一章**，不是刚写完的那一章"
+                f"（{removed_id} 已删除）。上一次写到哪儿，系统不替你猜。"
+            )
+        else:
+            chapter_ref = "（这本书里已经没有任何章节了）"
+            recent_ops = f"[章节删除] {removed_id} → 这本书现在一章都没有"
+            summary = f"最后一章 {removed_id} 已删除，书是空的。"
+
+        self.context_file.write_text(
+            _CONTEXT_TEMPLATE.format(
+                timestamp=ts,
+                chapter_ref=chapter_ref,
+                summary=summary,
+                recent_ops=recent_ops,
+            ),
+            encoding="utf-8",
+        )
+        logger.info(f"📝 位置指针已对账: {removed_id} 已删除 → {chapter_ref}")
     
     # ─── 压缩恢复用 ───
 
     def build_context_summary(self) -> str:
         """构建压缩后的上下文摘要（供 L2 压缩/Handoff 时注入）
 
-        位置账本读 `context.md`（它记的是"写到哪了"，由本模块自己维护）；
+        位置账本读 `context.md`（它记的是"写到哪了"，由本模块自己维护，
+        删章时由 `reconcile_after_delete` 把它挪出已删除的那一章）；
         角色状态与伏笔**直接读账本投影**，不读那两个渲染出去的 md。
 
         以前这里从 `character_state.md` 截 600 字、从 `foreshadowing.md` 里

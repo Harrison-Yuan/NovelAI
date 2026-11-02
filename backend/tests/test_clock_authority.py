@@ -390,7 +390,10 @@ def test_no_legacy_note(tmp_path):
 
     svc = _timeline(tmp_path, seed=_CLEAN_TIMELINE)
     svc.append_timeline(3, "丙", 300, "建章")
-    assert "⚠️" not in svc.timeline_file.read_text("utf-8")
+    # 钉的是**这一句**（"不带偏移"），不是"文件里不许出现 ⚠️"。
+    # 后者抓的是文案形状：本仓现在有两句 ⚠️ 说明（旧口径、已删除行），各自由别的事实触发，
+    # 拿"没有任何 ⚠️"当"没有假警告"，会在第二句如实挂上时把这条踩红 —— 2026-11-02 实测就是这样。
+    assert "不带偏移" not in svc.timeline_file.read_text("utf-8"), "一个旧行都没有，却挂着那句假警告"
 
 
 # ═════════════════ 9. 星期与换算 ═════════════════

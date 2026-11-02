@@ -311,18 +311,24 @@ class ChapterStore:
         return True
 
     def _purge_derived(self, entry: ChapterEntry, chapter_no: int) -> None:
-        """删掉正文之后，清掉以这一章为键的派生工件：L1 → 追踪文件 → 分层摘要树。
+        """删掉正文之后，清掉以这一章为键的派生工件：L1 → 追踪文件 → 位置账本 → 分层摘要树。
 
-        **只有 L1 是真删**，另外两件都是"让投影自己跟上"：
+        **只有 L1 是真删**，其余都是"让看得见的账跟上"：
         · 图谱 / 账本 / 圣经候选是 L1 的只读投影，每次请求现算（`services/graph/projection.py`），
           删了 L1 就等于删了图 —— 以前这里还要去 Kuzu 里 `DELETE` 一遍，既可能失败留下孤儿节点，
           也不是图谱数据的真源；
-        · `tracking/*.md` 是账本的**渲染视图**，所以清法是把账本重新渲染一遍
-          （不重渲，那几行"最近: chapter_00007（已删除）"会一直挂在作者看得见的文件里）；
+        · `tracking/*.md` 是**两类**东西，清法不同，别再当成一类：
+          `character_state.md` / `foreshadowing.md` 是账本的渲染视图 ⇒ 把账本重新渲染一遍就跟上；
+          `context.md` / `timeline.md` **不是投影**，是本模块自己写的"写到哪了"流水 ⇒ 渲染碰不到它们，
+          必须显式对账（`TrackingStateService.reconcile_after_delete`）。
+          ⚠️ 这一步以前**整个不存在**，盘上的读数就是漏格的形状（2026-11-02，作品 372bf698）：
+          删章那一刻 `character_state.md`/`foreshadowing.md` 的 mtime 跟着动了，
+          `context.md`/`timeline.md` 停在删除之前 —— 于是能力正文教模型去读的那两只文件里，
+          已经删掉的 `chapter_00011` 还写着「当前章节」，模型照着它续写、把旧章名又用了一遍。
         · 分层摘要树要排一轮对账：成员集合变了，孤儿单元得靠对账清掉，
           受影响的弧与上层链在下轮重建（§6.5 T2/T3）。
 
-        三步各自 try、**互不阻断**：正文已经删了，退回删除动作是更大的破坏（对作者说
+        每一步各自 try、**互不阻断**：正文已经删了，退回删除动作是更大的破坏（对作者说
         "没删成"而盘上那一章已经没了，是假账反着记）；但每一步失败都必须留一行
         warning —— 残留是会被下一个读投影的人当成事实的那种债。
 
@@ -349,6 +355,20 @@ class ChapterStore:
             )
         except Exception as e:
             logger.warning(f"⚠️ 追踪文件重渲染失败（会残留已删章节的剧情）: {chapter_id}, {e}")
+
+        try:
+            from app.langgraph_agent.tracking_state import get_tracker
+
+            # 在册面必须**删完之后**现取：这一格里"哪些章还在"就是对账的全部输入，
+            # 拿删除前的名单来对账，等于一步都没做。
+            get_tracker(self.project_path).reconcile_after_delete(
+                chapter_no, self.manifest.chapter_nos()
+            )
+        except Exception as e:
+            logger.warning(
+                f"⚠️ 位置账本对账失败（context.md / timeline.md 会指着一本里不存在的章）: "
+                f"{chapter_id}, {e}"
+            )
 
         try:
             from app.services.summary import understanding

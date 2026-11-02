@@ -245,8 +245,22 @@ def _edit_world_bible(args, result):
 
 
 def _create_chapter(args, result):
+    """新建章节这一行说了"改动了作品"，也要把**重名**说出来。
+
+    工具回执是给模型看的，这一行是给作者看的（过程面板上他就读这一句）。
+    判据只有一个家（`file_tools._duplicate_title_peers`），这里只负责把它端上来；
+    名单为空时这一行**一个字都不多**——稳态零噪音，与其余每一段注入同一条纪律。
+    """
     title = str(args.get("title") or "").strip()
-    return Presentation(KIND_EDIT, f"新建了章节《{title}》" if title else "新建了一个章节")
+    head = f"新建了章节《{title}》" if title else "新建了一个章节"
+    twins = _result_data(result).get("duplicate_titles")
+    twins = twins if isinstance(twins, list) else []
+    if twins:
+        who = "、".join(
+            f"第{t.get('order')}章" for t in twins if isinstance(t, dict)
+        )
+        return Presentation(KIND_EDIT, f"{head}（这本书里{who}也叫这个名）")
+    return Presentation(KIND_EDIT, head)
 
 
 def _land_pending(args, result):

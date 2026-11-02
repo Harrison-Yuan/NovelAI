@@ -546,7 +546,8 @@ MVP 排序是它的推论，不是反过来。
 | `graph`（投影） | 派生 | ✅ 三条全满足 |
 | 圣经候选 | 派生 | ✅ 三条全满足 |
 | **`state/story_state.json`** | ~~派生~~ ❌ 曾三条全违 | ✅ **v1.3 已改成 L1 的投影**，盘上不再有这份文件（§6.3） |
-| `tracking/*.md` | 派生（账本的渲染视图） | ✅ v1.3：渲染只保留一个方向（账本 → md 给作者看）。`build_context_summary` 不再回读那两个 md，改读投影 |
+| `tracking/character_state.md`、`tracking/foreshadowing.md` | 派生（账本的渲染视图） | ✅ v1.3：渲染只保留一个方向（账本 → md 给作者看）。`build_context_summary` 不再回读这两个 md，改读投影；删章时由 `render_from_state` 跟着重渲 |
+| ⚠️ `tracking/context.md`、`tracking/timeline.md` | **不是派生** —— 是 `agent_node._on_chapter_written` 自己写的"写到哪了"流水（**本表这一行是 2026-11-02 拆出来的：以前这四只并成一格写着「派生（账本的渲染视图）」，那句过强的话正是作者报的「删了章，agent 建下一章时沿用了上次的章名」的产地**，凭据与落法见 [impact-surface.md](./impact-surface.md) §二十五 与 `ARCHITECTURE.md` N46） | ✅ 同日补：删章那一步显式对账（`reconcile_after_delete`）—— 指针挪到书里现存的最后一章且不留已删章的章名，`timeline.md` **保留行**、位置列换成「已删除」。⚠️ 它仍然**被模型读**（能力正文逐字教它读那两只），所以"渲染只保留一个方向"这一条对这两只**从来不成立**：它们的写入方就是 agent 自己 |
 | `L2 / Ln` 索引 | 派生 | ✅ **v1.7 T2 改成对账投影**：身份=成员集合派生、每单元记 `source_fingerprint`、构建=差集重算+删孤儿（§6.5）。至此盘上派生层无欠账 |
 | `proposals/` | 派生（AI 的待审意图） | ✅ ①可回收（`prune_unapplicable`）③只有人点头才落盘 |
 | `chapter_versions/` | **事实源的历史**（快照） | — |
@@ -1013,6 +1014,13 @@ P0a（打标）与"账本改投影"不是两个功能，是**律二和律一各�
 5. **`tracking/*.md` 降级为纯渲染视图**
    它现在是"账本的账本"，却被 `build_context_summary` 当状态读（`tracking_state.py:221-260`）。
    渲染保留，读取方向斩断——要状态就读账本，别读自己渲染出去的 markdown。
+   ⚠️ **v1.9 就地标注（2026-11-02）：这一步只对四只里的两只成立。**
+   `character_state.md` / `foreshadowing.md` 确实是账本的渲染视图；而 `context.md` / `timeline.md`
+   是 agent 自己写的"写到哪了"流水，**本来就没有一份账本可以渲染出它们**，
+   所以它们既没被降级、也不该被降级 —— 它们是那份位置的唯一产地。
+   ⇒ 这一句原计划里的过强说法是作者报的「删了章，agent 建下一章时沿用了上次的章名」的**产地之一**
+   （删章那一步照"四只都是渲染视图"去清，只清到了两只）。凭据与落法见
+   [impact-surface.md](./impact-surface.md) §二十五 / `ARCHITECTURE.md` N46。
 
 6. **爆炸半径很小（这点已核实）**
    全仓读账本的只有 3 处：`story_state_tools.py:64,124`（给模型看）、

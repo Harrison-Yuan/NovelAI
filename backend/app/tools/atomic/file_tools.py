@@ -1877,6 +1877,43 @@ edit_file_tool = Tool(
 
 # ==================== create_chapter ====================
 
+
+def _duplicate_title_peers(project_path, entry) -> list:
+    """书里**在册**且与新建这一章同名的那些章（不含它自己）。
+
+    判的是"这本书现在有两章叫同一个名字"这一件事，只有一处写法：
+    `create_chapter` 的回执与作者侧那一行都问它，不许各自 `split("|")` 拼一遍。
+
+    ⚠️ **只判在册面，已删章节的同名不判** —— 这是已知边界，不是漏写：
+    已删章的标题今天没有任何便宜又诚实的事实源（`chapters.json` 按设计只放编号与顺序，
+    `timeline.md` 是渲染出去的视图、拿它当状态读回正是本仓在清的那类错，
+    版本快照里有 H1 但那要在每次建章时扫全书目录）。
+    已删章名会被模型捡回来当新章名这件事，由删章时的
+    `TrackingStateService.reconcile_after_delete` 在那两只文件上如实标注来治。
+    """
+    from app.novel_services import chapter_utils
+
+    want = (entry.title or "").strip()
+    if not want:
+        return []
+    return [
+        c
+        for c in chapter_utils.list_chapters(project_path)
+        if c.chapter_no != entry.chapter_no and (c.title or "").strip() == want
+    ]
+
+
+def _duplicate_title_sentence(peers) -> str:
+    """重名点名的**唯一**措辞。空名单回空串 —— 没重名就一个字都不提，不制造假警报。"""
+    if not peers:
+        return ""
+    who = "、".join(f"第{c.order}章「{c.title}」（{c.chapter_id}）" for c in peers)
+    return (
+        f"；⚠️ 重名：这本书里已经有 {who} 与新建这一章**同名**。"
+        f"本章照你说的建好了，我没有拦你 —— 这是你要的重名，还是该换个名字，你确认一下。"
+    )
+
+
 async def _create_chapter_fn(
     title: str = "",
     content: str = "",
@@ -1934,6 +1971,7 @@ async def _create_chapter_fn(
         except Exception as e:
             logger.warning(f"⚠️ 索引刷新调度失败（不影响建章）: {e}")
 
+    peers = _duplicate_title_peers(project_path, entry)
     return ToolResult(
         success=True,
         data={
@@ -1942,10 +1980,17 @@ async def _create_chapter_fn(
             "order": entry.order,
             "file_path": str(entry.path.relative_to(project_path)),
             "word_count": entry.word_count,
+            "duplicate_titles": [
+                {"chapter_id": c.chapter_id, "order": c.order, "title": c.title}
+                for c in peers
+            ],
         },
         message=(
             f"✅ 已创建 {entry.chapter_id}（第{entry.order}章「{entry.title}」，"
             f"{entry.word_count}字）；改正文用 write_file/edit_file 配这个路径"
+            # 重名点名紧挨着"建成了"那一句（放在工艺料提醒**之前**：那条的判据钉的是
+            # 它挂在回执尾部，这里插到它后面会把那条判据踩红 —— 踩红的是位置，不是对错）
+            + _duplicate_title_sentence(peers)
             # 建章就是动笔的开始，所以这里也提：不等它写完第一版正文才说
             + _craft_loading_reminder(entry.chapter_no, writing_chapter=True)
         ),
