@@ -29,7 +29,11 @@ dependencies = [
     # 应用随即 ImportError。声明在这里才是根治：以前的做法是每次启动从源码重编译一遍，
     # 那既没解决"被卸掉"，也解决不了别的（实测官方 universal2 二进制在 arm64 上就能用）。
     "greenlet>=3.0.0",
-    # 读者形状③：`alembic upgrade` 是迁移的命令行走法（backend/alembic/env.py 另有一个代码 import）。
+    # 读者形状③：代码 import 住在 backend/alembic/（env.py 加 8 个迁移文件的 `from alembic import op`）。
+    # ⚠️ 它的**命令行走法**（`alembic upgrade head`）2026-11-02 从 start-dev.sh 撤掉了：那次在副本上实测
+    #   rc=1（alembic_version 空 ⇒ 从 <base> 全量重放，首个迁移的 ColumnComment 在 SQLite 上渲染不出来），
+    #   而本仓的表结构一直由 app/models 那份 metadata 决定（app.main.setup_db 的 create_all + 幂等补列）。
+    #   要撤这个依赖，必须连带撤 backend/alembic/ 那批迁移 —— 由 tests/test_bootstrap_paths.py 那条对账钉住。
     "alembic>=1.13.1",
     # 读者形状③：开发/打包脚本以 `dotenv` 读 .env（app/core/settings.py:6 也有代码 import）。
     "python-dotenv>=1.1.0",

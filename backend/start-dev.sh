@@ -108,14 +108,14 @@ uv sync
 echo ""
 
 
-# 自动执行数据库迁移
-echo -e "${BLUE}📊 执行数据库迁移...${NC}"
-if uv run alembic upgrade head; then
-    echo -e "${GREEN}  ✅ 数据库迁移完成${NC}"
-else
-    echo -e "${YELLOW}  ⚠️  数据库迁移失败（可能已是最新）${NC}"
-fi
-echo ""
+# ⚠️ 这里曾有一步 `uv run alembic upgrade head`（打印成「📊 执行数据库迁移…」），2026-11-02 撤掉。
+#   撤的理由不是"嫌它慢"，是它**每次启动都失败而看不出来**：`alembic_version` 是空表 ⇒ alembic 认为
+#   一个迁移都没跑过、要从 <base> 全量重放，第一个迁移 afae0169b433_initial_schema.py:26 就 rc=1
+#   （SQLiteDDLCompiler 渲染不了 ColumnComment），而当时那句 `if … else` 把它打印成「可能已是最新」。
+#   这张库的结构从来不由它决定：建表走 app.main.setup_db() 里的 Base.metadata.create_all，
+#   新增列走它下面那段幂等补列（app/main.py:47 起）。⇒ 要改结构请改 app/models 那份 metadata。
+#   `backend/alembic/` 那批迁移**留着当历史记录**，不当事实源（删它要连带从 pyproject 撤 alembic，
+#   由 tests/test_bootstrap_paths.py 那条对账钉住）。取证见 docs/impact-surface.md §二十二。
 
 # （曾有"初始化 DeepSeek 模板"一步：那张 prompt_templates 表只有已删除的
 #   app/services/deepseek_service.py 会读，全仓没有任何调用方，故连脚本一起移除。）

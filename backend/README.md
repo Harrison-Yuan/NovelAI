@@ -62,7 +62,7 @@ cd backend
 1. 检查 `uv` 是否装了；设线程数上限与 `ENV=development`
 2. 看 `backend/.env` 在不在（不在就用默认配置，**不会**替你创建）
 3. 打印它用的嵌入式形态：SQLite / 关键词扫描 + L1 索引 / L1 只读投影做图谱 / 内存缓存 / 本地文件
-4. `uv sync` 同步依赖 → 跑一次 `alembic upgrade head`
+4. `uv sync` 同步依赖
 5. 处理端口占用（默认 18888）：占用者是本项目旧进程就清理，是别人的进程就报错中止（不代杀）
 6. 起认证服务（嵌入式，另开一个 SQLite 后端）与主后端 `uvicorn app.main:app --reload`
 
@@ -70,8 +70,9 @@ cd backend
 「✅ 初始化应用模板」三条 —— **脚本里没有这三件事**，它第 5 行和第 83 行自己写的正好相反
 （「使用嵌入式服务,无需Docker」）。「初始化 DeepSeek 模板」那一步确实曾存在，因它的读者
 `app/services/deepseek_service.py` 已在零读者清理里删除，脚本只留了一句注释交代（`start-dev.sh:120-121`）。
-⚠️ 第 4 步那句 alembic 迁移**在本机每次都失败**而脚本把它打印成「可能已是最新」，原因与取证见
-[scripts/README.md](scripts/README.md) 第二节：建表靠的是服务启动时 `setup_db()` 的 `create_all`，不靠迁移。
+⚠️ 还有一步「📊 执行数据库迁移」(`uv run alembic upgrade head`) 也曾在第 4 步里，**2026-11-02 撤掉了**：
+它每次启动都失败而脚本把它打印成「可能已是最新」（原因见下面「数据库迁移」那一节）。
+建表靠的是服务启动时 `setup_db()` 的 `create_all`，不靠迁移。
 
 ### 端口占用处理
 
@@ -202,9 +203,12 @@ USER_DATA_DIR=/tmp/probe .venv/bin/python -m alembic upgrade head    # → rc=1
 `alembic_version` 是空表 ⇒ alembic 认为一个迁移都没执行过，要从 `<base>` 全量重放，
 第一个迁移 `afae0169b433_initial_schema.py:26` 就抛 `UnsupportedCompilationError`
 （`SQLiteDDLCompiler` 渲染不了 `ColumnComment`）；而 `alembic history` 显示这条链有**三个 `<base>`
-只有一个 `head`**（分叉也没合干净）。⇒ 加一张表请改 `app/models`，然后重启服务；
-照 `alembic/versions/` 加迁移**不会生效**，而 `start-dev.sh:113` 那一步每次启动都会静默失败
-（它把失败打印成「可能已是最新」）。那批旧迁移怎么处置属待决的一笔账（登记在影响面台账）。
+只有一个 `head`**（分叉也没合干净）。⇒ 加一张表请改 `app/models` 那份 metadata，然后重启服务；照 `alembic/versions/` 加迁移**不会生效**。
+⚠️ `start-dev.sh` 里那步「📊 执行数据库迁移」已于 2026-11-02 **撤掉**（每次启动静默失败，还把失败打印成
+「可能已是最新」）。撤之前它是本仓唯一调用 alembic 的地方 —— 也就是说这台机器上从来没有东西成功跑过这条链。
+那批迁移文件留着当历史记录，不当事实源；`tests/test_bootstrap_paths.py` 钉住两条对账：
+启动通路里不许再出现 `alembic upgrade`（非注释行），以及**要撤 `alembic` 依赖必须连带撤 `backend/alembic/`**
+（半撤会留下"声明了没人读"或"目录在但依赖没了"那种形状）。
 
 ### 运行测试
 

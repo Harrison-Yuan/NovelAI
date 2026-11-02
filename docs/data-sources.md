@@ -708,11 +708,15 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
   新建库靠的是服务启动时的 `app.main.setup_db()`（`create_all`）—— 同日的续口把那条**独立的**桌面初始化入口
   `init_desktop_db.py` 也删了（它零调用方、与 `setup_db()` 完全重复，见 [impact-surface.md](./impact-surface.md) §二十）。
 - ⚠️ **这张库的形状由 metadata 决定，不由迁移决定** —— `alembic` 那条链在本机**一次都没跑成过**
-  （2026-11-02 在**副本**上实测，没碰活库）：`backend/start-dev.sh:113` 每次启动仍跑 `alembic upgrade head`，
+  （2026-11-02 在**副本**上实测，没碰活库）：`backend/start-dev.sh:113` 当时每次启动仍跑 `alembic upgrade head`，
   而 `alembic_version` 是**空表** ⇒ 它认为一个迁移都没执行过、要从 `<base>` 全量重放，第一步
   `afae0169b433_initial_schema.py:26` 就 `rc=1`（`SQLiteDDLCompiler` 渲染不了 `ColumnComment`），
   且 `history` 里这条链有**三个 base 只有一个 head**。那段 shell 写的是 `if … else ⚠️「可能已是最新」`
-  ⇒ **每次启动静默失败而看不出来**。⇒ 谁要改这张库的结构，改 `app/models` 那份 metadata 才是通路，
+  ⇒ **当时每次启动静默失败而看不出来**。⚠️ 那一步已于 2026-11-02 **撤掉**（撤之前它是全仓唯一的 alembic
+  调用点：`docker/Dockerfile` 的 CMD 只跑 uvicorn，`docker/` 里 alembic 零命中），
+  并由 [tests/test_bootstrap_paths.py](../backend/tests/test_bootstrap_paths.py) 钉住"启动通路里不许再出现它"
+  + "`alembic` 依赖与 `backend/alembic/` 必须同进同退"，见 [impact-surface.md](./impact-surface.md) §二十二。
+  ⇒ 谁要改这张库的结构，改 `app/models` 那份 metadata 才是通路（新增列走 `setup_db()` 里那段幂等 ALTER 补列），
   照 `alembic/versions/` 加迁移不会生效（那批迁移里还有 5 张表连 metadata 都没有，属待决的旧账）。
 
 ### 不用于

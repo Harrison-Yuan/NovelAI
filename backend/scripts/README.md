@@ -27,14 +27,16 @@ cd backend
 ./start-dev.sh
 ```
 
-它做的事：建 `uv` 环境 → `uv sync` → **跑一次 `alembic upgrade head`** → 按 `AINOVEL_PORT`（默认 18888）
-起 `uvicorn app.main:app --reload`。
+它做的事：检查 `uv` → `uv sync` → 按 `AINOVEL_PORT`（默认 18888）起 `uvicorn app.main:app --reload`
+（外加一个嵌入式的认证服务）。
 
-⚠️ 那句 alembic 迁移**在本机每次都失败**，而脚本把它打印成「可能已是最新」：`alembic_version` 是空表 ⇒
-alembic 认为一个迁移都没跑过、要从 `<base>` 全量重放，第一个迁移 `afae0169b433_initial_schema.py:26`
-就 `rc=1`（`SQLiteDDLCompiler` 渲染不了 `ColumnComment`）。实测在**副本**上做（`alembic upgrade` 会写库，
-不许对活库试）。⇒ 这张库的形状由 `app/models` 那份 metadata 决定（服务启动时 `setup_db()` 的 `create_all`），
-**不由迁移决定**；要改表结构请改 metadata，照 `backend/alembic/versions/` 加迁移不会生效。
+⚠️ 这里曾有一步 `alembic upgrade head`（打印成「📊 执行数据库迁移」），**2026-11-02 撤掉了**。撤的理由：
+`alembic_version` 是空表 ⇒ alembic 认为一个迁移都没跑过、要从 `<base>` 全量重放，第一个迁移
+`afae0169b433_initial_schema.py:26` 就 `rc=1`（`SQLiteDDLCompiler` 渲染不了 `ColumnComment`），
+而当时那句 `if … else` 把失败打印成「可能已是最新」⇒ **每次启动静默失败**；实测在**副本**上做
+（`alembic upgrade` 会写库，不许对活库试）。⇒ 这张库的形状由 `app/models` 那份 metadata 决定
+（服务启动时 `setup_db()` 的 `create_all`，新增列走它下面那段幂等 ALTER 补列），**不由迁移决定**；
+要改表结构请改 metadata，照 `backend/alembic/versions/` 加迁移不会生效。
 
 ## 三、基础服务（PostgreSQL / MinIO / Redis / Elasticsearch / Qdrant）住哪
 
