@@ -7,6 +7,7 @@
 
 import ast
 import importlib
+import re
 from pathlib import Path
 
 import pytest
@@ -388,3 +389,495 @@ def test_story_state_stays_a_projection_with_no_write_path():
         if "state/story_state.json" in node.value
     ]
     assert not echoes, f"还有代码指向那份已经不存在的账本文件：{echoes}"
+
+
+# ===================== 死 schema：读者早删了，被读的对象还住在 metadata =====================
+
+#: 这 15 张表今天没有任何 `app/` 代码读写。归因必须做到符号级 ——
+#: `Character` / `Conflict` / `Outline` / `Volume` / `CharacterCategory` / `CharacterRelationship`
+#: 这些名字在 app/ 里的命中**全部落在 `app.services.world_bible.models` 的同名 Pydantic 模型上**，
+#: 按文本 grep 数引用会把死的判成活、把活的删成死的（我第一版就是这么数的，报出来的"引用方"
+#: 有一半其实读的是 json 那一套）。
+#: 它们的读者是在 `973f5120e`（2026-08-29 清死端点）与 `017147b91`（2026-09-07 零读者清理，删 48 个文件）
+#: 那两批里一个个没的，而**那两次清理都没碰 `backend/app/models`**（现跑对照：`git show --stat <sha> --
+#: backend/app/models` 输出 0 行，同命令去掉路径过滤时分别有 26 / 35 个文件）⇒ 删读者删不到被读的对象，
+#: 于是 `setup_db()` 每启动一次就靠 metadata 把这 15 张表再建一遍。
+DEAD_TABLES = [
+    "character_relationships",
+    "conflict_moments",
+    "conflict_relationships",
+    "conflicts",
+    "deepseek_calls",
+    "deepseek_sessions",
+    "materials",
+    "plot_conflict_associations",
+    "plot_events",
+    "plots",
+    "prompt_templates",
+    "setting_categories",
+    "settings",
+    "task_lists",
+    "work_conflict_systems",
+]
+#: 类名比表名多一个 `CallType`：它只被 `PromptTemplate` / `DeepSeekSession` / `DeepSeekCall` 用，
+#: 那三张表死了它就是死的（`ActionType` / `ResourceType` 不同 —— 它们被审计中间件真在用，别一起删）。
+DEAD_ORM_CLASSES = [
+    "CallType",
+    "CharacterRelationship",
+    "Conflict",
+    "ConflictMoment",
+    "ConflictRelationship",
+    "DeepSeekCall",
+    "DeepSeekSession",
+    "Material",
+    "Plot",
+    "PlotConflictAssociation",
+    "PlotEvent",
+    "PromptTemplate",
+    "Setting",
+    "SettingCategory",
+    "TaskList",
+    "WorkConflictSystem",
+]
+#: 留下的 20 张：账号与鉴权 5 张、作品绑定 1 张、支付 2 张、审计 1 张、圈子 3 张，
+#: 加上被保留侧的 FK / relationship 牵着的 8 张内容表（works / volumes / chapters /
+#: chapter_characters / characters / character_categories / outlines / work_worldbuilding）。
+#: 那 8 张是"僵尸"不是"垃圾"：`outline_import` 这条活端点还往 `outlines` 写（N10 待产品决策），
+#: 所以这一刀不碰它们 —— 碰了就是替作者把一条还没定形的线先拍死。
+KEPT_TABLES = [
+    "audit_logs",
+    "chapter_characters",
+    "chapters",
+    "character_categories",
+    "characters",
+    "community_comments",
+    "community_post_likes",
+    "community_posts",
+    "device_auth_sessions",
+    "outlines",
+    "payments",
+    "refresh_tokens",
+    "subscriptions",
+    "user_local_projects",
+    "user_oauth_bindings",
+    "users",
+    "volumes",
+    "wechat_login_sessions",
+    "work_worldbuilding",
+    "works",
+]
+
+
+def test_the_two_lists_cover_exactly_the_tables_this_repo_declared():
+    """清单不许漏项 —— 这条是给上面那两条封条当**正例**的。
+
+    漏写一张死表的后果不是"少删了一张"（它已经在 metadata 里没了，另一条判据照样绿），
+    而是**以后有人把它当活表加回来时，没有一条尺子正看着它**。所以这里钉一个完全不依赖
+    metadata 的对账：本仓在动手之前一共声明 35 张表（现跑 `len(Base.metadata.tables)` 当时 = 35），
+    这一刀把它们分成"留下 20 / 删掉 15"两份，两份必须不相交、并起来必须正好 35。
+    少写一项 ⇒ 并集 34 ⇒ 当场红。
+    """
+    dead, kept = set(DEAD_TABLES), set(KEPT_TABLES)
+    assert len(DEAD_TABLES) == len(dead) == 15, "死表清单有重复或数目不对"
+    assert len(KEPT_TABLES) == len(kept) == 20, "保留表清单有重复或数目不对"
+    assert not (dead & kept), f"同一张表既算死又算留：{sorted(dead & kept)}"
+    assert len(dead | kept) == 35, f"两份清单并起来是 {len(dead | kept)} 张，不等于本仓声明过的 35 张"
+    # 类清单与表清单的差只有那一个枚举（CallType 只服务死表，ActionType/ResourceType 是活的）
+    assert len(DEAD_ORM_CLASSES) == 16
+
+
+def test_dead_sql_content_tables_are_gone_from_the_metadata():
+    """`create_all` 建什么表只由 metadata 决定，所以封条要钉 metadata，不是钉源码文本。
+
+    那句等值断言是这条判据的**正例**：光断言"15 张死表不在"，在 `import app.models` 整个失败
+    或被跳过时也会绿（空集合跟谁都不相交）—— 上一口 m-g13 就是这个形状，一次空转的封条
+    比没有封条更糟，因为它让人以为这条防线验过。
+    """
+    from app.models import Base
+
+    live = set(Base.metadata.tables)
+    assert not (live & set(DEAD_TABLES)), f"死表又回来了：{sorted(live & set(DEAD_TABLES))}"
+    assert live == set(KEPT_TABLES), (
+        f"metadata 与清单对不上：多 {sorted(live - set(KEPT_TABLES))} / 少 {sorted(set(KEPT_TABLES) - live)}"
+    )
+    assert len(live) == 20
+
+
+def test_the_dead_orm_classes_stay_out_of_app_models():
+    """死类不许"只是加回来一个 model"—— 加回来就是又一次 `create_all` 建一张没人读的表。"""
+    import app.models as m
+
+    back = [n for n in DEAD_ORM_CLASSES if hasattr(m, n)]
+    assert not back, f"这些 ORM 类又住在 app.models 里了：{back}"
+    # 正例：活的枚举不许被这把刀伤到（`import enum` 那行就是它们的生命线）
+    for alive in ("ActionType", "ResourceType", "PaymentStatus", "User", "Outline"):
+        assert hasattr(m, alive), f"保留侧被误伤：{alive} 没了"
+
+
+def test_the_kept_side_no_longer_reaches_for_the_dead_side():
+    """删掉一个 ORM 类，只要有别的类还 `relationship()` / `ForeignKey()` 指着它，
+    `configure_mappers()` 就当场炸 —— 也就是整个后端起不来。这条判据把"不许再长回去"钉在**边**上。
+    """
+    models_src = Path(__file__).resolve().parents[1] / "app/models/__init__.py"
+    tree = ast.parse(models_src.read_text(encoding="utf-8"))
+    dead_tables = set(DEAD_TABLES)
+    dead_cls = set(DEAD_ORM_CLASSES)
+
+    edges = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Name):
+                continue
+            if sub.func.id == "ForeignKey" and sub.args and isinstance(sub.args[0], ast.Constant):
+                target = str(sub.args[0].value).split(".")[0]
+                if target in dead_tables:
+                    edges.append(f"{node.name} ForeignKey->{target}")
+            if sub.func.id == "relationship" and sub.args and isinstance(sub.args[0], ast.Constant):
+                target = str(sub.args[0].value)
+                if target in dead_cls:
+                    edges.append(f"{node.name} relationship->{target}")
+
+    # 正例：这个遍历必须真扫得到边。扫不到任何东西 = 这条判据恒真（空转）。
+    total = sum(
+        1
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in {"ForeignKey", "relationship"}
+    )
+    assert total >= 10, f"只扫到 {total} 条 FK/relationship 边，遍历或模型结构变了，这条判据不可信"
+    assert not edges, f"保留侧又长出指向死表的边（`configure_mappers` 会当场炸）：{edges}"
+
+    from sqlalchemy.orm import configure_mappers
+
+    configure_mappers()  # 双保险：静态判据之外，真配一次 mapper
+
+
+def test_the_zero_reader_helpers_stay_gone():
+    """四件配套件是这批表"看起来还有人用"的唯一原因，它们自己零读者：
+
+    - `app.models.task_list`：`TaskList` 的住宅，`services.task` 早已不在（见上面的 gone 清单）
+    - `app.novel_services.query.worldbuilding_search`：全仓唯一的 `WorkWorldBuilding` 查询方，
+      而它自己的 `WorldbuildingSearchService` 只有包 `__init__` re-export、没有任何调用方
+      （世界观现在住 `world_bible/*.json`）
+    - `app.middlewares.resource_ownership`：按 model_class 反射的归属校验器，没有一个路由用它
+    - `app.db.query_filters` + `session.get_user_db`：自动带 user_id 的那套 Session，零调用；
+      本机是单人桌面端，鉴权走 `app.api.deps`
+    """
+    gone = [
+        "app.models.task_list",
+        "app.novel_services.query.worldbuilding_search",
+        "app.middlewares.resource_ownership",
+        "app.db.query_filters",
+    ]
+    for name in gone:
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(name)
+
+    # re-export 那一侧也不能留：留着 import 就是留着一次启动期的崩
+    import app.middlewares as mw
+
+    assert not hasattr(mw, "validate_resource_ownership")
+    assert not hasattr(mw, "ResourceOwnershipValidator")
+
+    import app.novel_services.query as q
+
+    assert q.__all__ == ["ChapterSearchService"], f"查询层又导出死服务了：{q.__all__}"
+
+    import app.db.session as s
+
+    assert not hasattr(s, "get_user_db")
+
+    # 正例：被删的那些包本身必须还能 import（否则上面的"import 不上"是被整包炸掉的假绿）
+    import app.models
+    import app.middlewares.audit_middleware  # noqa: F401
+    import app.services.chapter.chapter_store  # noqa: F401
+
+
+def test_no_code_reflects_or_hardcodes_sql_against_the_dead_tables():
+    """死表不许换成"字符串方式"复活。
+
+    ⚠️ 这里**不能**用"代码里出现了 `conflicts` 这个字符串"当判据 —— 现跑第一版就是这么写的，
+    当场抓到 57 处，然后逐处看过去**全是假阳**：`conflicts` / `settings` / `plots` / `materials`
+    同时也是**json 世界圣经那一侧的模块名**（`ASSET_MODULES` 的键、`conflicts.json` 那个文件名、
+    `edit_world_bible(module="settings")` 的参数）。表名与 json 模块名同名，是这批死表最深的坑：
+    一刀切扫字符串，第一次误报之后就有人加白名单，加到形同虚设（`_code_string_literals` 的
+    docstring 记的就是同一类病）。所以这里只钉两个真能表达"我要读那张 SQL 表"的形态。
+    """
+    import re
+
+    app_root = Path(__file__).resolve().parents[1] / "app"
+    dead = set(DEAD_TABLES)
+    echoes = []
+    for p in sorted(app_root.rglob("*.py")):
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except (SyntaxError, OSError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            fn = node.func
+            fname = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", "")
+            first = node.args[0]
+            if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
+                continue
+            if fname == "Table" and first.value in dead:
+                echoes.append(f"{p.relative_to(app_root)}:{node.lineno} Table({first.value!r})")
+            elif fname == "text" and any(
+                re.search(rf"\b{re.escape(t)}\b", first.value) for t in dead
+            ):
+                echoes.append(f"{p.relative_to(app_root)}:{node.lineno} text(...) 里点了死表")
+
+    assert not echoes, f"又有代码用 SQL 形态指向死表：{echoes}"
+
+    # 正例（尺子自己要有正例）：把两个形态各造一次，必须被抓到 ——
+    # 否则"零命中"可能只是解析器没跑起来（契约 37 那一族的第九次）
+    probe = ast.parse(
+        "from sqlalchemy import Table, text\n"
+        "t = Table('settings', Base.metadata)\n"
+        "q = text('select id from conflicts where 1=1')\n"
+    )
+    caught = []
+    for node in ast.walk(probe):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        fn = node.func
+        fname = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", "")
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            if fname == "Table" and first.value in dead:
+                caught.append("Table")
+            elif fname == "text" and re.search(r"\bconflicts\b", first.value):
+                caught.append("text")
+    assert caught == ["Table", "text"], f"这条判据的扫描器抓不到人为造的两个形态：{caught}"
+
+
+def test_the_pydantic_same_names_are_not_collateral_damage():
+    """这一刀最容易做错的地方：死 ORM 类里有一半与 json 世界圣经的模型**同名**。
+
+    被删的是 `app.models.Character`（SQL 表），活着的是 `app.services.world_bible.models.Character`
+    （面板、常驻段、candidates、readiness 真读的那一套）。名字撞车意味着：
+    任何按类名 grep 的判据都可能把"活的 Pydantic"算成"死的 ORM"，反之亦然。
+    """
+    from app.services.world_bible import models as wb
+
+    for name in ("Character", "CharacterCategory", "CharacterRelationship",
+                 "Conflict", "Outline", "Volume"):
+        assert hasattr(wb, name), f"同名 Pydantic 模型被误伤：world_bible.models.{name} 没了"
+
+    import app.models as m
+
+    # `Character` 两边都有、这次不许动（characters 那张表被保留侧的 FK 牵着）；
+    # `Conflict` 只有死的 ORM 那份 + 活的 Pydantic 那份，前者必须已经不在。
+    assert hasattr(m, "Character"), "characters 这一格不在本刀射程，别顺手把它删了"
+    assert not hasattr(m, "Conflict"), "SQL 那个 Conflict 不许回来（conflicts 表零行零读者）"
+    assert wb.Conflict is not m.Character, "名字一样不等于东西一样 —— 两个家必须是两个类"
+
+
+# ===================== 第 3 刀续口：零读者的启动件、别人机器的路径、射程外的建表脚本 =====================
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND_ROOT.parent
+
+#: 七个文件全仓零引用，且各自带一条**跑不起来**的硬凭据（不是"看着没用"）：
+#: - `app/.env.py`：dynaconf 早被 v4.11 撤出环境；文件名以点开头 ⇒ 作为模块**永远 import 不到**；
+#:   里面还硬编码着一份开发库口令与 `SECRET_KEY`（那是 settings 那个家的第二处拼法，且已过期）
+#: - `fix_tool_executor.py`：改写 `app/langgraph_agent/nodes/tool_executor.py` —— **那个文件已不存在**，
+#:   而路径写死成 `/Users/harrison/…`（另一台机器）
+#: - `download_qwen_model.py`：`huggingface-hub` 在 v4.11 撤出 19 条依赖的名单里（环境里没有），
+#:   它下载的 GGUF 只服务 `test_three_stage_extraction.py`（**仓里没这个文件**），
+#:   app/ 也没有任何 GGUF/本地推理消费者（`qwen` 那个名字今天是 API provider）
+#: - `import_templates_to_db.py`：上游 `export_templates_from_localstorage.py` 与输入
+#:   `outline_templates_export.json` 都不在仓里（现跑 glob 为零）⇒ 断头的迁移工具
+#: - `init_outline_templates.py`：把一份硬编码的「莲花地图总纲」灌进 `outlines` —— 那张表今天
+#:   只有 N10 那条"写了没人读"的通路会碰它，而 `outlines` 全库 0 行 ⇒ 这脚本从没在这台机跑过
+#: - `init_desktop_db.py`：`create_all` + 集中 mkdir，与服务启动的 `app.main.setup_db()` 完全重复，
+#:   打包 spec / 前端 / docker / README 都没引用它（现跑：仓内只有注释里那一处提到）
+#: - `scripts/create_task_lists_table.py`：裸 SQL `CREATE TABLE IF NOT EXISTS task_lists` ——
+#:   建的正是本刀判死的那张表；而它的 `db_path` 写死成 `/Users/harrison/…/ainovel.db`
+#:   （**连本仓现在的库名都不是**），跑起来只会打印"数据库文件不存在"然后 return
+GONE_FILES = [
+    "backend/app/.env.py",
+    "backend/fix_tool_executor.py",
+    "backend/download_qwen_model.py",
+    "backend/import_templates_to_db.py",
+    "backend/init_outline_templates.py",
+    "backend/init_desktop_db.py",
+    "backend/scripts/create_task_lists_table.py",
+]
+
+
+def test_the_zero_consumer_bootstrap_scripts_stay_gone():
+    """七个"看起来是初始化入口"的文件：零调用方 + 各自的硬凭据（见上面那张注释清单）。
+
+    正例：`paths.py` 必须还在、`setup_db` 必须还在 —— 否则这一条会被"把整棵 app/ 删了"骗绿。
+    """
+    here = [rel for rel in GONE_FILES if (REPO_ROOT / rel).exists()]
+    assert not here, f"这些零读者的启动件又回仓里了：{here}"
+
+    # 正例（尺子要有正例）：真正的初始化通路必须还在
+    from app.main import setup_db
+    from app.core import paths
+
+    assert callable(setup_db)
+    assert paths.LOG_DIR and paths.PROJECTS_ROOT
+    # 被删的那个集中建目录的函数不许单独长回来（它一旦回来，就得再有一个零调用方的入口来调它）
+    assert not hasattr(paths, "ensure_all_dirs")
+
+    # 再一条正例：仓里 .py 的数量级要正常（扫描根写错会让上面那句"不存在"变成永真）。
+    # 阈值只防空转、不充精度：本口之后实测 backend 357 个 + 顶层 scripts 3 个 = 360
+    # （本口删掉那 7 个之前是 364 + 3 = 367；影子树同样 360 —— 这个口径两边一致，
+    #   所以阈值取 300 只为兜住"扫描根写错 ⇒ 上面那句'不存在'变成永真"这一种空转）
+    n = sum(1 for _ in _own_py_files())
+    assert n > 300, f"只扫到 {n} 个自有代码 .py，扫描根不对，这条封条不可信"
+
+
+#: 本仓**自有代码**的扫描根：`backend/**` + 顶层 `scripts/**`。
+#: 不含工作区里那些被 `.gitignore` 忽略的外来目录（本机 `deepseek-harness/` 就不在 git 里，
+#: 它是另一个项目的落地目录，拿它当射程既慢又会造出我清不掉的假阳）。
+def _own_py_files():
+    roots = [BACKEND_ROOT, REPO_ROOT / "scripts"]
+    for root in roots:
+        for p in root.rglob("*.py"):
+            s = str(p)
+            if ".venv" in s or "__pycache__" in s or "node_modules" in s:
+                continue
+            yield p
+
+
+def _own_code_files():
+    """**会跑的**自有代码：`app/**`、backend 根脚本、`backend/scripts/**`、顶层 `scripts/**`。
+
+    比 `_own_py_files()` 少两类，理由都要写清：
+    - `tests/**`：测试里的绝对路径与反例 SQL 字符串是**输入样本**（`test_file_tools_glob.py`
+      就拿 `/Users/harrison/**` 测"路径不存在时的行为"），不是产品代码里的落点
+    - `backend/alembic/versions/**`：**历史迁移记录**。改写它等于伪造证据；这条链今天不可信
+      （`alembic_version` 实测空表，本机从没跑过 `upgrade`），要治的是"别把它当事实源"，不是删历史
+    """
+    for p in _own_py_files():
+        rel = str(p)
+        if "/tests/" in rel or "/alembic/versions/" in rel:
+            continue
+        yield p
+
+
+def test_no_dot_prefixed_python_files_in_the_repo():
+    """文件名以点开头的 `.py` 是**永远 import 不到**的载体（`app/.env.py` 就是靠这个藏了两年）。
+
+    `importlib` 不会碰到它、`rglob` 的读者统计也看不见它的死法，只有目录里一眼看过去像配置文件。
+    """
+    dots = sorted(str(p.relative_to(REPO_ROOT)) for p in _own_py_files() if p.name.startswith("."))
+    assert not dots, f"这些 .py 文件名以点开头，作为模块永远 import 不到：{dots}"
+    # 正例：谓词要真的认得出这种文件名（拿一个真实文件合成一个点开头名字来验）
+    sample = next(p for p in _own_code_files())
+    fake = str(sample.parent / ("." + sample.name))
+    assert Path(fake).name.startswith("."), "谓词失效：合成的点开头文件名不被认出来"
+
+
+def test_no_hardcoded_foreign_home_path_as_a_write_target():
+    """把**别人机器的绝对路径**当写入/连接落点的代码不许存在。
+
+    病根不是"路径不好看"：这类脚本在这台机器上只会打印一句失败然后 return（或直接
+    `FileNotFoundError`），于是它声称的那件"初始化 / 迁移 / 修复"从来没发生过，
+    而读代码的人会以为那件事有人做了 —— `create_task_lists_table.py` 与 `fix_tool_executor.py`
+    两个都是这种形状（后者写的还是已经不存在的文件）。
+
+    豁免：`/Users/bq_yuan`（本机）、以及 tests 里**作为字符串样本**出现的（那里正是
+    在测"路径不存在时的行为"，`test_file_tools_glob.py:130` 就是一例）。
+    """
+    foreign = re.compile(r"^/Users/(?!bq_yuan)[A-Za-z0-9_.-]+/")
+    offenders = []
+    for py in _own_code_files():
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8", errors="replace"))
+        except (SyntaxError, OSError):
+            continue
+        for node in ast.walk(tree):
+            strings = []
+            if isinstance(node, ast.Assign):
+                for sub in ast.walk(node.value):
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                        strings.append(sub.value)
+            elif isinstance(node, ast.Call):  # sqlite3.connect(...) / Path(...) / open(...)
+                for a in node.args:
+                    if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                        strings.append(a.value)
+            else:
+                continue
+            for v in strings:
+                if foreign.match(v):
+                    offenders.append(f"{py.relative_to(REPO_ROOT)}:{node.lineno} {v[:60]}")
+    assert not offenders, f"这些代码把别人机器的路径当成写入/连接落点：{offenders}"
+
+    # 正例：这条规则的扫描器必须抓得住两种形态（赋值 + connect 实参）。
+    # ⚠️ 样本路径**运行时拼出来**，不落字面量 —— 否则这条判据会先抓到自己的反例
+    # （射程既然豁免了 tests，写死字面量的样本就变成"豁免区里的空转"，什么都验不出来）。
+    victim = "/Users/" + "harrison" + "/x/ainovel.db"
+    victim2 = "/Users/" + "someone" + "/novelai.db"
+    probe = ast.parse(
+        f'db_path = "{victim}"\n'
+        f'sqlite3.connect("{victim2}")\n'
+    )
+    caught = []
+    for node in ast.walk(probe):
+        vals = []
+        if isinstance(node, ast.Assign):
+            vals = [n.value for n in ast.walk(node.value) if isinstance(n, ast.Constant)]
+        elif isinstance(node, ast.Call):
+            vals = [a.value for a in node.args if isinstance(a, ast.Constant)]
+        caught += [v for v in vals if isinstance(v, str) and foreign.match(v)]
+    assert len(caught) == 2, f"扫描器抓不到造出来的两个形态：{caught}"
+
+
+def test_dead_tables_are_not_built_by_any_sql_in_the_repo():
+    """上一口那条 SQL 形态判据只扫了 `app/`，**射程少了一格** —— 现跑就翻出证据：
+    `backend/scripts/create_task_lists_table.py` 里躺着一句裸 SQL
+    `CREATE TABLE IF NOT EXISTS task_lists (...)`，建的正是刚判死的那张表。
+
+    所以这一条把射程铺到整个 backend（含根目录脚本与 `scripts/`），形态补上 DDL。
+    唯一豁免是 `backend/alembic/versions/**`：那是**历史迁移记录**，改写历史等于伪造证据
+    （而 `alembic_version` 实测为空表、这条链从没在本机跑过 —— 它是"别当事实源"，不是"要删"）。
+    """
+    dead = set(DEAD_TABLES)
+    ddl = re.compile(r"\b(?:CREATE|DROP|ALTER)\s+TABLE\b[^;]*", re.IGNORECASE)
+    hits = []
+    for py in _own_code_files():
+        try:
+            text = py.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(text)
+        except (SyntaxError, OSError):
+            continue
+        # docstring 里"提到"那张表不算违规（本文件自己就在写历史）—— 与 `_code_string_literals` 同一条律
+        skip = {
+            id(n.body[0].value)
+            for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and n.body and isinstance(n.body[0], ast.Expr)
+            and isinstance(n.body[0].value, ast.Constant)
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
+                for stmt in ddl.findall(node.value):
+                    if set(re.findall(r"[a-z_]+", stmt.lower())) & dead:
+                        hits.append(f"{py.relative_to(REPO_ROOT)}:{node.lineno} {stmt[:50]}")
+            elif isinstance(node, ast.Call) and node.args:
+                fn = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+                first = node.args[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    if fn == "Table" and first.value in dead:
+                        hits.append(f"{py.relative_to(REPO_ROOT)}:{node.lineno} Table({first.value!r})")
+    assert not hits, f"这些代码还在用 SQL 建/删那张已判死的表：{hits}"
+
+    # 正例：拿刚删掉那句原文来验扫描器（它抓不到就说明这条恒真）
+    probe = ast.parse('cursor.execute("""\nCREATE TABLE IF NOT EXISTS task_lists (\n id TEXT PRIMARY KEY\n)\n""")\n')
+    caught = []
+    for node in ast.walk(probe):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        for stmt in ddl.findall(node.value):
+            if set(re.findall(r"[a-z_]+", stmt.lower())) & dead:
+                caught.append(node.lineno)
+    assert caught, "扫描器抓不到刚删掉的那句 `CREATE TABLE task_lists` —— 这条判据是空转的"

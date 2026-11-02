@@ -13,10 +13,15 @@ relationships / outlines 四个"索引目录"和 cache/embeddings、cache/analys
 同理，消费方必须复用这里的常量，不要回头再从 USER_DATA_DIR 重拼一遍，
 也不要用进程相对路径：拼过两遍、或者跟着 CWD 漂移的，BM25（写到 ./data/bm25）
 和日志（写到 ./logs）都废过一次。
+
+这里也没有"集中建目录"的入口了：原 `ensure_all_dirs()` + 根目录的 `init_desktop_db.py`
+是一条重复的初始化通路 —— 服务启动那侧 `app.main.setup_db()` 本来就要建表，
+而每个消费方自己也带 `mkdir(parents=True, exist_ok=True)`（幂等），
+于是那两个"一次性把目录摆好"的入口全仓零调用方，第 3 刀之后一起撤掉。
+死因由 `tests/test_module_imports.py` 那条封条钉住。
 """
 
 import os
-from pathlib import Path
 
 from app.core.settings import USER_DATA_DIR
 
@@ -37,13 +42,3 @@ PROJECTS_ROOT = os.path.join(USER_DATA_DIR, "projects")
 # 落在作品库里就会被任何"扫一遍作品库"的逻辑当成第二部真作品 ——
 # 实测：刚迁完再跑一次 dry-run，它说要迁的正是那份备份。
 MIGRATION_BACKUP_ROOT = os.path.join(USER_DATA_DIR, "migration-backups")
-
-
-def ensure_all_dirs():
-    """确保全局骨架目录存在。
-
-    每个消费方自己也带 mkdir（幂等），这里集中建一次是为了 init_desktop_db
-    这类初始化入口能一次性把目录摆好。
-    """
-    for dir_path in (LOG_DIR, PROJECTS_ROOT, MIGRATION_BACKUP_ROOT):
-        Path(dir_path).mkdir(parents=True, exist_ok=True)

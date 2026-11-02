@@ -52,7 +52,6 @@
     "ruff:backend/app/core/settings.py|E721": 5,
     "ruff:backend/app/main.py|F841": 1,
     "ruff:backend/app/middlewares/audit_middleware.py|E722": 2,
-    "ruff:backend/app/models/__init__.py|E402": 1,
     "ruff:backend/app/novel_services/data/story_state.py|E402": 1,
     "ruff:backend/app/payment/errors.py|F601": 2,
     "ruff:backend/app/payment/providers/wechatpay.py|E402": 2,

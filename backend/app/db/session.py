@@ -3,7 +3,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.orm import Session
 import sys
 import os
-from typing import Generator, Optional
+from typing import Generator
 
 # 添加父目录到路径，确保能够导入app模块
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -63,21 +63,9 @@ def get_db() -> Generator[Session, None, None]:
     finally:
         db.close()
 
-# 获取用户作用域的数据库会话
-def get_user_db(user_id: Optional[int] = None) -> Generator[Session, None, None]:
-    """
-    获取带用户作用域的数据库会话
-    
-    Args:
-        user_id: 用户ID，如果提供则自动过滤查询结果
-    """
-    from app.db.query_filters import get_user_scoped_session
-    
-    db = get_user_scoped_session(SessionLocal, user_id) if user_id else SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+# 这里以前还有一个 `get_user_db(user_id)`：它把 Session 换成 `query_filters.UserScopedQuery`，
+# 好让每条查询自动带上 user_id 条件。零调用 —— 没有任何路由或服务用它，而本机是单人桌面端，
+# 鉴权由 `app.api.deps` 那条路走。`query_filters.py` 随之一起删（死因见 test_module_imports 的封条）。
 
 # 确保所有表存在
 def init_db():

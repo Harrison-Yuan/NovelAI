@@ -4,9 +4,7 @@
 """
 
 from .chapter_search import ChapterSearchService
-from .worldbuilding_search import WorldbuildingSearchService
 
 __all__ = [
     'ChapterSearchService',
-    'WorldbuildingSearchService',
 ]

@@ -701,6 +701,19 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 
 - 用途：用户账号、社区、支付订单等**应用级**数据
 - 定义：`app/core/settings.py::DATABASE_URL` + SQLAlchemy 模型
+- ⚠️ **2026-11-02 第 3 刀之后，模型层只声明 20 张表**（原先 35 张里有 15 张零读者：SQL 版角色关系 /
+  矛盾体系 / 情节 / 素材 / 设定 / DeepSeek 会话与调用 / 提示词模板 / 任务清单 / 作品矛盾体系 ——
+  取证与判据见 [impact-surface.md](./impact-surface.md) §十九）。本机那份库里**那 15 张表没有 DROP**
+  （作者定形：只删声明不动库），所以活库今天仍是 36 张：20 张代码认的 + 15 张代码不再认的 + `alembic_version`。
+  新建库靠的是服务启动时的 `app.main.setup_db()`（`create_all`）—— 同日的续口把那条**独立的**桌面初始化入口
+  `init_desktop_db.py` 也删了（它零调用方、与 `setup_db()` 完全重复，见 [impact-surface.md](./impact-surface.md) §二十）。
+- ⚠️ **这张库的形状由 metadata 决定，不由迁移决定** —— `alembic` 那条链在本机**一次都没跑成过**
+  （2026-11-02 在**副本**上实测，没碰活库）：`backend/start-dev.sh:113` 每次启动仍跑 `alembic upgrade head`，
+  而 `alembic_version` 是**空表** ⇒ 它认为一个迁移都没执行过、要从 `<base>` 全量重放，第一步
+  `afae0169b433_initial_schema.py:26` 就 `rc=1`（`SQLiteDDLCompiler` 渲染不了 `ColumnComment`），
+  且 `history` 里这条链有**三个 base 只有一个 head**。那段 shell 写的是 `if … else ⚠️「可能已是最新」`
+  ⇒ **每次启动静默失败而看不出来**。⇒ 谁要改这张库的结构，改 `app/models` 那份 metadata 才是通路，
+  照 `alembic/versions/` 加迁移不会生效（那批迁移里还有 5 张表连 metadata 都没有，属待决的旧账）。
 
 ### 不用于
 
