@@ -17,6 +17,11 @@ export interface ElectronBridge {
   openEditor: (workId: string, workTitle: string) => Promise<unknown>
   openWorkWindow: (workId: string, workTitle: string) => Promise<unknown>
   setWindowWork: (workId: string, workTitle: string) => Promise<unknown>
+  /**
+   * 打开大纲画布窗口（一书一画布窗：已开则调到前台）。
+   * 它**不认领**作品归属 —— 画布窗口不进 `editorWindows` 那张表（理由见 main.js 那条 handler）。
+   */
+  openOutlineCanvasWindow: (workId: string, workTitle: string) => Promise<unknown>
   /** defaultPath：作品库根目录，保证框里看到的就是库里有的 */
   openDirectory: (defaultPath?: string) => Promise<{
     canceled: boolean

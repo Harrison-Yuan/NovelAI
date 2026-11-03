@@ -1,13 +1,18 @@
-"""大纲画布 ↔ 后端之间那条边（2026-11-03 画布那一刀的射程封条）。
+"""大纲画布 ↔ 后端之间那条边（2026-11-03 画布那一刀的射程封条，同日组件化那一口改判）。
 
 为什么这些判据住在后端而不是前端：它们量的不是"画布画得对不对"（那归前端化身测试
-`src/components/outline/canvas/*.test.ts`），而是**跨仓那两条边**：
+`src/components/outline/canvas/*.test.ts` 与 `src/components/outline/*.test.ts`），
+而是**跨仓那几条边**与**组件与项目的边界**：
 
 · 画布说它要动哪一格 —— 那个动作名必须由后端点头（两边各写一遍就会漂，
   与 `test_the_two_faces_share_one_collection_table` 同一个理由）；
 · 画布不许绕过条目级通路去拼整份文档（那等于让"大纲的形状"在浏览器里有第二个家）；
 · 展示层那个形状（坐标、折叠、视角）一个字节都不许走到这条边上 ——
-  `outline_edit` 那侧有写侧闸门，这一侧钉的是"前端根本不发"。
+  `outline_edit` 那侧有写侧闸门，这一侧钉的是"前端根本不发"；
+· **组件化那一口新加的一条**：`canvas/` 那一目录**不许认识这个项目**。
+  它一认识，作者要的"以后开源出去、项目里以组件形式调用"就是空话。
+  这条用**双向**钉：组件目录里一个本体字面量都不许有，而胶水那一层必须**全都有** ——
+  只钉一侧的话，扫描根写错了也会"通过"（本仓那一族假干净）。
 
 ⚠️ 全部**认动作不认文本提及**（`_code_only` 剥注释）：把调用删掉、注释留着，判据就该红。
 这一条不是风格：第 2 刀的变异 `N23` 抓到的正是"判据读的文本里有产地现生成的一句"
@@ -22,6 +27,28 @@ from app.services.world_bible.outline_edit import ENTRY_ACTIONS
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend-electron" / "src"
 CANVAS = FRONTEND / "components" / "outline" / "canvas"
+OUTLINE = FRONTEND / "components" / "outline"
+ELECTRON = FRONTEND.parent / "electron"
+# 画布那扇窗口的根（与 `App.tsx` 平级：一扇窗口挂哪棵树由 `main.tsx` 读 hash 决定）
+CANVAS_WINDOW = FRONTEND / "OutlineCanvasWindow.tsx"
+# 那条 IPC 通道名（main / preload / lib 三处必须逐字一致）
+OPEN_CANVAS_IPC = "open-outline-canvas-window"
+CANVAS_ROUTE = "#/outline-canvas"
+
+# 大纲本体的那些名字。它们**只许**出现在项目侧的胶水与插槽里。
+ONTOLOGY = [
+    "happen", "new_fact", "reader_debt", "he_believes", "end_bet", "in_volumes",
+    "adoption", "pending", "approved", "events", "volumes",
+]
+
+# 再窄一档：这些词**裸着出现**也算认识本体（`node.adoption` 这种属性读法不带引号，
+# 只查字面量就放过它了）。`events` 与 `outline` 不在这一档里 —— 前者撞 DOM 的
+# `KeyboardEvent`/`onClick` 那一族词根，后者是这块画布自己的名字（`OutlineCanvas`），
+# 把它们列进来只会造出假红，而假红会把封条磨成噪音（本仓那一族教训）。
+ONTOLOGY_BARE = [
+    "happen", "new_fact", "reader_debt", "he_believes", "end_bet", "in_volumes",
+    "adoption", "pending", "approved", "agent", "volume",
+]
 
 
 def _skip_if_absent(path: Path) -> None:
@@ -35,19 +62,30 @@ def _code_only(src: str) -> str:
     return re.sub(r"^\s*//.*$", "", no_block, flags=re.M)
 
 
-def _canvas_code(name: str) -> str:
-    path = CANVAS / name
+def _read(path: Path) -> str:
     _skip_if_absent(path)
     return _code_only(path.read_text(encoding="utf-8"))
+
+
+def _canvas_code(relative: str) -> str:
+    return _read(CANVAS / relative)
 
 
 def _frontend_code(relative: str) -> str:
-    path = FRONTEND / relative
-    _skip_if_absent(path)
-    return _code_only(path.read_text(encoding="utf-8"))
+    return _read(FRONTEND / relative)
 
 
-# ═════════════ ① 两边共用那张动作表 ═════════════
+def _canvas_sources() -> list[Path]:
+    """组件目录里所有源文件（那份 CSS 也算：它里面写死一个 `happen` 同样是认识本体）。"""
+    files = sorted(p for p in CANVAS.rglob("*") if p.suffix in {".ts", ".tsx", ".css"})
+    assert len(files) >= 20, (
+        f"`canvas/` 里只扫到 {len(files)} 只文件：目录被动过或扫描根写错了 —— "
+        "这种时候『零本体词』那条判据是空对空通过，不是通过"
+    )
+    return files
+
+
+# ═════════════ ① 两边共用那张动作表（现在分两头） ═════════════
 
 
 def test_the_canvas_dispatches_exactly_the_actions_the_backend_recognises():
@@ -55,91 +93,164 @@ def test_the_canvas_dispatches_exactly_the_actions_the_backend_recognises():
 
     这张表两边各抄一遍的坏形状很具体：前端多一个 `'rename'`，后端 400，
     而作者看到的是一句"操作失败"；前端少一个 `'move'`，盘上顺序与画布顺序从此两个答案。
+
+    ⚠️ 组件化之后这条边**换了产地**：那四个动作名仍住在组件里（那是它的能力清单），
+    而"哪两列"的名字搬到了胶水 `outlineCanvasBridge.ts` —— 所以列名在这里核对的是**那一头**。
     """
-    src = _canvas_code("canvasCommands.ts")
-    sent = set(re.findall(r"action:\s*'(\w+)'", src))
+    sent = set(re.findall(r"action:\s*'(\w+)'", _canvas_code("store/canvasCommands.ts")))
     assert sent == set(ENTRY_ACTIONS), (
         f"画布发的动作 {sorted(sent)} 与后端认的 {sorted(ENTRY_ACTIONS)} 不是一张清单"
     )
 
-    # 列表名：画布**只许**点名那两列。第三列（`arcs`/`plot_points` 那种层级残留）一出现就该红 ——
-    # 它不是"多了一个可选值"，是那个已经撤掉的第三层又从前端长回来。
-    named = set(re.findall(r"'(events|volumes|arcs|plot_points|parts|top_rows)'", src))
-    assert named <= {"events", "volumes"}, f"画布点出了第三列的名字：{sorted(named)}"
-    assert {"events", "volumes"} <= named, "两列里有一列画布不认了（`collectionOf` 那份映射被改了？）"
+    bridge = _read(OUTLINE / "outlineCanvasBridge.ts")
+    named = set(re.findall(r"'(events|volumes|arcs|plot_points|parts|top_rows)'", bridge))
+    assert named >= {"events", "volumes"}, f"两列里有一列没人点名了：{sorted(named)}"
+    # 第三列（`arcs`/`plot_points` 那种层级残留）一出现就该红 —— 它不是"多了一个可选值"，
+    # 是那个已经撤掉的第三层又从前端长回来。
+    extra = named - {"events", "volumes"}
+    assert not extra, f"胶水点出了第三列的名字：{sorted(extra)}"
+
+
+# ═════════════ ② 组件不认识本体：双向钉 ═════════════
+
+
+def test_the_canvas_directory_does_not_know_the_ontology():
+    """`canvas/` 里（含它的化身测试）一个本体字面量都不许有。
+
+    组件只认两个角色名（`sequence` / `lane`）、一份 `CanvasSchema`、一条 `WritePatch`。
+    `happen` 是哪一格、归属那一格在补丁里叫什么、采纳态有几种 —— 那些全是胶水的事。
+    这不是"整洁"问题：那些词一进来，这块画布就只能给这个工程用，
+    而作者要的开源与"功能要和项目解耦"当场落空。
+    """
+    for path in _canvas_sources():
+        code = _code_only(path.read_text(encoding="utf-8"))
+        rel = str(path.relative_to(CANVAS))
+        for word in ONTOLOGY:
+            assert f"'{word}'" not in code and f'"{word}"' not in code, (
+                f"{rel} 的代码里出现了本体词 '{word}'"
+            )
+        for word in ONTOLOGY_BARE:
+            # 裸着出现也算：`node.adoption`、`isPendingAdoption` 这种读法一个引号都没有，
+            # 但它一样是在替组件回答"这一格是什么"
+            assert not re.search(rf"\b{word}\b", code, flags=re.I), (
+                f"{rel} 的代码里出现了本体词 {word}（裸写）：它就不通用了"
+            )
+
+
+def test_the_glue_layer_is_where_the_ontology_lives():
+    """上面那条的**反面**：那些词必须在胶水与插槽里全都在场。
+
+    只钉"组件里不许有"是不够的 —— 扫描根写错、文件被搬空、`rglob` 落空，
+    都会得到一个漂亮的"零命中"（本仓那一族假干净）。这一条把参照物摆实：
+    **逐只文件**点名它必须说出哪几个词，说少一个就是那条边没人接了。
+    """
+    must_name = {
+        "outlineCanvasBridge.ts": ["happen", "name", "in_volumes", "events", "volumes", "adoption", "source"],
+        "OutlineCanvasAdoption.tsx": ["adoption", "outline"],
+        "canvasViewStorage.ts": ["outline-canvas"],
+    }
+    for name, words in must_name.items():
+        code = _read(OUTLINE / name)
+        for word in words:
+            assert re.search(rf"\b{word}\b", code, flags=re.I), (
+                f"{name} 不再点名 {word} 了：本体那一头没人接着说 —— 上面那条封条就是在空转"
+            )
 
 
 def test_the_canvas_cell_names_come_from_the_backend_projection():
-    """画布**不许自带一份五格名单**。
+    """画布**不许自带一份五格名单**，收起时画哪一格也不许它自己挑。
 
-    它读的是投影里那格 `cell_labels`（中文名与键名的唯一产地），
-    所以本文件里没有 `hook/cause/happen/new_fact/reader_debt` 这串字面量 ——
-    只有 `happen` 与 `name` 两个例外，它们是"收起时画哪一格"的版面选择，不是内容判断。
-    ⚠️ 版面选择也是判断，所以那一处由下面那条判据点名钉住，不许悄悄扩散。
+    格名与中文名的唯一产地是后端 `outline_view.EVENT_CELLS` / `VOLUME_CELLS`，
+    经投影的 `cell_labels` 交给胶水、再由 `CanvasSchema` 注进组件。
+    ⚠️ `headline` 那一处是**版面选择**而不是内容判断（事件收起时画唯一必填那格、
+    卷画它的名字），版面选择也是判断，所以点名钉住：只许这一处、各一次。
     """
-    src = _canvas_code("OutlineCanvas.tsx")
-    for key in ("hook", "cause", "new_fact", "reader_debt", "he_believes", "end_bet"):
-        assert f"'{key}'" not in src, f"画布自己点名的 {key}：那份名单的家在后端投影里"
-    headlines = re.findall(r"headlineKey=\{[^}]*'(\w+)'\s*:\s*'(\w+)'\}", src)
-    assert headlines == [("happen", "name")], (
-        f"收起时画哪一格必须恰好是那一格里唯一必填的那一格，且只此一处：{headlines}"
+    bridge = _read(OUTLINE / "outlineCanvasBridge.ts")
+    assert re.findall(r"headline:\s*'(\w+)'", bridge) == ["happen", "name"], (
+        "收起时画哪一格必须恰好是那两格，且只在胶水里点名一次"
     )
+    for key in ("hook", "cause", "new_fact", "reader_debt", "he_believes", "end_bet"):
+        assert f"'{key}'" not in bridge, f"胶水自己点名的 {key}：那份名单的家在后端投影里"
 
 
-# ═════════════ ② 不许拼整份文档 ═════════════
+# ═════════════ ③ 不许拼整份文档、不许绕过 api 层 ═════════════
 
 
 def test_the_canvas_never_rebuilds_the_whole_document():
-    """画布只走条目级通路，**不许**碰整份 PUT。
+    """画布与胶水都只走条目级通路，**不许**碰整份 PUT。
 
     整份 PUT 要求前端把作者面投影（`cells` 数组、带中文名、不带 `source`）
     倒推回模型形状 —— 那等于在浏览器里再养一份大纲的形状，
     而第 0 刀付过账的那件事故（作者点一次保存丢 8 个键）正是这么来的。
     """
-    for name in ("OutlineCanvas.tsx", "canvasStore.ts", "canvasCommands.ts", "projection.ts"):
-        src = _canvas_code(name)
-        for forbidden in ("updateOutline", "PUT /api/outline", "put('/api/outline'"):
-            assert forbidden not in src, f"{name} 里出现了 {forbidden}：画布不该整份盖写"
+    for label, src in (
+        ("组件", _canvas_code("store/canvasStore.ts")),
+        ("命令", _canvas_code("store/canvasCommands.ts")),
+        ("根组件", _canvas_code("OutlineCanvas.tsx")),
+        ("胶水", _read(OUTLINE / "outlineCanvasBridge.ts")),
+        ("窗口容器", _read(CANVAS_WINDOW)),
+    ):
+        for forbidden in ("updateOutline", "put('/api/outline'", "PUT /api/outline"):
+            assert forbidden not in src, f"{label} 里出现了 {forbidden}：不该整份盖写"
     api = _frontend_code("api/world-bible.api.ts")
     assert "patchEntry" in api and "/api/outline/entry" in api, "条目级那只方法没接上：画布就没法落盘"
 
 
 def test_the_canvas_is_the_reader_of_the_route_it_needs():
-    """那条新端点必须有读者 —— 否则它就是本口刚批评过的那批零读者影子。
+    """那两条端点必须有读者 —— 否则它们就是本仓批评过的那批零读者影子。
 
-    上一刀明写过"等作者在面板上要逐条改事件时，那一条路连同它的判据一起补"；
-    这一条钉的是**这次真的补了读者**：画布（经 api 层）在调它。
-    容器从主区视图换成弹窗那天，读者换成了 `OutlineCanvasDialog.tsx`（账见下面那条单入口封条）。
+    ⚠️ 组件化之后读者的**形状**变了：组件自己一条 HTTP 都不调（它只有一条注入的 `onPatch`），
+    真正打端点的是容器 + 胶水。所以这里钉的是"这一族文件里真的接上了"，
+    而不是"画布里有 fetch"（那正是解耦要拆掉的东西）。
     """
     api = _frontend_code("api/world-bible.api.ts")
     assert re.search(r"apiClient\.post\(\s*'/api/outline/entry'", api), "api 层没在打那条端点"
-    page = _frontend_code("components/outline/OutlineCanvasDialog.tsx")
-    assert "patchEntry" in page, "弹窗没把写通路注进画布：作者每一次编辑都落不了盘"
-    assert "bibleAdoptionApi" in page, "第 29 格那枚按钮没接上打标那扇门"
+
+    window = _read(CANVAS_WINDOW)
+    assert "patchEntry" in window, "画布窗口没把写通路注进画布：作者每一次编辑都落不了盘"
+    assert re.search(r"onPatch=\{write\}", window), "窗口没把那条写通路**接上**（声明不算，认动作）"
+
+    adoption = _read(OUTLINE / "OutlineCanvasAdoption.tsx")
+    assert "<AdoptionFlipButton" in adoption and 'grid="outline"' in adoption, (
+        "第 29 格那枚按钮没接进画布的插槽：打标那扇门又回到作者够不着的地方"
+    )
+    assert "<AdoptionStateLine" in adoption, "节点卡底下那句状态话不见了"
 
 
-def test_the_canvas_has_exactly_one_entry_and_it_is_a_dialog():
-    """画布只有一个入口（大纲面板头上那枚「画布」开的弹窗），主区那一档必须已经撤干净。
+# ═════════════ ④ 版面与按键的主人 ═════════════
 
-    作者先要的是主区视图，同一天改口「**画布使用弹窗形式，这样方便用户操作**」。
-    换版面本身是小改动，**留着旧通路才是那格债**：`currentView` 里那一档 `'outline-canvas'`
-    与弹窗开关并存，会得到两个入口指同一屏 —— 其中一条改了尺寸/快捷键，另一条不会跟着改，
-    而作者只知道"我按那枚按钮出来的那张画布"。所以这里钉的是**只剩一条**：
 
-    · `App.tsx` 必须渲染弹窗并接住开关；`currentView === 'outline-canvas'` 那一种写法不许在场；
-    · `novel.store.ts` 的**代码**里（剥掉注释）不许再出现 `'outline-canvas'` 那一档 ——
-      注释里讲这段历史是允许的，代码里留着就是第二个家；
-    · 面板那一侧必须走注入的 `onOpenCanvas`，不许自己再去切主区；
-    · 旧容器文件 `pages/OutlineCanvasPage.tsx` 不许回来（它一在，两条通路就都能跑）。
+def test_the_canvas_has_exactly_one_entry_and_it_is_a_separate_window():
+    """画布只有一个入口（大纲面板头上那枚「画布」开的**独立窗口**），前两条通路必须撤干净。
+
+    作者在同一天里改了两次版面，两次都记在这里，因为**留着旧通路才是那格债**：
+    · 先要主区视图 ⇒ `currentView` 加过一档 `'outline-canvas'`；
+    · 「画布使用弹窗形式，这样方便用户操作」⇒ 那一档整条撤、换 Radix 弹窗；
+    · 「**我预期应该是以一个新窗口来展示大纲画布。这样才有更大更灵活的空间编辑大纲画布**」
+      ⇒ 弹窗也撤了，画布住进一只真的 `BrowserWindow`。
+
+    同一屏三条通路并存的话：其中一条改了快捷键/尺寸/头部说明，另两条不会跟着改，
+    而作者只知道"我按那枚按钮出来的那张画布"。所以钉的是**只剩一条**：
+
+    · 主编辑器那一棵树里不许再挂画布（`App.tsx` 不出现 `<OutlineCanvas`）；
+    · 旧的两个容器文件都不许回来：`pages/OutlineCanvasPage.tsx`（主区那一版）与
+      `components/outline/OutlineCanvasDialog.tsx`（弹窗那一版）；
+    · `novel.store.ts` 的代码里不许有 `'outline-canvas'` 那一档（撤版面时漏撤它就是第二个家）；
+    · 面板那枚按钮必须走注入的 `onOpenCanvas`，且不许自己切主区；
+    · 画布窗口挂哪棵树由 `main.tsx` 读 hash 决定，且那一支**不挂 `App`**。
     """
     app = _frontend_code("App.tsx")
-    assert "<OutlineCanvasDialog" in app, "画布弹窗没挂上去：那枚按钮点不出东西"
-    assert "currentView === 'outline-canvas'" not in app, "主区里还留着画布那一档 ⇒ 同一屏两个入口"
+    assert "<OutlineCanvas" not in app, "主编辑器那棵树里还挂着画布 ⇒ 同一屏两个入口"
+    assert "currentView === 'outline-canvas'" not in app, "主区里还留着画布那一档"
+    assert "openOutlineCanvasForWork(" in app, "那枚按钮不再开窗口了（App 这一头没接上）"
 
     store = _frontend_code("stores/novel.store.ts")
     assert "'outline-canvas'" not in store, (
-        "currentView 的类型里还留着画布那一档：撤版面时漏撤了它，两处入口早晚给出两张画布"
+        "currentView 的类型里还留着画布那一档：三条入口早晚给出三张画布"
     )
+
+    for gone in (FRONTEND / "pages" / "OutlineCanvasPage.tsx", OUTLINE / "OutlineCanvasDialog.tsx"):
+        assert not gone.exists(), f"旧容器还在：{gone.name} —— 删掉它才叫换版面，留着它就是第二条通路"
 
     panel = _frontend_code("components/outline/OutlinePanel.tsx")
     assert re.search(r"onClick=\{onOpenCanvas\}", panel), (
@@ -148,35 +259,168 @@ def test_the_canvas_has_exactly_one_entry_and_it_is_a_dialog():
     )
     assert "setCurrentView" not in panel, "面板自己去切主区了：入口的归属又长出第二处"
 
-    assert not (FRONTEND / "pages" / "OutlineCanvasPage.tsx").exists(), (
-        "旧的主区容器还在：删掉它才叫换版面，留着它就是第二条通路"
+    root = _frontend_code("main.tsx")
+    assert re.search(r"route\.canvas \? <OutlineCanvasWindow", root), (
+        "`main.tsx` 不再按 hash 分叉 ⇒ 画布窗口会连编辑台外壳一起挂起来"
+        "（两套启动副作用、两次『这本书归谁』）"
     )
+
+
+def test_the_canvas_window_lines_up_on_both_sides_of_the_bridge():
+    """那条跨进程的边：路由串与 IPC 名必须**每一处逐字一致**，且画布窗口不许抢作品归属。
+
+    三个名字（`#/outline-canvas`、`open-outline-canvas-window`、`openOutlineCanvasWindow`）
+    各写一遍就会漂，而漂出来的现象是"那枚按钮按下去没反应"—— 最难查的一种失败：
+    渲染进程以为成功了，主进程根本没收到，两边都不报错。
+
+    ⚠️ "一作品一窗口"那条既有规矩在这里被**抄了一遍**（`canvasWindows`），抄就得对上：
+    已有窗口就调到前台，而不是再开第二只 —— 两只画布窗口 = 同一份大纲的两份本地副本，
+    各自逐条落盘会互相覆盖而后写的那一条赢。
+    """
+    main_js = _read(ELECTRON / "main.js")
+    preload_js = _read(ELECTRON / "preload.js")
+    route = _frontend_code("lib/outlineCanvasRoute.ts")
+    lib = _frontend_code("lib/outlineCanvasWindow.ts")
+    window = _read(CANVAS_WINDOW)
+
+    assert f"ipcMain.handle('{OPEN_CANVAS_IPC}'" in main_js, "main.js 没有那条 ipcMain.handle"
+    assert f"ipcRenderer.invoke('{OPEN_CANVAS_IPC}'" in preload_js, "preload.js 没有那条 ipcRenderer.invoke"
+    assert f"export const OPEN_CANVAS_IPC = '{OPEN_CANVAS_IPC}'" in route, (
+        "lib 里那个通道名与主进程那两处不再逐字相同"
+    )
+    assert f"export const CANVAS_ROUTE = '{CANVAS_ROUTE}'" in route, "路由串两头漂了"
+    assert f"`{CANVAS_ROUTE}?work=" in main_js, (
+        "主进程拼的那条 hash 与 lib 里 `CANVAS_ROUTE` 不再同源 ⇒ 窗口会开成编辑台"
+    )
+    assert "openOutlineCanvasWindow:" in preload_js and "bridge?.openOutlineCanvasWindow" in lib, (
+        "那座桥暴露的方法名与 lib 调的不是一个 ⇒ 每次都静默走浏览器兜底"
+    )
+    # ⚠️ 那两只常量**只有一个产地**（`outlineCanvasRoute.ts`，一只零 import 的文件，
+    # 为的就是 node 侧跑得动）。`outlineCanvasWindow.ts` 里再写一遍字面量是变异 `w16` 的形状：
+    # 两头都"看起来对"，而漂的那一头没人读 —— 窗口开出来是编辑台外壳，且不报错。
+    assert not re.search(r"export const (CANVAS_ROUTE|OPEN_CANVAS_IPC)\s*=", lib), (
+        "lib 那一头自己声明路由/通道名了：产地变成两个（它只许转导 `outlineCanvasRoute.ts`）"
+    )
+    assert re.search(r"export \{[^}]*CANVAS_ROUTE[^}]*\} from '\./outlineCanvasRoute'", lib), (
+        "lib 不再从那只零 import 的产地转导路由名了"
+    )
+
+    # 一书一画布窗：已开就调到前台（照 editorWindows 那条规矩）
+    handler = main_js.split(f"'{OPEN_CANVAS_IPC}'")[-1][:1500]
+    assert "canvasWindows.get(workId)" in handler and "focus()" in handler, (
+        "画布窗口不再守一书一窗了：两只画布会各写各的同一份大纲"
+    )
+    assert "editorWindows" not in handler, "画布窗口开始抢作品归属了：两张表混成一张"
+
+    # 这扇窗口不许认领作品归属、不许打开作品（理由见 `lib/outlineCanvasWindow.ts` 头部）
+    for forbidden in ("loadWorkByPath", "loadWorkById", "setWindowWork", "/api/project/open"):
+        assert forbidden not in window, f"画布窗口里出现了 {forbidden}：它会去抢那本书的归属"
 
 
 def test_the_escape_belongs_to_the_canvas_while_typing():
     """打字中那一次 Esc 必须**只**退编辑，不许同时把窗收掉。
 
-    这条防的是一次按键两个主人：Radix 的 `DialogContent` 自己在 `document` 上听 Esc
-    （`hooks/useEscapeClose.ts` 的文件头把这件事记过一遍），而 React 的根容器在它下面 ——
-    所以拦下它的唯一形状是画布在处理 `blur` 那一段里 `stopPropagation()`。
+    这条防的是一次按键两个主人。宿主那一侧（上一版是 Radix 弹窗，它在 `document` 上听 Esc，
+    `hooks/useEscapeClose.ts` 的文件头把这件事记过一遍）会把往上冒的那一次按键拿去关窗，
+    而那一格的提交**只发生在 `onBlur`**、组件被卸载时不会补发 —— 所以拦下它的唯一形状是
+    画布在处理 `blur` 那一段里 `stopPropagation()`。
     ⚠️ 断言取的是**那一段 case**，不是整只文件：整只文件里 `stopPropagation` 出现在别处
     （比如拖拽那一段）也算过，那就是本仓记过好几次的"射程太宽导致顶包"。
+    ⚠️ 组件化那一口把键位从根组件抽进 `hooks/useCanvasKeys.ts` ⇒ 锚点跟着搬
+    （对象换了地方，判据不跟着搬就等于不再钉任何东西）。
     """
-    src = _canvas_code("OutlineCanvas.tsx")
+    src = _canvas_code("hooks/useCanvasKeys.ts")
     case = re.search(r"case 'blur':(.*?)(?=case |^\s*\}\s*$)", src, flags=re.S | re.M)
     assert case, "找不到处理 blur 的那一段 —— 打字中的 Esc 交给谁了？"
     assert "stopPropagation" in case.group(1), (
-        "blur 那一段没拦住往上冒的按键：Radix 会跟着关窗，"
+        "blur 那一段没拦住往上冒的按键：宿主会跟着关窗，"
         "而那一格的提交只发生在 onBlur（卸载不补发）⇒ 作者正在敲的半句被吃掉"
     )
-    dialog = _frontend_code("components/outline/OutlineCanvasDialog.tsx")
-    assert "onEscapeKeyDown" not in dialog, (
-        "容器把 Radix 的 Esc 整个拦掉了：焦点不在画布卡上时（刚开窗、焦点在窗本身）"
-        "按 Esc 会什么都不发生 —— 那扇窗就关不掉了"
+    # 没接"收屏"这一件事时，Esc 不许被画布吞掉（一个按了没反应的键比一个不存在的键难查）
+    assert re.search(r"intent\.type === 'close' && !onRequestClose", src), (
+        "组件没接 `onRequestClose` 时照样吞 Esc ⇒ 别的使用者拿到的是一个静默失灵的键"
+    )
+    # 窗口这一头不许再自己听一遍键：Esc 归画布，容器只提供那个动作
+    window = _read(CANVAS_WINDOW)
+    for forbidden in ("onEscapeKeyDown", "addEventListener('keydown'", "onKeyDown={"):
+        assert forbidden not in window, f"画布窗口自己也在听键（{forbidden}）：一次按键两个主人"
+    assert re.search(r"onRequestClose=\{\(\) => closeCanvasWindow\(\)\}", window), (
+        "画布说『这屏该收了』而窗口没接 ⇒ Esc 与「收起」那枚按钮从此没反应"
     )
 
 
-# ═════════════ ③ 展示层一个字节都不许走到这条边上 ═════════════
+def test_the_canvas_does_not_reach_into_the_project():
+    """组件目录里不许有任何伸向项目的 import：这是"以组件形式调用"的那道硬闸。
+
+    `@/...`（别名）与 `../../`（爬出目录）两种写法都算 —— 它们是同一种病的两个形状。
+    顺带钉存储与网络：组件不许自己 `localStorage`、不许自己 `fetch`，
+    读写两条通路都必须由外面注进来（否则"换一个数据源"就得改组件）。
+    """
+    for path in _canvas_sources():
+        code = _code_only(path.read_text(encoding="utf-8"))
+        rel = str(path.relative_to(CANVAS))
+        assert "from '@/" not in code, f"{rel} import 了项目模块（别名那一头）"
+        assert not re.search(r"from ['\"]\.\./\.\./", code), f"{rel} 爬出组件目录去 import 了"
+        for forbidden in ("localStorage", "sessionStorage", "indexedDB", "fetch(", "writeFileSync"):
+            assert forbidden not in code, f"{rel} 里有 {forbidden}：读写的通路必须注入，不许自己伸手"
+    # 反面（参照物摆实）：窗口与胶水**确实**在项目那一侧 import 别名
+    assert "from '@/" in _read(CANVAS_WINDOW), "画布窗口的 import 别名没了？扫描根可能错了"
+
+
+def test_the_canvas_ships_its_own_stylesheet():
+    """样式归组件：一份自己的 CSS + `--oc-*` 变量，不骑在 Tailwind 或本仓 token 上。
+
+    组件那侧不许出现本仓的类名（`text-ink-*` / `border-line-*` / `bg-white` / `dark:*`）——
+    那等于"这份东西长什么样"的一半交给别人，换一个不带这套 Tailwind 配置的工程就画成一片透明。
+    接回本仓设计标准的那一段写在 `src/index.css` 里**项目这一头**（`.oc-root { --oc-ink-1: var(--ink-primary) }`）。
+    """
+    css = CANVAS / "styles" / "outline-canvas.css"
+    _skip_if_absent(css)
+    text = css.read_text(encoding="utf-8")
+    assert "--oc-accent" in text and ".oc-node" in text, "组件那份 CSS 不见了"
+    assert re.search(r"import ['\"]\./styles/outline-canvas\.css['\"]", _canvas_code("OutlineCanvas.tsx")), (
+        "根组件没带自己的样式（那份 CSS 就成了没人读的装饰）"
+    )
+    for path in CANVAS.rglob("*.tsx"):
+        code = _code_only(path.read_text(encoding="utf-8"))
+        for forbidden in ("text-ink-", "border-line-", "bg-white", "dark:", "bg-warning"):
+            assert forbidden not in code, f"{path.name} 里还有 Tailwind/本仓的类 {forbidden}"
+    index = _read(FRONTEND / "index.css")
+    assert ".oc-root" in index and "--oc-ink-1" in index, "项目这一头那段接法没了：画布会掉回缺省外观"
+
+
+def test_the_project_reaches_the_canvas_through_its_public_entry():
+    """项目侧拿组件必须走那只公共出口（`canvas/index.ts`），不许爬进内部目录。
+
+    为什么只钉**值 import**：`import type` 在运行时会被剥掉，不构成依赖；
+    而值 import 一旦指向 `canvas/store/…`、`canvas/chrome/…` 这类内部件，
+    "整目录搬走 + 加一份 package.json"那一步就会当场断 —— 那正是本口要买的东西。
+
+    豁免**一条**并写清理由：`canvasViewStorage.ts` 从 `canvas/store/viewState.ts` 取那两只
+    纯函数（形状守卫）。走 `index.ts` 的话 node 侧的化身测试就得加载 `.tsx` 与 `.css`
+    （`--experimental-strip-types` 不处理 JSX），一族判据直接跑不起来。
+    """
+    project_side = {
+        "outlineCanvasBridge.ts": OUTLINE / "outlineCanvasBridge.ts",
+        "canvasViewStorage.ts": OUTLINE / "canvasViewStorage.ts",
+        "OutlineCanvasAdoption.tsx": OUTLINE / "OutlineCanvasAdoption.tsx",
+        "OutlineCanvasWindow.tsx": CANVAS_WINDOW,
+    }
+    exempt = {("canvasViewStorage.ts", "store/viewState.ts")}
+    for name, path in project_side.items():
+        code = _read(path)
+        for target in re.findall(r"^import \{([^}]*)\} from ['\"]\.{1,2}(?:[\w./-]*?)outline/canvas/([^'\"]+)['\"]", code, flags=re.M):
+            _, module = target
+            assert module == "index.ts" or (name, module) in exempt, (
+                f"{name} 爬进了组件内部：outline/canvas/{module}"
+            )
+    window = _read(CANVAS_WINDOW)
+    assert re.search(r"import \{ OutlineCanvas \} from '\./components/outline/canvas/index\.ts'", window), (
+        "画布窗口不从公共出口拿组件了：那只出口就成了没人读的装饰"
+    )
+
+
+# ═════════════ ⑤ 展示层一个字节都不许走到这条边上 ═════════════
 
 
 def _function_chunk(src: str, name: str) -> str:
@@ -200,34 +444,56 @@ def test_no_view_state_is_ever_sent_to_the_backend(name: str):
     `test_outline_entry_edit.py::test_a_canvas_coordinate_is_refused_where_a_cell_is_accepted`），
     但只靠那一侧就等于"前端尽管发、后端负责骂" —— 作者会看见一堆他看不懂的 400。
     """
-    body = _function_chunk(_canvas_code("canvasCommands.ts"), name)
+    body = _function_chunk(_canvas_code("store/canvasCommands.ts"), name)
     assert "content: false" in body, f"{name} 被当成内容改动 ⇒ 会往盘上发"
     assert "patchFor: () => []" in body, f"{name} 还在发补丁：{body[:160]}"
 
 
 def test_the_view_state_has_exactly_one_home():
-    """展示层那份东西**只有一个落点**：`viewStorage.ts`（localStorage）。
+    """展示层那份东西**只有一个落点**，而且那个落点不在组件里。
 
     两半状态各一个家这件事，本仓是靠判据守的而不是靠自觉：
-    · 内容 → 只有 `POST /api/outline/entry` 那一条路（①②两组钉过）；
-    · 视图态 → 只有这一只文件碰 localStorage，别处想存都得经由它。
+    · 内容 → 只有 `POST /api/outline/entry` 那一条路（①③两组钉过）；
+    · 视图态 → 组件把它经 `onViewStateChange` 报出去，**只有 `canvasViewStorage.ts` 碰 localStorage**。
     第二半丢了就会出现"坐标一会儿在 localStorage、一会儿在组件 state、一会儿进了盘"——
     那三个地方各有各的过期时间，而没人能说出作者看到的布局依据的是哪一份。
+
+    ⚠️ 组件化那一口把落点从组件里**搬到了项目侧**（组件不许认识存储），
+    所以这里钉的正是"组件里搜不到 `localStorage`"（上一条已经钉过）+ "这一族里只有这一只文件有"。
     """
-    storage = _canvas_code("viewStorage.ts")
-    assert "localStorage" in storage, "视图态没有落点：作者摆的坐标一次刷新就没"
-    assert "from '@/" not in storage.replace("from '@/types/outline.types'", ""), (
-        "视图态存取器开始 import 别的东西（它应当只认自己那三个形状）"
+    family = [
+        OUTLINE / "canvasViewStorage.ts",
+        CANVAS_WINDOW,
+        OUTLINE / "outlineCanvasBridge.ts",
+        OUTLINE / "OutlineCanvasAdoption.tsx",
+    ] + sorted(p for p in CANVAS.rglob("*") if p.suffix in {".ts", ".tsx"})
+    holders = [p for p in family if "localStorage" in _code_only(p.read_text(encoding="utf-8"))]
+    assert [p.name for p in holders] == ["canvasViewStorage.ts"], (
+        f"视图态的落点不止一处（或一处都没有）：{[str(p.relative_to(FRONTEND)) for p in holders]}"
     )
-    for name in ("canvasStore.ts", "canvasCommands.ts", "OutlineCanvas.tsx", "CanvasNode.tsx"):
-        src = _canvas_code(name)
-        assert "localStorage" not in src, f"{name} 自己写 localStorage：落点就有了第二个家"
-    # 容器那一层（弹窗）也一样：它拿得到 projectPath，最"顺手"就越过 viewStorage 直接写盘
-    dialog = _frontend_code("components/outline/OutlineCanvasDialog.tsx")
-    assert "localStorage" not in dialog, "画布容器自己写 localStorage：视图态就有了第二个落点"
-    for name in ("viewStorage.ts", "canvasCommands.ts", "canvasStore.ts"):
-        src = _canvas_code(name)
-        assert "writeFileSync" not in src and "fetch(" not in src, f"{name} 绕过了 api 层"
+    storage = _read(OUTLINE / "canvasViewStorage.ts")
+    assert re.search(r"normalizeViewState\(", storage), (
+        "落点那只文件不再**调用**形状守卫了（import 那句还在不算，认的是调用那一次）："
+        "形状的产地就此长出第二个，而坏读数会直接把整片画布画成空白"
+    )
+    assert "from './canvas/store/viewState.ts" in storage, (
+        "守卫不是从组件那一只文件拿的了：校验逻辑搬进落点 = 两处判形状"
+    )
+    # 键必须按作品分：换一本书不许带着上一本的布局来
+    assert "PREFIX" in storage and "projectPath" in storage, "视图态不再按作品分键了"
+    # 卸载那一下必须追报一次（防抖等不到关窗），这是"坐标静默丢掉"那一格的解法。
+    # ⚠️ 认的是**那一条 useEffect 的注册形状**，不是 `flush` 这个词：词还挂在 `useCallback` 上
+    # 而把卸载那一条删掉，判据就该红（契约：认动作不认文本提及）。
+    sink = _canvas_code("hooks/useViewStateSink.ts")
+    assert re.search(r"useEffect\(\(\) => \(\) => flush\(\)", sink), (
+        "没有『卸载即追报』那一条：防抖那 400ms 等不到收窗，作者最后摆好的位置会静默丢掉"
+    )
+    debounce = [b for b in sink.split("useEffect(")[1:] if "DEBOUNCE_MS" in b]
+    assert debounce, "找不到防抖那一条 useEffect：视图态还有出路吗？"
+    assert "return () =>" not in debounce[0], (
+        "防抖那条 effect 的 cleanup 里也发事件 ⇒ 每一次视图变化都立刻报一次，防抖形同不存在"
+        "（这一处真写错过：当初 flush 就挂在它的 cleanup 上）"
+    )
 
 
 def test_the_canvas_never_claims_a_saved_state_it_has_not_earned():
@@ -236,11 +502,22 @@ def test_the_canvas_never_claims_a_saved_state_it_has_not_earned():
     `看不见 ≠ 没发生` 的反面：**看不见变化 ≠ 已经保存**。这一族病在注入段
     演空、面板演空上犯过两次（N47），这次最容易长在"保存中/已保存"那枚字上。
     """
-    toolbar = _canvas_code("CanvasToolbar.tsx")
-    assert "saving" in toolbar and "已同步" in toolbar, "工具条那句话不见了"
+    toolbar = _canvas_code("chrome/Toolbar.tsx")
+    assert "saving" in toolbar and "'toolbar.synced'" in toolbar, "工具条那句话不见了（措辞走 messages）"
     canvas = _canvas_code("OutlineCanvas.tsx")
-    assert "saving={store.saving}" in canvas, (
-        "那句话的读数不是从 Store 拿的 —— 它就有第二个家了"
-    )
+    assert "saving={store.saving}" in canvas, "那句话的读数不是从 Store 拿的 —— 它就有第二个家了"
     for forbidden in ("savedAt", "lastSaved", "Date.now()"):
         assert forbidden not in canvas, f"画布自己记了一次保存时间：{forbidden}"
+
+    # ⚠️ 后半是这一口补的：上一版横幅只画 `refused`，那句「已写进大纲」压根没地方显示
+    # —— 一条永远看不见的读数就是零读者影子，而它还会让人以为成功也被处理过了。
+    # 钉的是**渲染条件**（`notice &&`），不是那两个类名：把这一支删掉而类名留在死分支里，
+    # 类名那条断言照样绿 —— 那是本仓反复记过的"顶包"。
+    banner = _canvas_code("chrome/NoticeBanner.tsx")
+    assert re.search(r"\{notice && \(", banner), (
+        "下落横幅的渲染条件不再是『有没有下落』：两种下落里必有一种被咽掉了"
+        "（`saved` 那句从此零读者，而它听起来像被处理过）"
+    )
+    assert banner.count("oc-notice-saved") == 1 and banner.count("oc-notice-refused") == 1, (
+        "横幅不再两种下落各画一副：那一句『已写入』就没了落脚的地方"
+    )

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNovelStore } from './stores/novel.store'
+import { openOutlineCanvasForWork } from './lib/outlineCanvasWindow'
 import { useAuthStore } from './stores/auth.store'
 import { TabBar } from './components/layout/TabBar'
 import { Sidebar } from './components/layout/Sidebar'
@@ -19,7 +20,6 @@ import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPane
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
-import { OutlineCanvasDialog } from './components/outline/OutlineCanvasDialog'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
 import { FloatPanel } from './components/panel/FloatPanel'
 import { useRightPanelStore } from './stores/rightPanel.store'
@@ -176,9 +176,6 @@ function App() {
   const closeTool = useRightPanelStore((s) => s.close)
   // 🔥 快速取名对话框（右侧工具栏入口，弹窗类不占用面板布局）
   const [quickNameOpen, setQuickNameOpen] = useState(false)
-  // 🔥 大纲画布弹窗（入口在大纲面板头上那枚「画布」）。这一格开关**不写进 currentView**：
-  // 画布是一扇盖在正文上的窗，不是"作者离开了编辑页"，切走主区会把他的正文藏起来。
-  const [outlineCanvasOpen, setOutlineCanvasOpen] = useState(false)
   // 🔥 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起）
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
@@ -328,7 +325,9 @@ function App() {
         return (
           <OutlinePanel
             projectPath={lastOpenedProjectPath || ''}
-            onOpenCanvas={() => setOutlineCanvasOpen(true)}
+            onOpenCanvas={() =>
+              void openOutlineCanvasForWork(currentNovel?.id ?? null, currentNovel?.work_name || '')
+            }
           />
         )
       default:
@@ -506,14 +505,10 @@ function App() {
         onSelectName={handleSelectName}
       />
 
-      {/* 大纲画布（入口只有大纲面板头上那一枚 ⇒ 开关住在这一层就够。
-          哪天命令面板也要开它，就照下面 ModelKeyDialog 那句先例把开关搬进 store ——
-          两个入口各持一份布尔，会得到两扇关不掉的窗。 */}
-      <OutlineCanvasDialog
-        open={outlineCanvasOpen}
-        onOpenChange={setOutlineCanvasOpen}
-        projectPath={lastOpenedProjectPath || ''}
-      />
+      {/* 大纲画布**不挂在这一层**：作者 2026-11-03 第三次改口，画布搬进一只独立窗口
+          （`#/outline-canvas?work=xxx`，由 `main.tsx` 那一处按 hash 分叉挂载）。
+          这一头只负责那枚按钮 —— 在这里挂一份画布会同时得到两个入口指同一屏，
+          而其中一条改了快捷键/尺寸，另一条不会跟着改。 */}
 
       {/* 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起） */}
       <KeyboardShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

@@ -1,0 +1,100 @@
+/**
+ * 引擎层 · 快捷键 → 意图（**纯函数**，视图层只负责把键盘事件原样递进来）
+ *
+ * ⚠️ 这里的键位语义只说"两条平列"这一件事，**没有任何领域词**（没有 `volume`、没有 `chapter`）：
+ *
+ * · `Tab` = 在当前这一行**之后**插一行（链读起来就是"接下来"）
+ * · `Enter` = 在队列**末尾**追一行
+ * · `⌘Enter` = 新建一条横道
+ * · `Delete` / `Backspace` = 删掉选中那条
+ * · `⌘Z` / `⌘⇧Z`（或 `⌘Y`）= 撤销 / 重做
+ * · `Esc` = **正在打字**时只退出编辑；**没在打字**时收起这一屏
+ * · `⌘0` / `⌘1` = 回到 100% / 一键整理排版
+ *
+ * 为什么 `Tab` 不是"新建子节点"（思维导图那套习惯）：这一层的数据里**没有父子**。
+ * 一条队列加一组横道，归属是行身上的标签（0/1/N 个）—— 照抄"子节点/同级"就必须先造出父子，
+ * 那是把数据拍成另一种形状，而不是把视图对上它。
+ *
+ * 还有一条同样重要：**正在打字的时候除了 `Esc` 与那对撤销键一律不劫持**。
+ * 否则 `Tab` 会把焦点从输入框里抢走，中文输入法直接废掉 —— 那种键位是障碍不是编辑器。
+ */
+
+/** 一次按键翻出来的意图。**只有那两列的角色名**。 */
+export type CanvasIntent =
+  | { type: 'append-after' }
+  | { type: 'append-end' }
+  | { type: 'new-lane' }
+  | { type: 'delete' }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'reset-zoom' }
+  | { type: 'auto-layout' }
+  | { type: 'blur' }
+  /**
+   * 收起这一屏。它**不**叫"关闭某个模块"：这一层只说"这屏别占着了"，
+   * 收掉之后露出什么、那个开关态住在哪，全在调用方 —— 画布不知道自己被装在哪儿。
+   * 调用方没接 `onRequestClose` 时组件**不**把这次 Esc 认成意图（见 `useCanvasKeys`），
+   * 否则就是一个按了没反应的键，而那比这个键不存在更难查。
+   */
+  | { type: 'close' }
+
+interface KeyEventLike {
+  key: string
+  metaKey?: boolean
+  ctrlKey?: boolean
+  shiftKey?: boolean
+  /** 焦点在输入框 / contenteditable 里。这一档必须传准，否则整套键位会跟打字抢焦点。 */
+  editing?: boolean
+}
+
+interface IntentContext {
+  /** 选中了哪一条；没有选区时 `append-after` 与 `delete` 无从下手。 */
+  selection: string | null
+}
+
+/** ⌘（mac）与 Ctrl（别的系统）算同一个修饰键：不拿一个操作系统为难另一个的用户。 */
+function withMod(event: KeyEventLike): boolean {
+  return !!event.metaKey || !!event.ctrlKey
+}
+
+/**
+ * 把一次按键翻成一个意图；翻不出意图时返回 `null`（**不许**顺手吞掉事件）。
+ *
+ * 返回 null 的那些档（打字中的除 Esc/撤销之外的全部）会把事件留给浏览器，
+ * 这是"输入框里的 Tab / 中文输入法 / 选词"能正常工作的唯一理由。
+ */
+export function intentOf(event: KeyEventLike, ctx: IntentContext): CanvasIntent | null {
+  const mod = withMod(event)
+
+  if (mod && event.key.toLowerCase() === 'z') return event.shiftKey ? { type: 'redo' } : { type: 'undo' }
+  if (mod && event.key.toLowerCase() === 'y') return { type: 'redo' }
+
+  if (event.editing) {
+    // 打字中：只让出 Esc 与那对撤销键（其余留给输入框）
+    // ⚠️ 这里的 Esc **只**退编辑、不收起这一屏：正在打的半句比"有没有按错"更要紧。
+    //  拦住往上冒的那一路（弹窗容器在 document 上收 Esc）是 `useCanvasKeys` 里 `blur` 那一段
+    //  那句 `stopPropagation` 的事，不在这一层判 —— 这一层只把键翻成意图。
+    //  规矩只有一条：谁在最上面，谁收这次 Esc。正在输入的格子就是最上面那一个。
+    if (event.key === 'Escape') return { type: 'blur' }
+    return null
+  }
+
+  if (mod && event.key === '0') return { type: 'reset-zoom' }
+  if (mod && event.key === '1') return { type: 'auto-layout' }
+  if (mod && event.key === 'Enter') return { type: 'new-lane' }
+
+  switch (event.key) {
+    case 'Tab':
+      return ctx.selection ? { type: 'append-after' } : null
+    case 'Enter':
+      return { type: 'append-end' }
+    case 'Delete':
+    case 'Backspace':
+      return ctx.selection ? { type: 'delete' } : null
+    case 'Escape':
+      // 没在打字 ⇒ Esc 收起这一屏（装在弹窗里时这是最省事的那条出路）
+      return { type: 'close' }
+    default:
+      return null
+  }
+}

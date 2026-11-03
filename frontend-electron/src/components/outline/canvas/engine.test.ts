@@ -3,34 +3,37 @@
  *
  * 这一族判据管的全是"换算错一次会怎样"，不是"函数存在不存在"：
  * · **缩放锚点**：光标那个点必须原地不动。少除一次旧 scale，画面就往左上角漂 ——
- *   作者每次 ⌘滚轮都在移动整张画布，而他说不出为什么"东西在跑"。
+ *   用户每次 ⌘滚轮都在移动整张画布，而他说不出为什么"东西在跑"。
  * · **拖节点除以 scale**：这是画布最经典的一处错。不除，放大两倍时节点跑两倍快；
- *   于是作者摆的位置永远与他的手差一个倍数，而"摆位置"这件事根本没有落盘，
+ *   于是用户摆的位置永远与他的手差一个倍数，而"摆位置"这件事根本没进内容，
  *   他下一次刷新看到的东西自己都不认得。
- * · **视角不许进撤销栈**：⌘Z 撤的是作者对大纲做过的动作，不是"他刚才看哪儿"。
- * · **布局的两个轴**：x 来自队列位置（叙事顺序），y 来自归属标签（落在哪一卷）。
- *   这条同时是"不许把本体拍成树"的那一半 —— 输入里没有一个 parent 字段，
- *   所以哪天有人给事件加了 parent，这只文件的形状就先不对了（见那条 `没有父子` 的判据）。
+ * · **视角不许进撤销栈**：⌘Z 撤的是他对内容做过的动作，不是"他刚才看哪儿"。
+ * · **布局的两个轴**：x 来自队列位置，y 来自归属标签（挂在哪条横道上）。
+ *   这条同时是"不许把数据拍成树"的那一半 —— 输入里没有一个 parent 字段，
+ *   所以哪天有人给行加了 parent，这只文件的形状就先不对了（见那条"没有父子"的判据）。
  * · **裁切不许改读数**：看不见 ≠ 不存在。顺序、链线、计数都从全量算。
+ *
+ * ⚠️ 夹具用的是**通用形状**（`sequence` / `lane` / `laneIds`）：这一族判据属于组件，
+ * 组件里出现一个项目词汇，它就真的认识那个项目了（`canvasStore.test.ts` 头部同一条理由）。
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
   clampScale, containerTransform, panBy, screenToWorld, worldToScreen, worldWindow, zoomAt,
-} from './viewportMath.ts'
-import { beginDrag, dragTo, laneHit } from './dragMath.ts'
-import { NODE_W, autoLayout, layoutOutline } from './canvasLayout.ts'
-import { visibleNodeIds } from './viewportCull.ts'
-import type { CanvasNode } from './outlineCanvas.types.ts'
+} from './engine/viewportMath.ts'
+import { beginDrag, dragTo, laneHit } from './engine/dragMath.ts'
+import { NODE_W, autoLayout, layoutOutline } from './engine/canvasLayout.ts'
+import { visibleNodeIds } from './engine/viewportCull.ts'
+import type { CanvasNodeData } from './types.ts'
 
-const event = (id: string, inVolumes: string[] = [], happen = '发生什么'): CanvasNode => ({
-  id, kind: 'event', cells: { happen, hook: '', cause: '', new_fact: '', reader_debt: '' },
-  inVolumes, adoption: null, source: null,
+const CELLS = { sequence: 3, lane: 2 }
+
+const row = (id: string, laneIds: string[] = [], what = '发生什么'): CanvasNodeData => ({
+  id, cells: { what, why: '', next: '' }, laneIds,
 })
-const volume = (id: string, name: string): CanvasNode => ({
-  id, kind: 'volume', cells: { name, he_believes: '', end_bet: '' }, inVolumes: [],
-  adoption: null, source: null,
+const group = (id: string, title: string): CanvasNodeData => ({
+  id, cells: { title, bet: '' }, laneIds: [],
 })
 
 describe('视口矩阵：容器一只 transform，节点坐标不动', () => {
@@ -84,7 +87,7 @@ describe('视口矩阵：容器一只 transform，节点坐标不动', () => {
 
 describe('拖拽：两种拖是两种量，混一次就全画歪', () => {
   test('拖节点：屏幕位移必须除以 scale 才是画布坐标位移', () => {
-    const session = beginDrag({ kind: 'node', id: 'ev_001' }, { x: 100, y: 100 }, { x: 500, y: 200 }, { x: 0, y: 0, scale: 2 })
+    const session = beginDrag({ kind: 'node', id: 'r_001' }, { x: 100, y: 100 }, { x: 500, y: 200 }, { x: 0, y: 0, scale: 2 })
     const to = dragTo(session, { x: 150, y: 125 })
     assert.deepEqual(to, { x: 525, y: 212.5 }, '放大两倍时节点跑了两倍快（没除以 scale）')
   })
@@ -105,79 +108,86 @@ describe('拖拽：两种拖是两种量，混一次就全画歪', () => {
     assert.deepEqual(to, { x: 92, y: 154 }, '按地板算：屏幕 17 位移 = 画布 85 位（scale=0.2）')
   })
 
-  test('落点在哪一道就算哪一卷；道外就是道外（不吸附、不猜）', () => {
+  test('落在哪一道就算那一条横道；道外就是道外（不吸附、不猜）', () => {
     const lanes = [
-      { volumeId: 'vol_001', x: 0, y: 0, width: 1000, height: 200 },
-      { volumeId: null, x: 0, y: 224, width: 1000, height: 200 },
+      { laneId: 'g_001', x: 0, y: 0, width: 1000, height: 200 },
+      { laneId: null, x: 0, y: 224, width: 1000, height: 200 },
     ]
-    assert.equal(laneHit(lanes, { x: 500, y: 100 }), 'vol_001')
-    assert.equal(laneHit(lanes, { x: 500, y: 300 }), null, '「未定卷」那道不是一卷，不该被当成归属认领')
+    assert.equal(laneHit(lanes, { x: 500, y: 100 }), 'g_001')
+    assert.equal(laneHit(lanes, { x: 500, y: 300 }), null, '「没归属」那道不是一条横道，不该被当成归属认领')
     assert.equal(laneHit(lanes, { x: 5000, y: 5000 }), null)
   })
 })
 
-describe('自动布局：两个轴各自来自本体里一件真实的事', () => {
-  const events = [event('ev_001', ['vol_001']), event('ev_002', ['vol_001', 'vol_002']), event('ev_003', [])]
-  const volumes = [volume('vol_001', '卷一'), volume('vol_002', '卷二')]
+describe('自动布局：两个轴各自来自数据里一件真实的事', () => {
+  const sequence = [row('r_001', ['g_001']), row('r_002', ['g_001', 'g_002']), row('r_003', [])]
+  const lane = [group('g_001', '第一组'), group('g_002', '第二组')]
+  const input = { sequence, lane, collapsed: {}, cellCounts: CELLS }
 
-  test('x 来自队列位置（叙事顺序），与落在哪一卷无关', () => {
-    const laid = layoutOutline({ events, volumes, collapsed: {}, cellCount: 5 })
+  test('x 来自队列位置，与挂在哪条横道无关', () => {
+    const laid = layoutOutline(input)
     const at = (id: string) => laid.nodes.find((n) => n.id === id)
-    assert.ok(at('ev_001')!.x < at('ev_002')!.x, '链的顺序反了')
-    assert.ok(at('ev_002')!.x < at('ev_003')!.x, '未定卷那条被排到前面去了')
-    // 等距：相邻两拍的 x 差 = 一个节点宽 + 一个间隔（"每 3000 字一个钩子"那种密度读得出来）
-    const gap = at('ev_002')!.x - at('ev_001')!.x
-    assert.equal(gap, at('ev_003')!.x - at('ev_002')!.x)
+    assert.ok(at('r_001')!.x < at('r_002')!.x, '链的顺序反了')
+    assert.ok(at('r_002')!.x < at('r_003')!.x, '没归属那条被排到前面去了')
+    // 等距：相邻两行的 x 差 = 一个节点宽 + 一个间隔（密度读得出来）
+    const gap = at('r_002')!.x - at('r_001')!.x
+    assert.equal(gap, at('r_003')!.x - at('r_002')!.x)
     assert.equal(gap, NODE_W + 48)
   })
 
-  test('y 来自归属：同一卷的事件一道，没归属的另一道', () => {
-    const laid = layoutOutline({ events, volumes, collapsed: {}, cellCount: 5 })
+  test('y 来自归属：同一条横道的行一道，没归属的另一道', () => {
+    const laid = layoutOutline(input)
     const y = (id: string) => laid.nodes.find((n) => n.id === id)!.y
-    assert.equal(y('ev_001'), y('ev_002'), '同卷的两条被排到不同道')
-    assert.notEqual(y('ev_003'), y('ev_001'), '未定卷与卷一混成一道')
-    assert.equal(laid.lanes.length, 3, '两道卷 + 一道未定')
-    assert.equal(laid.lanes[2]!.volumeId, null)
+    assert.equal(y('r_001'), y('r_002'), '同一条横道的两行被排到不同道')
+    assert.notEqual(y('r_003'), y('r_001'), '没归属与第一道混成一道')
+    assert.equal(laid.lanes.length, 3, '两道横道 + 一道没归属')
+    assert.equal(laid.lanes[2]!.laneId, null)
   })
 
   test('链是相邻边、归属是虚线：**输入里没有任何父子**', () => {
-    const laid = layoutOutline({ events, volumes, collapsed: {}, cellCount: 5 })
-    assert.deepEqual(laid.chain, [{ from: 'ev_001', to: 'ev_002' }, { from: 'ev_002', to: 'ev_003' }])
-    // ev_002 的首要归属是卷一（它站在那一道里），卷二只能用一条连线说"也在这卷里"
-    assert.deepEqual(laid.labels, [{ event: 'ev_002', volume: 'vol_002' }])
-    const keys = Object.keys(events[0] ?? {})
-    assert.ok(!keys.includes('parent') && !keys.includes('children'), `本体被拍成树了：${keys}`)
+    const laid = layoutOutline(input)
+    assert.deepEqual(laid.chain, [{ from: 'r_001', to: 'r_002' }, { from: 'r_002', to: 'r_003' }])
+    // r_002 的首要归属是第一道（它站在那一道里），第二道只能用一条连线说"也在这组里"
+    assert.deepEqual(laid.labels, [{ row: 'r_002', lane: 'g_002' }])
+    const keys = Object.keys(sequence[0] ?? {})
+    assert.ok(!keys.includes('parent') && !keys.includes('children'), `数据被拍成树了：${keys}`)
     assert.ok(!Object.keys(laid.nodes[0] ?? {}).includes('parentId'))
   })
 
-  test('一条事件只出现一次（多归属不复制成两个假节点）', () => {
-    const laid = layoutOutline({ events, volumes, collapsed: {}, cellCount: 5 })
+  test('一行只出现一次（多归属不复制成两个假节点）', () => {
+    const laid = layoutOutline(input)
     const ids = laid.nodes.map((n) => n.id)
     assert.equal(ids.length, new Set(ids).size, `同一个节点被画了两遍：${ids}`)
   })
 
+  test('卡高按**自己那一列**的格数算（横道的格子少，卡就该矮）', () => {
+    const laid = layoutOutline(input)
+    const laneCard = laid.nodes.find((n) => n.id === 'g_001')!
+    const rowCard = laid.nodes.find((n) => n.id === 'r_001')!
+    assert.ok(laneCard.height < rowCard.height, `横道卡 ${laneCard.height} 不该不比行卡 ${rowCard.height} 矮`)
+  })
+
   test('手动摆过的覆盖投影；一键整理 = 丢掉投影，内容一个字节不动', () => {
-    const input = { events, volumes, collapsed: {}, cellCount: 5 }
-    const laid = layoutOutline({ ...input, manual: { ev_002: { x: 9999, y: 9999 } } })
-    assert.equal(laid.nodes.find((n) => n.id === 'ev_002')!.x, 9999)
+    const laid = layoutOutline({ ...input, manual: { r_002: { x: 9999, y: 9999 } } })
+    assert.equal(laid.nodes.find((n) => n.id === 'r_002')!.x, 9999)
     const tidy = autoLayout(input)
-    assert.notEqual(tidy.nodes.find((n) => n.id === 'ev_002')!.x, 9999)
-    // 整理只重排坐标：顺序与格数与链都不许变
+    assert.notEqual(tidy.nodes.find((n) => n.id === 'r_002')!.x, 9999)
+    // 整理只重排坐标：顺序与链都不许变
     assert.deepEqual(tidy.order, laid.order)
     assert.deepEqual(tidy.chain, laid.chain)
   })
 
-  test('空大纲也要能画（新建第一条时布局不能炸）', () => {
-    const laid = layoutOutline({ events: [], volumes: [], collapsed: {}, cellCount: 5 })
+  test('空数据也要能画（新建第一条时布局不能炸）', () => {
+    const laid = layoutOutline({ sequence: [], lane: [], collapsed: {}, cellCounts: CELLS })
     assert.deepEqual(laid.nodes, [])
     assert.deepEqual(laid.chain, [])
-    assert.deepEqual(laid.lanes, [], '没有卷就没有道；「未定卷」那道只在**有事件**时才需要')
+    assert.deepEqual(laid.lanes, [], '没有横道就没有道；「没归属」那道只在**有行**时才需要')
   })
 })
 
 describe('视口外卸载：只决定画哪些 DOM，不决定哪些条目算数', () => {
-  const many = Array.from({ length: 50 }, (_, i) => event(`ev_${String(i + 1).padStart(3, '0')}`))
-  const laid = layoutOutline({ events: many, volumes: [], collapsed: {}, cellCount: 5 })
+  const many = Array.from({ length: 50 }, (_, i) => row(`r_${String(i + 1).padStart(3, '0')}`))
+  const laid = layoutOutline({ sequence: many, lane: [], collapsed: {}, cellCounts: CELLS })
 
   test('裁切确实少画了，而读数仍是全量', () => {
     const visible = visibleNodeIds(laid.nodes, { x: 0, y: 0, scale: 1 }, { width: 600, height: 600 })
@@ -187,8 +197,8 @@ describe('视口外卸载：只决定画哪些 DOM，不决定哪些条目算数
     assert.equal(laid.chain.length, 49, '链按可见集连 ⇒ 滚一下线的数量就变')
   })
 
-  test('选中的那一条永远画出来（作者正在打的字不许凭空消失）', () => {
-    const far = 'ev_050'
+  test('选中的那一条永远画出来（用户正在打的字不许凭空消失）', () => {
+    const far = 'r_050'
     const visible = visibleNodeIds(laid.nodes, { x: 0, y: 0, scale: 1 }, { width: 600, height: 600 }, [far])
     assert.ok(visible.has(far), '裁掉了选区，而 contenteditable 的焦点还在它上面')
   })

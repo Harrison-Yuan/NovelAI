@@ -59,9 +59,10 @@ const SURFACES: Array<[string, string, BibleGrid]> = [
   ['伏笔详情', codeOnly(sourceOf('../components/foreshadowing/ForeshadowingEditor.tsx')), 'foreshadowing'],
   ['设定列表', codeOnly(sourceOf('../components/setting/SettingPanel.tsx')), 'worldbuilding'],
   ['设定详情', codeOnly(sourceOf('../components/setting/SettingEditPanel.tsx')), 'worldbuilding'],
-  // 第 29 格结掉的那一枚：大纲画布的节点卡（2026-11-03）。它不是"列表也不是详情"，
-  // 但同一族零件必须同一只门 —— 五格里若有一格漏接，作者那一格就还是"看得见点不动"。
-  ['大纲画布', codeOnly(sourceOf('../components/outline/canvas/CanvasNode.tsx')), 'outline'],
+  // 第 29 格结掉的那一枚：2026-11-03 长在画布的节点卡里，同日组件化那一口把它**搬到插槽实现**
+  // （`canvas/` 那目录现在不许认识采纳态 —— 它一认识，这块画布就还是本项目专属的）。
+  // 零件换地方了，同一族判据跟着换：五格里若有一格漏接，作者那一格就还是"看得见点不动"。
+  ['大纲画布', codeOnly(sourceOf('../components/outline/OutlineCanvasAdoption.tsx')), 'outline'],
 ]
 
 const STATES: EntryAdoption[] = ['pending', 'approved', null, undefined]
@@ -226,7 +227,15 @@ describe('封条：八个面真的接上了，判据没有第二个家', () => {
 
   test('列表打完标要回写本地那一条（不是只 toast 一下就完）', () => {
     for (const [name, src] of SURFACES) {
-      assert.match(src, /applyAdoption\(|onFlipped=\{onAdoptionFlipped\}/, `${name} 没有回写那一条`)
+      // ⚠️ 认的是**回写挂在成功回调上**，不是"文件里有个 `applyAdoption(` 调用"：
+      // 变异验真抓到过 —— 把 `onFlipped={(next) => applyAdoption(next)}` 换成
+      // `onFlipped={() => {}}` + `onClick={() => applyAdoption('approved')}`，
+      // 旧那条正则照样绿，而语义已经翻成"点下去就先算已采纳"（门还没开就宣布开了）。
+      assert.match(
+        src,
+        /onFlipped=\{[^}]*applyAdoption|onFlipped=\{onAdoptionFlipped\}/,
+        `${name} 的回写没挂在翻牌成功那一下：要么根本没回写，要么在本地下得太早`
+      )
     }
   })
 

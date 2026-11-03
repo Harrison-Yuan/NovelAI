@@ -27,6 +27,17 @@ let mainWindow
 //   · open-work-window（作者切作品）：已有窗口就聚焦，不再开第二个
 //   · window:set-work（窗口报上自己展示的作品）：抢不到归属就让位，不转移映射
 const editorWindows = new Map()
+
+// 🔥 大纲画布窗口：workId → BrowserWindow。另一张表，**不并进上面那张**，两个理由：
+//   · 画布窗口不认领作品归属（它只画 `outline.json` 那一格，不和水合、正文 autosave 那些事）。
+//     并进 `editorWindows` 的话，正文那个窗口下一次报 `window:set-work` 会收到 `ownedElsewhere`
+//     —— 它明明一直开着那本书。
+//   · 但"一书一窗"这条规矩要照搬：两只画布窗口 = 同一份大纲的两份本地副本，
+//     各自逐条落盘会互相覆盖而后写的那一条赢，作者只看见两块画布。
+//     所以这里同样是"已有就调到前台"，只是那张表归自己管。
+// 作者 2026-11-03 的原话：「我预期应该是以一个新窗口来展示大纲画布。
+// 这样才有更大更灵活的空间编辑大纲画布」—— 前一版是应用内弹窗，同日撤掉。
+const canvasWindows = new Map()
 const backendManager = new BackendManager() // 后端管理器
 
 /**
@@ -34,13 +45,17 @@ const backendManager = new BackendManager() // 后端管理器
  * @param {string} route 路由（主窗口传 ''；作品窗口传 `#/?work=xxx`，生产环境经 hash 传递）
  * @param {string} title 窗口标题
  * @param {string|null} workId 关联的作品 ID（null 表示非作品窗口）
+ * @param {'editor'|'canvas'} kind 窗口种类：决定进哪张归属表、开多大
  */
-function createWindow(route = '', title = '作家助手', workId = null) {
+function createWindow(route = '', title = '作家助手', workId = null, kind = 'editor') {
+  const canvas = kind === 'canvas'
   const win = new BrowserWindow({
-    width: 1400,
-    height: 900,
-    minWidth: 1024,
-    minHeight: 768,
+    // 画布窗口给一块更大的默认画布（作者要的就是"更大更灵活的空间"），
+    // 地板也比编辑窗口高：泳道 + 卡片在 1024 宽里挤成一团，整理排版也救不回来
+    width: canvas ? 1600 : 1400,
+    height: canvas ? 1000 : 900,
+    minWidth: canvas ? 1100 : 1024,
+    minHeight: canvas ? 700 : 768,
     title: title,
     titleBarStyle: 'hiddenInset', // 隐藏标题栏，保留红绿灯按钮
     trafficLightPosition: { x: 10, y: 13 }, // 红绿灯按钮位置
@@ -51,8 +66,10 @@ function createWindow(route = '', title = '作家助手', workId = null) {
     },
   })
 
+  const table = canvas ? canvasWindows : editorWindows
   win.__workId = workId
-  if (workId) editorWindows.set(workId, win)
+  win.__kind = kind
+  if (workId) table.set(workId, win)
 
   // 加载应用
   if (isDev) {
@@ -102,9 +119,11 @@ function createWindow(route = '', title = '作家助手', workId = null) {
   })
 
   win.on('closed', () => {
-    // 🔥 从 map 中移除（按窗口归属的作品 ID）
-    if (win.__workId && editorWindows.get(win.__workId) === win) {
-      editorWindows.delete(win.__workId)
+    // 🔥 从**自己那张**表里移除（画布窗口在 canvasWindows，编辑窗口在 editorWindows）：
+    // 移除错了表，作者关掉画布窗口后再点那枚按钮就永远开不出来（主进程还以为它活着）
+    const table = win.__kind === 'canvas' ? canvasWindows : editorWindows
+    if (win.__workId && table.get(win.__workId) === win) {
+      table.delete(win.__workId)
     }
     if (win === mainWindow) {
       mainWindow = null
@@ -269,6 +288,36 @@ ipcMain.handle('window:set-work', (event, { workId, workTitle }) => {
 // 兼容旧调用（preload 保留 openEditor）
 ipcMain.handle('open-editor', (event, { workId, workTitle }) => {
   return openWorkWindowById(workId, workTitle)
+})
+
+/**
+ * 打开大纲画布窗口（一书一画布窗）。
+ *
+ * ⚠️ 与 `open-work-window` 三处不同，都是刻意的：
+ * · 它**不认领作品归属**（不进 `editorWindows`、不改任何窗口的 `__workId` 映射）：
+ *   画布只读只写 `outline.json` 那一格，正文那条通路（水合、autosave、`window:set-work`）
+ *   一概不参与 —— 否则正文窗口下一次报归属会收到 `ownedElsewhere`，而它明明一直开着那本书。
+ * · 它**不要求"这本书已在某处开着"**：作者可以从作品库直接开画布看大纲。
+ * · 路由是 `#/outline-canvas?work=xxx`，`main.tsx` 那一头据此**只挂画布**，不挂编辑台外壳
+ *   （挂了两套启动副作用，就得到第二个不知道自己该保存什么的工作台）。
+ */
+ipcMain.handle('open-outline-canvas-window', (event, { workId, workTitle }) => {
+  if (!workId) return { success: false, error: '缺少 workId' }
+
+  const existing = canvasWindows.get(workId)
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore()
+    existing.focus()
+    return { success: true, focused: true }
+  }
+
+  createWindow(
+    `#/outline-canvas?work=${encodeURIComponent(workId)}`,
+    `${workTitle || '作品'} · 大纲画布`,
+    workId,
+    'canvas'
+  )
+  return { success: true, focused: false }
 })
 
 // ==================== 对话框与安全存储用的基础依赖 ====================

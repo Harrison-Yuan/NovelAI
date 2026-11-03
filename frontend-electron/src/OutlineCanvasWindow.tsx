@@ -1,0 +1,253 @@
+/**
+ * 大纲画布的**独立窗口**（这一扇窗口的根，与 `App.tsx` 平级）
+ *
+ * 作者 2026-11-03 一天里改了两次版面，两次都记着：
+ * · 「画布使用弹窗形式，这样方便用户操作」⇒ 画布从主区那一档搬进一只 Radix 弹窗；
+ * · 「**我预期应该是以一个新窗口来展示大纲画布。这样才有更大更灵活的空间编辑大纲画布**」
+ *   ⇒ 弹窗整条撤掉（`components/outline/OutlineCanvasDialog.tsx` 删除，不留第二条通路），
+ *     画布住进一只真的 `BrowserWindow`。
+ *
+ * 为什么弹窗不够：一块能摆 2000 条节点的编辑面，遮罩底下还是那扇 1400×900 的主窗口 ——
+ * 作者要的"更大"其实是**这扇窗可以拖到另一块屏、可以最大化、可以与正文并排**。
+ * 弹窗给不了并排：它盖住正文，而改大纲的人八成正写着那一章。
+ *
+ * ⚠️ 这一只文件**不 import 编辑台那一棵树**（`main.tsx` 按 hash 分叉，画布窗口里 `App.tsx`
+ * 根本不挂载）。挂了就得到第二个工作台：水合、正文 autosave、右侧面板、`window:set-work`
+ * 那些启动副作用会在这扇窗里再跑一遍，而"这本书归哪个窗口"会被问两次
+ * （答案必须是"正文那个窗口"，见 `lib/outlineCanvasWindow.ts` 头部那条）。
+ *
+ * ⚠️ 这扇窗口**不认领作品归属**，也不调 `/api/project/open`：它只要那本书的**路径**
+ * （`listWorks()` 那一张清单给），因为大纲那两条端点都收显式 `project_path`。
+ * 顺手"打开"一次就把后端的当前作品换了 —— 而正文窗口可能正在写另一本书。
+ *
+ * 三条与容器本身有关的做法：
+ * · **Esc 归画布**：正在打字时它退编辑、没在打字时它**关这扇窗**（`canvas/engine/canvasShortcuts.ts`
+ *   那两条分支 + `canvas/hooks/useCanvasKeys.ts` 里 `blur` 那一段的 `stopPropagation`）。
+ *   容器这一头不再听任何键：一次按键只能有一个主人。
+ * · **撤销栈只活在这扇窗里**：窗一关，组件的 Store 随之卸载，⌘Z 撤不到"关窗之前"的动作。
+ *   内容不会因此丢（每一次编辑都逐条落盘），坐标也不会（视图态在卸载那一下追报一次，
+ *   这一头接住就写进 localStorage —— 所有窗口同源，主窗口与画布窗口共用那一份按键）。
+ * · **没有"点外面关掉"这一说**：这是一块编辑面，误点不该毁掉正在写的窗。关它有标题栏那枚红按钮、
+ *   头部那枚「收起」、以及 Esc 三条明确的动作。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import { Loader2, RefreshCw, X } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { outlineApi } from '@/api/world-bible.api'
+import { toast } from '@/stores/toast.store'
+import { tokenRefreshManager } from '@/utils/tokenRefreshManager'
+
+import { OutlineCanvas } from './components/outline/canvas/index.ts'
+import type { CanvasPatch } from './components/outline/canvas/types.ts'
+import {
+  EMPTY_OUTLINE_VIEW, OUTLINE_CANVAS_MESSAGES, toCanvasData, toCanvasReceipt, toEntryPatch,
+} from './components/outline/outlineCanvasBridge.ts'
+import { loadViewState, saveViewState } from './components/outline/canvasViewStorage.ts'
+import { CanvasNodeActions, CanvasNodeBadge, CanvasNodeStatus, CanvasPendingCount } from './components/outline/OutlineCanvasAdoption.tsx'
+import { closeCanvasWindow, resolveWorkPath } from './lib/outlineCanvasWindow.ts'
+import type { OutlineView } from './types/outline.types'
+
+interface OutlineCanvasWindowProps {
+  /** 从 hash 里读出来的作品 id；`null` = 这条路由没带作品（必须说出来，不许画一块空白窗）。 */
+  workId: string | null
+}
+
+export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
+  const [projectPath, setProjectPath] = useState('')
+  const [workTitle, setWorkTitle] = useState('')
+  const [resolving, setResolving] = useState(true)
+  const [resolveError, setResolveError] = useState('')
+
+  const [view, setView] = useState<OutlineView>(EMPTY_OUTLINE_VIEW)
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState('')
+
+  /**
+   * 先认路，再读书：这一扇窗口是新起的渲染进程，令牌要自己恢复一遍
+   * （`App.tsx` 那一头也做这件事，但它在这扇窗里根本没挂载）。
+   */
+  useEffect(() => {
+    let cancelled = false
+    const boot = async () => {
+      try {
+        await tokenRefreshManager.restoreSession()
+      } catch (error) {
+        console.error('会话恢复异常:', error)
+      }
+      if (!workId) {
+        setResolving(false)
+        setResolveError('这条画布路由没带作品编号 —— 请回到正文，从大纲面板那枚「画布」重新开一次。')
+        return
+      }
+      const found = await resolveWorkPath(workId)
+      if (cancelled) return
+      if (!found) {
+        setResolveError('没找到这部作品（它可能已被移走或删掉，也可能后端还没答上来）。画布上先不画，避免照着一份不认识的路径改出别的东西。')
+      } else {
+        setProjectPath(found.path)
+        setWorkTitle(found.title)
+      }
+      setResolving(false)
+    }
+    void boot()
+    return () => { cancelled = true }
+  }, [workId])
+
+  const load = useCallback(async () => {
+    if (!projectPath) return
+    setLoading(true)
+    try {
+      setView(await outlineApi.getOutline(projectPath))
+      setFailed('')
+    } catch (error) {
+      console.error('加载大纲失败:', error)
+      setFailed('这一次没读到大纲（后端没答上来）。这**不等于**这本书没有大纲 —— 画布上先不画，避免照着空态改出一本书。')
+    } finally {
+      setLoading(false)
+    }
+  }, [projectPath])
+
+  // 路径认出来之后读一次：作者可能刚让 agent 写过这本书，也可能在别处动过盘
+  useEffect(() => {
+    if (projectPath) void load()
+  }, [projectPath, load])
+
+  /** 唯一那条内容写通路：组件交一条通用补丁，这一头换成后端那一个请求体、再把回执换回去。 */
+  const write = useCallback(
+    async (patch: CanvasPatch) => toCanvasReceipt(await outlineApi.patchEntry(projectPath, toEntryPatch(patch))),
+    [projectPath]
+  )
+
+  /**
+   * 视图态按作品落 localStorage（所有窗口同一个 origin ⇒ 主窗口与这扇窗共用那一份键）。
+   * 组件报过来的那一份**已经防抖过**，卸载前还追报一次，所以这里只管写。
+   */
+  const sink = useCallback(
+    (state: Parameters<typeof saveViewState>[1]) => saveViewState(projectPath, state),
+    [projectPath]
+  )
+
+  // 认不出路的时候不许挂画布：那会画出一块"能编辑但写不到任何一本书上"的假画布
+  const defaultViewState = useMemo(() => (projectPath ? loadViewState(projectPath) : undefined), [projectPath])
+
+  if (resolving) {
+    return <WindowShell><Spinner text="正在认这部作品…" /></WindowShell>
+  }
+  if (resolveError || !projectPath) {
+    return (
+      <WindowShell>
+        <div className="border-b border-line-1 bg-warning/10 px-4 py-3 text-[12px] leading-relaxed text-warning">
+          {resolveError || '没有可用的作品路径。'}
+        </div>
+      </WindowShell>
+    )
+  }
+
+  return (
+    <div className="flex h-screen flex-col bg-surface-1">
+      <header className="flex items-center gap-3 border-b border-line-1 bg-white px-4 py-2 dark:border-slate-700 dark:bg-[#1c1c1e]">
+        <span className="shrink-0 text-[13px] font-medium text-ink-primary">
+          {workTitle ? `《${workTitle}》· 大纲画布` : '大纲画布'}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-ink-tertiary" title={projectPath}>
+          横着读是叙事顺序，一横道是一卷；改动**逐条落盘**，坐标与视角只留在这台机器上。
+          关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0"
+          onClick={() => void load()}
+          disabled={loading}
+          title="重新读取（后端说「先刷新」之后就按这枚）"
+        >
+          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          <span className="ml-1 text-[11px]">重新读取</span>
+        </Button>
+        <Button variant="ghost" size="sm" className="shrink-0" onClick={() => { closeCanvasWindow(); toast.info('已收起大纲画布') }} title="收起画布（Esc）">
+          <X className="h-3.5 w-3.5" />
+          <span className="ml-1 text-[11px]">收起</span>
+        </Button>
+      </header>
+
+      {failed && (
+        <div className="border-b border-line-1 bg-warning/10 px-4 py-2 text-[11px] leading-relaxed text-warning">
+          {failed}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1">
+        {loading && projectPath ? (
+          <Spinner text="读取大纲…" />
+        ) : (
+          <OutlineCanvas
+            data={toCanvasData(view)}
+            onPatch={write}
+            defaultViewState={defaultViewState}
+            onViewStateChange={sink}
+            onRequestClose={() => closeCanvasWindow()}
+            newLaneFields={{ name: '新的一卷' }}
+            messages={OUTLINE_CANVAS_MESSAGES}
+            renderNodeBadge={(node) => <CanvasNodeBadge node={node} />}
+            renderNodeActions={(node, ctx) => <CanvasNodeActions node={node} ctx={ctx} />}
+            renderNodeStatus={(node) => <CanvasNodeStatus node={node} />}
+            renderToolbarExtra={(rows) => <CanvasPendingCount rows={rows} />}
+            renderHeader={() => <OutlineDocBanner view={view} />}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function WindowShell({ children }: { children: React.ReactNode }) {
+  return <div className="flex h-screen flex-col bg-surface-1">{children}</div>
+}
+
+function Spinner({ text }: { text: string }) {
+  return (
+    <div className="flex h-full items-center justify-center text-ink-tertiary">
+      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+      {text}
+    </div>
+  )
+}
+
+/**
+ * 盘上那份大纲"读出来是什么样"的三句真话（各是一格，一句都不合并）。
+ *
+ * 这一族字段存在的唯一理由就是让界面**能**说这三句：少了任何一句，那一格的内容就在界面上
+ * 凭空消失一次（面板那笔账 N47 刚付过 —— "读不懂 ≠ 没有"）。
+ * 上一版这三句长在画布组件里，而它们说的是**这份读数**，不是画布的形状 ⇒ 留在项目这一头。
+ */
+function OutlineDocBanner({ view }: { view: OutlineView }) {
+  if (!view.exists) {
+    return (
+      <div className="border-b border-line-1 px-3 py-1.5 text-[11px] leading-relaxed text-ink-tertiary">
+        这本书还没有大纲文件 —— 按 <kbd>Enter</kbd> 摆第一条。（盘上那份有字的{' '}
+        <code>story_outline.md</code> 是给人看的伴生草稿、不是另一份大纲：作者定过，
+        大纲的真值只住 <code>outline.json</code>。）
+      </div>
+    )
+  }
+  if (!view.parsable) {
+    return (
+      <div className="border-b border-line-1 bg-warning/5 px-3 py-1.5 text-[11px] leading-relaxed text-warning">
+        这份大纲在盘上，但系统读不出来：{view.parse_error || '未知原因'}。 内容没被改动也没被删 ——
+        是**我们**对不上它的形状，所以画布上画不出它。
+      </div>
+    )
+  }
+  if (view.unknown_keys.length) {
+    return (
+      <div className="border-b border-line-1 bg-warning/5 px-3 py-1.5 text-[11px] leading-relaxed text-warning">
+        另有 {view.unknown_keys.length} 处内容，系统里没有格子能放它们：
+        {view.unknown_keys.map((d) => `${d.key}（${d.shape}）`).join('、')}。
+        它们确实写在盘上、一个字都没被改，这里只是画不出来。
+      </div>
+    )
+  }
+  return null
+}

@@ -1,6 +1,6 @@
 # 数据来源规范
 
-> 版本：v5.1
+> 版本：v5.2
 > 更新时间：2026-11-03
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
@@ -66,6 +66,22 @@
 > **盘上落点、写路、视图态存储三件事一个字节都没变**：大纲仍只有 `.novelai/world_bible/outline.json`
 > 那一份，作者面仍走 `POST /api/outline/entry`，画布坐标/折叠/视角仍只住 `localStorage`
 > —— 变的只有"收窗那一下必须把视图态追写一次"（防抖 400ms 等不到那么久）。
+> ⚠️ 这一条里那句"容器 `components/outline/OutlineCanvasDialog.tsx`"**同日即过期**（v5.2 那一口把
+> 弹窗整条撤掉、该文件**删除**）—— 历史读数不改写，只在这儿标一句，免得下一个读码人去找一只不存在的文件。
+> **v5.2 做两件事**（`ARCHITECTURE.md` v2.39 / v2.40，账见 **N52 / N53**，回执 §三十 / §三十一）：
+> ① **画布组件化** —— `canvas/` 那目录从今天起**不认识本项目**（现跑 `@/` import 0 条、本体字面量 0 处），
+> 于是**视图态那条落点搬了家**：产地由组件里的 `canvas/viewStorage.ts`（**已删**）换成项目侧的
+> `components/outline/canvasViewStorage.ts`，形状守卫 `normalizeViewState` 留在组件（`canvas/store/viewState.ts`）
+> ⇒ **形状归组件、落点归调用方**。第 29 格那枚打标按钮也搬进项目侧的插槽实现
+> （`OutlineCanvasAdoption.tsx`），判据与措辞的产地没动（仍 `lib/entryAdoption.ts` 一处）。
+> ② **版面第三次改口：弹窗 → 独立窗口** —— 作者原话「**我预期应该是以一个新窗口来展示大纲画布。
+> 这样才有更大更灵活的空间编辑大纲画布**」；容器换成 `src/OutlineCanvasWindow.tsx`（`App.tsx` 平级），
+> 由 `main.js` 的 `canvasWindows`（与 `editorWindows` **分开的第二张表**）开成一只有红绿灯的
+> `BrowserWindow`，一书一画布窗。**关于盘上数据的三件事仍一字未变**：大纲仍只有那一份
+> `outline.json`、作者面仍走 `POST /api/outline/entry`、视图态仍只住 `localStorage`（同一 origin ⇒
+> 主窗口与画布窗口共用那一份键）。新记一条**归属上的自律**：画布那扇窗**不认领作品归属、不调
+> `/api/project/open`**，只取路径 ⇒ 后端的"当前作品"仍由正文那一侧决定（它顺手"打开"一次，
+> 正文窗口下一次报归属就会收到 `ownedElsewhere`，而它明明一直开着那本书）。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -705,22 +721,35 @@ GET/工具 search_chapters(query, limit)
    判据 `tests/test_outline_view.py`（30 条函数 / 40 个用例，含"三种形状各跑一遍"那一族）、
    `tests/test_outline_entry_edit.py`（作者面那套判据 22 条）、
    `tests/test_outline_canvas.py`（跨仓那两条边：动作名两边一张、画布不许拼整份、视图态一个落点）；
-   账见 **N47**（第一口读侧）、**N48**（第二口本体与 agent 写口）、**N50**（第四口画布与作者写口），
-   施工回执 §二十六 / §二十七 / §二十八。
+   账见 **N47**（第一口读侧）、**N48**（第二口本体与 agent 写口）、**N50**（第三口画布与作者写口）、
+   **N52**（组件化）、**N53**（独立窗口），施工回执 §二十六 / §二十七 / §二十八 / §三十 / §三十一。
    ⚠️ **展示层投影不住这份文件**（这是那一刀唯一一处"新数据形状"，其余全是读法与写法）：
-   画布上的**坐标、折叠状态、缩放视角**落 `localStorage`（按作品分键，产地
-   `components/outline/canvas/viewStorage.ts`），**一个字节都不进 `outline.json`** ——
+   画布上的**坐标、折叠状态、缩放视角**落 `localStorage`，**一个字节都不进 `outline.json`** ——
    写进去就是"把投影当事实存"（N46 同族），而且它不会静默：`extra='allow'` 照收，
    下一次 `GET /api/outline` 把它进 `unknown_keys`、`render_for_prompt` 当场对模型念
    「另有 N 处内容系统里没有格子放」。写侧那道 `_reject_invented` 是同一件事的第二道闸。
-  - ⚠️ **界面上现在能改了**（2026-11-03，作者把展示层要成画布；同日把版面从主区视图改口成弹窗）：上面那句"面板只能看不能改"
-   只对**只读面板**成立 —— 画布是一扇盖在正文上的窗（`components/outline/OutlineCanvasDialog.tsx`，
-   由面板那枚「画布」按钮开），里面可以逐条新建/改格/拖顺序/改归属/删除/撤销重做。
-   ⚠️ `currentView` 里曾经有过的那一档 `'outline-canvas'` **整条撤掉了**：入口只留一条，
-   同一屏留两份实现，改尺寸与改快捷键的人只会改自己那一条。
+   ⚠️ **落点的产地换过一次**（2026-11-03 §三十 组件化那一口）：产地**不在组件里**，是项目侧那一只
+   `components/outline/canvasViewStorage.ts`（按作品分键）；组件只经 `onViewStateChange` 把这份东西
+   报出去，`canvas/` 目录里出现任何存储 API 都判违规。⚠️ 上一版这里写的
+   `components/outline/canvas/viewStorage.ts` **已不存在**（那份文件在组件化那一口删掉，
+   形状守卫留在 `canvas/store/viewState.ts`、落点搬到项目侧）—— 文档指向不存在的产地
+   与指向过期的产地是同一件事故（§二十一 那一族）。
+  - ⚠️ **界面上现在能改了**（2026-11-03，作者把展示层要成画布；**同一天里版面改口三次**：
+   主区视图 → 弹窗 → **独立窗口**）：上面那句"面板只能看不能改"只对**只读面板**成立 ——
+   画布是**一扇自己的窗口**（`src/OutlineCanvasWindow.tsx`，与 `App.tsx` 平级；
+   由大纲面板那枚「画布」按钮经 `lib/outlineCanvasWindow.ts` → `ipcRenderer` → `main.js`
+   的 `canvasWindows` 开出来，一书只许一只、再点把已有的调到前台），
+   里面可以逐条新建/改格/拖顺序/改归属/删除/撤销重做。
+   ⚠️ 两条旧通路**整条撤掉了**：`currentView` 里那一档 `'outline-canvas'` 与
+   `components/outline/OutlineCanvasDialog.tsx`（弹窗那一版）—— 同一屏留两份实现，
+   改尺寸与改快捷键的人只会改自己那一条。
+   ⚠️ 这扇窗**不认领作品归属、不调 `/api/project/open`**：它只取那本书的**路径**
+   （大纲两条端点都收显式 `project_path`），所以后端的"当前作品"仍由正文那一侧决定。
    **第 29 格同日结**：
    大纲那格的打标按钮做了（`BibleGrid` 四格→五格，与另四格共用同一枚 `AdoptionFlipButton`
    与同一族三态判据），agent 建的待批条目在画布上**点得动**了。
+   ⚠️ §三十 之后那一枚**长在画布的一个插槽里**（项目侧 `OutlineCanvasAdoption.tsx` 实现），
+   `canvas/` 目录从此不认识"采纳态"这件事 —— 判据与措辞的家没变（仍只有 `lib/entryAdoption.ts` 一处）。
  - **这三份的内容进常驻上下文时，"哪一栏算作者的设计"只有一个产地**：`readiness::DESIGN_SPECS`。
    一条实测换来的例外：`characters[].description` **不进上下文**（v6.0）。实测《吞噬星空》
    5 个角色的这一栏与故事状态账本（§四）的 `current_status` **字面完全相同、章号也一致** ——

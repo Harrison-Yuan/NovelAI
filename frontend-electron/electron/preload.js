@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // 🔥 通知主进程当前窗口展示的作品（维护 作品→窗口 映射）
   setWindowWork: (workId, workTitle) => ipcRenderer.invoke('window:set-work', { workId, workTitle }),
+
+  // 🔥 大纲画布窗口（一书一画布窗：已开则调到前台）。它**不进** 作品→窗口 那张表：
+  // 画布不认领作品归属，正文窗口的映射不能被它抢走（理由见 main.js 那条 handler 的注释）。
+  openOutlineCanvasWindow: (workId, workTitle) =>
+    ipcRenderer.invoke('open-outline-canvas-window', { workId, workTitle }),
   
   // 打开文件夹选择对话框（defaultPath：作品库根目录，保证框里看到的就是库里有的）
   openDirectory: (defaultPath) => ipcRenderer.invoke('dialog:openDirectory', defaultPath),

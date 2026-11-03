@@ -1,16 +1,18 @@
 # 改动影响面台账（作者动了什么，哪些派生数据跟着错）
 
-> 版本：v1.21 · 2026-11-03（这一路是从下面的**修订记录**逐行读出来的，不是凭记忆写的：
+> 版本：v1.25 · 2026-11-03（这一路是从下面的**修订记录**逐行读出来的，不是凭记忆写的：
 > v1.0 盘点 → v1.1 加 §八 → v1.2 §十（P0-a/a2）→ v1.3 §十一（P0-b）→ v1.4 §十二（P0-a3＋第二次事故）
 > → v1.5 §十三（D2）→ v1.6 §十四（第 0 刀）→ v1.7 §十五（第 1 刀）→ v1.8 只落文档（D7 定形）
 > → v1.9 §十六（刀 1b）→ v1.10 §十七（刀 1c）→ v1.11 §十八（刀 2）→ v1.12 §十九（第 3 刀）
 > → v1.13 §二十（零读者启动件）→ v1.14 §二十一（文档死链）→ v1.15 §二十二（撤那步迁移）
 > → v1.16 §二十三（2b 首口）→ v1.17 §二十四（绑址收口）→ v1.18 §二十五（删章跟上旧章名）
 > → **v1.19 §二十六（大纲第一口：只加读侧）→ v1.20 §二十七（大纲第二口：换本体 + 撤禁令）
-> → v1.21 §二十七 ⑧（作者裁「json 权威」+ 开画布那一刀的射程，台账第 30 格）**）
-> ⚠️ **这两格本口之前停在 v1.5 / 2026-10-29，而下面的修订记录已经写到 v1.18 / 2026-11-02** ——
-> 与 `data-sources.md` 同一口同一形状（加正文的人没回头改头部），本口一并抬齐。
-> ⚠️ 但**头部这一格没有判据盯着**（`test_docs_links.py` 只管链接点不点得过去，不管版本号与
+> → v1.21 §二十七 ⑧（作者裁「json 权威」+ 开画布那一刀的射程，台账第 30 格）
+> → v1.22 §二十八（大纲第三口：画布）→ v1.23 §二十九（版面改口：主区视图 → 弹窗）
+> → v1.24 §三十（组件化：`canvas/` 做到零项目 import）
+> → v1.25 §三十一（版面第三次改口：弹窗 → 独立 `BrowserWindow`）**）
+> ⚠️ **头部这一格曾长期停在 v1.21 / 而修订记录已写到 v1.23**（同一形状第三次：加正文的人没回头改头部）
+> —— 本口抬齐，但**它仍然没有判据盯着**（`test_docs_links.py` 只管链接点不点得过去，不管版本号与
 > 修订记录是否对齐）⇒ 它还会再漂一次，直到有人拿脚本对账这两处。这一句是留给那条脚本的。
 >
 > **这份文档是什么**：一张台账 —— 作者（或 AI）每动一样东西，盘上哪些派生数据会跟着过期，
@@ -77,15 +79,15 @@
 | 26 | **开发启动脚本把这台桌面后端整个敞给局域网**（`start-dev.sh` 两处 `--host 0.0.0.0`：主服务 18888 与一个目录都不存在的 auth-service 分支），而仓里**没有任何一处判过"这部书是不是你的"** | 当前打开那部作品的机密与完整性、四处文档与两条通路对"绑哪个地址"给出的不同答案、"多用户隔离"这句默认信任 | 🟦 | 主线 2b 第二口「绑址收口」（§二十四，作者定形「先只收口」）：先量**谁因此在失去东西**（现跑：`backend-manager.js:52,87` 桌面两条分支传的都是 `--host 127.0.0.1`、`app/main.py:360` 入口缺省也是 `127.0.0.1`、四处文档写的都是 `127.0.0.1`、`env.example` 三份与 `client.ts:7`/`sse.client.ts:45`/`frontend-web` 缺省全是 `localhost:18888`、全仓 `192.168.`/`10.0.` 零命中 ⇒ **零个消费者需要非本机地址**）⇒ 这次收口不是新增约束，是**把开发脚本拉回桌面通路已有的做法**。判据三条（`test_bootstrap_paths.py` 3→6）：① 四个绑址产地（含跨仓那份 `backend-manager.js`）必须全是本机地址且**读数 ≥4** ② ⚠️ **反向钉**：`docker/Dockerfile` 的 CMD **必须仍是 `0.0.0.0`**（容器有独立 netns，绑本机宿主映射不到 —— 那是必须不同，不是漏改；豁免必须有自己一条判据，否则"统一口径"顺手就把它改了） ③ README 那条示例的 host 必须**等于**脚本的值（上一口 README 就是照抄脚本才把谎穿整齐）。⚠️ 判据 ③ 第一版被变异 `m-q7` 逼出一个洞：`re.search` 扫整份文件 ⇒ 注释里那句"容器用 0.0.0.0"会被当成示例读出去 ⇒ 改成逐行扫并跳过 `#` 行（**认动作不认文本提及**同一条立场），改完重跑全部 8 组。变异 **8 组**（`/tmp/q_mutations.py`，影子 `/tmp/q_full`；`m-q1`~`q4` 各红 2 条=绑址违规 + 四处答案不再唯一、`m-q5` 红 1 条、`m-q8` 摘产地红 1 条=数量正例兜空转、`m-q6`/`m-q7` 反向不红）；被保护对象 8 根**先 assert 存在再取指纹**（上一口"零漂移空对空通过一整轮"同族错误的第一个修正落地）。⚠️ **这条只收暴露面，不收归属**：`/api/characters/list` 那类端点仍"要 token 但不看 `project_path` 绑给谁"、`settings.py` 那 9 条仍零鉴权 —— 作者定形「要不要真做多用户隔离」留在能单独决定的一格里（N45 状态改为**部分修**）。另：`--host` 只在**下次启动**生效，作者此刻那个活服务仍听 `0.0.0.0`（本口不擅自重启他的进程） |
 | 27 | **建新章时与书里已有的章同名，而系统一个字都不说**（作者报的现象：手删章后让 agent 建新章，它沿用了上次的章名） | 作者翻目录时分不清哪章是哪章、`timeline.md` 里同一个标题被用过两次以上、下一个读码人以为"文件名唯一所以章名也唯一" | 🟦 | §二十五（作者定形「三层一起 / 时间线保留事件日志逐行标注 / 同名回执点名**不拦**」）：现场凭据是**同一本书里三次**（`chapter_00010` 复用已删 `chapter_00002` 的「清场夜」、`chapter_00011` 复用已删 `chapter_00003` 的「坠舰」），而 `10-30` 那次复用**前面并没有紧跟一次手删** ⇒ 光清"删章那一步"不够。写入侧第二半：`ChapterNameCollision` 判的是**文件名**被别的编号占用，而文件名 = `编号+标题` 的投影、编号唯一 ⇒ **同名标题永远撞不上 ⇒ 静默成功**。落法：`_duplicate_title_peers`（判据唯一产地）+ `_duplicate_title_sentence`（措辞唯一产地）在回执点名，`presentation` 端同一份 `data` 给作者那一行。⚠️ **射程只有在册面**这条边界由一条判据钉着不许悄悄变绿（`r10` 实测：那条判据第一版在空转，因为建章工具不写 `timeline.md` ⇒ 复现第 33 条）。第 6b 格治"已删章名被捡走"、本格治"重名不再静默"，**两格是一对，别读成同一件事** |
 | 28 | **同一份 `outline.json` 在同一条链上得到三种说法**：存储层判"读不懂（12 处）"、端点端出来是空的、注入段自己解析出 0 字符，而面板据"空"劝作者从零开始规划一部已有 6 卷的书（作者报的现象：「我现在没有编辑大纲和查看大纲的入口」） | 作者看见的那一屏、模型每轮拿到的那一段大纲、以及"覆盖前问一句"那道 409 还能不能站住 | 🟦 | §二十六（**只加读侧，本体一字未动**）：新产地 `world_bible/outline_view.py` 把盘上任意形状读成「读得出的 + 带不过来的一律**带出**」：不重新解释（不替作者翻译成五格）、不做 schema 校验、**读不懂 ≠ 没有**两态分开（`exists`/`parsable`/`parse_error` 三格让界面能说真话）、顶层散文单列成自述且**外壳不算内容**。三个消费者全部改问它（端点 / 注入段 / 面板），`manager` 那条降级**原样留着**（写侧 409 靠它"没登记来源"）。判据 26 条 + 改判既有 1 条 + 搬家 1 条锚（`test_the_outline_lives_in_exactly_one_place` 的读者名单撤 `builtin.py` 补 `outline_view.py`）+ 变异 **21 组全杀**（影子树，逐组核对真树指纹）。⚠️ 两处抓到的是我自己的尺子：`M08` 存活（"自述不算内容"断在一份 `meta` 为空的夹具上 ⇒ 补一份自述填满、大纲为零的样本）、面板封条第一版量的是拼写 `outline?.arcs` 而非动作。⚠️ **这一格只到"看得见"为止**：面板明写「只能看不能改」，写侧入口、本体那五格（接/因/写/果/递）、以及 `outline.json` 与 `story_outline.md` **互指对方为权威**那件事都没结（`decisions.py` 里那句"`outline.json` 才是权威的"已作为未裁决定撤掉）。另有一格新债：现量这一段的预算 1200 对作者那本 46 行的书**只念得全 3 行**（差额有申报，但"念得全的只有 3 行"本身就是问题）。⚠️ 本口同时**推翻了自己上一口写进代码的一处判断**：`_row_of` 原来把"行内那些念不下来的格"（值是对象、或装了对象的列表）直接滤掉而不登记 —— 顶层每个键要么读出来要么指名这件事，**往下走一层就没闸了**；补 `unnamed` 那一半之后，`test_a_cell_that_does_not_fit_a_row_is_named` 才量得到它（配套一条正例 `test_a_plain_list_cell_is_read_into_a_slot`，防止"凡是列表一律丢"那种过头实现）。**⚠️ 本格的口径同日由 §二十七 换过一次**：那一刀**换了本体**（三层树 → 一条事件队列 + 一张卷的平表）、**撤了"先不开大纲"的禁令**（`outline` 进 agent 写射程）、并把上一刀那四张"任意形状都尽力读出"的认法表**整条撤掉**（作者定形"旧大纲清理丢弃，不做兼容"）⇒ 上面那句"读不懂 ≠ 没有"**仍然成立**，但做法从"能读多少读多少"换成"**逐条指名是哪一条缺哪一格**"；那句"本体一字未动"、以及"面板只能看不能改"里"写侧入口没接"那一半**已过期**。作者盘上那 9136 字符的自创 JSON 按他的决定**先取副本再清成空形状**（`story_outline.md` 那份手稿**没动**，那是我落盘前问了一句才保住的）⇒ 本格的"三种说法"在真书上**已经没有标本**，判据靠 `test_asset_unreadable.py` 里那份证物形状继续跑 |
-| 29 | **agent 能为大纲建条目了，而作者在这一格上没有批掉它的按钮**：面板画得出「待批」那一枚、也说得出"另有 N 条还没打标"，偏偏点不动 —— 而大纲的待批条目在模型眼里根本不存在 | 作者会不会以为自己"已经在面板上看到并默认接受了"那几条 agent 的大纲建议；常驻段那句申报有没有对应可点的动作 | 🟦 | **§二十八 ④ 随画布一起结**：`lib/entryAdoption.ts` 的 `BibleGrid` 四格→**五格**，画布节点卡接**同一枚** `AdoptionFlipButton`（三态判据与措辞仍只有一个家）；后端那条路本就通用 —— `find_adoption_entry` 走 `iter_adoption_entries`，`OutlineEvent`/`VolumePlan` 都带 `id` 与那一格，所以缺的从来只是界面上那一枚。`test_frontend_bible_routes.py` 的 GRIDS 加第五格（**create 走本口新开那条条目级端点**、`id_key=entry_id`）后逐格三态真路由实测 **5 格全绿**。⚠️ 两侧封条**同日反向改判**：`test_the_four_sealed_grids_are_exactly_the_four_the_panel_offers` 改名 `…the_five…`，那句 `- {"outline"}` 从"有意欠账"翻成"不许漏格"（两次改判的来由写进 docstring，否则下一个读码人只看见一个自洽的断言、看不见它为什么曾经相反）。N39 那条不对称的最后一环由此收平（读侧分两面 §二十七 ② 已做）。⚠️ 两条边界不许读过头：① 大纲那一格的按钮此刻**只在画布上**（只读面板仍只读，靠「画布」那枚指路）；② `adoption` 仍**只有一个交付通道** —— 内容编辑那条通路收到这一格就报错并把那枚按钮指出来（变异 `c2`/`t14` 各钉一头） |
-| 30 | **作者把大纲的展示层要成了画布/可编辑思维导图**（原话「**以灵活的画布或者类似可编辑的思维导图形式展示……是用可视化形式展示我们的大纲结构，而不是用大纲适配可视化**」） | 画布上的坐标与折叠态、连线的方向、事件落卷的归属线 —— 这些**展示层投影**与 `outline.json` 本体谁跟谁走；面板那块版面（docked 320–760px） | 🟦 | **§二十八 落地：按作者那份四模块方案纯手写，零图库依赖**。分层落点（17 只文件 = 15 只实现 + 2 只化身测试）—— 视图层 5 只（`OutlineCanvas.tsx`／`CanvasNode.tsx`／`CanvasToolbar.tsx`／`EdgeLayer.tsx`／`editableText.ts`，**全场只有一处 `transform:`** 套在容器上、节点坐标一动不动）/ 引擎层 5 只纯函数（`viewportMath`·`dragMath`·`canvasLayout`·`viewportCull`·`canvasShortcuts`）/ 数据层 5 只（`canvasStore`·`canvasCommands`·`projection`·`viewStorage`·types，唯一真值；视图层一个动作都不许直接改状态）。⚠️ 上一格列的那几处"会被可视化倒逼本体"的地方全部**顺本体**改写：连线画的是**相邻链（实线）+ 归属（虚线）**、没有父子边，故 `Tab` 从"新建子章节"改成「**在这条之后插一条**」；双击编辑的是**那一格**（事件 `happen`／卷 `name` —— 本体刻意没有 `title`）；拖到另一条横道 = 改 `in_volumes` **标签**；自动布局**自写**（不引 dagre，它是分层有向图布局器、输入正是"节点 + 父子边"）。②那条硬约束兑现：坐标/折叠/缩放**只进 localStorage**，而写侧 `_reject_invented` 把这类键**当场拒**并在文案里点名"展示层的东西不属于这份文件"（判据 + 变异 `c1`/`c14`/`c15`/`t16`）；③那条版面岔路先定成**主区视图**，同日由作者改口成**弹窗**（`currentView` 里那一档整条撤干净、旧容器文件删掉，画布由大纲面板那枚「画布」按钮开成一扇盖在正文上的窗 —— 见 §二十九）；那块 docked 只读面板始终不动，只多一枚指路；④那三个缺口一起补（条目级 `POST /api/outline/entry`、编辑态 store、`in_volumes` → 卷名由画布现映射而名字不当事实存）。读数：后端 **`2256 passed`**、`test:canvas` **47** + `test:lib` **221**、`tsc` **0 error**、变异 **41/41 全杀**（详 §二十八 ⑤⑥⑦）。**同日续口 §二十九**（作者把版面改口成弹窗）之后这批读数抬到 后端 **`2258`** / `test:canvas` **48** / 变异 **48/48**，落点句里"主区视图"那一半已过期 —— 以 §二十九 为准。⚠️ **本口没做**：并发合并（撞陈旧副本只端后端原话）、边的视口裁剪、批量归属、面板与画布两份视图合并 |
+| 29 | **agent 能为大纲建条目了，而作者在这一格上没有批掉它的按钮**：面板画得出「待批」那一枚、也说得出"另有 N 条还没打标"，偏偏点不动 —— 而大纲的待批条目在模型眼里根本不存在 | 作者会不会以为自己"已经在面板上看到并默认接受了"那几条 agent 的大纲建议；常驻段那句申报有没有对应可点的动作 | 🟦 | **§二十八 ④ 随画布一起结**：`lib/entryAdoption.ts` 的 `BibleGrid` 四格→**五格**，画布节点卡接**同一枚** `AdoptionFlipButton`（三态判据与措辞仍只有一个家）；后端那条路本就通用 —— `find_adoption_entry` 走 `iter_adoption_entries`，`OutlineEvent`/`VolumePlan` 都带 `id` 与那一格，所以缺的从来只是界面上那一枚。`test_frontend_bible_routes.py` 的 GRIDS 加第五格（**create 走本口新开那条条目级端点**、`id_key=entry_id`）后逐格三态真路由实测 **5 格全绿**。⚠️ 两侧封条**同日反向改判**：`test_the_four_sealed_grids_are_exactly_the_four_the_panel_offers` 改名 `…the_five…`，那句 `- {"outline"}` 从"有意欠账"翻成"不许漏格"（两次改判的来由写进 docstring，否则下一个读码人只看见一个自洽的断言、看不见它为什么曾经相反）。N39 那条不对称的最后一环由此收平（读侧分两面 §二十七 ② 已做）。⚠️ 两条边界不许读过头：① 大纲那一格的按钮此刻**只在画布上**（只读面板仍只读，靠「画布」那枚指路）；② `adoption` 仍**只有一个交付通道** —— 内容编辑那条通路收到这一格就报错并把那枚按钮指出来（变异 `c2`/`t14` 各钉一头）。⚠️ **同日 §三十 换过一次接法**：那一枚按钮从"长在画布节点卡里"搬成**画布的一个插槽**（`OutlineCanvasAdoption.tsx` 在项目侧实现，`canvas/` 从此不认识采纳态）—— 两条边界一字未改，而"只有一个家"这条**更硬**了：组件连那一格叫什么都不知道，不可能顺手把它混进内容补丁。 |
+| 30 | **作者把大纲的展示层要成了画布/可编辑思维导图**（原话「**以灵活的画布或者类似可编辑的思维导图形式展示……是用可视化形式展示我们的大纲结构，而不是用大纲适配可视化**」） | 画布上的坐标与折叠态、连线的方向、事件落卷的归属线 —— 这些**展示层投影**与 `outline.json` 本体谁跟谁走；面板那块版面（docked 320–760px） | 🟦 | **§二十八 落地：按作者那份四模块方案纯手写，零图库依赖**。分层落点（17 只文件 = 15 只实现 + 2 只化身测试）—— 视图层 5 只（`OutlineCanvas.tsx`／`CanvasNode.tsx`／`CanvasToolbar.tsx`／`EdgeLayer.tsx`／`editableText.ts`，**全场只有一处 `transform:`** 套在容器上、节点坐标一动不动）/ 引擎层 5 只纯函数（`viewportMath`·`dragMath`·`canvasLayout`·`viewportCull`·`canvasShortcuts`）/ 数据层 5 只（`canvasStore`·`canvasCommands`·`projection`·`viewStorage`·types，唯一真值；视图层一个动作都不许直接改状态）。⚠️ 上一格列的那几处"会被可视化倒逼本体"的地方全部**顺本体**改写：连线画的是**相邻链（实线）+ 归属（虚线）**、没有父子边，故 `Tab` 从"新建子章节"改成「**在这条之后插一条**」；双击编辑的是**那一格**（事件 `happen`／卷 `name` —— 本体刻意没有 `title`）；拖到另一条横道 = 改 `in_volumes` **标签**；自动布局**自写**（不引 dagre，它是分层有向图布局器、输入正是"节点 + 父子边"）。②那条硬约束兑现：坐标/折叠/缩放**只进 localStorage**，而写侧 `_reject_invented` 把这类键**当场拒**并在文案里点名"展示层的东西不属于这份文件"（判据 + 变异 `c1`/`c14`/`c15`/`t16`）；③那条版面岔路先定成**主区视图**，同日由作者改口成**弹窗**（`currentView` 里那一档整条撤干净、旧容器文件删掉，画布由大纲面板那枚「画布」按钮开成一扇盖在正文上的窗 —— 见 §二十九）；那块 docked 只读面板始终不动，只多一枚指路；④那三个缺口一起补（条目级 `POST /api/outline/entry`、编辑态 store、`in_volumes` → 卷名由画布现映射而名字不当事实存）。读数：后端 **`2256 passed`**、`test:canvas` **47** + `test:lib` **221**、`tsc` **0 error**、变异 **41/41 全杀**（详 §二十八 ⑤⑥⑦）。**同日续口 §二十九**（作者把版面改口成弹窗）之后这批读数抬到 后端 **`2258`** / `test:canvas` **48** / 变异 **48/48**。**同日第三口 §三十「组件化」**把 `canvas/` 做成零项目 import 的自包含组件（17 只文件 → **33 只**：`engine/ store/ nodes/ chrome/ hooks/ styles/` + 根 7；自带 370 行 CSS + `--oc-*`；adoption 抽成插槽、本体的词全部搬进 `outlineCanvasBridge.ts`；视图态落点搬到项目侧 `canvasViewStorage.ts`），读数抬到 后端 **`2263`** / `test:canvas` **75** / `test:lib` 221。**同日第四口 §三十一「版面第三次改口」**按作者「**我预期应该是以一个新窗口来展示大纲画布**」把弹窗整条撤掉（`OutlineCanvasDialog.tsx` **删文件**），画布住进一只真的 `BrowserWindow`（`canvasWindows` 一书一窗、`main.tsx` 按 hash 分叉、这扇窗**不挂 `App` 也不认领作品归属**），读数终盘：后端 **`2264`** / `test:canvas` **75** / `test:lib` **227** / 变异 **70/70**（被保护对象 34 → **45** 只）。⇒ 落点句里"主区视图"与"弹窗"**两半都已过期，以 §三十一 为准**；这一格今天只有一条通路：大纲面板那枚「画布」开一只独立窗口。⚠️ **本口没做**：并发合并（撞陈旧副本只端后端原话）、边的视口裁剪、批量归属、面板与画布两份视图合并；另两笔新账 —— `canvas/` 还**没有自己的 `package.json`**（作者定的是"先留在组件目录做到零 import"，发版那步照约没动），以及 `.dark .oc-root` 那段接法今天**恒不生效**（全仓没有切 `.dark` class 的代码）。 |
 
 第 9、12 两条合起来是本台账最难看的一格：**改坏了没人重算，想退回去也没有门。**
 第 18 格与第 9 格是**一对**，别把它们读成同一件事的两种说法：**"写得进去"与"写进去之后谁跟着算"是两条**，
 第 1 刀只收了前一条。第 18 格与第 20 格也是**一对**：前者给的是"agent 能写"，后者给的是
 "它写的东西不算作者定的" —— 少了后一条，前一条就是把冒充作者的通道开到了条目级。
 
-计数一句说清，别在别处再抄一份（**含 §十～§二十九 落地后的状态，2026-11-03**）：
+计数一句说清，别在别处再抄一份（**含 §十～§三十一 落地后的状态，2026-11-03**）：
 **32 格 = 🟦 26 + 🟥 4 + ⬛ 2**（合计「没有方案」 **6** 格；盘点当日施工前是 14 格 = 6/6/2，
 第 5、6 格由 🟥 转 🟦，另新增 8b、15、16、17、18、19、20、21、22、23、24、25、26、6b、27、28、29、30 十八格）。
 ⚠️ 这四个数（32/26/4/2）是**用脚本从表里数出来的**（复现第 9 条给了形状），不是手改的。
@@ -2905,6 +2907,188 @@ outline.json  2353 字节 / version 2.0.0 / events 3 条 + volumes 1 卷
 
 ---
 
+## 三十、画布那一口·续「组件化：把这块画布从项目里摘出来」施工回执（2026-11-03）
+
+### ① 作者的原话与四条定形
+
+> 「**继续，以antd的标准重构或者改造我们的大纲画布组件，画布中的子功能可以使情况抽离子组件，
+> 确保其可扩展性和可维护性可复用性。后续我们可能要开源该组件，项目中以组件形式调用，
+> 功能要和项目解耦**」
+
+上一口末尾那条边界（§二十九 ④：8 条 `@/` import 指向 5 个项目模块、字段名与措辞长在组件里）
+就是这一口的射程。四个岔路各会把代码长成不同样子，作者四条全选推荐项：
+
+| 岔路 | 选定 | 落出来的形状 |
+| --- | --- | --- |
+| "以 antd 的标准"是什么意思 | **借它的工程标准，不装它** | API 形状学 antd（受控/非受控两轨、`classNames` 分槽、插槽、token、点号式子组件），依赖仍是 Tailwind + Radix，**不新增 `antd` 这个包** |
+| 开源形态 | **先留在组件目录，做到零项目 import** | 不搬 monorepo、不发 npm —— 只把"整目录拷走 + 加一份 package.json"这一步的前置条件做齐 |
+| 样式 | **组件自带一份 CSS + `--oc-*` 变量** | 不再骑 `text-ink-*` / `border-line-*` / `dark:` 那些本仓类名（换一个工程就画成一片透明） |
+| 第 29 格那枚按钮 | **抽成插槽，项目侧传入按钮** | `adoption` 整件东西搬出 `canvas/` |
+
+### ② 落法（分层从"三个词"变成"六个目录"）
+
+`canvas/` 现跑 **33 只文件 = 31 只实现 + 2 只化身测试**（上一口是 17 只）：根 7
+（`index.ts` 唯一公共出口 + `types` / `props` / `messages` / `OutlineCanvas.tsx` + 2 只测试）、
+`engine/` 6（纯函数：视口矩阵、拖拽换算、自动布局、裁切、键位、contenteditable）、
+`store/` 3（Store、命令、**视图态的形状守卫**）、`nodes/` 3（`NodeCard` / `NodeHeader` / `NodeField`）、
+`chrome/` 6（工具条、选区条、下落横幅、连线层、横道层、提示条）、`hooks/` 7、`styles/` 1（370 行）。
+
+四条边界各钉一条**双向**判据（只钉一侧，扫描根写错就会"通过"）：
+
+1. **组件不认识本体**：内部只有两个角色名 `sequence` / `lane`；`CanvasNodeData.payload` 是**黑盒**
+   （组件一个字段都不读，整片交给插槽）。列名、中文名、`headline`、`tagField`、`collection`、
+   `noun`、`unit` 全部由调用方那份 `CanvasSchema` 交进来 ⇒ `canvas/` 里
+   `happen` / `in_volumes` / `adoption` / `events` / `volumes` **一个都不许出现**（现跑零命中）。
+2. **本体的词只许长在胶水里**：新文件 `outlineCanvasBridge.ts`（读数 ↔ 形状、补丁 ↔ 请求体、
+   回执 ↔ 形状、那套措辞）—— 判据逐文件点名它**必须**说出 `happen` / `in_volumes` / `adoption` /
+   `headline`，否则第 1 条就是在空转。
+3. **组件不碰任何存储**：`localStorage` / `fetch` / `writeFileSync` 在 `canvas/` 里判为违规；
+   视图态只经 `onViewStateChange` 报出去，落点在项目侧 `canvasViewStorage.ts`（按作品分键）。
+   **形状守卫留在组件**（它知道这三格长什么样）⇒ 形状归组件、落点归调用方。
+4. **项目侧只许走公共出口**：值 import 必须指向 `canvas/index.ts`。豁免**一条并写理由**：
+   `canvasViewStorage.ts` 直接从 `canvas/store/viewState.ts` 取那两只纯函数 —— 走 `index.ts`
+   就得在 node 侧加载 `.tsx` 与 `.css`，而 `--experimental-strip-types` 两样都不处理，
+   一族判据当场跑不动（这一条本口真踩过，见 ③）。
+
+公共 API 的形状（`props.ts`）：`data` + 一条 `onPatch` + 视图态两轨（`viewState` 受控 /
+`defaultViewState` 非受控 / `onViewStateChange`）+ `readOnly` + `classNames`（**7 个槽，
+每一槽都在根组件真接上了** —— 列了没接的槽就是一个骗人的 prop）+ `messages` + 五个插槽
+（`renderNodeBadge` / `renderNodeActions` / `renderNodeStatus` / `renderToolbarExtra` /
+`renderHeader`）+ `newLaneFields` + `ariaLabel` + `onRequestClose`（**没接就不把 Esc 认成 close**：
+否则使用者拿到的是一个"按了没反应"的键，那比这个键不存在更难查）。
+
+### ③ 四处抓在我自己身上
+
+- **node 跑不动公共出口**：`index.ts` 一 import 那份 CSS、一转出 `.tsx`，`--experimental-strip-types`
+  就把整族化身测试判为不可运行。⇒ CSS 交给根组件自己带（副作用 import 写在 `OutlineCanvas.tsx`），
+  而落点那只文件直取守卫文件（并把这条豁免**写进判据旁边**而不是悄悄豁免）。
+  后来为同一只原因把路由常量另拆成一只**零 import** 的 `lib/outlineCanvasRoute.ts`。
+- **裸词封条差点造出假红**：`ONTOLOGY_BARE` 第一版含 `events` / `outline` —— 前者撞 DOM 的
+  `KeyboardEvent`、后者撞组件自己的名字 `OutlineCanvas`。假红会把封条磨成噪音，故剔除并写进注释。
+- **我自己写红了三条判据**（锚点与实现不符）：胶水点名 `'source'`/`'pending'` 的方式是
+  `payload: { source: null }` 而不是字面量 ⇒ 改逐文件 `\b` 词边界；CSS 锚点写成 `from './styles/…'`
+  而实际是副作用 import；豁免集合用了全路径而正则只捕到 `'store/viewState.ts'`。
+- **`useViewStateSink` 第一版把 flush 写进防抖那条 effect 的 cleanup** ⇒ 每次视图变化都立刻报一次，
+  那条 400ms 防抖形同不存在。拆成两条 effect：防抖那条**不发事件**，卸载那条才追报。
+
+### ④ 读数（本口）
+
+`npm run test:canvas` **75 passed**（引擎 20 + 数据层 32 + 胶水 15 + 落点 8，夹具换成通用形状
+`rows/groups`·`what/why/next`，组件测试里从此没有大纲词汇）、`test:lib` **221**、
+`tsc --noEmit` **0 error**、`eslint src/components/outline` **0 error**、
+后端 `test_outline_canvas.py` **16 passed**、后端全量 **2263 passed**（2258 → +5）。
+`canvas/` 目录里 `@/` import **0 条**（现跑 `grep -rn "from '@/"` 计数），本体字面量 **0 处**。
+
+---
+
+## 三十一、画布那一口·续「版面第三次改口：弹窗 → 独立窗口」施工回执（2026-11-03）
+
+### ① 作者的原话与四条定形
+
+> 「**继续，画布的弹窗形式我预期应该是以一个新窗口来展示大纲画布。
+> 这样才有更大更灵活的空间编辑大纲画布**」
+
+这是同一块版面在**同一天里第三次改口**（主区视图 §二十八 → 弹窗 §二十九 → 独立窗口）。
+三次都记着，因为每一次都是整条撤旧路，而"留着旧通路才是那格债"。四条定形全选推荐项：
+
+| 岔路 | 选定 | 为什么另一头不行 |
+| --- | --- | --- |
+| "新窗口"是哪种 | **真·独立窗口（Electron `BrowserWindow`）** | "应用内全屏层"盖住的还是那扇 1400×900 的正文窗 —— 而作者要的"更大"其实是**这扇窗可以拖到另一块屏、可以最大化、可以与正文并排** |
+| 一书允许的画布窗数 | **只允许一只，再点把已有的调到前台** | 两只画布 = 同一份大纲两份本地副本，各自逐条落盘会互相覆盖而后写那条赢；照 `editorWindows` 那条既有规矩 |
+| 旧弹窗入口 | **整条撤，只留窗口这一条通路** | `OutlineCanvasDialog.tsx` **删文件**，不留第二条通路（照上一口删 `pages/OutlineCanvasPage.tsx` 的先例） |
+| 窗口里装什么 | **只带画布 + 一窄条头部** | 头部四样：书名、那段说明、重新读取、收起；那三句真话留在项目侧 |
+
+### ② 那条跨进程的边怎么接（每一环都有判据）
+
+面板 `onClick={onOpenCanvas}` → `App.tsx` `openOutlineCanvasForWork(...)` →
+`lib/outlineCanvasWindow.ts` `bridge?.openOutlineCanvasWindow` → `preload.js`
+`ipcRenderer.invoke('open-outline-canvas-window')` → `main.js` `canvasWindows` 一书一窗 +
+`createWindow(hash, title, workId, 'canvas')`（1600×1000 / min 1100×700）→
+`#/outline-canvas?work=xxx` → `main.tsx` **加载那一次**读 hash 分叉 → `src/OutlineCanvasWindow.tsx`
+→ `canvas/index.ts` 的 `OutlineCanvas`。
+
+三条刻意的设计：
+
+1. **画布窗口不挂 `App`**：挂了就有第二套启动副作用（水合、正文 autosave、右侧面板、
+   `window:set-work`），"这本书归哪个窗口"会被问两次。分叉放在 `main.tsx` 而不是 `App` 内部，
+   因为 `App` 里那些是 hooks，挂载之后再决定"这次不跑"已经晚了。
+2. **画布窗口不认领作品归属、不调 `/api/project/open`**：它只要那本书的**路径**
+   （大纲那两条端点都收显式 `project_path`）。顺手"打开"一次就把后端的当前作品换了，
+   而正文窗口可能正在写另一本书 —— 这条由判据钉住"窗口文件里不许出现
+   `loadWorkByPath` / `loadWorkById` / `setWindowWork` / `/api/project/open`"。
+3. **浏览器兜底用 `window.open` 而不是改 `location.hash`**：分叉只在加载那一次读 hash，
+   原地改它不会重新分叉（那扇窗会停在编辑台上，且不报错）。
+
+Esc 的归属随版面一起变：容器那一头**不再自己听任何键**（`onEscapeKeyDown` /
+`addEventListener('keydown'` / `onKeyDown={` 三种写法在窗口文件里一律禁），
+只提供 `onRequestClose={() => closeCanvasWindow()}` 那一个动作 —— 一次按键只能有一个主人，
+而"谁在最上面谁收这次 Esc"这件事从此全部落在 `canvas/hooks/useCanvasKeys.ts` 一处。
+
+撤销栈的边界要说实话：**窗一关，Store 随之卸载，⌘Z 撤不到关窗之前的动作**。内容不丢
+（每次编辑逐条落盘），坐标也不丢（视图态在卸载那一下追报一次）。这一句写在窗口头部，
+不写成"撤销无限"。
+
+### ③ 变异这一轮抓到的六处（全都归因清楚，不混成一件事）
+
+第一跑 **61/70**，九组没杀掉。逐组分辨"尺子有洞 / 期望开多了 / 变异不成立 / 尺子没在射程里"：
+
+- `内容通路发不出 payload 那一格`（ts）**是条空转的判据** —— 它只断言**自己那份 fixture 里手写的
+  名单**（`editable` 是从 `DATA.schema` 现取的），实现怎么改都红不了。这是契约 44 那一族的
+  **新形状**：上一口"产地现生成的读数"里产地是**后端**，这一回产地是**判据脚下的夹具**。
+  ⇒ 改成**真走一次通路**（`commitPayload` + `dispatch(updateCell)`，断发出去那一体补丁的键集），
+  变异 `t14` 立刻红。
+- `列表打完标要回写本地那一条`（ts）**认的是文本提及** —— 旧正则 `applyAdoption\(` 在
+  `onClick={() => applyAdoption(...)}` 上也绿，而语义已经翻成"点下去就先算已采纳"（门还没开就宣布开了）。
+  ⇒ 改成认**回写挂在 `onFlipped` 那一下**。这是"认动作不认文本提及"的**第四种**犯法形状
+  （前三次：注释里有就算过、类型声明里有就算过、这一口组件里别处调了一次也算过）。
+- `test_the_view_state_has_exactly_one_home` 里 `assert "normalizeViewState" in storage` 只抓到
+  **import 那一行** ⇒ 把调用换成裸 `JSON.parse` 它照样绿。改成认**调用那一次**
+  （`normalizeViewState(`）并加一条"守卫必须从组件那一只文件拿"。
+- `w16`（`lib/outlineCanvasWindow.ts` 里自己再声明一遍路由常量）**没人管** ——
+  两头各写一遍正是这一族最容易漂的形状，而漂出来的现象是"窗口开出来是编辑台外壳、且不报错"。
+  ⇒ 补一条"lib 那一头只许转导 `outlineCanvasRoute.ts`，不许 `export const CANVAS_ROUTE`"。
+- `t30` 第一跑**根本没被量到**：那条尺子住在 `src/lib/entryAdoption.test.ts`，而我的 ts runner
+  只跑画布那四只文件 ⇒ 不是尺子有洞，是**尺子不在这次的射程里**。"单侧全绿不代表另一侧有尺子"
+  这一条本口多了一个形状：**同一侧里分两套 runner 也一样会漏**。⇒ 把它纳入 `TS_TARGETS`。
+- `t22`（Store 不再 clone props 那两份表）单步变异**不成立**：今天所有命令都走
+  `list.map(node => ({ ...node, ... }))` 造新对象，共享引用也写不回 props ⇒
+  与 §二十八 里 `c9`/`t18` 同一族（"我的期望开多了"/"变异本身没落地"）。
+  ⇒ 脚本新加一档 `also` 做**两步变异**（共享引用 + 命令改成就地写），那条判据立刻红 ——
+  这才证明它不是空转。
+- 另有两条锚点没落地被硬闸当场拦下（`w3` 的 restore/focus 那段与"开作品窗口"那个 handler 同形、
+  `t22` 的构造器与 `reload()` 同形，各命中 2 次）⇒ 收窄锚点，不做出"半个变异"。
+
+终盘 **70/70 全杀**（`/tmp/c_mutations.py`，影子 `/tmp/c_full` + pristine `/tmp/c_pristine`；
+契约 42 现跑 `pgrep` 见 `50946` 一族正听 18888 ⇒ 变异只在影子）。
+⚠️ 本口顺手把影子改成**每次跑开始时从真树重新同步**（`sync_shadow()` + `seed_pristine()`）——
+上一版的影子是手工 rsync 的，组件化那一口把目录搬完之后就**静默过期**了，
+而"影子还是三天前那棵树"这种读数比没有读数更坏。
+被保护对象 34 → **45 只**，逐组核对真树指纹、全程未变。
+
+### ④ 读数（本口 + 收尾复跑）
+
+后端全量 **`2264 passed`**（组件化那一口 2263 → +1 = `test_the_canvas_window_lines_up_on_both_sides_of_the_bridge`；
+`test_outline_canvas.py` 判据函数 **9 → 15 只**、用例 **17 passed**，本口收尾补强 4 条断言而**函数数没长** ⇒
+又一次"加了几条判据"只能来自现跑，不能来自对自己改动的回忆，复现第 9 条同立场）。
+`test:canvas` **75**、`test:lib` **227**（+6 = `outlineCanvasRoute.test.ts`）、
+`tsc --noEmit` **0 error**、本口所及路径 eslint **0 error**（全仓 **138** 条 warning 未变，
+`eslint src` 现跑：`0 errors, 138 warnings`）。
+变异 **70/70**。§一 计数脚本现数 **32 格 = 🟦 26 + 🟥 4 + ⬛ 2**（两刀都没新增格，也没翻档）。
+
+### ⑤ 边界与账
+
+- **开源还差一步没做**：`canvas/` 已经零项目 import，但**还没有自己的 `package.json` / 构建配置**，
+  也没决定包名与版本策略。作者定的是"先留在组件目录做到零 import"，那一步照约没动。
+- **深色那一档今天恒不生效**：`tailwind.config.js` 是 `darkMode: ['class']`，而全仓没有 JS 切
+  `.dark` 的代码 ⇒ `index.css` 里那段 `.dark .oc-root` 接法是给"以后真接深色"留的插座，
+  现在没人插。这一句不许读成"深色已支持"。
+- **窗口那扇的并发仍不合并**：两只窗口（正文 + 画布）同开一本书时，后写那一发撞后端 409，
+  画布只把原话端出来。上一口登记的这条没变。
+- `worldToScreen` 已真出现在 `index.ts` 公共出口 ⇒ **N51 那句债结掉**（上一口写的是
+  "下一口若没真导出就得回来删掉"）。
+
+---
+
 ## 复现
 
 本文的每一格都能这样重跑（全部只读或跑在副本上）：
@@ -3229,6 +3413,67 @@ outline.json  2353 字节 / version 2.0.0 / events 3 条 + volumes 1 卷
     ⚠️ 还有一条读数纪律本口自己撞了：`2258` 我第一版**心算**成 `2261`（把"新立三条封条"当成
     "新增三个判据函数"，而其中两条是把断言并进已有函数）⇒ **"加了几条判据"这种加数只能来自现跑，
     不能来自对自己改动的回忆**（复现第 9 条同一立场，这次是我自己写错读数而不是写错脚本）。
+    ⚠️ **本条量的是"弹窗"那一版，同日已被 §三十一 换掉**（历史读数不改写，只在这儿标一句）：
+    上面 ② 那条 `grep -c "<OutlineCanvasDialog" App.tsx ⇒ 1` 与 ③ 里"容器必须不在"只对着
+    `pages/OutlineCanvasPage.tsx` 说的形状，如今 `OutlineCanvasDialog.tsx` **也**必须不在（两条旧通路）；
+    判据名 `…_and_it_is_a_dialog` 已改 `…_and_it_is_a_separate_window`；`stopPropagation` 那只锚点
+    从 `OutlineCanvas.tsx` 搬进 `canvas/hooks/useCanvasKeys.ts`。**按第 41 条那三行命令跑才是今天的。**
+40. **组件化那一口怎么复跑**（§三十）：这一刀量的不是画布画得对不对，而是**组件与项目之间那条边界**，
+    四条命令就能核对边界有没有又长回去：
+    ① `grep -rn "from '@/" frontend-electron/src/components/outline/canvas | wc -l` ⇒ **0**
+    （非 0 就是"以组件形式调用"这句话又说早了一次）；
+    ② 现跑数本体词（`backend/.venv/bin/python -m pytest tests/test_outline_canvas.py -q` 里那两条
+    **双向**判据）⇒ 必须**两条都绿**：组件目录零本体词 + 胶水逐文件**必须点名** `happen`/`in_volumes`/
+    `adoption`/`headline`。只钉一侧的话扫描根写错也会"通过"（`_canvas_sources()` 那条 `len>=20` 硬闸
+    就是拦这个的：只扫到 3 只文件时"零本体词"是空对空）；
+    ③ `grep -rn "localStorage" .../outline/canvas` ⇒ **只许出现在注释里**（现跑命中 **7** 次，逐条都在
+    "组件不碰存储"那几句说明里；判据 `_code_only` 剥注释之后是 **0** —— 又是同一个形状：**按"必须 0 次"
+    去跑裸 grep 会把一份干净的实现告成脏的**），`grep -rn "fetch(" .../outline/canvas` ⇒ **0**（现跑），
+    而项目侧**除 `*.test.ts` 之外**只有 `canvasViewStorage.ts` 一只文件在代码里有它
+    （⚠️ 那条化身测试自己也要 mock 这只存储，所以裸 `grep -l` 现跑是 **2** 只：`canvasViewStorage.ts`
+    与 `canvasViewStorage.test.ts` —— 判据的家族名单里刻意不收测试文件，这条命令得跟着收窄）
+    （落点多了就是第二个家，少了就是作者的坐标没人存 —— 那条判据两头都断言）；
+    ④ `grep -rln "text-ink-\|border-line-\|bg-white\|dark:" frontend-electron/src/components/outline/canvas/*.tsx …`
+    ⇒ **空**（样式归组件；那条豁免是"组件里零 Tailwind 类"，而不是"CSS 文件里零类名"）。
+    ⚠️ 两条 node 侧的硬约束（踩过才知道，不是先验）：`--experimental-strip-types` **既不处理 JSX 也不处理 CSS**
+    ⇒ 化身测试能 import 的那只文件必须不含这两样（所以 `index.ts` 不 import CSS、CSS 由根组件带；
+    所以 `canvasViewStorage.ts` 直取 `store/viewState.ts`；所以路由常量拆成零 import 的 `lib/outlineCanvasRoute.ts`）。
+    ⇒ **凡"判据跑得动"这件事依赖被读文件的形状，那个依赖就得写进判据旁边**，否则下一个搬目录的人会把它
+    当成一条随机失败的测试删掉。
+    ⚠️ 假红这一族也要当场数：`ONTOLOGY_BARE` 第一版含 `events`/`outline`，`KeyboardEvent` 与 `OutlineCanvas`
+    各自撞出一处"组件认识本体"的谎 ⇒ 裸词那一档剔除这两个并写理由。**封条被假红磨过之后就不再有人信它。**
+41. **独立窗口那一口怎么复跑**（§三十一）：这一刀的尺子**跨三个进程**（主进程 `main.js`、渲染进程 `src/`、
+    桥 `preload.js`），而漂出来的现象统一是"那枚按钮按下去没反应"或"窗口开出来是编辑台外壳"——
+    **两边都不报错**的那一类，所以只能靠逐字对账：
+    ① `grep -c "ipcMain.handle('open-outline-canvas-window'" frontend-electron/electron/main.js` ⇒ **1**，
+    `grep -c "ipcRenderer.invoke('open-outline-canvas-window'" .../preload.js` ⇒ **1**，
+    `grep -c "export const OPEN_CANVAS_IPC = 'open-outline-canvas-window'" .../lib/outlineCanvasRoute.ts` ⇒ **1**
+    （三处逐字相同；任何一处漂了就红，`test_the_canvas_window_lines_up_on_both_sides_of_the_bridge` 与
+    `outlineCanvasRoute.test.ts` 各钉一头）；
+    ② `sed -n "/'open-outline-canvas-window'/,/^})/p" .../electron/main.js | grep -c '#/outline-canvas?work='` ⇒ **1**
+    （⚠️ **必须限定在 handler 那一段里数**：整份 `main.js` 现数是 **2**，另一处在文件头那句
+    "路由是 `#/outline-canvas?work=xxx`"的注释里 —— 按"整文件 1 次"去读就是把一份干净的实现告成脏的），
+    且 `grep -c "route.canvas ? <OutlineCanvasWindow" .../src/main.tsx` ⇒ **1**
+    （主进程拼的路由必须正好是渲染进程认的那一条）；
+    ③ `sed -n "/'open-outline-canvas-window'/,/^})/p" .../electron/main.js | grep -c editorWindows` ⇒ **0**
+    （画布窗不许抢归属表）；④ `test ! -f .../components/outline/OutlineCanvasDialog.tsx` ⇒ **真**；
+    ⑤ `grep -n "loadWorkById\|setWindowWork\|/api/project/open" .../src/OutlineCanvasWindow.tsx`
+    ⇒ **只许出现在注释里**（现跑命中 1 次，就在文件头那句"也不调 `/api/project/open`"里；判据读的是
+    剥掉注释之后那份，所以这条**不能**按"必须 0 次"读—— 与第 39 条那个 `onEscapeKeyDown` 同一形状）
+    （这扇窗只读只写 `outline.json` 那一格，正文那条通路一概不参与 —— 否则正文窗口下一次报归属会收到
+    `ownedElsewhere`，而它明明一直开着那本书）。
+    ⚠️ 三条**方向相反**的射程要分清，混了就自相矛盾：容器那一头**不许**自己听键（`onEscapeKeyDown` /
+    `addEventListener('keydown'` / `onKeyDown={` 三种写法在 `OutlineCanvasWindow.tsx` 里一律禁），
+    而它**必须**把画布那句"这屏该收了"接上（`onRequestClose={() => closeCanvasWindow()}` 那一次调用）；
+    组件那一头**必须**在没接 `onRequestClose` 时**不**把 Esc 认成意图（否则使用者拿到一个静默失灵的键）。
+    ⚠️ 影子必须**每次跑开始时重新同步**（`sync_shadow()` + `seed_pristine()`）：上一版是手工 rsync 出来的，
+    §三十 把 `canvas/` 搬成分层目录之后它就**静默过期**了 —— 那种影子跑出来的"全绿"量的是一棵旧树，
+    **比没有读数更坏**（复现第 16 条"尺子读不到对象"的第三种形状：前两回是读不到，这一回是**读得到但读的是旧的**）。
+    ⚠️ "某条判据在空转"这一族本口抓到两条新的，形状不同：一条是**拿自己脚下的夹具当证据**（`payload` 那条
+    只断言 fixture 里手写的名单，实现怎么改都不红 ⇒ 契约 44 的新形状），一条是**认调用存在而不认调用挂在哪**
+    （`applyAdoption(` 挂在 `onClick` 上也算过 ⇒ 认动作不认文本提及的第四种犯法形状）。
+    ⇒ 判据写完立刻给它造一条**该红的变异**，是这一族唯一有效的自检；而**变异没红时先问变异成不成立**
+    （`t22` 单步摘 `cloneNode` 今天无害 —— 所有命令都 `map` 造新对象；两步才咬），别直接改尺子。
 
 ## 修订记录
 
@@ -3258,3 +3503,5 @@ outline.json  2353 字节 / version 2.0.0 / events 3 条 + volumes 1 卷
 | v1.21 | 2026-11-03 | **作者裁掉"两份互指权威"那件悬案 + 开出画布那一刀的射程，§二十七 加 ⑧ 节；台账新增第 30 格，计数由 31 抬到 32（🟥 5→6，「没有方案」7→8）**。⚠️ 这一口**推翻的是我 v1.19 写进代码里的一句判断**：当时现跑读到 `outline.json` 的 `readme` 说"以人读版为准"、`story_outline.md:3` 说"以这份为准，然后我会回去改 JSON"，我把这两句读成一件**未裁**的事，于是把 `decisions.py` 里"`outline.json` 才是权威的"那半句**撤了**（理由写的是"那不是事实，是未裁的决定"）；作者本口原话「**当然是json权威啊，md只是伴生产物。md不是代码逻辑需要而是给人看的**」⇒ 那半句恢复，且它现在既是事实也是裁定。⚠️ 而**落注释时现跑回读才发现一句我没料到的事**： 从前那两句"互指对方为权威"如今**只剩一句，而剩的那句正好与裁定相反** —— `story_outline.md:3` 仍写着「两份冲突时以这份为准，然后我会回去改 JSON」， 而 `outline.json` 那面**反向**的说法住在 `readme` 键里、**清盘时跟着旧形状一起没了** （现跑顶层键只剩 `version/updated_at/updated_by/events/volumes`）。 ⇒ 常驻段刚教模型"要看内容就 `read_file` 那个路径"，它翻过去读到的**头一句**就是与作者裁定相反的话。 要紧的分辨：那句**从来不是作者说的** —— §十三 考古逐条对过 `write_file` 事件，两份 md 全部由 agent 自己写就 ⇒ 它是**一句模型自铸、从没人批准过的权威声明**（`decisions.py` 里那句 "以这份为准仍是模型自铸"的考古本口复核过、成立）。改不改那份 md **本口不动手**（k9 作者才改定 "只清 JSON、这份留着"，自作主张动他文件正文正是那一口救住 4505 字符那条线该拦的事）⇒ 摊给作者。**落三处、各管一件事，不许混成一件事**：`decisions.py::bucket_of` 注释（恢复权威句 + 写明**两件正交** —— "谁权威"作者裁、"这次写入落在哪一格的账上"系统判，就算 md 权威那份手稿也**不许**冒领 `outline` 桶）、`builtin.py::foundation_section`（常驻段明说「大纲这一格的真值只住 `outline.json`，这些 md 是给人看的伴生草稿，**不是另一份大纲**」，并把上一句"确认**哪一份算他的真值**"里那半句删掉；**不碰**"算不算设定""是谁写的"两问 —— 没裁就不许替作者定）、`readiness.py::read_manuscripts` docstring（记裁定 + **自律一条不减**）。⚠️ 为什么第三处**只加注释、不减判据**：裁定答的是"**读回来以谁为准**"，不是"**这份文件是什么**" —— 而 `test_enumerating_manuscripts_never_reads_their_contents`（只 `stat` 不读全文）恰好是作者这句「md 不是代码逻辑需要」的**代码化**，裁定**加强**它而不是松动它；`test_a_manuscript_never_borrows_an_asset_bucket` 同理一字未动。新判据 `test_readiness.py::test_the_resident_section_says_json_is_the_outline_authority`（夹具刻意复刻**作者此刻的盘**：`outline.json` 空形状 + 一份**有字**的 `story_outline.md` ⇒ 这是那句裁定非说不可的场景，不是"两边都有"的和稀泥场景；并反向断言句面里不许出现「作者已写的设定」「作者的设定资产」「地基第五格」「这就是作者的大纲」「作者亲手写的手稿」五句）。盘上现量（`/tmp/p_probe_resident.py`，只读）：常驻段 **1017 字符**；`outline.json` 2353 字节 / `events` 3 条 + `volumes` 1 卷，**全部 `source=agent`、`adoption=pending`** —— 两件事同时成立：① **五格口径被 agent 照做了**（果/递分格、零编造键）；② **第 29 格从"理论缺口"变成"当场卡住"**（面板看得见徽标、点不动；三条事件的 `hook`/`cause`/`in_volumes` **全空**，正是没有那一枚按钮的下游后果）。⚠️ **这一格是现跑读盘抓出来的，不是推理出来的**：v1.20 我只在文档里写"agent 能写了"，没去读盘上今天真长出了什么 —— 本口一读才发现它已经写进去了 4 条。作者第二条决定「**展示层面我想要让其以灵活的画布或者类似可编辑的思维导图形式展示……而不是用大纲适配可视化**」开的是**新的一刀，本口不动工**，只交勘察：`reactflow` 的平铺 `nodes[]+edges[]` 与本体 `events[]+in_volumes[]`（0/1/N 卷）**同构** ⇒ 唯一不必拍扁本体的引擎；`MarkmapView`+`MindMapNode`（`children?` 物理单父、且先把数据拍成 markdown 标题层级）、G6 `combo`（单值字段）、`tree` 布局（BFS visited 吃多边）三者都会**反过来逼本体变形** ⇒ 作者那句硬约束直接否掉。三条前置事实：展示层投影（坐标/折叠态）**不许写进 `outline.json`**（那是"把投影当事实存"，N46 同族；且它不会静默 —— `extra='allow'` 照收、下次 `GET /api/outline` 进 `unknown_keys`、`render_for_prompt` 当场对模型念"另有 N 处内容系统里没有格子放"）；版面 docked 实测 320–760px 装不下画布（两条出路：`MODAL_TOOLS`+`App.tsx` switch，或 `OutlineDetail` 的 `currentView` 主区先例）；三个缺口 = 条目级写路由（上一口**有意**没铺）/ 编辑态 store / `in_volumes` 存的是卷 id 不是可读名。⇒ 台账第 30 格 🟥。读数：本口**只改注释与常驻段文案 + 加 1 条判据**，`test_readiness.py` 局部 **78 passed**（含既有全部自律）、§一 计数脚本现数 **32 格 = 🟦 24 + 🟥 6 + ⬛ 2**。⚠️ 落文档时**同一处编辑连错两次**：第一次 SearchReplace 把「### ⑦」标题整个替换成 ⑧，第二次还原标题却把 ⑧ 的内容一并删掉 ⇒ 本口 ⑧ 节的正文是**回读文件时发现引用悬空**才重写的（与 v1.20 那两处"删端点留下半个实现"同族：**改完不回读自己写出来的东西**，这次落在 md 上）。**下一口等作者定形**：画布那一刀的射程、版面岔路、坐标落点、要不要顺带结掉第 29 格那枚按钮 | 
 | v1.22 | 2026-11-03 | **大纲那一格第三口「画布」落地，加 §二十八；§一 第 29、30 两格由 🟥 翻 🟦（计数脚本现数 `32 格 = 🟦 26 + 🟥 4 + ⬛ 2`，「没有方案」8→6、格数一格没多），复现补第 38 条**。作者给的**不是需求而是一份成形技术方案**（分层模型 + 铁律 + 四大模块 + 五条网文向优化），并先问"能不能支持当前的大纲方案"；答复是**能** —— 他那条"视图层只把 Store 画出来、所有操作先派发 Store"与本仓"一条事实一个家"是同一条规矩，§二十七 ⑧ 那条"展示层投影不许进 `outline.json`"在分层里根本不必另立防线（视图层碰不到本体）。但方案里**四条是按思维导图的默认形状写的**，照搬就会反过来改本体（正是他那句"不用大纲适配可视化"反过来读的样子）：`Tab` 新建**子章节** → 队列里**在这条之后插一条**（本体无父子）、**不引 dagre**（它是分层有向图布局器、输入正是"节点 + 父子边"）而自写 `canvasLayout`、"频繁**改标题**" → 编辑**那一格**（事件 `happen`／卷 `name`，本体**刻意没有 `title`**）、拖到另一条横道 → 改 `in_volumes` **标签**。其余五条（容器矩阵 Pan/Zoom、`dragTo` 除 `scale`、SVG 垫底、命令模式 + 不可变快照、`contenteditable` 失焦同步、视口外卸载）**原样落地**。三个岔路当场选定：写侧**开条目级 PATCH** / 版面**主区视图** / 第 29 格**一起结**。落点：后端新产地 `world_bible/outline_edit.py`（作者面四种动作；与 `fill.py` 是**相反的两套覆盖规则 + 相同的一条自律** —— 发明键两边都当场拒，系统字段作者面**报错并指路**）+ `POST /api/outline/entry`，前端 `components/outline/canvas/` **17 只文件 = 15 只实现（视图 5／引擎 5／数据 5）+ 2 只化身测试**三层 + `pages/OutlineCanvasPage.tsx`。⚠️ 三处抓到的是**我自己**：① **实现真 bug** —— 删卷摘标签那段扫的是刚 `pop` 完的 `volumes` 而不是 `events`（标签长在事件身上），判据当场红，变异 `c5` 如今专门验它；② **自家封条抓新代码** —— 「判 `pending` 只有一个家」红在我刚写的 `CanvasNode.tsx`（组件里做了 `approved`/`pending` 收窄），修法是**把收窄移进数据层** `Store.setAdoption` 而不是给它加豁免；③ **没被测过的路径不是不存在的路径** —— 第五格第一次走出 `detail=None` 那条分支，把存量判据 `test_a_frontend_route_the_seal_pins…` 崩在全量里（四格时代从来没有 `None` 这一头 ⇒ 补 `continue` 并把教训写进注释）。变异 **40 组**第一跑 **37/40**，三条"没杀掉"**归因完全不同**、混成一种就会把脚本的错算成代码的错：`t19` 是**我的尺子有洞**（那条只断"撤销后 `scale` 不变"，在"视角也压栈 + 其后还有一条折叠命令"的栈顶顺序下**恒真** ⇒ 补 `assert.equal(s.canUndo(), false)` 才是骨头）、`c9` 是**我的期望开多了**（点的第二条钉的是"标签认 id 不认卷名"、与"id 能不能写"不是同一件事 ⇒ 换成真会红的 `test_the_backend_names_new_entries_and_the_canvas_cannot`，复跑两条全红）、`t18` 是**变异本身没落地**（锚点抄成了 Python 那只文件的原文、命中 0 次 ⇒ 换成 `canvasCommands.ts` 里 `create` 的 `patchFor` 那一行，**不做出"半个变异"**）；复跑 **40/40 全杀**，被保护 31 只对象**逐组核对真树指纹、全程未变**；⚠️ 而**回读自己写的第 ③ 张表时才发现**「快照不抄视图态」那一句只有注释、**一条判据都没有** ⇒ 补判据 + 补变异 `t21`（顺序必须是**先改字→再拖节点→才 ⌘Z**，反过来摆时快照里已带着新坐标，那种判据与没有等价），终盘 **41/41 全杀**。读数：后端全量 **`2256 passed`**（2226 → +30 = 新判据 29 条 + 第五格参数化那 1 条）、`npm run test:canvas` **47 passed**（引擎 19 + 数据层 28）、`test:lib` **221 passed**、`tsc --noEmit` **0 error**、本口新文件 eslint **0 error**（全仓 **138** 条 warning 全在既有行、非本口新增，比 v1.16 记的 145 少 7）。两侧封条**同日反向改判**（四格 → 五格）并把两次改判的来由写进 docstring。**本口没做**：并发合并、边的视口裁剪、批量归属、面板与画布两份视图合并。⚠️ **N49 摊给作者之后他当场选定**：`story_outline.md:3` 那句「以这份为准，然后我会回去改 JSON」由**他自己改掉那一行** ⇒ 系统侧不加闸、本口不动他的文件（详 §二十八 ⑧）。`ARCHITECTURE.md` 同步 **v2.37 / N50**，`harness-alignment.md` 补第四口方法论，`data-sources.md` **v5.0**（大纲多一条条目级写路 + 视图态住 localStorage 永不进盘）。 |
 | v1.23 | 2026-11-03 | **画布那一口·续：作者把版面改口成弹窗，加 §二十九；台账第 30 格落点句里"主区视图"那一半就地作废**。作者原话「**画布使用弹窗形式，这样方便用户操作**」—— 主区那一版（上一口按他当场选定做的）要把人从正文里整个搬走，而改大纲的人八成正写着那一章。落法四条：① **旧通路整条撤**（`currentView` 里 `'outline-canvas'` 那一档从类型与三处签名删干净、`pages/OutlineCanvasPage.tsx` **删文件**、面板那枚按钮改走注入进来的 `onOpenCanvas`）；② **Esc 只有一个主人**（打字中只退编辑、没打字才收窗 —— Radix 在 `document` 上听 Esc 而那一格的提交只发生在 `onBlur`、卸载不补发，故 `blur` 那一段必须 `stopPropagation`；反向也钉：容器不许把 Radix 的 Esc 整个拦掉，否则焦点在窗本身时那扇窗关不掉）；③ **卸载那一下追写视图态**（那条 400ms 防抖是为"别每帧写"设的，而弹窗说收就收 ⇒ 不追写就等于丢掉作者最后摆的位置）；④ **点遮罩不关**（一块能摆 2000 条节点的编辑面，误点收窗太贵）。⚠️ 两处抓在我自己身上：**一条刚写的判据是恒真的** —— `test_the_panel_promises_nothing_it_cannot_do` 我先写成 `assert "onOpenCanvas" in src`，而那字样在 **props 类型声明**里天然就在 ⇒ 把 `onClick` 换成别的方法照样绿；是变异 `c19`（锚点因改版面命中 0 次，先把锚点跟上新形状）与 `c24` 逼出来的，改成匹配 `onClick=\{onOpenCanvas\}` 那一次接线 ⇒ 「认动作不认文本提及」这条立场的**第三种**犯法形状（前两次：注释里有就算过、文件里出现过同名方法就算过）。**又一处半个实现**：`onPointerUp` 里躺着 `const inView = worldToScreen(...)` + `void inView`（算出来扔掉，判据与 eslint 都不告），删之；`worldToScreen` 因此只剩测试在读，本口不删这只纯函数的理由写在 §二十九 ②（下一口组件化要把它放进公共出口 —— 嵌入方叠浮层必须会世界↔屏幕换算），**若那一口没真导出就得回来删掉**。新立判据 2 条（`test_the_canvas_has_exactly_one_entry_and_it_is_a_dialog` / `test_the_escape_belongs_to_the_canvas_while_typing`）+ 改判 2 条（读者从页面换成弹窗容器；视图态那只封条多扫弹窗一层）+ 变异新增 `c22`–`c28` 七组 ⇒ 终盘 **48/48 全杀**、被保护对象 31→**34** 只逐组真树指纹未变。读数：后端 **`2258 passed`**（2256+2）、`test:canvas` **48**、`test:lib` **221**、`tsc` 0 error、eslint 新文件 0 error。⚠️ **读数报错过一次并留在文档里**：这一格我第一版写的是 `2261`，那是照"新立三条封条"**心算**出来的，而其中两条是把断言并进已有判据函数（函数数没长）⇒ 现跑 `2258` 才对上；估一个读数在这一族账里等于作假。`ARCHITECTURE.md` 同步 **v2.38 / N51**，`data-sources.md` **v5.1**（画布落点从"主区视图"改口"弹窗"，落盘与存储一句没变），`harness-alignment.md` 第四口续添两条方法论。 |
+| v1.24 | 2026-11-03 | **画布那一口·续「组件化」落地，加 §三十；台账第 29 格补一句接法换过、第 30 格落点句第二次作废**。作者原话「**以antd的标准重构或者改造我们的大纲画布组件……后续我们可能要开源该组件，项目中以组件形式调用，功能要和项目解耦**」+ 四个岔路全选推荐项（**借 antd 的工程标准而不装 antd** / 先留在组件目录做到零项目 import / 组件自带 CSS + `--oc-*` / adoption 抽成插槽）。落点：`canvas/` 由 17 只文件重排成 **33 只**（根 7 + `engine/` 6 + `store/` 3 + `nodes/` 3 + `chrome/` 6 + `hooks/` 7 + `styles/` 1），公共 API 长成 antd 那一形状（`data` + 一条 `onPatch` + 视图态**受控/非受控两轨** + `readOnly` + `classNames` 七个槽**每槽真接上** + `messages` + **五个插槽** + `onRequestClose` 没接就不把 Esc 认成 close）；本体词全部搬进新文件 `outlineCanvasBridge.ts`，adoption 三零件搬进 `OutlineCanvasAdoption.tsx`，视图态落点搬进 `canvasViewStorage.ts`（**形状守卫留组件、落点归调用方**）。四条边界各钉一条**双向**判据（组件目录零本体词 ↔ 胶水必须全有点名；组件零存储/零网络；项目侧只许走 `index.ts`，**豁免一条并写理由**）。⚠️ 四处在自己身上：① `--experimental-strip-types` **既不处理 JSX 也不处理 CSS** ⇒ `index.ts` 一 import 那份 CSS 就把整族 node 化身测试判为不可运行（CSS 交给根组件、守卫从 `store/viewState.ts` 直取，同一只原因后来决定了路由常量要拆成零 import 的 `lib/outlineCanvasRoute.ts`）；② 裸词封条第一版含 `events`/`outline` ⇒ 撞 `KeyboardEvent` 与组件自己的名字，**假红会把封条磨成噪音**，剔除并写进注释；③ 我自己写红三条判据（胶水点名方式是 `payload: { source: null }` 不是字面量 ⇒ 改逐文件 `\b` 词边界；CSS 锚点写成 `from` 而实际是副作用 import；豁免用了全路径而正则只捕到 `'store/viewState.ts'`）；④ `useViewStateSink` 第一版把 flush 挂进**防抖那条 effect 的 cleanup** ⇒ 每次视图变化都立刻报一次，防抖形同不存在（拆成两条，防抖那条不发事件）。夹具同步换成通用形状（`rows`/`groups`·`what`/`why`/`next`），组件测试里从此没有一句大纲词汇。读数：`test:canvas` **47→75**（引擎 20 + 数据层 32 + 胶水 15 + 落点 8）、`test:lib` **221**、`tsc` 0 error、`eslint src/components/outline` 0 error、后端 `test_outline_canvas.py` **9→14 只判据函数**、后端全量 **`2263 passed`**（2258→+5）；`canvas/` 里 `@/` import **0 条**、本体字面量 **0 处**（现跑）。`ARCHITECTURE.md` 同步 **v2.39 / N52**。 |
+| v1.25 | 2026-11-03 | **画布那一口·续「版面第三次改口：弹窗 → 独立窗口」落地，加 §三十一；台账第 30 格落点句第三次作废**。作者原话「**继续，画布的弹窗形式我预期应该是以一个新窗口来展示大纲画布。这样才有更大更灵活的空间编辑大纲画布**」+ 四条定形全选推荐项（真·`BrowserWindow` / **一书只允许一只画布窗，再点把已有的调到前台** / 旧弹窗入口**整条撤** / 窗口里**只带画布 + 一窄条头部**）。"应用内全屏层"为什么不够：遮罩底下还是那扇 1400×900 的正文窗，而作者要的"更大"其实是**这扇窗能拖到另一块屏、能最大化、能与正文并排** —— 弹窗给不了并排，而改大纲的人八成正写着那一章。落法：`electron/main.js` 新增 **`canvasWindows` 第二张表**（与 `editorWindows` 分开；`createWindow(route, title, workId, kind)` 按 kind 进对应表、canvas 给 1600×1000 / min 1100×700、`closed` 按 `win.__kind` 从**自己那张**表移除）+ `ipcMain.handle('open-outline-canvas-window')`；`main.tsx` **加载那一次**读 hash 分叉 ⇒ 画布窗口**不挂 `App`**（挂了就有第二套启动副作用、"这本书归谁"被问两次）；`OutlineCanvasWindow.tsx` 与 `App.tsx` 平级，**不认领作品归属、不调 `/api/project/open`**（只 `listWorks()` 取路径，大纲两条端点都收显式 `project_path`）；浏览器兜底走 `window.open` 而不是改 `location.hash`（原地改 hash 不会重新分叉 ⇒ 那扇窗会停在编辑台且不报错）。`OutlineCanvasDialog.tsx` **删文件**（照上一口删 `pages/OutlineCanvasPage.tsx` 的先例，不留第二条通路）。Esc 归属随之改口：窗口那一头**不再自己听任何键**（`onEscapeKeyDown` / `addEventListener('keydown'` / `onKeyDown={` 三种写法一律禁），只交 `onRequestClose={() => closeCanvasWindow()}` 那一个动作。⚠️ 一句实话写进窗口头部：**窗一关 Store 随之卸载，⌘Z 撤不到关窗之前的动作**（内容不丢、坐标不丢，但撤销栈是这扇窗的）。⚠️ 变异第一跑 **61/70**，九组没杀掉而**归因四种不同**（混成一种就会把脚本的错算成代码的错）：**两条尺子在空转** —— `内容通路发不出 payload 那一格` 只断言**自己 fixture 里手写的名单**（契约 44 那一族的新形状：上一回"现生成的产地"是后端，这一回是**判据脚下的夹具**）⇒ 改成真走一次通路；`列表打完标要回写本地那一条` 认的是 `applyAdoption\(` 这个**调用存在**，挂在 `onClick` 上也算过 ⇒ 改成认"回写挂在 `onFlipped` 那一下"（这是「认动作不认文本提及」的**第四种**犯法形状：注释里有、类型声明里有、**同一只文件别处调了一次也算有**）；**两条尺子射程太窄** —— `normalizeViewState` 只抓到 import 那行、`w16`（lib 自己再声明一遍路由常量）**根本没人管** ⇒ 各补一条；**一条尺子不在这次的 runner 里** —— `t30` 的判据住 `src/lib/entryAdoption.test.ts` 而 ts runner 只跑画布那几只 ⇒「单侧全绿不代表另一侧有尺子」多了一个形状：**同一侧里分两套 runner 也一样会漏**；**一条变异本身不成立** —— `t22` 单步摘掉 `cloneNode` 实测无害（今天所有命令都 `map` 造新对象）⇒ 脚本新加一档 `also` 做**两步变异**（共享引用 + 命令改成就地写）才逼出红；另两条锚点命中 **2 次**被硬闸当场拦下（`w3` 与"开作品窗口"的 handler 同形、`t22` 构造器与 `reload()` 同形）。⚠️ 顺手把影子改成**每次跑开始时从真树重新同步**（上一版手工 rsync，组件化搬完目录就**静默过期**了 —— "影子还是三天前那棵树"这种读数比没有读数更坏）。读数：后端全量 **`2264 passed`**（+1 = `test_the_canvas_window_lines_up_on_both_sides_of_the_bridge`；`test_outline_canvas.py` **15 只判据函数 / 17 passed**，收尾补强 4 条断言而**函数数没长** ⇒ 又一次"加了几条只能来自现跑"）、`test:lib` **221→227**（+6 = `outlineCanvasRoute.test.ts`）、`test:canvas` **75**、`tsc` 0 error、`eslint src` **0 errors / 138 warnings**（既有状态未变）；变异一整跑 **70/70 全杀**、被保护对象 34→**45 只**逐组真树指纹未变；§一 计数脚本现数 **32 格 = 🟦 26 + 🟥 4 + ⬛ 2**（两刀都不新增格）。N51 那句债（`worldToScreen` 若没真导出就得回来删掉）**本口结掉**。仍欠两笔：`canvas/` 还**没有自己的 `package.json`**（作者定的是"先留在组件目录做到零 import"，发版那步照约没动）、`.dark .oc-root` 那段接法今天**恒不生效**（全仓没有切 `.dark` class 的代码）。`ARCHITECTURE.md` 同步 **v2.40 / N53**，`data-sources.md` **v5.2**，`harness-alignment.md` §E6 补「组件化 + 独立窗口」六条方法论，`launch-checklist.md` 补第三次改口块。 |

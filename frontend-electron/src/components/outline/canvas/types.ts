@@ -1,0 +1,175 @@
+/**
+ * 画布组件的**公共类型**（`index.ts` 原样转出去）
+ *
+ * 这一层是组件与调用方之间唯一的接缝，所以它**一个项目词汇都不许有**：
+ * 没有 `happen`、没有 `in_volumes`、没有 `pending`、没有 `events/volumes`。
+ * 那些名字一律由调用方经 `CanvasSchema` 交进来 —— 组件开源出去之后，
+ * 换一个数据源（另一套大纲、另一份 YAML、别的领域）只换 schema 与那两条读写通路。
+ *
+ * 三条线守在这里：
+ *
+ * · **内容 vs 展示**：`CanvasData` 那一半由 `onPatch` 落到调用方存的地方（本项目 = `outline.json`）；
+ *   `CanvasViewState` 那一半**永不进内容**（本项目 = localStorage）。它存**哪**是调用方的事，
+ *   组件只经 `onViewStateChange` 把这份东西报出去，自己不碰 localStorage、不碰任何存储。
+ * · **格名不写死**：格子有哪些、对作者叫什么名字，产地在 `schema`（本项目的产地是后端
+ *   `outline_view.EVENT_CELLS` / `VOLUME_CELLS`）。组件里再声明一次就是第二个家 ——
+ *   本体那天换成两条平列时，凡手抄处皆漏改，那笔账刚付过。
+ * · **`payload` 是黑盒**：调用方想在一行上带任何自己的东西（本项目带 `adoption`/`source`），
+ *   组件**一个字段都不读**，整片交给插槽。于是"这一条是谁建的、作者批没批"这种判断
+ *   全部留在项目侧，画布不知道也不需要知道。
+ */
+
+/** 两列之一的**角色名**（组件内部的稳定叫法，与调用方那两列叫什么无关）。 */
+export type CanvasColumn = 'sequence' | 'lane'
+
+/** 一次可发给调用方的动作。**四个名字是画布的能力清单**，调用方认不认由它自己判。 */
+export type CanvasPatchAction = 'create' | 'update' | 'delete' | 'move'
+
+/** 一格里对作者说话的名字。 */
+export interface CanvasCellSpec {
+  key: string
+  label: string
+}
+
+/** 一列的形状：它叫什么、收起时画哪一格、有哪些格。 */
+export interface CanvasColumnSpec {
+  /** 发补丁时 `collection` 里那个名字（本项目交 `'events'` / `'volumes'`）。 */
+  collection: string
+  /** 对作者称呼这一列的说法，能直接接在「新建 / 删掉」后面（本项目：'一条事件' / '一卷'）。 */
+  noun: string
+  /** 数它的时候那个量词（本项目：'条' / '卷'）。读数那句是 `{n} {unit}`。 */
+  unit: string
+  /** 收起时画哪一格。**由调用方点名**：组件不许知道"哪一格是必填的那一格"。 */
+  headline: string
+  /** 这一列的格子与中文名；顺序就是画出来的顺序。 */
+  cells: CanvasCellSpec[]
+  /** 队列那一条挂在横道上时，那一格在补丁里叫什么（本项目 `in_volumes`）。不声明就**不发**。 */
+  tagField?: string
+}
+
+/** 画布那**两条平列**的形状。只有这两列 —— 组件里没有父子、没有第三种。 */
+export interface CanvasSchema {
+  sequence: CanvasColumnSpec
+  lane: CanvasColumnSpec
+}
+
+/** 画布上的一行 = 盘上的那一条。 */
+export interface CanvasNodeData {
+  /** 条目身份。**编号的家在调用方**：新建时组件不许自己排。 */
+  id: string
+  /** 键 = `schema` 里声明过的那几个 `key`；值 = 那一份文本（空串就是"还没填"）。 */
+  cells: Record<string, string>
+  /** 只有 `sequence` 那列用：它挂在哪些 `lane` 的 id 上 —— 标签式，0 / 1 / N 都行。 */
+  laneIds: string[]
+  /** 调用方的私有读数（本项目放 `adoption` / `source`）。组件**不读**，只整片交给插槽。 */
+  payload?: Record<string, unknown>
+}
+
+/** 一次读数：两条平列 + 那份形状。 */
+export interface CanvasData {
+  schema: CanvasSchema
+  /** 队列 —— **数组位置就是顺序**，这里没有一个 `order` 字段。 */
+  sequence: CanvasNodeData[]
+  /** 横道那张平表（本项目 = 卷）。 */
+  lane: CanvasNodeData[]
+}
+
+/**
+ * 发给调用方的那一次写。
+ *
+ * ⚠️ 组件**不知道**它落到哪：没有 URL、没有 `PUT`、没有"整份文档"这个概念。
+ * 本项目由 `outlineCanvasBridge.ts` 转成 `POST /api/outline/entry` 那一个请求体。
+ */
+export interface CanvasPatch {
+  collection: string
+  action: CanvasPatchAction
+  /** `create` 不给（编号的家在调用方）；其余三种点名哪一条。 */
+  entry_id?: string
+  /** 只带 `schema` 声明过的那些格。 */
+  fields?: Record<string, unknown>
+  /** `create` = 插进队列第几位；`move` = 挪到第几位。 */
+  to_index?: number
+}
+
+/**
+ * 那一次写的回执：**以它为准**，组件不许自己算。
+ *
+ * `entry_id` —— 新建那条的真号（在此之前它挂一个 `tmp:` 开头的临时号）。
+ * `shifted` —— `move` 之后被挪动的那些条目的新位置（中间那几条各挪了一格，
+ * 按 pop 之前那份顺序算会差一格，所以必须照回执重排）。
+ * `node` —— 调用方想回写这一行的任何格（本项目用它带 `adoption`）。
+ */
+export interface CanvasReceipt {
+  entry_id?: string
+  index?: number | null
+  shifted?: Record<string, number>
+  node?: Partial<Omit<CanvasNodeData, 'id'>>
+}
+
+/** 视口 = 整个容器那一只矩阵（**不是**每个节点的绝对位置）。 */
+export interface CanvasViewport {
+  x: number
+  y: number
+  scale: number
+}
+
+export interface CanvasPoint {
+  x: number
+  y: number
+}
+
+/**
+ * 展示层投影。**永不进内容**。
+ * 组件在 `onViewStateChange` 里报出去，报给谁、存哪儿、什么时候读，全是调用方的事。
+ */
+export interface CanvasViewState {
+  viewport: CanvasViewport
+  positions: Record<string, CanvasPoint>
+  /** 折叠的节点（收起时只画 `schema` 点名的那一格）。 */
+  collapsed: Record<string, boolean>
+}
+
+/** 那一条可撤销的动作（命令模式）。 */
+export interface CanvasCommand {
+  /** 说得出这一条做了什么（撤销栈里没有"未知操作"这种字符串）。 */
+  readonly label: string
+  /** 内容改动才需要落盘、才算脏；纯视图动作（拖动、折叠、缩放）只在本地可撤销。 */
+  readonly content: boolean
+  /** 撤销这一次时**能不能**把它恢复原样。不能的那一种必须说得出为什么（见 `undoBlocker`）。 */
+  readonly revertible?: boolean
+  /** 新建那条的本地临时号 —— 回执回来后由 Store 记进别名表（**编号的家在调用方**）。 */
+  readonly tempId?: string
+  /** 落盘之后要把回执里的东西落地到哪一条（新建那条的真 id 在这里认回来）。 */
+  adopt?(receipt: CanvasReceipt, state: CanvasState): void
+  /** 回执到了没有 —— 没到的那一条不许撤销（撤一个不知道有没有写进盘的东西最危险）。 */
+  settled?(): boolean
+  patchFor(phase: 'apply' | 'revert'): CanvasPatch[]
+  apply(state: CanvasState): void
+  revert(state: CanvasState): void
+}
+
+/** 内容那一半（Store 与命令共用）。 */
+export interface CanvasContentState {
+  sequence: CanvasNodeData[]
+  lane: CanvasNodeData[]
+}
+
+/** Store 的全部状态：内容 + 展示层投影 + 选区。 */
+export interface CanvasState extends CanvasContentState {
+  view: CanvasViewState
+  selection: string | null
+}
+
+/**
+ * 那一次写：由调用方注入。
+ *
+ * ⚠️ 组件**不 import 任何 api 文件**：注入这一条，测试里就能塞一只假的，
+ * 而换一个后端（HTTP / 本地文件 / 内存）不动组件一根手指。
+ */
+export type WritePatch = (patch: CanvasPatch) => Promise<CanvasReceipt>
+
+/** 落盘下落（`saved` = 那句拒绝之外的"写上了"；`refused` = 必须让作者看见的那一句）。 */
+export interface CanvasNotice {
+  kind: 'saved' | 'refused'
+  text: string
+}

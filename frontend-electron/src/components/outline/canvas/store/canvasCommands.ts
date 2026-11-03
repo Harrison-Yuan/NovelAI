@@ -1,0 +1,369 @@
+/**
+ * 数据层 · 命令（命令模式 + 不可变快照，两样一起用）
+ *
+ * 铁律在这里的形状：**视图层一个动作都不许直接改状态**，它只能造一条命令交给 Store。
+ * 每条命令自带三件事：
+ * · `apply` 先把受影响的那两张表**原样抄一份**（快照），再算新状态 ——
+ *   于是 `revert` 就是"把快照放回去"，不需要为每种动作再写一条逆向逻辑（那最容易写歪）；
+ * · `content` 说这次动的是**内容**还是只动画布。只有前者才发补丁、才算脏、
+ *   才会在失败时回滚；后者（拖坐标、折叠）是展示层投影，本地可撤销、永不进内容；
+ * · `patchFor(phase)` 给出这一次要发给调用方的那几格补丁 —— 按相位算，不是命令身上挂一条固定的。
+ *
+ * ⚠️ 这里**没有一格写着调用方的字段名**。发出去的 `collection` 与 `fields` 里的键
+ * 全部取自 `CanvasSchema`（`collection` / `tagField`），措辞全部取自 `messages`。
+ * 于是同一只文件可以服务于"事件 + 卷"，也可以服务于别的两列形状 —— 换的只是那份 schema。
+ *
+ * ⚠️ 两处"撤销不回来"必须说得出为什么，而不是让 ⌘Z 静默失灵：
+ * · 新建那条**回执还没到**：撤一个不知道有没有写进去的东西，撤完界面与存储各说一套；
+ * · **删掉一条横道**：横道的编号由调用方起，撤销只能建出一条新号，而指向它的那些标签得逐条重写 ——
+ *   半吊子的"撤销"会让画布上的归属与存储里的不一致，那比不给撤销更坏。
+ * 两条都由 `undoBlocker()` 端出一句人话，工具条上看得见。
+ */
+import type {
+  CanvasColumn, CanvasCommand, CanvasNodeData, CanvasPatch, CanvasReceipt,
+  CanvasSchema, CanvasState, CanvasPoint,
+} from '../types.ts'
+import type { CanvasMessages } from '../messages.ts'
+import { t } from '../messages.ts'
+
+/** 造一条命令要的两样：那份形状 + 那套措辞。都由组件的 props 传进来。 */
+export interface CommandContext {
+  schema: CanvasSchema
+  messages?: CanvasMessages
+}
+
+/** 受影响面很小，就整片抄两张表：列表顺序与格子文本都在这里面（**不抄视图态**——
+ *  撤销一次改文字不该把用户摆好的坐标也退回上一个版本，那是两件事）。 */
+interface Snapshot {
+  sequence: CanvasNodeData[]
+  lane: CanvasNodeData[]
+}
+
+function capture(state: CanvasState): Snapshot {
+  return { sequence: [...state.sequence], lane: [...state.lane] }
+}
+
+function restore(state: CanvasState, snap: Snapshot): void {
+  state.sequence = snap.sequence
+  state.lane = snap.lane
+}
+
+const listOf = (state: CanvasState, column: CanvasColumn): CanvasNodeData[] => state[column]
+
+/** 这一列发补丁时那个 `collection` 叫什么（**产地在 schema，不在这里**）。 */
+const collectionOf = (ctx: CommandContext, column: CanvasColumn): string =>
+  ctx.schema[column].collection
+
+/** 一行"挂在哪些横道上"在补丁里那个键叫什么（同上，本项目交 `in_volumes`）。 */
+function tagFieldOf(ctx: CommandContext): string | undefined {
+  return ctx.schema.sequence.tagField
+}
+
+/** 这一列对作者叫什么（'一条事件' / '一卷'）：只进措辞，不进逻辑。 */
+const nounOf = (ctx: CommandContext, column: CanvasColumn): string => ctx.schema[column].noun
+
+/**
+ * 改一格文本。
+ *
+ * 空串是合法值：把一格清空与"这一格没填过"在存储里是同一件事。
+ * ⚠️ 这条通路**不许**顺带改 `payload`：那一格是调用方的东西（本项目里它是采纳态），
+ * 只有调用方自己那扇门能翻 —— 混进内容补丁就等于给它养出第二个家。
+ */
+export function updateCell(
+  ctx: CommandContext, column: CanvasColumn, id: string, key: string, text: string
+): CanvasCommand {
+  let snap: Snapshot | null = null
+  let previous = ''
+  const collection = collectionOf(ctx, column)
+  return {
+    label: t('cmd.updateCell', undefined, ctx.messages),
+    content: true,
+    apply(state) {
+      snap = capture(state)
+      const found = listOf(state, column).find((node) => node.id === id)
+      previous = found?.cells[key] ?? ''
+      const edit = (list: CanvasNodeData[]): CanvasNodeData[] =>
+        list.map((node) => (node.id === id ? { ...node, cells: { ...node.cells, [key]: text } } : node))
+      state.sequence = edit(state.sequence)
+      state.lane = edit(state.lane)
+    },
+    revert(state) {
+      if (snap) restore(state, snap)
+    },
+    patchFor(phase) {
+      const value = phase === 'apply' ? text : previous
+      if (phase === 'revert' && !snap) return []
+      return [{ collection, action: 'update', entry_id: id, fields: { [key]: value } }]
+    },
+  }
+}
+
+/** 改一行的归属标签（拖进/拖出某一条横道 = 改这个列表，**不是**改父子）。 */
+export function setLanes(ctx: CommandContext, id: string, laneIds: string[]): CanvasCommand {
+  let snap: Snapshot | null = null
+  let previous: string[] = []
+  const next = [...laneIds]
+  const collection = collectionOf(ctx, 'sequence')
+  const tagField = tagFieldOf(ctx)
+  return {
+    label: t('cmd.setLanes', undefined, ctx.messages),
+    content: true,
+    apply(state) {
+      snap = capture(state)
+      previous = [...(state.sequence.find((node) => node.id === id)?.laneIds ?? [])]
+      state.sequence = state.sequence.map((node) =>
+        node.id === id ? { ...node, laneIds: [...next] } : node
+      )
+    },
+    revert(state) {
+      if (snap) restore(state, snap)
+    },
+    patchFor(phase) {
+      // 没声明 `tagField` = 调用方不要这一格：标签只活在画布上，**一个字节都不发**
+      if (!tagField) return []
+      if (phase === 'revert' && !snap) return []
+      const labels = phase === 'apply' ? next : previous
+      return [{ collection, action: 'update', entry_id: id, fields: { [tagField]: labels } }]
+    },
+  }
+}
+
+/**
+ * 新建一行（两张表都行）。
+ *
+ * ⚠️ `id` 由调用方起：回执回来之前这条在本地挂一个临时号，期间不许撤销它；
+ * 它自己那一次写入在队列里排在最前，所以后面那些"指着临时号"的补丁由 Store 的别名表
+ * 换成真号才发出（**两处排号迟早排出两个同号**，编号的家只有一个）。
+ *
+ * `fields` 里只放**这份 schema 声明过的键**：没声明过的一律不发 ——
+ * 调用方多半当场拒，而拒之前我们已经在请求体里造了一个没人认的键。
+ */
+export function createNode(
+  ctx: CommandContext,
+  column: CanvasColumn,
+  tempId: string,
+  fields: Record<string, string>,
+  laneIds: string[] = [],
+  at?: number
+): CanvasCommand {
+  let real = ''
+  let index = 0
+  const createFields = { ...fields }
+  const collection = collectionOf(ctx, column)
+  const tagField = tagFieldOf(ctx)
+  const blank: CanvasNodeData = { id: tempId, cells: createFields, laneIds: [...laneIds] }
+  return {
+    label: t('cmd.create', { noun: nounOf(ctx, column) }, ctx.messages),
+    content: true,
+    tempId,
+    settled: () => !!real,
+    adopt(receipt: CanvasReceipt, state: CanvasState) {
+      real = receipt.entry_id ?? real
+      const merged = receipt.node ?? {}
+      const renamed = (list: CanvasNodeData[]): CanvasNodeData[] =>
+        list.map((node) => (node.id === tempId ? { ...node, ...merged, id: real } : node))
+      state.sequence = renamed(state.sequence)
+      state.lane = renamed(state.lane)
+      // 别的行身上如果刚挂了这个临时号（手快，新建一条横道的同时就把一行拖了进去），一起换成真号
+      if (column === 'lane') {
+        state.sequence = state.sequence.map((node) => (node.laneIds.includes(tempId)
+          ? { ...node, laneIds: node.laneIds.map((v) => (v === tempId ? real : v)) }
+          : node))
+      }
+    },
+    apply(state) {
+      const node = { ...blank, id: real || tempId }
+      index = at === undefined ? state.sequence.length : Math.max(0, Math.min(at, state.sequence.length))
+      if (column === 'sequence') {
+        state.sequence = [...state.sequence.slice(0, index), node, ...state.sequence.slice(index)]
+      } else {
+        state.lane = [...state.lane, node]
+      }
+    },
+    revert(state) {
+      const id = real || tempId
+      state.sequence = state.sequence.filter((node) => node.id !== id)
+      state.lane = state.lane.filter((node) => node.id !== id)
+    },
+    patchFor(phase) {
+      if (phase === 'apply') {
+        const fields: Record<string, unknown> = { ...createFields }
+        if (tagField && laneIds.length) fields[tagField] = [...laneIds]
+        return [{
+          collection,
+          action: 'create',
+          fields,
+          ...(at === undefined ? {} : { to_index: at }),
+        }]
+      }
+      // 撤销一次新建 = 请存储把它删掉；还没回执 ⇒ 那边没有东西可删（`undoBlocker` 那一头拦着）
+      return real ? [{ collection, action: 'delete', entry_id: real }] : []
+    },
+  }
+}
+
+/**
+ * 删一行。
+ *
+ * 队列那一列：撤销能建回来（**内容一样、编号会变** —— 那可以接受，
+ * 因为归属标签引的是**横道** id，没有任何下游东西拿队列行的 id 当外键；
+ * 这件事在本项目由后端那条 `test_nothing_downstream_uses_the_event_id_as_a_coordinate` 钉着，
+ * 它一红，这里就必须跟着变严）。
+ * 横道那一列：撤销**不**给（见文件头那条 ⚠️）。
+ */
+export function deleteNode(ctx: CommandContext, column: CanvasColumn, id: string): CanvasCommand {
+  let snap: Snapshot | null = null
+  let gone: CanvasNodeData | null = null
+  let index = -1
+  const collection = collectionOf(ctx, column)
+  const tagField = tagFieldOf(ctx)
+  return {
+    label: t('cmd.delete', { noun: nounOf(ctx, column) }, ctx.messages),
+    content: true,
+    // 删横道 = 别处那些指向它的标签得逐条重写，而新号对不上旧号 ⇒ 这一条撤销不回来
+    revertible: column !== 'lane',
+    apply(state) {
+      snap = capture(state)
+      const list = listOf(state, column)
+      index = list.findIndex((node) => node.id === id)
+      gone = index >= 0 ? list[index] : null
+      if (column === 'sequence') {
+        state.sequence = list.filter((node) => node.id !== id)
+      } else {
+        state.lane = list.filter((node) => node.id !== id)
+        // 界面上先把这些标签也摘掉，与调用方那一步同形（不是"等刷新再看"）
+        state.sequence = state.sequence.map((node) => (
+          node.laneIds.includes(id) ? { ...node, laneIds: node.laneIds.filter((v) => v !== id) } : node
+        ))
+      }
+    },
+    revert(state) {
+      if (snap) restore(state, snap)
+    },
+    patchFor(phase) {
+      if (phase === 'apply') {
+        return [{ collection, action: 'delete', entry_id: id }]
+      }
+      if (!snap || !gone || index < 0) return []
+      const row = gone as CanvasNodeData
+      const fields: Record<string, unknown> = { ...row.cells }
+      if (tagField && row.laneIds.length) fields[tagField] = [...row.laneIds]
+      const back: CanvasPatch = { collection, action: 'create', fields }
+      if (column === 'sequence') back.to_index = index
+      return [back]
+    },
+    /** 撤销删除之后存储里那一条是**新号**：本地这一条的 id 要跟着认回来，否则选区指向一条不存在的。 */
+    adopt(receipt, state) {
+      const fresh = receipt.entry_id
+      if (!fresh) return
+      const rename = (list: CanvasNodeData[]): CanvasNodeData[] =>
+        list.map((node) => (node.id === id ? { ...node, id: fresh } : node))
+      state.sequence = rename(state.sequence)
+      state.lane = rename(state.lane)
+    },
+  }
+}
+
+/**
+ * 挪位置 = 改**列表顺序**（那本身就是这一列的顺序）。
+ *
+ * ⚠️ 没有、也不许新增 `order` 这一格：顺序是列表位置，存了就会有一天
+ * "字段说 3、位置在 5"两个答案同时在场。
+ * 回执里的 `shifted` 给出每一条的新位置，Store 用它校正，不自己算。
+ *
+ * 只对队列那一列开放：横道的顺序是调用方的平表顺序，画布不替它排。
+ */
+export function moveNode(ctx: CommandContext, column: CanvasColumn, id: string, to: number): CanvasCommand {
+  let snap: Snapshot | null = null
+  let from = -1
+  let target = to
+  const collection = collectionOf(ctx, column)
+  return {
+    label: t('cmd.move', undefined, ctx.messages),
+    content: true,
+    apply(state) {
+      snap = capture(state)
+      const list = listOf(state, column)
+      from = list.findIndex((node) => node.id === id)
+      if (from < 0) return
+      target = Math.max(0, Math.min(to, list.length - 1))
+      const next = [...list]
+      const [row] = next.splice(from, 1)
+      next.splice(target, 0, row)
+      state[column] = next
+    },
+    revert(state) {
+      if (snap) restore(state, snap)
+      target = from
+    },
+    patchFor(phase) {
+      if (from < 0) return []
+      const where = phase === 'apply' ? target : from
+      return [{ collection, action: 'move', entry_id: id, to_index: where }]
+    },
+  }
+}
+
+// ── 以下三条只动展示层：`content: false` ⇒ 不发补丁、不进脏标记，但照样可撤销 ──
+
+/**
+ * 拖动一个节点。
+ *
+ * ⚠️ 这里的坐标是**画布坐标系**里的量：视图层交给 Store 之前，屏幕位移已经由
+ * `dragMath.dragTo` 除过当前 `scale`。这一格进视图态，**永不被当成内容发出去**。
+ */
+export function setPosition(id: string, from: CanvasPoint | undefined, to: CanvasPoint): CanvasCommand {
+  return {
+    label: t('cmd.setPosition'),
+    content: false,
+    apply(state) {
+      state.view.positions = { ...state.view.positions, [id]: to }
+    },
+    revert(state) {
+      const next = { ...state.view.positions }
+      if (from) next[id] = from
+      else delete next[id]
+      state.view.positions = next
+    },
+    patchFor: () => [],
+  }
+}
+
+/**
+ * 一键整理排版 = **把手动坐标整片清掉**，布局自己算回来。
+ *
+ * ⚠️ 注意它做的事是"丢掉投影"，不是"重排内容"：列表顺序一个字节都不动，
+ * 所以它 `content: false`、不发补丁、可以撤销（用户摆好的位置是他自己的东西，
+ * 一键毁掉却不给退路，那是把画布变成一台只会覆写的机器）。
+ */
+export function clearPositions(before: Record<string, CanvasPoint>): CanvasCommand {
+  return {
+    label: t('cmd.clearPositions'),
+    content: false,
+    apply(state) {
+      state.view = { ...state.view, positions: {} }
+    },
+    revert(state) {
+      state.view = { ...state.view, positions: { ...before } }
+    },
+    patchFor: () => [],
+  }
+}
+
+export function setCollapsed(id: string, before: boolean, to: boolean, messages?: CanvasMessages): CanvasCommand {
+  return {
+    label: t(to ? 'cmd.collapse' : 'cmd.expand', undefined, messages),
+    content: false,
+    apply(state) {
+      state.view.collapsed = { ...state.view.collapsed, [id]: to }
+    },
+    revert(state) {
+      state.view.collapsed = { ...state.view.collapsed, [id]: before }
+    },
+    patchFor: () => [],
+  }
+}
+
+// 视角（平移/缩放）**没有命令**：它不进撤销栈 —— ⌘Z 要撤的是用户对内容做过的动作，
+// 不是"他刚才看哪儿"。把视角混进那张栈，按三次 ⌘Z 会有两次花在滚世界上，
+// 而用户会以为内容被撤销了。所以走 `store.setViewport` 那一只直接覆盖视图态的口。

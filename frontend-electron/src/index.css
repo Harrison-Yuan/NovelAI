@@ -360,3 +360,36 @@ body.is-resizing {
   background: transparent;
 }
 
+/* ============================================================================
+ * 大纲画布组件的主题接法（`src/components/outline/canvas/`）
+ *
+ * 那块画布**自带一份 CSS 与一份 `--oc-*` 变量**，缺省值是它自己那套字面量 ——
+ * 它不引用本仓的 `--ink-*` / `--line-*`（否则换一个工程就画成一片透明）。
+ * 想让它跟着本仓的设计标准走，就在这里**由项目这一头**把变量接上：
+ * 接法写在这边、不写进组件，组件才能被整只目录搬走。
+ *
+ * ⚠️ 只接 `.oc-root` 这一个作用域：那些变量长在根上，里面每一处都吃得到，
+ * 而别人引这块画布时不接这一段也只是回到它的缺省外观，不是坏掉。
+ * ========================================================================== */
+.oc-root {
+  --oc-bg: var(--surface-1);
+  --oc-surface: #ffffff;
+  --oc-surface-2: var(--surface-2);
+  --oc-line: var(--line-1);
+  --oc-line-strong: var(--line-2);
+  --oc-ink-1: var(--ink-primary);
+  --oc-ink-2: var(--ink-secondary);
+  --oc-ink-3: var(--ink-tertiary);
+  --oc-accent: hsl(var(--accent-foreground));
+  --oc-warning: #ff9500;
+}
+
+/* 深色那一档：本仓用 `.dark` 换 token（`tailwind.config.js` 里 `darkMode: ['class']`），
+   这块画布跟着换 —— 组件那边**不认识** `.dark`，它只认变量。 */
+.dark .oc-root {
+  --oc-bg: #151516;
+  --oc-surface: #1c1c1e;
+  --oc-line: rgba(255, 255, 255, 0.08);
+  --oc-line-strong: rgba(255, 255, 255, 0.16);
+}
+
