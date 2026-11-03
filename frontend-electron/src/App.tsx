@@ -19,6 +19,7 @@ import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPane
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
+import { OutlineCanvasPage } from './pages/OutlineCanvasPage'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
 import { FloatPanel } from './components/panel/FloatPanel'
 import { useRightPanelStore } from './stores/rightPanel.store'
@@ -305,7 +306,8 @@ function App() {
 
   const inEditor = currentView === 'editor' && currentNovel
   // 右侧工具栏/面板在编辑页与大纲详情页都展示（模版详情保持面板可用）
-  const showPanel = inEditor || currentView === 'outline-detail'
+  // 大纲画布也留着右侧面板：作者要的就是"画布上摆结构、面板里对着正文"这种并读
+  const showPanel = inEditor || currentView === 'outline-detail' || currentView === 'outline-canvas'
 
   /** 驻留面板的内容。id 到组件的对应关系只此一处，容器形态由 `lib/rightPanel` 决定 */
   const renderDockedPanel = (id: string) => {
@@ -382,6 +384,8 @@ function App() {
             <EditorSkeleton />
           ) : currentView === 'outline-detail' ? (
             <OutlineDetail />
+          ) : currentView === 'outline-canvas' ? (
+            <OutlineCanvasPage projectPath={lastOpenedProjectPath || ''} />
           ) : currentView === 'empty' ? (
             <EmptyEditor
               onNewWork={() => setCreateOpen(true)}

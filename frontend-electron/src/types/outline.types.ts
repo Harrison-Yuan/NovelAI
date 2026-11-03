@@ -107,3 +107,48 @@ export interface OutlineCategory {
   icon?: string
   count?: number
 }
+
+// ═══════════════════════════════════════════════════════════
+// 作者面**条目级**写通路（2026-11-03 画布那一刀）：`POST /api/outline/entry`
+//
+// 这两个形状放在这里而不是放画布目录里，是因为它们是 **API 的形状**：api 层、画布、
+// 以后的别的面板都要用。放进组件目录就等于让"调用一条 HTTP 路由长什么样"住进某个
+// 消费者的家里（本仓反复批过的那种错位：`world-bible.api.ts` 那三组零读者影子就是
+// 各住各家最后没人说得清哪条还活着）。
+//
+// ⚠️ 与上面那份 `OutlineView` 不是一回事，也**不该**混成一份：
+// `OutlineView` 是**读侧投影**（带中文名、带"缺哪一格"），这里的 `fields` 是**模型形状**
+// （键名逐字来自后端 `outline_edit.editable_fields` 那份字段表）。
+// 画布每次只交"这一条这几格"，从不拼整份文档 —— 拼整份就要在浏览器里倒推模型，
+// 那是给"大纲的形状"另立一个家。
+// ═══════════════════════════════════════════════════════════
+
+/** 大纲里的两格条目列表名（`outline` 这一格只有这两列，没有第三层）。 */
+export type OutlineCollection = 'events' | 'volumes'
+
+/** 后端 `OutlineEntryRequest`。`action` 的四种与 `outline_edit.ENTRY_ACTIONS` 一一对应。 */
+export interface OutlineEntryPatch {
+  collection: OutlineCollection
+  action: 'create' | 'update' | 'delete' | 'move'
+  /** create 不给（**编号的家在后端**：`outline_edit.next_entry_id`）；其余三种点名哪一条。 */
+  entry_id?: string
+  /** 只收模型里声明过的格；模型外的格后端当场拒（展示层坐标因此进不来）。 */
+  fields?: Record<string, unknown>
+  /** create=插进队列第几位；move=挪到第几位。列表位置就是叙事顺序，没有 `order` 可写。 */
+  to_index?: number
+}
+
+/** 那条路的回执。⚠️ `entry_id` / `index` / `shifted` **以它为准**，前端不许自己算。 */
+export interface OutlineEntryReceipt {
+  collection: OutlineCollection
+  action: string
+  entry_id: string
+  written: string[]
+  /** 删卷时被摘掉标签的那几条事件 id（悬空标签不叫"归属为空"，叫账对不上）。 */
+  unlinked: string[]
+  index: number | null
+  /** 挪完之后每一条的新位置（中间那几条各挪了一格，前端按 pop 之前那份顺序算会差一格）。 */
+  shifted: Record<string, number>
+  adoption: 'pending' | 'approved' | null
+  source: string | null
+}

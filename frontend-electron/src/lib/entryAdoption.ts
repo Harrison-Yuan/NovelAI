@@ -25,8 +25,17 @@
  *  后者意味着读路漏了字段（本口就是在修这个），不许在这里被折叠成同一个态。 */
 export type EntryAdoption = 'pending' | 'approved' | null | undefined
 
-/** 这一口做了哪几格：面板上真有的那四个。`outline` 不在这里（N39 那条不对称没解决）。 */
-export type BibleGrid = 'characters' | 'conflicts' | 'foreshadowing' | 'worldbuilding'
+/** 这一口做了哪几格：面板上真有的那五个。
+ *
+ * ⚠️ `outline` 是 2026-11-03 才进来的（第 29 格结掉的那一枚按钮）。它欠了两久：
+ * · 2b 那一口作者把射程定成四格；
+ * · N39 那条不对称 —— 当时"大纲内容进上下文"不过 `is_adopted`，按钮做了也兑现不了。
+ * 第二条由 §二十七（读侧分两面：agent 面只念已采纳）收平，第一条由画布那一刀的
+ * 作者面条目级写口补齐 ⇒ 现在这五格**每一格**都既看得见「待批」也点得动。
+ * 封条：`backend/tests/test_frontend_bible_routes.py::test_the_sealed_grids_are_exactly_the_five_the_panel_offers`。
+ */
+export type BibleGrid =
+  'characters' | 'conflicts' | 'foreshadowing' | 'worldbuilding' | 'outline'
 
 /** 格名与后端 `assets.ASSET_LABELS` 同源；对账在 `test_frontend_bible_routes.py`。 */
 export const GRID_LABEL: Record<BibleGrid, string> = {
@@ -34,6 +43,7 @@ export const GRID_LABEL: Record<BibleGrid, string> = {
   conflicts: '矛盾',
   foreshadowing: '伏笔',
   worldbuilding: '设定',
+  outline: '大纲',
 }
 
 /** 这一条是不是"还没打标"。整个前端只有这一处判 pending。 */

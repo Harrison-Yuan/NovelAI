@@ -12,7 +12,7 @@
  */
 
 import { apiClient } from './client';
-import type { OutlineView } from '@/types/outline.types';
+import type { OutlineEntryPatch, OutlineEntryReceipt, OutlineView } from '@/types/outline.types';
 import type { EntryAdoption } from '@/lib/entryAdoption';
 
 // ==================== 类型定义 ====================
@@ -281,15 +281,39 @@ export const outlineApi = {
   /**
    * 整份写回大纲（作者面 `PUT /api/outline`）。
    *
-   * ⚠️ 这条**实测零读者**：2026-11-03 那一刀定的射程是"本体 + agent 能写、面板仍只读"，
-   * 所以界面还没有按钮按它。留着它是因为**后端那条路是活的**（旧面板摘掉动作时没把它一起摘），
-   * 而面板编辑那一刀接的就是这一只 —— 与那三条指向不存在路径的影子调用不是一回事。
+   * ⚠️ 这条**实测零读者**：画布用的是下面那只条目级的 `patchEntry` —— 整份 PUT 要求
+   * 前端把投影倒推回模型形状，那等于让"大纲的形状"在浏览器里有第二个家（判据
+   * `test_the_canvas_never_rebuilds_the_whole_document` 钉住画布不许走这条路）。
+   * 留着它是因为后端那条路是活的（旧面板摘掉动作时没把它一起摘），不是给它找读者。
    */
   async updateOutline(projectPath: string, data: any) {
     const response = await apiClient.put('/api/outline', data, {
       params: { project_path: projectPath }
     });
     return response.data;
+  },
+
+  /**
+   * 动**某一条**大纲条目（画布每一次动作走这里）。
+   *
+   * 后端：`POST /api/outline/entry`（判据住 `services/world_bible/outline_edit.py`）。
+   * ⚠️ 两处不是笔误：
+   * · `project_path` 是 **query**、动作在 **body** —— 与同族的 `GET/PUT /api/outline` 一致，
+   *   而打标那条（`/bible/entry/adoption`）走的是"当前打开的书"。两种认法各自有产地，
+   *   在这里统一掉只会让其中一侧的判据失去意义；
+   * · 回执里那几格（`entry_id` / `index` / `shifted`）**以它为准**：新建那条的编号是后端起的，
+   *   挪完之后每一条的位置是后端算的。前端自己排号或自己算位置，早晚与盘上差一格。
+   */
+  async patchEntry(projectPath: string, patch: OutlineEntryPatch): Promise<OutlineEntryReceipt> {
+    const response = await apiClient.post('/api/outline/entry', patch, {
+      params: { project_path: projectPath }
+    });
+    const data = response.data?.data;
+    if (!data || typeof data.entry_id !== 'string') {
+      // 认回执而不假定"送什么回来什么"：回执对不上就抛，让 Store 去回滚那一次动作
+      throw new Error('后端回执与这次改的那一条对不上，画布上先按没写成显示');
+    }
+    return data as OutlineEntryReceipt;
   },
 
   // ── 三层子路由（arcs / plot-points）：2026-11-03 第 2 刀整条撤 ──
@@ -299,8 +323,8 @@ export const outlineApi = {
   // 六只在 `frontend-electron/src` 全量搜索中**零读者**（判据
   // `test_frontend_bible_routes.py::test_the_frontend_only_calls_routes_the_backend_mounts`
   // 双向对账，少一条账就要挪走 —— 所以这里不把它们记进死通路名单，而是删掉）。
-  // 作者要改大纲的两条路：面板整份 PUT（上面那只），或对话里让 agent 逐条写
-  // （`edit_world_bible(module='outline')`，条目级、新建一律待打标）。
+  // 作者要改大纲的三条路：画布逐条改（上面那只 `patchEntry`）、整份 PUT（`updateOutline`），
+  // 或对话里让 agent 逐条写（`edit_world_bible(module='outline')`，只补空格、新建一律待打标）。
 };
 
 export default {

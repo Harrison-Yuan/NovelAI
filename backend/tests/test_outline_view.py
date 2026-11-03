@@ -759,18 +759,31 @@ def test_the_types_declare_the_new_shape():
 
 
 def test_the_panel_promises_nothing_it_cannot_do():
-    """这一刀的射程是"本体 + agent 能写"，**面板仍然只读** ⇒ 界面不许摆出能改的姿态。
+    """这块**只读列表**仍然不许摆出能改的姿态，而它必须把能改的地方指出去。
 
     旧面板带新建篇章、双击改标题、删除三套动作，走的六条子路由第 2 刀整条撤了。
     摆着它们等于让作者点一次失败一次，还以为是自己的操作有问题。
+
+    ⚠️ **2026-11-03 同日改判过一次，这里记第二次**：
+    · 第一次（第 2 刀）钉的是「面板只能看不能改」这句话必须在场 —— 那时全仓没有编辑口；
+    · 现在画布那一刀把编辑口做出来了（`components/outline/canvas/`），那句实话随之过期，
+      留着它就是**界面自己说假话**。所以正面钉两件事：
+      ① 这块面板自己**一个写请求都不发**（旧那批方法名 + 画布那条 `patchEntry` 都不许出现在这里），
+      ② 它得把作者引到真能改的那一屏去（「画布」那枚按钮与它的文案）。
+    画布那一侧的射程由 `test_the_canvas_never_rebuilds_the_whole_document` 与
+    `test_frontend_bible_routes.py::test_the_sealed_grids_are_exactly_the_five_the_panel_offers` 各钉一头。
     """
     if not PANEL.exists():
         pytest.skip("读不到面板——这条 skip 不是通过")
     src = _code_only(PANEL.read_text(encoding="utf-8"))
     for forbidden in ("createArc", "updateArc", "deleteArc", "createPlotPoint",
-                      "updateOutline", "saveOutline"):
-        assert forbidden not in src, f"面板还在调 {forbidden}：这条通路不在本刀射程"
-    assert "只能看不能改" in src, "读侧单独上线时，界面必须自己说清射程"
+                      "updateOutline", "patchEntry", "saveOutline"):
+        assert forbidden not in src, f"这块只读列表还在调 {forbidden}：它不该发写请求"
+    assert "outline-canvas" in src, "面板没把能改的那一屏指出去 —— 作者只能以为这里就是不能改"
+    assert "画布" in src, "同上：指路的话要说人话，别让作者猜那一屏叫什么"
+    assert "只能看不能改" not in src, (
+        "这句已经过期了：画布能做逐条编辑，这里再写它就是在自己脸上说谎"
+    )
 
 
 # ═════════════════ ⑧ 产地与端点的面 ═════════════════

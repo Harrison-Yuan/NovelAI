@@ -386,7 +386,7 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
                 # 让它穿过就是自批后门）。作者定形：agent 建的要先打标才允许它自己再读到。
                 item = entry_cls(**row, source=DataSource.AGENT, adoption=AdoptionState.PENDING)
             except ValidationError as e:
-                raise EntryEditError(_schema_text(e, entry_cls)) from e
+                raise EntryEditError(schema_text(e, entry_cls)) from e
             payload.append(item)
             known.add(normalize_name(getattr(item, id_field)))
             report.created.append(str(getattr(item, id_field)))
@@ -425,7 +425,7 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
         try:
             replaces[index] = entry_cls(**merged)
         except ValidationError as e:
-            raise EntryEditError(_schema_text(e, entry_cls)) from e
+            raise EntryEditError(schema_text(e, entry_cls)) from e
         report.filled.append((named, filled))
 
     if report.conflicts or report.not_agent:
@@ -450,11 +450,14 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
     return report
 
 
-def _schema_text(error: ValidationError, entry_cls: Type[BaseModel]) -> str:
+def schema_text(error: ValidationError, entry_cls: Type[BaseModel]) -> str:
     """把 pydantic 的话翻成人话，并把**这一格要求的字段**端给模型。
 
     N34 记的正是这一步缺失的后果：模型手上没有一个把 schema 端给它的入口，
     于是自己编一套形状、编完自己读不回来。
+
+    ⚠️ 2026-11-03 起作者面那条通路（`outline_edit.py`）也调这一只 —— 报错的形状
+    是一件事实，两条写路各写一遍就会漂（契约 40）。
     """
     lines = [f"{entry_cls.__name__} 的形状不对："]
     for err in error.errors()[:8]:

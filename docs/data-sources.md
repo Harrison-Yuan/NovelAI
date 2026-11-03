@@ -1,6 +1,6 @@
 # 数据来源规范
 
-> 版本：v4.9
+> 版本：v5.0
 > 更新时间：2026-11-03
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
@@ -46,6 +46,18 @@
 > ⚠️ 同时记一笔现场话：`story_outline.md:3` 那句「两份冲突时以这份为准」**仍在盘上、且从来不是作者说的**
 > （§十三 考古：两份 md 全部 agent 写就），而 JSON 那句反向的说法住在 `readme` 里、清盘时一起没了 ⇒
 > 本口**不改那份 md**（作者定形"这份留着"），账见 N49 与 `docs/impact-surface.md` §二十七 ⑧。
+> **v5.0 只做一件事**：**大纲那一格多一条作者面条目级写路，并第一次有展示层投影住在本仓**（登记
+> `ARCHITECTURE.md` v2.37 / N50，回执 `docs/impact-surface.md` §二十八）——两条都与"数据住哪"直接有关：
+> ① 作者面新增 `POST /api/outline/entry`（`create`/`update`/`delete`/`move` 四动作，判据产地
+> `world_bible/outline_edit.py`），与 agent 面 `edit_world_bible` 是**相反的两套覆盖规则 + 相同的
+> 一条自律**（发明键两边都当场拒）；整份 `PUT /api/outline` 仍在但画布不许用。
+> ② **新增一格数据的家不在 `.novelai/`**：画布的坐标、折叠、缩放视角住 `localStorage`
+> （按作品分键），**一个字节都不进 `outline.json`** —— 那是展示层投影，写进本体就是 N46 那一族
+> "把投影当事实存"，而它会当众暴露（`unknown_keys` + 常驻段那句"另有 N 处内容系统里没有格子放"）。
+> ⚠️ 因此本文 §十三 那份世界圣经落点清单**一行都没加**：大纲在盘上仍然只有
+> `.novelai/world_bible/outline.json` 那一份，变的只是"谁替作者写这一格"
+> （从前只有 agent 与整份 PUT，现在多一条条目级通路）。
+> 第 29 格同日结（`BibleGrid` 四格→五格，大纲也有打标按钮）。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -667,15 +679,37 @@ GET/工具 search_chapters(query, limit)
    投影读法跟着从"任意形状尽力读出"改成**按 schema 读**：对不上就**逐条指名是哪一条缺哪一格**
    （`missing_cells`），模型外的键一律进 `unknown_keys`（顶层与行内各一遍）——
    兼容层撤了，"读不懂 ≠ 没有"那一半原样留着。
-   写侧从此也有大纲这一格（同一日作者撤掉"先不开大纲"的禁令）：
-   `edit_world_bible(module="outline", collection="events"|"volumes")`，条目级、只补空格、
-   新建一律 `pending`、agent 编的键当场拒。作者面仍是整份 `PUT /api/outline`；
+   写侧从此也有大纲这一格，而且**两面各有各的闸**（2026-11-03 同日两次落地）：
+   · **agent 面** `edit_world_bible(module="outline", collection="events"|"volumes")` —— 条目级、
+     只补空格、新建一律 `pending`、编的键当场拒、系统字段**静默忽略**；
+   · **作者面** `POST /api/outline/entry`（画布走这一条）—— 四种动作
+     `create`/`update`/`delete`/`move`，**可以覆盖**作者填过的格、新建**不带** `adoption`
+     （`None` = 已采纳 ⇒ 他不必自己批自己写的）、任何一条都删得掉；
+     但**发明键同样当场拒**，而系统字段改成**报错并指路**。判据只有一个产地
+     `world_bible/outline_edit.py`，端点只做 HTTP 那一层。
+     ⚠️ 两道"相反的规则"共用**同一条自律**不是巧合：那一族坏文件（作者自创 15 个键那本）
+     证明"收下列外的键"比"拒作者改自己的格"危险得多，而两侧**都不许**开这个口子。
+   · `adoption` **只有一个交付通道**：`POST /api/bible/entry/adoption`（作者点那枚按钮）。
+     内容编辑那条通路收到这一格就报错，不许"顺手转正"。
+   · 整份 `PUT /api/outline` 仍在（唯一能一次替换两条列表的口），但**画布不许用它** ——
+     那要求前端把作者面投影倒推回模型形状，等于在浏览器里再养一份大纲的形状（判据钉住）。
    旧那六条 `arcs` / `plot-points` 子路由**已从真服务的路由表里消失**（不是只在源码里）。
-   判据 `tests/test_outline_view.py`（30 条函数 / 40 个用例，含"三种形状各跑一遍"那一族）；
-   账见 **N47**（第一口读侧）与 **N48**（第二口本体与写口），施工回执 §二十六 / §二十七。
-   ⚠️ **仍未做**：面板**只能看不能改**（作者定的射程是"本体 + agent 能写"），
-   所以 agent 建的大纲待批条目今天在界面上**看得见、点不动** —— 后端那条
-   `POST /api/bible/entry/adoption` 按 id 找条目、大纲走得住，缺的是界面上那一枚按钮（第 29 格）。
+   判据 `tests/test_outline_view.py`（30 条函数 / 40 个用例，含"三种形状各跑一遍"那一族）、
+   `tests/test_outline_entry_edit.py`（作者面那套判据 22 条）、
+   `tests/test_outline_canvas.py`（跨仓那两条边：动作名两边一张、画布不许拼整份、视图态一个落点）；
+   账见 **N47**（第一口读侧）、**N48**（第二口本体与 agent 写口）、**N50**（第四口画布与作者写口），
+   施工回执 §二十六 / §二十七 / §二十八。
+   ⚠️ **展示层投影不住这份文件**（这是那一刀唯一一处"新数据形状"，其余全是读法与写法）：
+   画布上的**坐标、折叠状态、缩放视角**落 `localStorage`（按作品分键，产地
+   `components/outline/canvas/viewStorage.ts`），**一个字节都不进 `outline.json`** ——
+   写进去就是"把投影当事实存"（N46 同族），而且它不会静默：`extra='allow'` 照收，
+   下一次 `GET /api/outline` 把它进 `unknown_keys`、`render_for_prompt` 当场对模型念
+   「另有 N 处内容系统里没有格子放」。写侧那道 `_reject_invented` 是同一件事的第二道闸。
+   ⚠️ **界面上现在能改了**（2026-11-03 第四口，作者把展示层要成画布）：上面那句"面板只能看不能改"
+   只对**只读面板**成立 —— 主区视图（`currentView = 'outline-canvas'`）里可以逐条新建/改格/
+   拖顺序/改归属/删除/撤销重做，面板上加了一枚「画布」指路。**第 29 格同日结**：
+   大纲那格的打标按钮做了（`BibleGrid` 四格→五格，与另四格共用同一枚 `AdoptionFlipButton`
+   与同一族三态判据），agent 建的待批条目在画布上**点得动**了。
  - **这三份的内容进常驻上下文时，"哪一栏算作者的设计"只有一个产地**：`readiness::DESIGN_SPECS`。
    一条实测换来的例外：`characters[].description` **不进上下文**（v6.0）。实测《吞噬星空》
    5 个角色的这一栏与故事状态账本（§四）的 `current_status` **字面完全相同、章号也一致** ——

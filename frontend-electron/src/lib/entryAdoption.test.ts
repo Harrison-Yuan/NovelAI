@@ -59,6 +59,9 @@ const SURFACES: Array<[string, string, BibleGrid]> = [
   ['伏笔详情', codeOnly(sourceOf('../components/foreshadowing/ForeshadowingEditor.tsx')), 'foreshadowing'],
   ['设定列表', codeOnly(sourceOf('../components/setting/SettingPanel.tsx')), 'worldbuilding'],
   ['设定详情', codeOnly(sourceOf('../components/setting/SettingEditPanel.tsx')), 'worldbuilding'],
+  // 第 29 格结掉的那一枚：大纲画布的节点卡（2026-11-03）。它不是"列表也不是详情"，
+  // 但同一族零件必须同一只门 —— 五格里若有一格漏接，作者那一格就还是"看得见点不动"。
+  ['大纲画布', codeOnly(sourceOf('../components/outline/canvas/CanvasNode.tsx')), 'outline'],
 ]
 
 const STATES: EntryAdoption[] = ['pending', 'approved', null, undefined]
@@ -179,15 +182,20 @@ describe('格名：四个面板说的是后端认的那四个键', () => {
       'union 与那张中文名表不是一张清单')
   })
 
-  test('GRID_LABEL 的键逐字是 ASSET_MODULES 里的那四个（不含 outline）', () => {
+  test('GRID_LABEL 的键逐字是 ASSET_MODULES 那五格（2026-11-03 起含 outline）', () => {
+    // 这一条原来是 `- {"outline"}` 的形状：四格，大纲刻意不在。作者要画布那一口把
+    // 大纲的「看得见待批」变成「点得动」，于是这份名单跟着后端那五格齐了。
+    // 反向的一半由后端钉：test_frontend_bible_routes.py::test_the_sealed_grids_are_exactly_the_five_the_panel_offers
     assert.deepEqual(Object.keys(GRID_LABEL).sort(), [
       'characters',
       'conflicts',
       'foreshadowing',
+      'outline',
       'worldbuilding',
     ])
     assert.equal(GRID_LABEL.characters, '角色')
     assert.equal(GRID_LABEL.worldbuilding, '设定', '设定面板背后那一格在 API 里叫 worldbuilding')
+    assert.equal(GRID_LABEL.outline, '大纲', '这一格的名字只住后端 ASSET_LABELS，界面不许再拼一个')
   })
 
   test('对作者说话一律用中文名，不许把 API 键名漏到界面上', () => {

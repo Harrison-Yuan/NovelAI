@@ -127,6 +127,9 @@ class GridRoute:
     create_with_qp: bool
     read: str
     detail: str | None = None
+    #: 新那条 id 在回执里的键名。大纲那一格的编号**住在家**（`outline_edit.next_entry_id`），
+    #: 回执交的是 `entry_id` 而不是 `id` —— 前端不许自己排号，所以这里也不许假定它叫 `id`。
+    id_key: str = "id"
 
 
 GRIDS: tuple[GridRoute, ...] = (
@@ -140,6 +143,13 @@ GRIDS: tuple[GridRoute, ...] = (
               True, "/api/foreshadowing", "/api/foreshadowing/{id}"),
     GridRoute("worldbuilding", ("/api/settings", {"name": "封条设定", "category_id": "其他"}),
               False, "/api/settings/list", "/api/settings/{id}"),
+    # ⚠️ 第五格 2026-11-03 才进来（作者要画布 ⇒ 大纲有了作者面条目级写口 `POST /outline/entry`）。
+    # 建的是**一条事件**：`happen` 是那一格里唯一必填的那一格（其余四格留空正是这一格该有的形状，
+    # 而面板必须把"缺哪一格"画得出来）。
+    GridRoute("outline",
+              ("/api/outline/entry", {"collection": "events", "action": "create",
+                                      "fields": {"happen": "封条事件：他签了「待核」"}}),
+              True, "/api/outline", None, "entry_id"),
 )
 
 
@@ -215,7 +225,7 @@ def test_the_panel_read_route_walks_every_state_of_the_adoption_axis(client, wor
     params = {"project_path": str(work)} if grid.create_with_qp else {}
     made = client.post(create_url, params=params, json=body)
     assert made.status_code == 200, f"{grid.module} 建条目失败：{made.text[:200]}"
-    entry_id = made.json()["data"]["id"]
+    entry_id = made.json()["data"][grid.id_key]
 
     def read(url: str) -> dict:
         response = client.get(url.format(id=entry_id), params={"project_path": str(work)})
@@ -274,6 +284,12 @@ def test_a_frontend_route_the_seal_pins_is_still_called_by_a_panel():
     called = {c.raw for c in _frontend_calls()}
     for grid in GRIDS:
         for url in (grid.read, grid.detail, grid.create[0]):
+            if url is None:
+                # 第五格（大纲）只有一条列表读路：画布与那块面板读的是**同一份投影**，
+                # 没有"详情"这一条路 —— 一条事件的全部五格就在那一份里。
+                # ⚠️ 这里原来会 `None.split` 当场炸（四格时代每格都有 detail，这条分支从没被走到过；
+                # 加第五格才暴露 —— 契约 37 那一族的又一个形状：**没被测过的路径不是不存在的路径**）。
+                continue
             plain = url.split("{")[0].rstrip("/")
             assert any(raw.split("?")[0].rstrip("/").startswith(plain) for raw in called), (
                 f"{grid.module} 这一格的 {url} 已经没有任何面板在调了 —— "
@@ -310,11 +326,17 @@ def test_the_grid_names_the_panel_sends_are_the_ones_the_backend_recognises():
         assert said == ASSET_LABELS[key], f"{key} 这一格后端叫「{ASSET_LABELS[key]}」而面板说「{said}」"
 
 
-def test_the_four_sealed_grids_are_exactly_the_four_the_panel_offers():
-    """这份封条覆盖的四格 = 前端那族格名的四格 = 后端五格里去掉大纲。
+def test_the_sealed_grids_are_exactly_the_five_the_panel_offers():
+    """这份封条覆盖的格 = 前端那族格名的格 = **后端那五格全在里面**。
 
-    分开数会漏掉"两边各加了一格而没人对齐"那种漂法：`outline` 刻意不在 2b 这一口里
-    （N39 那条不对称：大纲内容进上下文走 `outline_context_section`，不过 `is_adopted`）。
+    ⚠️ **2026-11-03 反向改判**（作者要画布那一口）：这里原来断的是
+    `sent == set(ASSET_MODULES) - {"outline"}`，因为 2b 那一口的射程由作者定成四格，
+    而大纲欠着 N39 那条不对称（大纲内容进上下文不过 `is_adopted`）。
+    那两条前提后来各自兑现了：§二十七 把读侧收平成两面（`render_for_prompt` 只念
+    `is_adopted`），而画布这一刀给作者开了条目级写口 ⇒ **大纲的面板从此有点得动的那一枚**。
+    留着那句 `- {"outline"}` 就变成一句谎，所以正面钉"五格齐全"。
+
+    仍然成立的一半：两边的清单必须是**同一张**（"两边各加了一格而没人对齐"这种漂法照抓）。
     """
     if not FRONTEND_SRC.exists():
         pytest.skip(f"读不到前端 lib（{FRONTEND_SRC}）——这条 skip 不是通过")
@@ -323,8 +345,8 @@ def test_the_four_sealed_grids_are_exactly_the_four_the_panel_offers():
     assert union, "没读到 `BibleGrid` 那一行——选择器失效了，这条封条就是摆设"
     sent = set(re.findall(r"'([^']+)'", union.group(1)))
     assert sent == {g.module for g in GRIDS}, f"面板给的格 {sorted(sent)} 与这份封条 {sorted(g.module for g in GRIDS)} 不是一张清单"
-    assert sent == set(ASSET_MODULES) - {"outline"}, (
-        "射程变了：要么大纲那一格做了（得连 N39 一起结清），要么少做了一格"
+    assert sent == set(ASSET_MODULES), (
+        f"五格里少了谁：{sorted(set(ASSET_MODULES) - sent)}；多出来的是不是一格后端不认的：{sorted(sent - set(ASSET_MODULES))}"
     )
 
 

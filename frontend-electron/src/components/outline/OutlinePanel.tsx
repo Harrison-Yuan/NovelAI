@@ -13,22 +13,25 @@
  * 换成**两条平列** —— 一条事件队列与一张卷的平表。于是这一屏不再有缩进层级，
  * 归属改成每行身上那一串《落在哪几卷》的标签（0 个也合法）。
  *
- * **编辑入口这一刀刻意没做**（不是忘了）：作者定的射程是"本体 + agent 能写"，面板仍只读。
+ * **这一块面板仍然只读**（2026-11-03 两次改口之后剩下的那句实话）：
+ * 逐条改事件落在**大纲画布**那一屏（右上角那枚「画布」），这里只负责"并排对着正文读"。
  * 旧面板那套"新建篇章 / 双击改标题"走的是六条三层子路由，它们与本体的那三层一起撤了；
- * 留着等于摆三个点下去必然失败的按钮，所以整片摘掉，并在界面上说一句"这里还只能看"。
- * 判据：`tests/test_outline_view.py::test_the_panel_promises_nothing_it_cannot_do`。
+ * 留着等于摆三个点下去必然失败的按钮，所以整片摘掉。
+ * 判据：`tests/test_outline_view.py::test_the_panel_promises_nothing_it_cannot_do`
+ * （它现在钉的是"这块面板自己不发写请求，且把能改的地方指出去"）。
  *
- * ⚠️ 一处已知的**缺口**（本刀开出来的，不藏）：agent 现在能往大纲里建待打标的条目，
- * 而这一屏只把「待批」画出来、不给按钮。后端那条打标路（`POST /api/bible/entry/adoption`）
- * 是按 id 找条目的通用路，大纲本来就走得通 —— 缺的只是这里的一枚按钮，不是那条通路。
+ * ✅ **原来那格缺口已经结掉**（台账第 29 格）：agent 建的大纲条目在这一屏画得出「待批」，
+ * 而点得动 —— 按钮在画布的节点卡上（同一枚 `AdoptionFlipButton`，措辞与判据共用
+ * `lib/entryAdoption` 那个产地；那一族格名已从四格扩成五格）。
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, BookOpen, RefreshCw } from 'lucide-react'
+import { AlertTriangle, BookOpen, RefreshCw, Waypoints } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { outlineApi } from '@/api/world-bible.api'
 import { adoptionBadge, isPendingAdoption } from '@/lib/entryAdoption'
+import { useNovelStore } from '@/stores/novel.store'
 import type { OutlineCell, OutlineRowView, OutlineView } from '@/types/outline.types'
 
 interface OutlinePanelProps {
@@ -54,6 +57,7 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
   const [view, setView] = useState<OutlineView>(EMPTY)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState('')
+  const { setCurrentView } = useNovelStore()
 
   const load = useCallback(async () => {
     if (!projectPath) {
@@ -86,16 +90,28 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
       title="大纲"
       icon={<BookOpen className="w-4 h-4" />}
       actions={
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={load}
-          className="h-7 w-7 p-0 text-ink-tertiary hover:text-ink-primary"
-          title="重新读取"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span className="sr-only">重新读取</span>
-        </Button>
+        <div className="flex items-center gap-0.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setCurrentView('outline-canvas')}
+            className="h-7 px-1.5 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
+            title="在画布上逐条改（横道是一卷，从左到右是叙事顺序；这里仍然只能看）"
+          >
+            <Waypoints className="w-3.5 h-3.5" />
+            画布
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={load}
+            className="h-7 w-7 p-0 text-ink-tertiary hover:text-ink-primary"
+            title="重新读取"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span className="sr-only">重新读取</span>
+          </Button>
+        </div>
       }
     >
       {loading && <Line>加载中...</Line>}
@@ -104,8 +120,9 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
 
       {!loading && !failed && !view.exists && (
         <Line>
-          这本书还没有大纲文件。⚠️ 这里还**只能看不能改** —— 面板的编辑口不在这一刀射程，
-          要写出一版，直接在对话里让 agent 起草（它建的每一条要你打标才进得了模型）。
+          这本书还没有大纲文件。要动它，按上面那枚「画布」逐条摆 ——
+          或者直接在这块面板旁边对着正文读它。想让 agent
+          起草也可以（它建的每一条要你打标才进得了模型）。
         </Line>
       )}
 
@@ -154,7 +171,7 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
       {!loading && view.parsable && nothing && (
         <div className="space-y-1">
           <Line>
-            这份大纲读进来了，但里面一条内容都没有。⚠️ 这里还**只能看不能改**（见上）。
+            这份大纲读进来了，但里面一条内容都没有。按上面那枚「画布」就可以开始摆第一条。
           </Line>
           <Legend labels={view.cell_labels} />
         </div>
