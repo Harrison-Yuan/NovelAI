@@ -128,12 +128,19 @@ def bucket_of(relative_path: str, roots: WriteRoots) -> str:
         # 2026-10-30 作者定形：五份资产**各自一格**（人设与设定是两个概念、矛盾与伏笔各自维护）。
         # 认的是**文件名等于模块名**那一份（`characters.json` 就是人物那一格），
         # 不是"名字里含不含 outline" —— 旧判据会把 `story_outline.md` 那份手稿领进「大纲」那一格。
-        # ⚠️ 这里原先还写着"而它恰恰不是权威的那一份（`outline.json` 才是）"，2026-11-03 撤掉这半句：
-        # 那不是一个事实，而是一个未裁的决定。现跑读那两份文件的自述 —— `outline.json` 的 `readme`
-        # 写着"两份冲突时以人读版为准"，而 `story_outline.md:3` 写着"以这份为准，然后我会回去改 JSON"
-        # ⇒ **两份互指对方为权威**。本函数只回答"这次写入落在哪一格的账上"（系统侧的落点），
-        # 它没有资格顺便裁定作者那两份谁说了算；那一刀要等大纲本体定型时一起结（账见 N47）。
-        # 一份落点冒领另一格的账，与 0b 治的"同名不同后缀互相冒领"是同一条病。
+        # ⚠️ 这里原先还写着"而它恰恰不是权威的那一份（`outline.json` 才是）"，2026-11-03 上午撤掉过
+        # 那半句（当时现跑读到两份文件互指对方为权威，看着像一件**未裁**的事）；
+        # **同日作者把它裁了**，原话：「**当然是json权威啊，md只是伴生产物。
+        # md不是代码逻辑需要而是给人看的**」⇒ 那半句恢复，而且它现在既是事实也是裁定：
+        # 大纲的真值只住 `outline.json`，`story_outline.md` 那一类 md 是给人看的伴生物。
+        # ⚠️ 但这条裁定**没有把上面那半句"不冒领"变多余**，两件正交：
+        # "谁权威"是**语义**问题（作者裁），"这次写入落在哪一格的账上"是**落点归属**问题（系统判）。
+        # 就算 md 权威，`story_outline.md` 也**不许**被归进 `outline` 那一格 —— 它不是同一份文件的
+        # 另一种后缀，它是另一样东西（与 0b 治的"同名不同后缀互相冒领"同一条病）。
+        # 判据 `test_author_decisions.py::test_a_manuscript_never_borrows_an_asset_bucket` 钉住这一半，
+        # 而"代码不许把 md 读回当输入"那一半由
+        # `test_readiness.py::test_enumerating_manuscripts_never_reads_their_contents` 钉着。
+        # （那句"以这份为准"仍是**模型自铸**的，全仓找不到产地，见 `readiness.py::read_manuscripts` 的考古。）
         stem = name.split(".", 1)[0]
         if stem in ASSET_MODULES:
             return stem

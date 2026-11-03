@@ -1,6 +1,6 @@
 # 数据来源规范
 
-> 版本：v4.8
+> 版本：v4.9
 > 更新时间：2026-11-03
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
@@ -39,6 +39,13 @@
 > 那六条 `arcs`/`plot-points` 子路由从本文与真服务的路由表里一起消失。⚠️ 本文 §一 那张
 > 文件清单里 `outline.json` 那一行**不用改**：落点与格名都没变，变的只是里面装什么 ——
 > 这也是那一刀刻意沿用 `"outline"` 这个模块名的全部理由（十只锚拿它当坐标）。
+> **v4.9 只做一件事**：**大纲那一格的"谁权威"由作者裁结**（登记 `ARCHITECTURE.md` N49）——
+> 原话「**当然是json权威啊，md只是伴生产物。md不是代码逻辑需要而是给人看的**」⇒
+> `world_bible/*.md` 那些手稿**不是任何一格的权威**，也不是代码逻辑的输入（只 `stat` 不读内容那三条
+> 自律一条不减，判据 `test_enumerating_manuscripts_never_reads_their_contents` 就是这句话的代码化）。
+> ⚠️ 同时记一笔现场话：`story_outline.md:3` 那句「两份冲突时以这份为准」**仍在盘上、且从来不是作者说的**
+> （§十三 考古：两份 md 全部 agent 写就），而 JSON 那句反向的说法住在 `readme` 里、清盘时一起没了 ⇒
+> 本口**不改那份 md**（作者定形"这份留着"），账见 N49 与 `docs/impact-surface.md` §二十七 ⑧。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。

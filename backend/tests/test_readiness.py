@@ -744,6 +744,43 @@ def test_the_manuscript_section_says_it_might_be_my_own_draft(work, monkeypatch)
         assert wording not in text, f"反向替作者定了归属：{wording}"
 
 
+def test_the_resident_section_says_json_is_the_outline_authority(work, monkeypatch):
+    """作者裁了的一句必须念出去：**大纲的真值只住 `outline.json`，md 是给人看的伴生物**。
+
+    为什么这一条要在裁定当天就立：2026-11-03 作者原话「**当然是json权威啊，md只是伴生产物。
+    md不是代码逻辑需要而是给人看的**」。而此刻他盘上正是最容易读错的那一格 ——
+    `outline.json` 按他的决定被清成空（127 字节），`story_outline.md` 留着 4505 个字符有字。
+    ⇒ 段里若不写这一句，模型看到的是"json 空着 + 这里有一份满是字的大纲 md"，
+    它下一句自然就是"你还没写大纲，但我读到你要写的是…"——把伴生物当成本体，
+    而那份 md 里那句「两份冲突时以这份为准」**是模型自铸的**（考古见
+    `readiness.py::read_manuscripts` 与下面那条判据），作者从来没说过。
+
+    ⚠️ 这条只管**权威**那一问。"这些 md 算不算设定"与"是谁写的"作者**没裁**，
+    段里那两句仍要留着 ⇒ 一起钉成反向断言，否则下一次有人拿"json 才是权威"
+    顺手把另外两句删了（那正是契约 30 那条"别把没定的当成定了"）。
+    """
+    from app.prompt_registry.providers.builtin import foundation_section
+
+    # 夹具照着**作者此刻的盘**搭：json 是被清空的（新形状、零内容），md 留着有字的伴生草稿。
+    # 只有这一格这一种组配才会触发那个错读 —— 拿"文件不存在"那份跑，这条判据就只是在演空。
+    _write(work, "outline", {"version": "2.0.0", "events": [], "volumes": []})
+    (work / WB / "story_outline.md").write_text("# 大纲\n那份是给人读的\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "app.langgraph_agent.run_context.current_project_path", lambda: work
+    )
+
+    text = foundation_section({"core": {}})
+    assert "真值只住" in text and "outline.json" in text, f"权威那一句没念出去：{text}"
+    assert "不是另一份大纲" in text, text
+    # 正例（这条判据存在的理由就是这一档）：json 空着时那句必须说**事实**
+    # （"这一格还没有一条内容"），而不是拿 md 去补成一个"作者其实写了的大纲"
+    assert "还没有一条内容" in text, f"空的那一格该说的是事实：{text}"
+    # 反向：不许拿这条裁定去替作者答掉另外两问
+    for wording in ("作者已写的设定", "作者的设定资产", "地基第五格",
+                    "这就是作者的大纲", "作者亲手写的手稿"):
+        assert wording not in text, f"用裁定顺带替作者定了归属：{wording}"
+
+
 def test_manuscripts_do_not_become_a_fifth_partition(work):
     """枚举范围不许顺手扩成第五格：地基仍然只有四格
 
