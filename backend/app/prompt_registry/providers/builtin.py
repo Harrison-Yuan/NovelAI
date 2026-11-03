@@ -9,17 +9,18 @@
 - 惰性加载：内部 import，不污染模块命名空间
 - 降级容错：异常时返回空字符串
 - **"读不懂"不许演成"没有"**：读盘三下落（不存在 / 读不懂 / 读成功）由
-  `services/world_bible/storage.py::_read_partition` 一处持有。本文件里唯一还自己读盘判
-  "有没有大纲"的是 `outline_context_section`（它 `json.loads` 原始 JSON，不问存储层）。
-  ⚠️ 但**不要以为它把读不懂的大纲演成了"有"**——实测（2026-10-22，
-  `/tmp/probe_outline_segment.py`，只读成立）那部 6 卷的书这一段渲染出 **0 字符**：
-  这一格的射程**只有情节点那一层**（`volumes → arcs → plot_points` 三层里只产第三层的行，
-  `len(lines) == 1` 就整段撤回），所以"有卷、没篇章"的书在提示词里与"没大纲"长得一模一样，
-  **不管它读不读得懂**。⇒ 两条不同的债（v5.9 的进展如实记在这里）：
-   ①这一格改问存储层 —— **只还了路径那一半**（`get_world_bible_dir` 已是唯一产地），
-     判态仍自己 `json.loads`，没并进 `readiness::partition_state`；
-   ②卷/篇章两层要不要进提示词，得先有判据（`foundation` 段现在报"有几格、缺哪几格"，
-     但三份 JSON 的**内容**仍不进上下文 —— 那是阶段 2 设计矛盾检测的硬前置）。
+  `services/world_bible/storage.py::_read_partition` 一处持有。
+  ⚠️ 2026-11-03 之前这里还有一句"本文件里唯一还自己读盘判有没有大纲的是
+  `outline_context_section`（它 `json.loads` 原始 JSON，不问存储层）"——那句已随
+  大纲读侧那一刀作废：这一格现在只问 `world_bible.outline_view`，本文件不再自己解析
+  大纲（`test_project_structure.py::test_the_outline_lives_in_exactly_one_place`
+  的读者名单当天换过一次，换的原因写在那条里）。
+  当天实测（作品 `372bf698`，只读成立）旧写法对那部 6 卷的书渲染出 **0 字符**：
+  射程只有情节点那一层（`volumes → arcs → plot_points` 三层里只产第三层的行），
+  "有卷、没篇章"的书在提示词里与"没大纲"长得一模一样，**不管它读不读得懂**。
+  剩下的债只有一条：
+   ①`foundation` 段现在报"有几格、缺哪几格"，但 worldbuilding/characters/conflicts
+     三份 JSON 的**内容**仍不进上下文 —— 那是阶段 2 设计矛盾检测的硬前置。
    判据本体住 `services/world_bible/readiness.py`，本文件只念事实、不另判一遍。
 """
 
@@ -486,96 +487,33 @@ def recent_summaries_section(state: dict) -> str:
 
 
 def outline_context_section(state: dict) -> str:
-    """L0 大纲：从 WorldBible outline.json 提取"""
+    """L0 大纲：念给模型的那一段，**交给唯一的产地去读**（`world_bible.outline_view`）。
+
+    ⚠️ 这一格以前自己解析：`json.loads` 原始文件再走 `volumes → arcs → plot_points`
+    三层，而且只产最深那一层的行。后果（实测，作品 `372bf698`）：那本书盘上有 6 卷大纲，
+    但它没有 `arcs` 这一层 ⇒ 这里渲染 **0 字符**；而同一份文件在 `foundation_section`
+    里被判成"有 6 条"，紧挨着还写着「内容见「创作大纲」那一节，这里不重复」
+    （本文件 147-149 行）⇒ **模型先被承诺有一节，翻到那一节是空的**。
+    一份数据在三处各解析一遍，就必然有三种说法 —— 与下面那段注释里"路径的权威定义只有一处"
+    是同一条纪律，只不过这一次长在解析上而不是长在路径拼接上。
+
+    随旧解析一起撤掉的还有那对 `◀ 当前位置 / ✓ 已完成` 标记。撤它不是嫌它多余：
+    它是拿 `chapter_range` 那个**自由字符串**去和"当前第几章"比出来的（`"1-5"` 到底指
+    编号还是显示位置，全仓没人判过），而台账第 10 格早把它登记成 ⬛ 无 validator 无消费者。
+    **把投影当事实存、再拿它去标"你现在写到哪"**，正是 N46 那一族 —— 等大纲本体改成绑定
+    章身份之后，这个标记要在新产地之上重建，不许在这里继续猜字符串。
+    """
     try:
-        import json
-        from app.novel_services import chapter_utils
+        from app.services.world_bible.outline_view import (
+            read_outline_view,
+            render_for_prompt,
+        )
 
         project_path = _run_project_path()
         if not project_path:
             return ""
-
-        # 大纲在哪儿只有一个产地（`StorageConfig.get_world_bible_dir`）。这里曾自己拼
-        # `project_path / ".novelai" / "world_bible" / "outline.json"`：getter 改了锚法时，
-        # 模型那一侧会读到一份**不存在**的大纲而界面照常显示有 —— 同一条路径判据在
-        # `world_bible/storage.py` 与本段各认一个地方，是 `data-sources.md` 早登记过的老病。
-        from app.services.summary.storage_config import StorageConfig
-
-        outline_file = StorageConfig.get_world_bible_dir(
-            project_path, create=False
-        ) / "outline.json"
-        if not outline_file.exists():
-            return ""
-
-        data = json.loads(outline_file.read_text(encoding="utf-8"))
-        volumes = data.get("volumes", [])
-        if not volumes:
-            return ""
-
-        total = chapter_utils.total_chapters(project_path)
-        lines = ["## 创作大纲"]
-        char_budget = 1200
-
-        def parse_range(range_str: str):
-            try:
-                parts = range_str.replace("~", "-").split("-")
-                start = int(parts[0].strip())
-                end = int(parts[-1].strip()) if len(parts) > 1 else start
-                return start, end
-            except (ValueError, IndexError):
-                return 0, 0
-
-        all_pps = []
-        for vol in volumes:
-            for arc in vol.get("arcs", []):
-                for pp in arc.get("plot_points", []):
-                    pp_range = pp.get("chapter_range", "")
-                    start, end = parse_range(pp_range) if pp_range else (0, 0)
-                    all_pps.append({
-                        "vol_title": vol.get("title", ""),
-                        "arc_title": arc.get("title", ""),
-                        "pp_title": pp.get("title", ""),
-                        "pp_desc": pp.get("description", ""),
-                        "range": pp_range,
-                        "start": start,
-                        "end": end,
-                    })
-
-        def sort_key(item):
-            s, e = item["start"], item["end"]
-            if total > 0 and s <= total <= e:
-                return 0
-            elif total > 0 and total > e:
-                return 1
-            return 2
-
-        all_pps.sort(key=sort_key)
-
-        current_chars = 0
-        for pp in all_pps:
-            marker = ""
-            if total > 0 and pp["start"] <= total <= pp["end"]:
-                marker = " ◀ 当前位置"
-            elif total > 0 and total > pp["end"]:
-                marker = " ✓ 已完成"
-
-            line = f"  - {pp['vol_title']} / {pp['arc_title']} / {pp['pp_title']}"
-            if pp["range"]:
-                line += f" [{pp['range']}]{marker}"
-            if pp["pp_desc"]:
-                line += f": {pp['pp_desc']}"
-
-            if current_chars + len(line) > char_budget:
-                lines.append(f"  ...（共 {len(all_pps)} 个情节点，此处仅展示最近的相关部分）")
-                break
-
-            lines.append(line)
-            current_chars += len(line)
-
-        if len(lines) == 1:
-            return ""
-        return "\n".join(lines) + "\n"
-
+        text = render_for_prompt(read_outline_view(project_path)).strip()
+        return f"{text}\n" if text else ""
     except Exception as e:
         logger.debug(f"大纲上下文获取失败: {e}")
         return ""

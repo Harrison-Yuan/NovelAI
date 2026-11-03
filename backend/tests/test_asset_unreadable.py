@@ -168,12 +168,16 @@ def test_the_model_table_serves_both_sides_of_the_defense():
 # ═══════════════════════ R：读侧的故意降级 ═══════════════════════
 
 
-def test_the_panel_sees_empty_without_crashing(work):
-    """读不懂时界面这一侧演成空态（**故意**，见 `WorldBible._load`），读端点不抛。
+def test_the_degradation_stops_inside_the_manager(work):
+    """读不懂时 `manager` 内部仍交空模型（**故意**），但这条演空**不许漏到端点以外**。
 
-    这一格与 W 层的分工是判据，不是妥协的遮羞布：读侧演空态是已登记的下一刀
-    （面板要连界面一起做，见 launch-checklist 的②），
-    写侧的拒绝**不依赖**这里 —— 所以这份假空换不来一次成功的覆盖。
+    ⚠️ 2026-11-03 改判：这一条原来叫 `test_the_panel_sees_empty_without_crashing`，
+    并直接断 `served.data["volumes"] == []` —— 那等于把"我们没读进来"钉成了界面的合同。
+    作者那部 6 卷 9136 字的书就是这么被演成空态的（面板据此还劝他"点新建篇章开始规划"，
+    他真点了就是一次整份覆盖）。现在端点交的是读侧投影，见
+    `tests/test_outline_view.py::test_the_endpoint_stops_serving_the_degraded_empty_model`
+    —— 那一条与这一条是一对：**manager 的降级要留着**（写侧那道 409 靠它"没登记来源"），
+    **漏到作者眼前是不行的**。两边同时成立才既不误伤防线、又不骗人。
     """
     from app.api.endpoints.outline import get_outline
 
@@ -183,7 +187,8 @@ def test_the_panel_sees_empty_without_crashing(work):
     assert "outline" not in body._loaded_from, "空态不是盘上内容的投影，不许登记来源"
 
     served = asyncio.run(get_outline(project_path=str(work), current_user=None, _=None))
-    assert served.data["volumes"] == [], "读端点没有把这一次降级挡住"
+    assert served.success, "读端点不许把这一次降级抛给作者"
+    assert "volumes" not in served.data, "端点又回去交那份空模型了"
 
 
 def test_a_fixed_file_is_read_again_without_a_restart(work):

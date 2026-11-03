@@ -27,7 +27,6 @@
     "eslint:frontend-electron/src/components/foreshadowing/ForeshadowingPanel.tsx|@typescript-eslint/no-explicit-any": 1,
     "eslint:frontend-electron/src/components/layout/TabBar.tsx|@typescript-eslint/no-explicit-any": 2,
     "eslint:frontend-electron/src/components/layout/WorkSwitcher.tsx|@typescript-eslint/no-explicit-any": 2,
-    "eslint:frontend-electron/src/components/outline/OutlinePanel.tsx|@typescript-eslint/no-explicit-any": 7,
     "eslint:frontend-electron/src/components/relationship/PlotSwimlaneView.tsx|@typescript-eslint/no-explicit-any": 8,
     "eslint:frontend-electron/src/components/relationship/RelationshipGraphDialog.tsx|@typescript-eslint/no-explicit-any": 15,
     "eslint:frontend-electron/src/components/setting/SettingPanel.tsx|@typescript-eslint/no-explicit-any": 2,

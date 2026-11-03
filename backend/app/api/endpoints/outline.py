@@ -67,19 +67,25 @@ async def get_outline(
     current_user: TokenUser = Depends(get_current_user),
     _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
-    """获取大纲"""
+    """获取大纲 —— 交的是**读侧投影**，不是模型 `.dict()`。
+
+    ⚠️ 这里以前是 `wb.outline.dict()`。而 `manager._load` 在读不懂盘上那一份时
+    交回的是**一份空模型**（只落一行 warning，`manager.py:84-89`）⇒ 作者真书实测
+    `GET /api/outline` 答 `volumes: []`，而盘上是 6 卷 9136 字 ——
+    **"我们没读进来"被演成了"作者没写"**，面板据此画空态并劝他"点新建篇章开始规划"。
+    投影读得出多少交多少，交不出的逐格指名（`exists / parsable / dropped_keys` 三格
+    就是界面能说真话的依据）。
+    """
     try:
-        wb = WorldBibleManager.get_instance(Path(project_path))
-        
-        return ApiResponse(
-            success=True,
-            data=wb.outline.dict()
-        )
+        from app.services.world_bible.outline_view import read_outline_view
+
+        data = read_outline_view(Path(project_path)).to_api()
+        return ApiResponse(success=True, data=data)
     except Exception as e:
         logger.error(f"获取大纲失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
+            detail=str(e),
         )
 
 

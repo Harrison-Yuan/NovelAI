@@ -12,6 +12,7 @@
  */
 
 import { apiClient } from './client';
+import type { OutlineView } from '@/types/outline.types';
 import type { EntryAdoption } from '@/lib/entryAdoption';
 
 // ==================== 类型定义 ====================
@@ -263,11 +264,19 @@ export const worldbuildingApi = {
 // ==================== 大纲 API ====================
 
 export const outlineApi = {
-  async getOutline(projectPath: string) {
+  /**
+   * 取大纲：交回**读侧投影**（`OutlineView`），不是模型那份 `Outline`。
+   *
+   * ⚠️ 这里剥了**两层** `.data`，不是笔误：后端包了一层 `ApiResponse{success,data,message}`，
+   * axios 又包了一层。今天的面板写的是 `setOutline(response.data)` 再读 `outline.arcs` ——
+   * 那个键在**两层里都不存在**（模型那份的顶层是 `volumes`），所以面板恒显空态。
+   * 少剥一层会以同样的方式再骗一次，故把"要剥到哪"写在这里并钉进判据。
+   */
+  async getOutline(projectPath: string): Promise<OutlineView> {
     const response = await apiClient.get('/api/outline', {
       params: { project_path: projectPath }
     });
-    return response.data;
+    return response.data.data as OutlineView;
   },
   async updateOutline(projectPath: string, data: any) {
     const response = await apiClient.put('/api/outline', data, {

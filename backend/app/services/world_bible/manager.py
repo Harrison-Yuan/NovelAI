@@ -69,15 +69,19 @@ class WorldBible:
         读不懂 → 记一条 WARNING，交回一份空模型，且**不登记指纹**（`_loaded_from` 里
         没有这个键）。
 
-        ⚠️ 这是**故意的降级**，不是漏网，而且它的射程只到"读"：界面此刻仍然把读不懂
-        演成"这份资产是空的"（大纲面板显示「点新建开始规划」）。今天不在这里改口的原因：
-        读端点会把异常揉成一句 500，而面板对失败的处置是 `console.error` + 头部照显示
-        「✓ 已保存」（launch-checklist 登记的②）—— 把一个错消息换成另一个错消息不叫修好，
-        那一格要连界面一起做。
+        ⚠️ 这是**故意的降级**，不是漏网，而它的射程**只到读模型这一侧**：
+        2026-11-03 起，作者眼前不再看到这份空模型 —— 大纲的读端点改问
+        `services/world_bible/outline_view.py`（读侧投影），盘上有什么就交什么。
+        留下的这一支之所以不许跟着删：写侧那道"没读进来就别整份覆盖"的 409 靠的是
+        `_loaded_from` 里**没有登记来源**，而它靠的正是这一支（读不懂 ⇒ 不登记）。
+        兜住不可逆损失的不是界面，是 `save_module` 里的 `storage.read_error`：它问的是**盘**。
+        不登记指纹还有一个好处：下一次读会再试一遍 —— 文件被修好之后界面自己就恢复了，
+        不需要重启。
 
-        兜住不可逆损失的不是这里，是 `save_module` 里的 `storage.read_error`：它问的是
-        **盘**，所以读侧演成空态并不会让那次覆盖过得去。不登记指纹还有一个好处：
-        下一次读会再试一遍 —— 文件被修好之后界面自己就恢复了，不需要重启。
+        判据：`tests/test_asset_unreadable.py::test_the_degradation_stops_inside_the_manager`
+        （降级要在 manager 里）与
+        `tests/test_outline_view.py::test_the_endpoint_stops_serving_the_degraded_empty_model`
+        （降级不许漏到作者眼前）—— 两条同时成立才是这一刀的口径，缺一条就回到老病。
         """
         from app.core.exceptions import AuthorAssetUnreadable
 

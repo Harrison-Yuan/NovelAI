@@ -1,10 +1,13 @@
 # 数据来源规范
 
-> 版本：v4.4
-> 更新时间：2026-10-27
+> 版本：v4.7
+> 更新时间：2026-11-03
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
 > 那一类（派生值不与事实源对账）。以后改正文必须同时改这两格，改不动就在正文里说明为什么不改。
+> ⚠️ v4.7 落笔时**同一个病又犯了一次**：头部停在 v4.4 / 2026-10-27，而正文里 v4.5、v4.6 两条
+> 各自写着"只做一件事"（N32 镜子读数、N33 删零读者的料）—— 加正文的人没回头改头部，
+> 于是这份规范又开始对自己不认账。这次一并抬到 v4.7 / 2026-11-03。
 > **v4.2 只做一件事**：§十·补 那一节加上「谁统计它」那一格（`services/analytics/craft_loading.py`
 > + `scripts/report_craft_loading.py`，现算不落盘），并把 §E6 第二刀那三格**分叉副本虚高**
 > 订正过来（`read_file` 348→274、`rules/` 13→9、`refs/` 5→3；成因与口径见 `ARCHITECTURE.md` N28）。
@@ -24,6 +27,11 @@
 > 内置知识库 **15 份**（原 16）、从未被读 **9/15**（原 10/16）；而常驻那侧**头一回往下走**
 > （两支各 −51，现量 **5764 / 4660**）—— 因为删料顺带摘掉了常驻正文里指着它的那一行。
 > 同批补一条封条：模型可见面点到的料路径必须在盘上存在（T48，带反向自核）。
+> **v4.7 只做一件事**：**大纲那一格的读路换产地**（登记 `ARCHITECTURE.md` N47）—— §十三 加一条
+> 「投影」的读法（`world_bible/outline_view.py`，"读不懂"与"没有"从此分两态），
+> 并把本文里那两句已经过期的大纲/路径说法就地订正（`get_world_bible_dir` 不再"无人调用"、
+> 目录段也不再"被拼四遍"；`builtin.py` 不再自己取 L0 大纲）。
+> ⚠️ 顺带自曝一次本文自己的病：头部那两格停在 v4.4，而正文早就有 v4.5 / v4.6 —— 见上面那条注。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -623,6 +631,17 @@ GET/工具 search_chapters(query, limit)
    同一个事实三处各判一遍，迟早一边拦保存、一边对模型说"作者还没写"。
    详见 `docs/launch-checklist.md` 的 v5.7 / v5.9 与 `tests/test_asset_unreadable.py`、
    `tests/test_readiness.py`。
+ - **大纲这一格多一个读侧消费者，而且只有它读的是「投影」**（2026-11-03）：
+   `world_bible/outline_view.py::read_outline_view`。上面那条读路在"作者那份形状对不上模型"时抛
+   `AuthorAssetUnreadable`，`manager._load` 接住它并交回**一份空模型** —— 这条降级**留着**
+   （写侧那道"没读进来别整份覆盖"的 409 靠的是它没登记来源），但它**不许顺着读端点漏到作者眼前**：
+   `GET /api/outline` 与常驻段 `outline_context_section` 现在都问投影。投影只交"盘上真有什么"：
+   读得出多少交多少、交不出的**逐格指名**（`dropped_keys`），不做 schema 校验、不重新解释作者的字、
+   顶层散文单列成"这份文件的自述"（所以一份只填了版本号的大纲不会被报成"有内容"）。
+   ⇒ 这一格从此把**"读不懂"与"没有"分成两态**，两态各有一句真话可说；此前它们是同一句谎。
+   判据 `tests/test_outline_view.py`（26 条，含"三种形状各跑一遍"那一族）；账见 **N47**。
+   ⚠️ 本体（写侧的形状）这一刀没动：**面板只能看不能改**，`world_bible/models.py::Outline`
+   那三层（`Volume → Arc → PlotPoint`）仍是写侧唯一的形。
  - **这三份的内容进常驻上下文时，"哪一栏算作者的设计"只有一个产地**：`readiness::DESIGN_SPECS`。
    一条实测换来的例外：`characters[].description` **不进上下文**（v6.0）。实测《吞噬星空》
    5 个角色的这一栏与故事状态账本（§四）的 `current_status` **字面完全相同、章号也一致** ——
@@ -677,13 +696,17 @@ HTTP：`GET /api/bible/candidates?kind=`、`POST /api/bible/candidates/{adopt,ig
 > 与 `structure`（五个目录名，代码用的是常量 `chapter_identity.CHAPTERS_DIR_NAME`）两段，同样零读者。
 >
 > 这里曾列着 `.novelai/creation/outline.json`：**从来没被写过**，盘上也没有这个目录。
-> 大纲的真实位置是 §十三 的 `world_bible/outline.json`（`world_bible/storage.py` 读写、
-> `prompt_registry/providers/builtin.py` 取 L0 大纲都走那里）。对应的
-> `StorageConfig.get_creation_dir` 同样零调用方。
-> 同类待收的一处：`StorageConfig.get_world_bible_dir` 无人调用，
-> `.novelai/world_bible` 这个路径现在被拼了四遍
-> （`world_bible/storage.py:41`、`builtin.py:177`、`tracking_state.py:198`、`watch_service.py:36`）——
-> 权威定义只该有一处，这四行早晚会有一处写错。
+> 大纲的真实位置是 §十三 的 `world_bible/outline.json`。
+> ⚠️ **这一段下面那句"`get_world_bible_dir` 无人调用、路径被拼了四遍"已在 2026-11-03 之前失效**，
+> 就地订正（原句留着会指着四行早就不存在的代码）：目录段 `world_bible` 的字符串常量现在**只有一个产地**
+> （`storage_config.py:97`），判据 `test_project_structure.py::test_the_outline_lives_in_exactly_one_place`
+> 现跑有 **5 只文件在调**（产地 `storage_config.py:94` 只是定义处，不算调用方）：
+> `world_bible/storage.py`、`world_bible/assets.py`、`world_bible/outline_view.py`、
+> `tools/atomic/bible_edit_tool.py`、`services/analytics/decisions.py`。
+> 仍在盘上看得见这个字面的两处**不是第二处算路**：`watch_service.py:38` 是监听清单里的一项，
+> `decisions.py:49` 是 `WriteRoots` 的默认值（同文件 74 行由 getter 现算覆盖它）。
+> 同一刀还撤掉了 `builtin.py` 里那句"取 L0 大纲走那里"——它现在不碰路径，只问 `outline_view`。
+> 对应的 `StorageConfig.get_creation_dir` 同样零调用方。
 >
 > 这里也曾列着 `.novelai/outline/`：它没有任何写入方（`get_outline_dir` 零调用，该定位器已在
 > 上线清单 v4.0 连同另六个同族一起撤掉），

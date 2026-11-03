@@ -649,13 +649,18 @@ def _hand_spelled_segments_in_outline_paths(source: str) -> list:
 
 
 def test_the_outline_lives_in_exactly_one_place():
-    """「大纲在哪儿」只有一个产地；两处读者算路径时不许自己拼目录段。
+    """「大纲在哪儿」只有一个产地；读者算路径时不许自己拼目录段。
 
     这条是 `detect_gaps` ②的另一半：以前 `builtin.py` 自己拼 `.novelai/world_bible/outline.json`，
     getter 挪一次，模型那一侧就静默读到一份不存在的大纲（`data-sources.md` 早登记过这一族）。
+
+    2026-11-03 名单换过一次（大纲读侧那一刀）：`builtin.py` **从名单上撤下**——它不再自己开这份
+    文件，改成问 `outline_view`；新读者是 `outline_view.py`。撤一个、加一个，集合大小没变，
+    这正是这条判据要的形态：大纲文件的读者只许有一个，多出来的每一个都会对同一份文件给出
+    第二种说法（当天实测：同一份 outline.json 在端点/注入段/面板处得到三种答案）。
     """
-    readers = {"services/world_bible/storage.py",          # 存储层（wb_dir 来自 getter）
-               "prompt_registry/providers/builtin.py"}     # 上下文段（直接问 getter）
+    readers = {"services/world_bible/storage.py",    # 存储层（wb_dir 来自 getter，写盘那一处）
+               "services/world_bible/outline_view.py"}  # 读侧投影（直接问 getter）
     for needle, allowed in (
         ("world_bible", {"services/summary/storage_config.py"}),   # 目录段：只有产地手拼
         ("outline.json", readers),                                 # 文件名：只有这两处读者

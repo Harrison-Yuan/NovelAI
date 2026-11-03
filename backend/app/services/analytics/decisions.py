@@ -127,9 +127,13 @@ def bucket_of(relative_path: str, roots: WriteRoots) -> str:
     if path.startswith(roots.bible + "/") or path.startswith(roots.creation + "/"):
         # 2026-10-30 作者定形：五份资产**各自一格**（人设与设定是两个概念、矛盾与伏笔各自维护）。
         # 认的是**文件名等于模块名**那一份（`characters.json` 就是人物那一格），
-        # 不是"名字里含不含 outline" —— 旧判据会把 `story_outline.md` 那份手稿领进「大纲」那一格，
-        # 而它恰恰不是权威的那一份（`outline.json` 才是）。一份落点冒领另一格的账，
-        # 与 0b 治的"同名不同后缀互相冒领"是同一条病。
+        # 不是"名字里含不含 outline" —— 旧判据会把 `story_outline.md` 那份手稿领进「大纲」那一格。
+        # ⚠️ 这里原先还写着"而它恰恰不是权威的那一份（`outline.json` 才是）"，2026-11-03 撤掉这半句：
+        # 那不是一个事实，而是一个未裁的决定。现跑读那两份文件的自述 —— `outline.json` 的 `readme`
+        # 写着"两份冲突时以人读版为准"，而 `story_outline.md:3` 写着"以这份为准，然后我会回去改 JSON"
+        # ⇒ **两份互指对方为权威**。本函数只回答"这次写入落在哪一格的账上"（系统侧的落点），
+        # 它没有资格顺便裁定作者那两份谁说了算；那一刀要等大纲本体定型时一起结（账见 N47）。
+        # 一份落点冒领另一格的账，与 0b 治的"同名不同后缀互相冒领"是同一条病。
         stem = name.split(".", 1)[0]
         if stem in ASSET_MODULES:
             return stem
