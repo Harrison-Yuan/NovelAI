@@ -278,6 +278,13 @@ export const outlineApi = {
     });
     return response.data.data as OutlineView;
   },
+  /**
+   * 整份写回大纲（作者面 `PUT /api/outline`）。
+   *
+   * ⚠️ 这条**实测零读者**：2026-11-03 那一刀定的射程是"本体 + agent 能写、面板仍只读"，
+   * 所以界面还没有按钮按它。留着它是因为**后端那条路是活的**（旧面板摘掉动作时没把它一起摘），
+   * 而面板编辑那一刀接的就是这一只 —— 与那三条指向不存在路径的影子调用不是一回事。
+   */
   async updateOutline(projectPath: string, data: any) {
     const response = await apiClient.put('/api/outline', data, {
       params: { project_path: projectPath }
@@ -285,45 +292,15 @@ export const outlineApi = {
     return response.data;
   },
 
-  // ── Arc ──
-  async createArc(projectPath: string, data: { title: string; description?: string; order: number }) {
-    const response = await apiClient.post('/api/outline/arcs', data, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-  async updateArc(projectPath: string, arcId: string, data: { title?: string; description?: string; order?: number }) {
-    const response = await apiClient.put(`/api/outline/arcs/${arcId}`, data, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-  async deleteArc(projectPath: string, arcId: string) {
-    const response = await apiClient.delete(`/api/outline/arcs/${arcId}`, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-
-  // ── PlotPoint ──
-  async createPlotPoint(projectPath: string, data: { title: string; description: string; arc_id: string; chapter_range?: string; order: number }) {
-    const response = await apiClient.post('/api/outline/plot-points', data, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-  async updatePlotPoint(projectPath: string, plotPointId: string, data: { title?: string; description?: string; chapter_range?: string; order?: number }) {
-    const response = await apiClient.put(`/api/outline/plot-points/${plotPointId}`, data, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
-  async deletePlotPoint(projectPath: string, plotPointId: string) {
-    const response = await apiClient.delete(`/api/outline/plot-points/${plotPointId}`, {
-      params: { project_path: projectPath }
-    });
-    return response.data;
-  },
+  // ── 三层子路由（arcs / plot-points）：2026-11-03 第 2 刀整条撤 ──
+  //
+  // 它们打的六条路径跟着本体的那三层（卷→篇章→情节点）一起没了，于是这六只方法
+  // 从"没人用"变成"用了必 404"。撤之前量过：`outlineApi` 里除了 `getOutline`，
+  // 六只在 `frontend-electron/src` 全量搜索中**零读者**（判据
+  // `test_frontend_bible_routes.py::test_the_frontend_only_calls_routes_the_backend_mounts`
+  // 双向对账，少一条账就要挪走 —— 所以这里不把它们记进死通路名单，而是删掉）。
+  // 作者要改大纲的两条路：面板整份 PUT（上面那只），或对话里让 agent 逐条写
+  // （`edit_world_bible(module='outline')`，条目级、新建一律待打标）。
 };
 
 export default {

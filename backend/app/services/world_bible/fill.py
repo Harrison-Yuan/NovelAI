@@ -7,8 +7,13 @@
 · **「允许删 agent 自己建的（source=AGENT）」** —— 反过来：作者建的、采纳链建的，
   agent 删不掉。**改名不在这一条里**（面板、出处记录、忽略名单的 key 都以名字/ID 为身份，
   agent 改一个名字会让作者书里那些记录集体错位，见 N35），所以这里根本没有改名这个动作。
-· **outline 那一格先不开**（作者定形「卷只作为作者维护的概念，代码不维护」，
-  而 `Outline.volumes` / 三层树要**整格退出**）。先给一个要拆的形状开写入口 = 把它固化。
+· ~~**outline 那一格先不开**（作者定形「卷只作为作者维护的概念，代码不维护」，
+  而 `Outline.volumes` / 三层树要**整格退出**）。先给一个要拆的形状开写入口 = 把它固化。~~
+  **2026-11-03 这条禁令由作者本人撤掉**（「先不开大纲的禁令去掉」），前提是那句"要拆的形状"
+  已经拆完了：大纲现在的形状（一条事件队列 + 一张卷的平表）就是那天说"要先退出"换来的那一个。
+  ⚠️ 这两句都留着划掉与不划掉的部分，是因为**禁令的理由从来不是"大纲不重要"**，
+  而是"不要把一个临时形状固化"。下次要为一格开写入口，先问它的形状定了没有，
+  再问作者要不要 —— 顺序反过来，就会长出 `he_wants`/`reveal_ladder` 那种没人认领的键。
 
 为什么判据住在这里而不是工具里：`json_edit` / `edit_file` 也能写这几格（有意不封），
 而"只补空格"若长在某个工具里，换一条路就绕过它了 —— 与射程判据不许在三个写盘点各写一遍
@@ -36,17 +41,26 @@ from .models import (
     Conflicts,
     DataSource,
     ForeshadowingCollection,
+    Outline,
     Worldbuilding,
     is_adopted,
 )
 
-#: **能写的格**。`outline` 不在这里，`meta` 也不（那是系统自己的账，不是作者的素材）。
-#: 这一行是作者定形"先不开大纲"的落点，由 `test_outline_is_not_writable_by_the_agent` 钉着。
+#: **能写的格**。`meta` 不在这里（那是系统自己的账，不是作者的素材）。
+#: ⚠️ `outline` 2026-11-03 进来了。原先这一行缺它是作者 2026-10-29 的定形
+#: （「卷只作为作者维护的概念，代码不维护」⇒ 先给一个要拆的形状开写入口 = 把它固化），
+#: 那天到今天的说法是「**先不开大纲的禁令去掉**」——而这一条**必须**跟着本体换形同刀落地：
+#: 形状没定就开门，agent 交上来的还是它自己编的那套键（`he_wants`/`reveal_ladder`），
+#: `_reject_invented_keys` 是唯一能把这件事拦在门外的地方，而它只在条目进了射程之后才工作。
+#: 现在这五格都能写；`entry_collections("outline")` 从模型现推出**两格**
+#: （`events` 与 `volumes`），所以 agent 必须点名往哪一格放——这与 `worldbuilding`
+#: 那四类列表是同一套机制，没有为大纲另开一条口。
 WRITABLE_MODULES: Tuple[str, ...] = (
     "characters",
     "conflicts",
     "foreshadowing",
     "worldbuilding",
+    "outline",
 )
 
 #: 模块 → 容器模型。**这张表只许有这一个产地**：`manager.py` 的 `savers`、
@@ -57,10 +71,17 @@ _CONTAINERS: Dict[str, Type[BaseModel]] = {
     "conflicts": Conflicts,
     "foreshadowing": ForeshadowingCollection,
     "worldbuilding": Worldbuilding,
+    "outline": Outline,
 }
 
 #: 条目身份字段。找条目、防撞名都只认这一个名字；`candidates.py` 里那张 `_TARGETS`
-#: 第三元也是它 —— **不许有第二张**（`test_the_identity_field_has_one_home` 对账）。
+#: 第三元也是它 —— **不许有第二张**
+#: （`tests/test_asset_fill.py::test_the_identity_judgement_has_exactly_one_home` 对账）。
+#: ⚠️ 顺位是 `name → title → id`，所以**大纲的事件类刻意没有 `title`**：
+#: 一行事件若能给短标题，作者那本书里「清场夜」被用过两次以上这种重名就会让
+#: `by_id` 索引串条、防撞名误判（N46 在章侧刚治过同一形状）。事件的身份就是 `id`。
+#: 而卷那一格反过来——`name` 必填且认 name 当身份，因为**同名两卷是错**，该拒。
+#: 同一个顺位、两种落法，差别在内容的唯一性由谁负责，不在这里可以统一掉。
 _IDENTITY_CANDIDATES: Tuple[str, ...] = ("name", "title", "id")
 
 #: 系统登记的字段：agent 传什么都不算（`source` 由动作决定，`adoption` 由作者决定，时间戳由 `save_*` 刷）。

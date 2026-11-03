@@ -47,11 +47,18 @@ FOUNDATION_MODULES: Tuple[str, ...] = (
 )
 
 #: 每个分区里"算内容"的字段。没列进来的字段（如 `categories`）算外壳，见模块头的纪律 2。
+#: ⚠️ `outline` 那一格 2026-11-03 跟着本体换过一次：原来只有 `("volumes",)`，因为那时
+#: 顶层唯一一条列表是三层树的卷。今天大纲是**两条平列**（事件队列 + 卷平表），
+#: 两样都是作者真正要记的内容 —— 只认一样会把"写了 12 步事件、还没定卷"的书判成 `empty`，
+#: 而那是这一格最常见的起手形状（先知道故事怎么走，再决定分几卷）。
+#: 反向也要钉住：`version` / `updated_at` / `updated_by` 仍是外壳，
+#: 一份只有外壳的大纲不许被报成"有内容"（`tests/test_readiness.py::test_the_outline_counts_both_of_its_two_tables`
+#: 末那一句，与 `characters` 那格 `test_an_empty_shell_is_not_content` 同一件事）。
 CONTENT_FIELDS: Dict[str, Tuple[str, ...]] = {
     "worldbuilding": ("concepts", "power_systems", "locations", "organizations"),
     "characters": ("characters",),
     "conflicts": ("conflicts",),
-    "outline": ("volumes",),
+    "outline": ("events", "volumes"),
 }
 
 

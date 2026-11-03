@@ -1,6 +1,6 @@
 # 数据来源规范
 
-> 版本：v4.7
+> 版本：v4.8
 > 更新时间：2026-11-03
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
@@ -32,6 +32,13 @@
 > 并把本文里那两句已经过期的大纲/路径说法就地订正（`get_world_bible_dir` 不再"无人调用"、
 > 目录段也不再"被拼四遍"；`builtin.py` 不再自己取 L0 大纲）。
 > ⚠️ 顺带自曝一次本文自己的病：头部那两格停在 v4.4，而正文早就有 v4.5 / v4.6 —— 见上面那条注。
+> **v4.8 只做一件事**：**同一格的本体换掉了**（登记 `ARCHITECTURE.md` N48）—— §十三 那条
+> 大纲读路里的形状从三层树（`Volume → Arc → PlotPoint`）换成**两条平列**（事件队列 + 卷的平表），
+> 读法从"任意形状尽力读出"换成**按 schema 读 + 逐条指名缺哪一格**，并新增**两副面孔**这一层
+> （作者面全交 / agent 面只念已采纳）。同时 `outline` 进 agent 写射程（作者撤禁令），
+> 那六条 `arcs`/`plot-points` 子路由从本文与真服务的路由表里一起消失。⚠️ 本文 §一 那张
+> 文件清单里 `outline.json` 那一行**不用改**：落点与格名都没变，变的只是里面装什么 ——
+> 这也是那一刀刻意沿用 `"outline"` 这个模块名的全部理由（十只锚拿它当坐标）。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -631,17 +638,37 @@ GET/工具 search_chapters(query, limit)
    同一个事实三处各判一遍，迟早一边拦保存、一边对模型说"作者还没写"。
    详见 `docs/launch-checklist.md` 的 v5.7 / v5.9 与 `tests/test_asset_unreadable.py`、
    `tests/test_readiness.py`。
- - **大纲这一格多一个读侧消费者，而且只有它读的是「投影」**（2026-11-03）：
-   `world_bible/outline_view.py::read_outline_view`。上面那条读路在"作者那份形状对不上模型"时抛
+ - **大纲这一格多一个读侧消费者，而且只有它读的是「投影」**（2026-11-03，同日换过一次本体）：
+   `world_bible/outline_view.py::read_outline_view`。上面那条读路在"这一份对不上模型"时抛
    `AuthorAssetUnreadable`，`manager._load` 接住它并交回**一份空模型** —— 这条降级**留着**
    （写侧那道"没读进来别整份覆盖"的 409 靠的是它没登记来源），但它**不许顺着读端点漏到作者眼前**：
-   `GET /api/outline` 与常驻段 `outline_context_section` 现在都问投影。投影只交"盘上真有什么"：
-   读得出多少交多少、交不出的**逐格指名**（`dropped_keys`），不做 schema 校验、不重新解释作者的字、
-   顶层散文单列成"这份文件的自述"（所以一份只填了版本号的大纲不会被报成"有内容"）。
+   `GET /api/outline` 问投影，常驻段 `outline_context_section` 也问投影。
+   ⚠️ 投影**交两副面孔**（这是本仓唯一一处"同一份盘、两个读者、两种射程"）：
+   `to_api()` 是**作者面**，两条列表**全部**交出、每条带采纳态（他正是照着这一份去批 agent 的建议）；
+   `render_for_prompt()` 是 **agent 面**，只念 `models.is_adopted` 为真那些，待打标的整条不念
+   **并申报有几条没念**。判据只有一个产地，两面共用它，没有第二处再判一遍。
+   此前这一格是"大纲内容进上下文**不过** `is_adopted`" —— 于是工具说"agent 读不到自己刚建的那条"、
+   常驻段却把它原样念给模型看，两句相反的话同时在场（N39 记的就是这条不对称，2026-11-03 收平）。
    ⇒ 这一格从此把**"读不懂"与"没有"分成两态**，两态各有一句真话可说；此前它们是同一句谎。
-   判据 `tests/test_outline_view.py`（26 条，含"三种形状各跑一遍"那一族）；账见 **N47**。
-   ⚠️ 本体（写侧的形状）这一刀没动：**面板只能看不能改**，`world_bible/models.py::Outline`
-   那三层（`Volume → Arc → PlotPoint`）仍是写侧唯一的形。
+   ⚠️ **本体同日换过**（作者定形「旧大纲清理丢弃，不做兼容直接使用新版本」）：
+   `Outline` 现在是**两条平列** —— `events`（事件队列，一行 = 一次不可逆价值变化，
+   五格 `hook` 接 / `cause` 因 / `happen` 写 / `new_fact` 果 / `reader_debt` 递，**只有「写」必填**）
+   与 `volumes`（卷的平表，两格 `he_believes` / `end_bet`）。旧那三层
+   `Volume → Arc → PlotPoint` 连同 `Act` / `PlotThread` **整条撤除，不留兼容壳**；
+   归属改成事件身上的 `in_volumes` **标签**（0 个 / 1 个 / 多个都行，不设上限、不做校验），
+   卷表**不装着事件也不存切点**（该卷最后一条事件就是切点，由标签现算）。
+   投影读法跟着从"任意形状尽力读出"改成**按 schema 读**：对不上就**逐条指名是哪一条缺哪一格**
+   （`missing_cells`），模型外的键一律进 `unknown_keys`（顶层与行内各一遍）——
+   兼容层撤了，"读不懂 ≠ 没有"那一半原样留着。
+   写侧从此也有大纲这一格（同一日作者撤掉"先不开大纲"的禁令）：
+   `edit_world_bible(module="outline", collection="events"|"volumes")`，条目级、只补空格、
+   新建一律 `pending`、agent 编的键当场拒。作者面仍是整份 `PUT /api/outline`；
+   旧那六条 `arcs` / `plot-points` 子路由**已从真服务的路由表里消失**（不是只在源码里）。
+   判据 `tests/test_outline_view.py`（30 条函数 / 40 个用例，含"三种形状各跑一遍"那一族）；
+   账见 **N47**（第一口读侧）与 **N48**（第二口本体与写口），施工回执 §二十六 / §二十七。
+   ⚠️ **仍未做**：面板**只能看不能改**（作者定的射程是"本体 + agent 能写"），
+   所以 agent 建的大纲待批条目今天在界面上**看得见、点不动** —— 后端那条
+   `POST /api/bible/entry/adoption` 按 id 找条目、大纲走得住，缺的是界面上那一枚按钮（第 29 格）。
  - **这三份的内容进常驻上下文时，"哪一栏算作者的设计"只有一个产地**：`readiness::DESIGN_SPECS`。
    一条实测换来的例外：`characters[].description` **不进上下文**（v6.0）。实测《吞噬星空》
    5 个角色的这一栏与故事状态账本（§四）的 `current_status` **字面完全相同、章号也一致** ——

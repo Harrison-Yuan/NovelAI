@@ -47,6 +47,10 @@ APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
 #: 实测形状（作者真实作品 `372bf698` 的 outline.json 缩到 6 卷，同一份证物）
+#: ⚠️ 第 2 刀换本体之后，这份证物每卷只缺**一格**（`id`）：新本体的卷叫 `VolumePlan`，
+#: 身份字段是 `id` + `name`，而这份自创形状本来就有 `name`（那两格 `he_believes`/`end_bet`
+#: 正是从这份文件抄来的）。旧三层每卷缺 `id` + `title` ⇒ 12 处；现在是 6 处。
+#: 判据因此**不再写死那个数**，改成从证物自己算（写死的数字只会让人以为防线松了）。
 UNREADABLE_OUTLINE = {
     "version": "4.0",
     "logline": "少年在宇宙中向上",
@@ -97,6 +101,24 @@ def test_an_empty_shell_is_not_content():
     assert partition_state("characters", counts) == STATE_EMPTY
     assert content_count_of("characters", counts) == 0
     assert content_count_of("characters", {"categories": 2, "characters": 3}) == 3
+
+
+def test_the_outline_counts_both_of_its_two_tables():
+    """大纲这一格今天有**两条平列**（事件队列 + 卷的平表），两样都算内容。
+
+    ⚠️ 2026-11-03 换本体的那半天里补的这条。判据原来只认 `("volumes",)`（三层树唯一
+    一条列表就是卷），照抄过来会把这一格最常见的那个起手形状判错：
+    **作者先写下 12 步事件、还没决定分几卷** ⇒ 报成 `empty` ⇒ 模型对他说"你还没写大纲"，
+    而他的面板上正挂着那 12 行。这与设定那一格"只建了组织却被说成没设定"是同一条谎
+    （上一条 `test_the_multi_subject_partition_counts_every_subject_field` 管四格，
+    这一条管大纲换形之后的两格 —— 两张点名单不许互相顶）。
+    """
+    assert partition_state("outline", {"events": 12, "volumes": 0}) == STATE_FILLED
+    assert partition_state("outline", {"events": 0, "volumes": 3}) == STATE_FILLED
+    assert content_count_of("outline", {"events": 12, "volumes": 3}) == 15
+    assert partition_state("outline", {"events": 0, "volumes": 0}) == STATE_EMPTY
+    # 外壳那三格不许进内容账（与 `characters` 的 `categories` 同一件事）
+    assert content_count_of("outline", {"version": 1, "updated_by": 1}) == 0
 
 
 def test_the_multi_subject_partition_counts_every_subject_field():
@@ -187,7 +209,7 @@ def test_the_unreadable_outline_is_never_reported_as_absent(work):
 
     outline = foundations.of("outline")
     assert outline.state == STATE_UNREADABLE
-    assert "12" in outline.reason, outline.reason
+    assert f"（{len(UNREADABLE_OUTLINE['volumes'])} 处" in outline.reason, outline.reason
     assert outline.path.endswith("outline.json")
     assert outline in foundations.blocked, "读不懂的那格该出现在 blocked 里"
     assert outline not in foundations.missing, "它不是缺口，是障碍 —— 两种动作不同"
@@ -521,12 +543,12 @@ def test_a_truncated_partition_says_what_it_left_out(work, monkeypatch):
 
 
 def test_the_outline_content_belongs_to_the_other_section(work, monkeypatch):
-    """两个家不许抢同一件事：大纲内容归 `outline_context_section`，地基段只报有几卷并指路。"""
-    from app.services.world_bible.models import Volume
+    """两个家不许抢同一件事：大纲内容归 `outline_context_section`，地基段只报有几条并指路。"""
+    from app.services.world_bible.models import VolumePlan
     from app.prompt_registry.providers.builtin import foundation_section
 
     body = WorldBibleManager.get_instance(work)
-    body.outline.volumes.append(Volume(id="v1", title="第一卷·崛起"))
+    body.outline.volumes.append(VolumePlan(id="v1", name="第一卷·崛起"))
     body.save_module("outline")
     monkeypatch.setattr(
         "app.langgraph_agent.run_context.current_project_path", lambda: work

@@ -51,17 +51,19 @@ from app.tools.atomic.json_edit_tool import _json_edit_fn
 APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
-#: 作者原本那一版大纲（Volume 只要 id + title 就能解析）
-AUTHOR_DOC = {"volumes": [{"id": "v1", "title": "作者攒了三年的卷"}]}
+#: 作者原本那一版大纲（`VolumePlan` 只要 id + name 就能解析）
+AUTHOR_DOC = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}
 #: AI 重设的那一版 —— 故意与上一份长度不同，指纹（size + mtime_ns）必然变
 #: ⚠️ 新长出来的那一卷带 `"adoption": "pending"`（2026-10-30 刀 2）：agent 经通用写盘口
 #: **新建**的条目如果不自带待批标记，就当场变成"它自己读得到、看起来却像作者已定"的东西，
 #: 那条防线会拒这次写入。这一族测的是**基线**（覆盖可复原），不是采纳态 ——
 #: payload 合规之后它测的仍然是那件事；作者没打标之前，这一卷不进常驻段。
+#: （2026-11-03 第 2 刀：卷那一格的身份字段从 `title` 换成 `name`，两份夹具跟着换名，
+#: 判据量的那件事一个字没改。）
 AGENT_DOC = {
     "volumes": [
-        {"id": "v1", "title": "AI 重设的一卷"},
-        {"id": "v2", "title": "AI 重设的二卷", "adoption": "pending"},
+        {"id": "v1", "name": "AI 重设的一卷"},
+        {"id": "v2", "name": "AI 重设的二卷", "adoption": "pending"},
     ]
 }
 
@@ -71,7 +73,7 @@ def _dump(doc):
 
 
 def _titles(text):
-    return [v["title"] for v in json.loads(text).get("volumes", [])]
+    return [v["name"] for v in json.loads(text).get("volumes", [])]
 
 
 # ═══════════════════════ J：判据（射程） ═══════════════════════
@@ -254,7 +256,7 @@ def test_retention_keeps_the_newest_even_when_its_content_is_old(tmp_path):
     source = storage.wb_dir / "outline.json"
     names = []
     for i in range(11):
-        source.write_text(_dump({"volumes": [{"id": "v1", "title": f"第{i}卷"}]}), "utf-8")
+        source.write_text(_dump({"volumes": [{"id": "v1", "name": f"第{i}卷"}]}), "utf-8")
         names.append(storage.baseline_before_overwrite("outline", origin=ORIGIN_AGENT_WRITE))
     long_ago = 1_000_000_000
     os.utime(source, (long_ago, long_ago))
@@ -348,7 +350,7 @@ def test_json_edit_aborts_too(work, no_room):
         _json_edit_fn(
             operation="set",
             file_path=f"{WB}/outline.json",
-            json_path="$.volumes[0].title",
+            json_path="$.volumes[0].name",
             value='"被盖掉的卷"',
         )
     )
@@ -445,10 +447,10 @@ def test_a_direct_write_by_the_agent_is_visible_on_next_read(work):
     _author_outline(work)
     bible = WorldBibleManager.get_instance(work)
     assert isinstance(bible.outline, Outline)
-    assert [v.title for v in bible.outline.volumes] == ["作者攒了三年的卷"]
+    assert [v.name for v in bible.outline.volumes] == ["作者攒了三年的卷"]
 
     asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC)))
-    assert [v.title for v in bible.outline.volumes] == ["AI 重设的一卷", "AI 重设的二卷"], \
+    assert [v.name for v in bible.outline.volumes] == ["AI 重设的一卷", "AI 重设的二卷"], \
         "缓存把 agent 的成果挡住了"
 
 
@@ -481,14 +483,14 @@ def test_a_normal_save_is_never_flagged_as_stale(work):
     一次成功的保存必须把它刚写出去的那一版登记成来源 —— 否则紧接着的第二次保存
     会拿着旧指纹与自己刚写的新内容相比，自己跟自己冲突。
     """
-    from app.services.world_bible.models import Volume
+    from app.services.world_bible.models import VolumePlan
 
     _author_outline(work)
     bible = WorldBibleManager.get_instance(work)
-    bible.outline.volumes.append(Volume(id="v9", title="作者新加的一卷"))
+    bible.outline.volumes.append(VolumePlan(id="v9", name="作者新加的一卷"))
     bible.save_module("outline")               # 作者版 → 作者版 + 一卷
     bible.save_module("outline")               # 紧接第二次：不许自冲突
-    titles = [v.title for v in WorldBibleManager.get_instance(work).outline.volumes]
+    titles = [v.name for v in WorldBibleManager.get_instance(work).outline.volumes]
     assert titles == ["作者攒了三年的卷", "作者新加的一卷"], titles
 
 
@@ -671,7 +673,9 @@ def _endpoints_that_can_reach_the_refusal():
                 queue.append(up)
 
     #: `save_module` 自己是产地、不在 `reaching` 里（那张集合装的是"调用者"），
-    #: 但它是判据的种子 —— 少了它，端点里那 30 处直接调用一条也认不出来（实测踩过）。
+    #: 但它是判据的种子 —— 少了它，端点里那一堆直接调用一条也认不出来（实测踩过）。
+    #: 具体几处不由这句注释说话，由下面那条判据的数钉着（第 2 刀撤了六条子路由，
+    #: 从 30 变 24；写在注释里的数字没有人核对，迟早是假的）。
     reach_names = {k[1] for k in reaching} | {"save_module"}
     out = []
     for key in sorted(reaching):
@@ -726,8 +730,14 @@ def test_every_endpoint_that_can_hit_the_refusal_passes_it_through():
         return isinstance(last, ast.Raise) and last.exc is None
 
     rows = _endpoints_that_can_reach_the_refusal()
-    assert len(rows) == 30, (
-        f"能走到 save_module 的端点 try 容器从 30 变成 {len(rows)} —— "
+    # ⚠️ 30 → 24（2026-11-03 第 2 刀）：撤掉的六条是 `outline.py` 那六条三层子路由
+    # （`create_arc` / `update_arc` / `delete_arc` / `create_plot_point` /
+    # `update_plot_point` / `delete_plot_point`），它们各带一个包着 `save_module` 的 try。
+    # 数字变小**不是防线松了**：能整份盖写作者资产的路少六条，`PUT /api/outline` 那条仍在
+    # （它就在上面那张表里，`('api/endpoints/outline.py', 'update_outline', …)`）。
+    # 这张表的方向是"少一条也要红"，所以撤通路的人必须回来把账说明白 —— 不许顺手把数字改小。
+    assert len(rows) == 24, (
+        f"能走到 save_module 的端点 try 容器从 24 变成 {len(rows)} —— "
         f"有人新开或关掉了一条能整份盖写作者资产的路，这条判据要重新确认："
         f"{[(f, n, ln) for f, n, ln, _ in rows]}"
     )
@@ -841,7 +851,7 @@ def test_a_manuscript_and_a_json_never_share_a_baseline_name(work):
     assert [p.name for p in md_ones] == [p.name for p in md_ones if p.name.startswith("story_outline_")]
     assert len(json_ones) == 1 and len(md_ones) == 1, (json_ones, md_ones)
     # 各自的来源文件对得上：读错一份就等于替作者把另一份当成改前版本
-    assert json.loads(json_ones[0].read_text("utf-8"))["volumes"][0]["title"] == "作者攒了三年的卷"
+    assert json.loads(json_ones[0].read_text("utf-8"))["volumes"][0]["name"] == "作者攒了三年的卷"
     assert md_ones[0].read_text("utf-8") == AUTHOR_MD
 
 

@@ -665,11 +665,24 @@ def test_the_pydantic_same_names_are_not_collateral_damage():
     from app.services.world_bible import models as wb
 
     for name in ("Character", "CharacterCategory", "CharacterRelationship",
-                 "Conflict", "Outline", "Volume"):
+                 "Conflict", "Outline"):
         assert hasattr(wb, name), f"同名 Pydantic 模型被误伤：world_bible.models.{name} 没了"
+
+    # ⚠️ 2026-11-03 第 2 刀：`Volume` 从这份名单里**移出去了**，而且移出去的方向是反的。
+    # 它原来在这里，是因为 json 世界圣经那三层有一个同名的 `Volume`，删死 ORM 时容易连坐。
+    # 本体换成「一条事件队列 + 一张卷的平表」之后，那三层里的 `Volume` / `Arc` / `PlotPoint`
+    # 被作者定形「旧大纲清理丢弃、不做兼容」撤掉，于是 `world_bible.models.Volume` 不该再有 ——
+    # 而 `app/models/__init__.py` 里那个 SQL 的 `Volume` 仍然活着。今天这里钉的是**另一半**：
+    # 同名撞车这件事还多了一种新犯法形状 —— 有人写着 `from ...world_bible.models import Volume`，
+    # 那不是误伤，是**把一个已经不存在的东西当成还在**（会当场 ImportError，所以判据要提前红）。
+    for gone in ("Volume", "Arc", "PlotPoint", "Act", "PlotThread"):
+        assert not hasattr(wb, gone), (
+            f"world_bible.models.{gone} 回来了：那三层是作者定形撤掉的，不保留兼容壳"
+        )
 
     import app.models as m
 
+    assert hasattr(m, "Volume"), "SQL 那个 Volume 这一刀不在射程（大纲面板另案），不许顺手删"
     # `Character` 两边都有、这次不许动（characters 那张表被保留侧的 FK 牵着）；
     # `Conflict` 只有死的 ORM 那份 + 活的 Pydantic 那份，前者必须已经不在。
     assert hasattr(m, "Character"), "characters 这一格不在本刀射程，别顺手把它删了"

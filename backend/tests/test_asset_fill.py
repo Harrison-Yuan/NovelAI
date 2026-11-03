@@ -3,7 +3,10 @@
 作者三条定形（2026-10-29，逐条原话，本文件的每条判据都对着其中一条）：
 · 「字段级：只补空格，不盖作者填过的值」
 · 「允许删 agent 自己建的（source=AGENT）」（**改名不在里面**）
-· 「先不开大纲那一格」（卷要整格退出，先开入口等于固化要拆的形状）
+· ~~「先不开大纲那一格」（卷要整格退出，先开入口等于固化要拆的形状）~~
+  **2026-11-03 作者本人撤了这条**（「先不开大纲的禁令去掉」），同日第 2 刀把本体落成
+  「一条事件队列 + 一张卷的平表」。于是本文件里那两条"门是关的"判据**反向改判**：
+  一条正面钉"门开着且只有两格条目"，一条钉"agent 编的键照样当场拒、新条目照样带待打标"。
 
 外加一条我自己勘察出来的冒充：五个 `storage.save_*` 硬编码 `ORIGIN_USER_SAVE`，
 agent 走 `save_module` 会让基线写成"作者点了一次保存"。那是**凭空造一次作者动作**，
@@ -30,11 +33,13 @@ from app.services.world_bible.fill import (
 )
 from app.services.world_bible.manager import WorldBible
 from app.services.world_bible.models import (
+    AdoptionState,
     Character,
     Characters,
     Conflicts,
     DataSource,
     ForeshadowingCollection,
+    Outline,
 )
 from app.services.world_bible.assets import ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
 
@@ -42,12 +47,13 @@ APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
 
-def _wb(characters=(), conflicts=(), foreshadowing=()):
+def _wb(characters=(), conflicts=(), foreshadowing=(), outline=None):
     """一份只在内存里的圣经（单测判据本体不需要落盘，落盘那一档在 C 组单独验）。"""
     return SimpleNamespace(
         characters=Characters(characters=list(characters)),
         conflicts=Conflicts(conflicts=list(conflicts)),
         foreshadowing=ForeshadowingCollection(foreshadowing=list(foreshadowing)),
+        outline=outline if outline is not None else Outline(),
     )
 
 
@@ -251,15 +257,35 @@ def test_the_container_table_agrees_with_the_savers():
                 isinstance(t, ast.Name) and t.id == "savers" for t in node.targets):
             keys = {k.value for k in node.value.keys if isinstance(k, ast.Constant)}
     assert keys >= set(WRITABLE_MODULES), keys
-    assert "outline" not in WRITABLE_MODULES and "meta" not in WRITABLE_MODULES
+    # ⚠️ 2026-11-03 改判：这里原来还有一句 `"outline" not in WRITABLE_MODULES`（作者那天
+    # 定的是"先不开大纲那一格"）。同一位作者把那条禁令撤了，于是那句话失去对象 ——
+    # 大纲**进射程**由 `test_the_outline_door_is_open_and_hands_out_two_grids` 正面钉，
+    # 这里只留仍然成立的那一半：`meta` 是系统自己的账，永远不是作者的素材。
+    assert "meta" not in WRITABLE_MODULES
 
 
-def test_outline_is_not_writable_through_this_door():
-    """作者定形：大纲那一格先不开。卷要整格退出，先开入口 = 把要拆的形状固化。"""
+def test_the_outline_door_is_open_and_hands_out_two_grids():
+    """作者撤禁令之后：大纲这一格有**两格条目**，且 agent 必须点名往哪一格放。
+
+    这不是"多了一条口"：`events` / `volumes` 由 `entry_collections` 从容器模型的类型标注
+    **现推**出来，与 `worldbuilding` 那四类列表是同一套机制。所以以后给大纲加一类条目，
+    这里不需要回来改名单 —— 而**忘了**给某个新类声明 `source: DataSource`，
+    它会当场不在射程里（那条筛法的理由写在 `fill.py` 里，不是这里的判据）。
+    """
+    assert "outline" in WRITABLE_MODULES
+    assert set(entry_collections("outline")) == {"events", "volumes"}
+
+    wb = _wb(outline=Outline())
+    created = apply_entry_edit(wb, "outline", "events", "create",
+                               [{"id": "ev_001", "happen": "他一个人守完了整个冬天"}])
+    assert created.created == ["ev_001"], created.summary()
+    assert len(wb.outline.events) == 1
+    assert wb.outline.events[0].adoption is AdoptionState.PENDING, \
+        "agent 建的一条事件如果不自带待打标，它当场就是「作者已定」的东西"
+
+    # 没点 collection 就是没点：这一格有两类条目，猜哪一类等于替作者决定形状
     with pytest.raises(EntryEditError):
-        entry_collections("outline")
-    with pytest.raises(EntryEditError):
-        apply_entry_edit(_wb(), "outline", "volumes", "create", [{"id": "v1", "title": "第一卷"}])
+        apply_entry_edit(wb, "outline", "", "create", [{"id": "ev_002", "happen": "x"}])
 
 
 def test_the_identity_judgement_has_exactly_one_home():
@@ -464,12 +490,85 @@ def test_an_invented_key_is_refused_even_though_allow_would_swallow_it(work):
         "拦 agent 编键的时候顺手把作者的寄生键吃掉了"
 
 
-def test_the_outline_door_is_shut_and_says_why(work):
-    """作者定形：大纲那一格先不开。而这一句要**说出为什么没有**，
-    否则模型只会换个路子（`json_edit` 直接改 outline.json）再撞一次。"""
-    result = _tool(module="outline", action="create", entries=[{"id": "v1", "title": "第一卷"}])
-    assert not result.success and "outline" in result.error, result.error
-    assert "形状" in result.error or "定" in result.error, result.error
+def test_the_outline_door_now_refuses_invented_keys_and_names_the_required_cells(work):
+    """门开了，而**开的那一半不是"什么都收"**：这条钉的是 agent 为大纲写形状时的三道闸。
+
+    ⚠️ 2026-11-03 反向改判。这一条原来叫 `test_the_outline_door_is_shut_and_says_why`，
+    断的是"大纲这一格根本没入口"。作者撤了那条禁令，于是它的对象没了；
+    但它防的那件事**一点没过时** —— 作者那本 `he_wants`/`reveal_ladder` 的坏文件，
+    正是 agent 在没有闸的地方自己编形状编出来的。禁令挡住的是"进门"，
+    这三道闸挡住的是"进来以后把房间改成没人认得的样子"，后者才是那本坏书的成因。
+
+    三道闸：① 必须点名 `collection`（这一格有两类条目，猜等于替作者定形状）；
+    ② 模型外的键当场拒，且把合法字段与必填字段一起端回去（只说"不认"，模型下一轮换名再猜）；
+    ③ 新建那条一律带 `pending` —— 作者没打标之前，agent 自己也不该读得到它。
+    """
+    named = _tool(module="outline", action="create",
+                  entries=[{"id": "ev_001", "happen": "他一个人守完了整个冬天"}])
+    assert not named.success and "collection" in named.error, named.error
+    assert "events" in named.error and "volumes" in named.error, \
+        f"报错没把这一格的两类条目端给模型：{named.error}"
+
+    invented = _tool(module="outline", collection="events", action="create",
+                     entries=[{"id": "ev_002", "he_wants": "作者那一套键",
+                               "reveal_ladder": "模型根本没有的格子"}])
+    assert not invented.success, "allow 之后 agent 编的键被静静收下了：那本坏书的成因"
+    assert "he_wants" in invented.error and "必填" in invented.error, invented.error
+    assert not (work / f"{WB}/outline.json").exists(), "拒了却已经落盘"
+
+    bare = _tool(module="outline", collection="events", action="create",
+                 entries=[{"id": "ev_003"}])
+    assert not bare.success and "happen" in bare.error, \
+        f"缺必填时那句要把缺的格子端出来：{bare.error}"
+
+    ok = _tool(module="outline", collection="events", action="create",
+               entries=[{"id": "ev_004", "happen": "名单上他的名字被划掉了",
+                         "adoption": "approved"}])
+    assert ok.success, ok.error
+    on_disk = json.loads((work / f"{WB}/outline.json").read_text("utf-8"))
+    row = on_disk["events"][0]
+    assert row["adoption"] == "pending", \
+        f"agent 交上来的 adoption 穿过了这道门（自批后门）：{row}"
+    assert row["source"] == "agent", row
+
+
+def test_the_tool_description_names_every_writable_module():
+    """工具的**那段说明**必须把射程里的每一格、以及大纲那五格都讲给模型听。
+
+    为什么这一条要在本刀立：`outline` 2026-11-03 进了射程，而模型对"哪几格能写、
+    一条事件要填哪五格"**唯一的已知来源就是这段文字**。漏一格它不会报错 ——
+    它会绕到 `write_file` / `json_edit` 去直接改 `outline.json`，那正是 N34
+    那本 12 处读不懂的文件的成因。所以这不是文案对账，是**通路对账**。
+
+    ⚠️ 变异 N23 教出来的一个分界：原来这里把 `parameters` 的说明一起拼进来量，
+    于是判据恒真 —— `module` 那只参数写的是 `"作者资产分区：" + " / ".join(WRITABLE_MODULES)`，
+    **从产地现生成**，永远不会漏。拿它去证明"说明里提到了这一格"等于自己给自己作证。
+    现在只量 `description` 本体（那段手写的 prose），而"枚举会不会漏"这件事由
+    那句现生成自己保证，不需要判据 —— 一条规则只该有一个证法。
+
+    量的是**名字**（英文模块名或 `ASSET_LABELS` 里那个中文名，任一即可）与大纲那五个
+    字段名，不抄整句：封死措辞会让下一次改文案红三条，那种判据早晚会被人连着判据一起删掉。
+    """
+    from app.services.world_bible.assets import ASSET_LABELS, ASSET_MODULES
+    from app.tools.atomic.bible_edit_tool import edit_world_bible_tool
+    from app.services.world_bible.outline_view import EVENT_CELLS
+
+    said = edit_world_bible_tool.description
+    for module in WRITABLE_MODULES:
+        assert module in said or ASSET_LABELS[module] in said, (
+            f"{module}（「{ASSET_LABELS[module]}」）在射程里，却没出现在工具说明里 —— "
+            "模型不知道它能写，就会绕到不认识 schema 的那三条通用路子上去"
+        )
+
+    # 大纲那五格的名字必须一起交出去：这是本刀新教给模型的东西，
+    # 只说"能写 outline"不够 —— 它会继续编 `he_wants` / `reveal_ladder`。
+    for field, label in EVENT_CELLS:
+        assert field in said, f"工具说明没提 `{field}`（{label}）那一格：五格口径断了"
+
+    # 反向那一半（说了不能干的事，比少说一格更疼）：射程外的那一格不许出现在说明里。
+    # 清单是从 `ASSET_MODULES` 与 `WRITABLE_MODULES` 两张产地**求差**现算的，不是手写的。
+    for module in sorted(set(ASSET_MODULES) - set(WRITABLE_MODULES)):
+        assert module not in said, f"说明里出现了射程外的格：{module}"
 
 
 def test_the_presentation_does_not_claim_an_edit_that_never_landed(work):

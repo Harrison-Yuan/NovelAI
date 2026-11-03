@@ -32,14 +32,21 @@ from app.core.exceptions import (
 )
 from app.services.world_bible.assets import ASSET_MODULES
 from app.services.world_bible.manager import WorldBibleManager
-from app.services.world_bible.models import Outline, Volume
+from app.services.world_bible.models import Outline, VolumePlan
 from app.services.world_bible.storage import WorldBibleStorage
 
 APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
-#: 实测形状（那部真作品的 outline.json 缩到 6 卷）：每一卷缺 `id` 与 `title`
-#: → 恰好 12 个 ValidationError。**这份数据一个字节也不许被写侧改动**，它是证物。
+#: 实测形状（那部真作品的 outline.json 缩到 6 卷）。**这份数据一个字节也不许被写侧改动**，
+#: 它是证物：AI 按自己发明的一套结构写的盘，谁也没认领。
+#:
+#: ⚠️ 2026-11-03 第 2 刀换本体之后，这里"对不上"的格子从两格变成一格（缘由记在下面），
+#: 而证物本身**一个键都没改** —— 改的只是被量的那个模型。新本体只要求每卷 `id` + `name`，
+#: 这份自创形状本来就叫 `name`（第 2 刀那两格 `he_believes`/`end_bet` 正是**从这份文件里
+#: 抄来的名字**，作者的词汇比系统的词汇早），于是它现在缺的只有 `id` ⇒ 6 处而不是 12 处。
+#: 数量由 `MISSING_PER_ROW` 显形，不许它哪天又变成一句谁也没核对的"12"。
+MISSING_PER_ROW = 1
 AGENT_INVENTED_OUTLINE = {
     "version": "4.0",
     "title": "（AI 重设的一版）",
@@ -53,7 +60,7 @@ AGENT_INVENTED_OUTLINE = {
     ],
 }
 #: 能读出来的最小大纲（用来验「好的书绝不能被误报」）
-HEALTHY_OUTLINE = {"volumes": [{"id": "v1", "title": "作者攒了三年的卷"}]}
+HEALTHY_OUTLINE = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}
 
 
 def _dump(doc):
@@ -125,14 +132,20 @@ def test_a_broken_file_names_the_fact_and_where_it_lives(work, broken, expect):
 def test_a_structure_mismatch_counts_instead_of_calling_the_file_empty(work):
     """`Outline(**raw)` 抛 ValidationError：那 6 卷还在盘上，只是字段对不上。
 
-    数量要说出来 —— 「12 处对不上」与「对不上」给作者的确定程度不一样，
+    数量要说出来 —— 「6 处对不上」与「对不上」给作者的确定程度不一样，
     而前者才是他能动手修的那种信息。
+
+    ⚠️ 这个数字**不许写死**：它由"证物有几卷 × 每卷缺几格"算出，两样都在夹具旁边说明。
+    原来这里是硬写的 12（旧三层模型每卷缺 `id` + `title`），第 2 刀换本体之后真实读数是 6
+    —— 写死的数字只会让人以为防线松了，而它其实是模型换了必填格。
     """
     _write_outline(work, AGENT_INVENTED_OUTLINE)
+    expected = len(AGENT_INVENTED_OUTLINE["volumes"]) * MISSING_PER_ROW
     with pytest.raises(AuthorAssetUnreadable) as caught:
         WorldBibleStorage(work).load_outline()
     assert "结构对不上" in caught.value.reason
-    assert str(len(AGENT_INVENTED_OUTLINE["volumes"]) * 2) in caught.value.reason
+    assert f"（{expected} 处" in caught.value.reason, \
+        f"该报 {expected} 处：{caught.value.reason}"
 
 
 def test_an_unexpected_error_is_not_reported_as_unreadable(work, monkeypatch):
@@ -188,7 +201,13 @@ def test_the_degradation_stops_inside_the_manager(work):
 
     served = asyncio.run(get_outline(project_path=str(work), current_user=None, _=None))
     assert served.success, "读端点不许把这一次降级抛给作者"
-    assert "volumes" not in served.data, "端点又回去交那份空模型了"
+    # ⚠️ 2026-11-03 第 2 刀改判：原来这里断的是 `"volumes" not in served.data`（投影不交模型
+    # 那个键）。新本体的**内容面**本来就叫 `events` / `volumes`，那句话失去对象。
+    # 它要钉的东西没变，只是换了问法：端点不许把"我们没读进来"说成"这本书没有大纲"。
+    face = served.data
+    assert face["exists"] and not face["parsable"], (face["exists"], face["parsable"])
+    assert face["missing_cells"], "读不懂却不指名是哪一条缺哪一格 ⇒ 作者无从动手修"
+    assert face["unknown_keys"], "证物那些模型外的键（logline/theme/…）被静默吞了"
 
 
 def test_a_fixed_file_is_read_again_without_a_restart(work):
@@ -202,7 +221,7 @@ def test_a_fixed_file_is_read_again_without_a_restart(work):
     assert body.outline.volumes == []
 
     _write_outline(work, HEALTHY_OUTLINE)
-    assert [v.title for v in body.outline.volumes] == ["作者攒了三年的卷"], "没自愈"
+    assert [v.name for v in body.outline.volumes] == ["作者攒了三年的卷"], "没自愈"
     assert "outline" in body._loaded_from
 
 
@@ -282,15 +301,15 @@ def test_a_healthy_book_is_never_refused(work):
     是「作者写下这份作品的第一个设定」，而「文件不存在」恰恰是它最合法的状态。
     """
     body = WorldBibleManager.get_instance(work)
-    body.outline.volumes.append(Volume(id="v1", title="新书的第一卷"))
+    body.outline.volumes.append(VolumePlan(id="v1", name="新书的第一卷"))
     body.save_module("outline")
-    assert json.loads((work / WB / "outline.json").read_text("utf-8"))["volumes"][0]["title"] \
+    assert json.loads((work / WB / "outline.json").read_text("utf-8"))["volumes"][0]["name"] \
         == "新书的第一卷", "第一次落盘被自己的防线拒了"
 
-    body.outline.volumes.append(Volume(id="v9", title="作者新加的一卷"))
+    body.outline.volumes.append(VolumePlan(id="v9", name="作者新加的一卷"))
     body.save_module("outline")
     body.save_module("outline")
-    assert [v.title for v in body.outline.volumes] == ["新书的第一卷", "作者新加的一卷"]
+    assert [v.name for v in body.outline.volumes] == ["新书的第一卷", "作者新加的一卷"]
 
 
 def test_unknown_keys_are_not_this_judgements_business(work):
@@ -493,7 +512,7 @@ def test_parasite_keys_never_reach_the_resident_section(work, monkeypatch):
 
 
 def test_allow_does_not_rescue_a_missing_required_field(work):
-    """证物形状加 allow 之后**依旧** 12 处读不懂 —— 这条守的是那句真话。
+    """证物形状加 allow 之后**依旧**每卷一处读不懂 —— 这条守的是那句真话。
 
     拦的是一种很自然的走法：有人为了让那本真书的大纲"读得懂"，
     顺手把 extra 调松（或把必填去掉）。那样常驻段那句
@@ -501,10 +520,10 @@ def test_allow_does_not_rescue_a_missing_required_field(work):
     一句假话，而它对面正是作者攒了多年的 6 卷。
     """
     _write_outline(work, AGENT_INVENTED_OUTLINE)
-
     err = WorldBibleStorage(work).read_error("outline")
+    expected = len(AGENT_INVENTED_OUTLINE["volumes"]) * MISSING_PER_ROW
     assert err is not None, "必填缺失被 extra 的宽松配置放过了：证物那一格已经不再报错"
-    assert "12" in err.reason, f"下落还在，但话术漂了：{err.reason}"
+    assert f"（{expected} 处" in err.reason, f"下落还在，但话术漂了：{err.reason}"
 
 
 def test_the_allow_policy_has_exactly_one_home():

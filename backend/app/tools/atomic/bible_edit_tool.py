@@ -32,8 +32,12 @@ from app.tools.base import (
 
 logger = get_logger(__name__)
 
-#: 大纲那一格**不在**这个枚举里（作者定形：卷只作为作者维护的概念、代码不维护，
-#: 而 `Outline.volumes` 与三层树要整格退出）。先给要拆的形状开写入口 = 把它固化。
+#: agent 能做的三种动作。**只有这三种**：没有改名、没有"改作者填过的值"（作者定形，
+#: 缘由与判据住 `fill.py`，那才是唯一产地）。
+#:
+#: ⚠️ 这一行原来挂着一句"大纲那一格不在这个枚举里（先不开大纲）" —— 那句话既挂错了对象
+#: （射程住在 `WRITABLE_MODULES`，不在动作名单里），也在 2026-11-03 被作者本人推翻
+#: （「先不开大纲的禁令去掉」）。两句都是假的注释比没注释更坏，所以这里改说这一行自己的事实。
 _ACTIONS = ("create", "fill", "delete")
 
 _HINT = (
@@ -86,8 +90,9 @@ async def _edit_world_bible_fn(
     """在作者资产上做一次条目级写入（只新建、只补空、只删 agent 自己建的）。
 
     Args:
-        module: characters / conflicts / foreshadowing / worldbuilding 四选一
-            （**大纲不在这个入口里**，形状正等作者定形后整格重做）
+        module: `WRITABLE_MODULES` 里的一格（2026-11-03 起含 outline，五格）
+            （大纲那一格 2026-11-03 也进来了：两类条目 `events` / `volumes`，
+              必须点名 collection，判据与其余四格同一套，没有另开一条口）
         action: create 新建条目 / fill 只补这一条里空的字段 / delete 删 agent 自己建过的条目
         entries: 对象数组。create 给完整条目；fill 给身份字段（name 或 title）加要补的字段；
             delete 给身份字段即可
@@ -100,10 +105,12 @@ async def _edit_world_bible_fn(
     if not project_path:
         return fail("未打开项目，无法读写作者资产", ErrorCode.PROJECT_CLOSED)
     if module not in WRITABLE_MODULES:
+        # ⚠️ 这句回执里**不许再列"大纲没入口"**（2026-11-03 那条禁令由作者撤掉了）。
+        # 可写清单必须从 `WRITABLE_MODULES` 现拉：在这里手抄一遍格名，下一次加一格就会
+        # 让这句实话变成谎话，而模型会照它说"这一格系统不让我写"。
         return fail(
             f"未知的作者资产分区: {module}。可写：" + "、".join(
-                f"{m}（{ASSET_LABELS[m]}）" for m in WRITABLE_MODULES)
-            + "；大纲（outline）这一格目前没有 agent 写入口，需要作者先定它的形状",
+                f"{m}（{ASSET_LABELS[m]}）" for m in WRITABLE_MODULES),
             ErrorCode.NOT_FOUND,
         )
     if action not in _ACTIONS:
@@ -164,13 +171,21 @@ edit_world_bible_tool = Tool(
     name="edit_world_bible",
     description=(
         "在**作者资产**（角色 characters / 矛盾 conflicts / 伏笔 foreshadowing / "
-        "设定 worldbuilding）上新建条目、补空格、删掉 agent 自己建过的条目。"
+        "设定 worldbuilding / 大纲 outline）上新建条目、补空格、删掉 agent 自己建过的条目。"
         "这是改这几格的**唯一**正道：不要再用 write_file / json_edit 直接改那几个 JSON —— "
         "它们不认识 schema，你编出来的键系统读不回来，作者看到的就是一份读不懂的文件。\n"
         "铁律：作者填过的字段**一个字都不能改**，这个工具会整次拒绝并告诉你是哪几个字段；"
         "你只能新建条目、只能往**空着的位置**补内容。想改作者写的东西，把要改什么告诉作者，"
         "由他在面板上动手。改名与删作者建的条目这条路不存在。\n"
-        "大纲（outline）这一格不在这个工具里：卷的概念代码不再维护，那一格正等重新定形状。"
+        "大纲那一格有**两类**条目，必须点名 collection：往 `events`（事件队列）还是 "
+        "`volumes`（卷的平表）放。一条事件 = 一次不可逆的价值变化，五个字段各说一件事、"
+        "不许合并：`hook` 接（从上一步的哪样东西接过来）/ `cause` 因（什么逼出这一步）/ "
+        "`happen` 写（实际发生什么，**必填**）/ `new_fact` 果（读完之后不可逆的新事实）/ "
+        "`reader_debt` 递（读者带着什么期待离开）。⚠️ 果与递分开写：「他输了」是果，"
+        "「读者想知道他为什么故意输」才是递，而下一步的 hook 要接的是后半句。"
+        "事件的身份是 `id`（如 ev_003，没有标题字段）；`in_volumes` 填卷 id，"
+        "**可以横跨多卷、也可以留空**，没有数量限制。卷那一格用 `name` 认身份，"
+        "另外两格是 `he_believes`（这一卷他抱着的错觉）/ `end_bet`（卷末赌注）。\n"
         "作者问「你刚才改了什么」用 read_asset_version_diff 取真答案，别凭记忆复述。"
     ),
     category=ToolCategory.MUTATE,
@@ -188,15 +203,16 @@ edit_world_bible_tool = Tool(
         ),
         ToolParameter(
             name="entries", type=ParameterType.ARRAY,
-            description="要写的条目数组。fill 至少要带身份字段（characters/conflicts 用 name，"
-                        "foreshadowing 用 title）；create 要带齐该条目的必填字段（不给你会把"
-                        "必填字段清单报回来）",
+            description="要写的条目数组。fill 至少要带身份字段（characters/conflicts/volumes 用 name，"
+                        "foreshadowing 用 title，大纲的 events 用 id）；create 要带齐该条目的必填字段"
+                        "（不给你会把必填字段清单报回来）",
             required=True,
         ),
         ToolParameter(
             name="collection", type=ParameterType.STRING,
-            description="条目落在哪一类；worldbuilding 必填（如 concepts / power_systems / "
-                        "locations / organizations），其余三区只有一类、可留空",
+            description="条目落在哪一类；worldbuilding（concepts / power_systems / locations / "
+                        "organizations）与 outline（events / volumes）有两类以上、必填，"
+                        "其余三区只有一类、可留空",
             required=False,
         ),
     ],

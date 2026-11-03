@@ -1,35 +1,35 @@
 /**
- * OutlinePanel —— 大纲的**查看**入口（读侧，2026-11-03 重做）。
+ * OutlinePanel —— 大纲的**查看**入口（读侧）。
  *
- * ⚠️ 这一格以前是死的，而且死得看不出来：它读 `outline.arcs`，而后端那一份的顶层是
- * `volumes`（`arcs` 嵌在每个卷里）—— 那个键**两层都不存在**，于是 `arcs` 恒为 `[]`，
- * 面板恒画"点击「新建篇章」开始规划你的故事结构"。作者真书上躺着 6 卷 9136 字的大纲。
- * 更糟的是那句空态是**劝他从头规划**，而他真点了，那 6 卷就是一次整份覆盖
- * （写侧那道 409 只挡"没读进来就 PUT"，挡不住作者先信了空态）。
+ * ⚠️ 这一格曾经死得看不出来：它读模型那份三层树的键，而那两层都不存在 ⇒ 恒为 `undefined`
+ * ⇒ 恒画"点击「新建篇章」开始规划你的故事结构"。作者真书上躺着 6 卷 9136 字的大纲，
+ * 而那句空态是**劝他从头规划** —— 他真点了，那 6 卷就是一次整份覆盖。
  *
- * 现在它画的是后端 `outline_view` 那份**投影**：读得出多少画多少，画不出格子的
- * 逐格指名（下面 `Dropped` 那一块）。三种"看不见"从此长得不一样：
- * 盘上没这份文件 / 有但读不出来 / 读出来了但系统放不进任何格子。
+ * 现在它画的是后端 `outline_view` 那份**投影**。四种"看不见"从此长得不一样：
+ * 盘上没这份文件 / 有但读不出来（逐条指名是哪一条缺哪一格）/ 读出来了但系统放不进格子 /
+ * 读出来了但里面一行内容都没有。
  *
- * **编辑入口这一刀刻意没做**（不是忘了）：大纲的写形状要连本体一起定
- * （见 `docs/impact-surface.md` 的路线），而旧面板那套"新建篇章 / 双击改标题"
- * 走的是 `POST /arcs` + `PUT /arcs/{id}` —— 前者缺后端必填的 `volume_id`（422），
- * 后者的 id 在新投影里根本不交。留着它们等于摆三个点下去必然失败的按钮，
- * 所以整片摘掉，并在界面上说一句"这里还只能看"。判据
- * `test_outline_panel_sees_nothing_it_cannot_do` 钉住这条立场。
+ * 2026-11-03 第 2 刀跟着本体换过一次形状：三层树（卷→篇章→情节点）撤了，
+ * 换成**两条平列** —— 一条事件队列与一张卷的平表。于是这一屏不再有缩进层级，
+ * 归属改成每行身上那一串《落在哪几卷》的标签（0 个也合法）。
+ *
+ * **编辑入口这一刀刻意没做**（不是忘了）：作者定的射程是"本体 + agent 能写"，面板仍只读。
+ * 旧面板那套"新建篇章 / 双击改标题"走的是六条三层子路由，它们与本体的那三层一起撤了；
+ * 留着等于摆三个点下去必然失败的按钮，所以整片摘掉，并在界面上说一句"这里还只能看"。
+ * 判据：`tests/test_outline_view.py::test_the_panel_promises_nothing_it_cannot_do`。
+ *
+ * ⚠️ 一处已知的**缺口**（本刀开出来的，不藏）：agent 现在能往大纲里建待打标的条目，
+ * 而这一屏只把「待批」画出来、不给按钮。后端那条打标路（`POST /api/bible/entry/adoption`）
+ * 是按 id 找条目的通用路，大纲本来就走得通 —— 缺的只是这里的一枚按钮，不是那条通路。
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle, BookOpen, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { outlineApi } from '@/api/world-bible.api'
-import type {
-  OutlinePartView,
-  OutlineRowView,
-  OutlineSlot,
-  OutlineView,
-} from '@/types/outline.types'
+import { adoptionBadge, isPendingAdoption } from '@/lib/entryAdoption'
+import type { OutlineCell, OutlineRowView, OutlineView } from '@/types/outline.types'
 
 interface OutlinePanelProps {
   projectPath: string
@@ -40,12 +40,14 @@ const EMPTY: OutlineView = {
   exists: false,
   parsable: false,
   parse_error: '',
-  parts: [],
-  top_rows: [],
-  meta: [],
-  dropped_keys: [],
-  row_count: 0,
-  part_count: 0,
+  missing_cells: [],
+  events: [],
+  volumes: [],
+  unknown_keys: [],
+  event_count: 0,
+  volume_count: 0,
+  pending_count: 0,
+  cell_labels: { events: [], volumes: [] },
 }
 
 export function OutlinePanel({ projectPath }: OutlinePanelProps) {
@@ -64,7 +66,7 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
       setFailed('')
     } catch (error) {
       // 失败必须**在界面上留一句**：以前这里只 console.error，头部照常显示内容，
-      // 作者把"读失败"看成"这本书是空的"。这是本口所有问题的共同形状。
+      // 作者把"读失败"看成"这本书是空的"。这是这一口所有问题的共同形状。
       console.error('加载大纲失败:', error)
       setView(EMPTY)
       setFailed('这一次没读到大纲（后端没答上来）。这**不等于**这本书没有大纲。')
@@ -77,19 +79,7 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
     load()
   }, [load])
 
-  /** 顶层那些行按来历分组：`volumes`（6 行）和 `volume_1_chapters`（12 行）是两种东西。 */
-  const groups = useMemo(() => {
-    const byKey = new Map<string, OutlineRowView[]>()
-    for (const row of view.top_rows) {
-      const key = row.from || '(顶层)'
-      const bucket = byKey.get(key)
-      if (bucket) bucket.push(row)
-      else byKey.set(key, [row])
-    }
-    return [...byKey.entries()]
-  }, [view])
-
-  const empty = !loading && view.row_count === 0 && view.part_count === 0
+  const nothing = view.event_count === 0 && view.volume_count === 0
 
   return (
     <PanelShell
@@ -114,42 +104,60 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
 
       {!loading && !failed && !view.exists && (
         <Line>
-          这本书还没有大纲文件。⚠️ 这里还**只能看不能改** —— 大纲的写入口要连它的形状一起定，
-          还没接上；要先写出一版，直接在对话里让 agent 起草。
+          这本书还没有大纲文件。⚠️ 这里还**只能看不能改** —— 面板的编辑口不在这一刀射程，
+          要写出一版，直接在对话里让 agent 起草（它建的每一条要你打标才进得了模型）。
         </Line>
       )}
 
       {!loading && !failed && view.exists && !view.parsable && (
-        <Warn
-          text={
-            `这份大纲在盘上，但系统读不出来：${view.parse_error || '未知原因'}。` +
-            '内容没被改动，也没被删 —— 是**我们**对不上它的形状。'
-          }
-        />
+        <div className="space-y-1.5">
+          <Warn
+            text={
+              `这份大纲在盘上，但系统读不出来：${view.parse_error || '未知原因'}。` +
+              '内容没被改动，也没被删 —— 是**我们**对不上它的形状。'
+            }
+          />
+          {/* 笼统一句"读不懂"作者无从动手；逐条指名到哪一行哪一格才是能改的东西。 */}
+          {view.missing_cells.map((m, i) => (
+            <p key={`m${i}`} className="text-[11px] leading-relaxed pl-2 text-ink-secondary">
+              <span className="text-ink-tertiary">{m.where}</span> —— {m.what}
+            </p>
+          ))}
+        </div>
       )}
 
-      {!loading && view.meta.length > 0 && <Meta slots={view.meta} />}
+      {!loading && view.unknown_keys.length > 0 && <Unknown items={view.unknown_keys} />}
 
-      {!loading && view.parts.map((part, i) => <Part key={`p${i}`} part={part} />)}
-
-      {!loading &&
-        groups.map(([key, rows]) => (
-          <section key={key} className="mt-3">
-            <h4 className="text-[11px] font-medium text-ink-tertiary mb-1">
-              {key}（{rows.length} 行）
-            </h4>
-            {rows.map((row, i) => (
-              <Row key={`${key}-${i}`} row={row} />
-            ))}
-          </section>
-        ))}
-
-      {!loading && view.dropped_keys.length > 0 && <Dropped items={view.dropped_keys} />}
-
-      {empty && view.exists && view.parsable && (
+      {!loading && view.pending_count > 0 && (
         <Line>
-          这份大纲读进来了，但里面一行内容都没有。⚠️ 这里还**只能看不能改** （写入口没接，见上）。
+          这屏里另有 {view.pending_count} 条**还没打标**的建议（行上画着「待批」那一枚）。
+          它们不进模型的上下文 —— 不是你定的东西，系统不会替你照着写。
         </Line>
+      )}
+
+      {!loading && view.parsable && view.volumes.length > 0 && (
+        <Section title={`卷的平表（${view.volume_count} 卷）`}>
+          {view.volumes.map((row) => (
+            <Event key={`v-${row.id}`} row={row} heading={row.label} />
+          ))}
+        </Section>
+      )}
+
+      {!loading && view.parsable && view.events.length > 0 && (
+        <Section title={`事件队列（${view.event_count} 条 · 列表顺序就是叙事顺序）`}>
+          {view.events.map((row) => (
+            <Event key={`e-${row.id}`} row={row} heading={row.id} />
+          ))}
+        </Section>
+      )}
+
+      {!loading && view.parsable && nothing && (
+        <div className="space-y-1">
+          <Line>
+            这份大纲读进来了，但里面一条内容都没有。⚠️ 这里还**只能看不能改**（见上）。
+          </Line>
+          <Legend labels={view.cell_labels} />
+        </div>
       )}
     </PanelShell>
   )
@@ -170,78 +178,74 @@ function Warn({ text }: { text: string }) {
   )
 }
 
-function Meta({ slots }: { slots: OutlineSlot[] }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-md border border-line-1 bg-white dark:bg-[#1c1c1e] p-2.5 space-y-0.5">
-      <h4 className="text-[11px] font-medium text-ink-tertiary mb-1">这份大纲的自述</h4>
-      {slots.map((s, i) => (
-        <Slot key={i} slot={s} />
-      ))}
+    <section className="mt-3">
+      <h4 className="text-[11px] font-medium text-ink-tertiary mb-1">{title}</h4>
+      <div className="space-y-1.5">{children}</div>
     </section>
   )
 }
 
-function Part({ part }: { part: OutlinePartView }) {
+/**
+ * 一行：事件队列的一行，或卷表的一行。
+ *
+ * 空着的格子**照原样画出来**并写"还没填" —— 滤掉它们，作者就看不出
+ * "这一行有五个格子、只填了两个"，而他要的正是知道还缺哪一格。
+ */
+function Event({ row, heading }: { row: OutlineRowView; heading: string }) {
+  const badge = adoptionBadge(row.adoption)
   return (
-    <section
-      className="rounded-md border border-line-1 bg-white dark:bg-[#1c1c1e]"
-      style={{ marginLeft: part.depth * 10 }}
-    >
-      <header className="px-2.5 py-1.5 flex items-baseline gap-1.5 border-b border-line-1">
-        <span className="text-[13px] font-medium text-ink-primary truncate">{part.title}</span>
-        {/* 区间是照抄的文本，不是引用 —— 后端明写了这一点，界面就不许把它当"第几章"来算 */}
-        {part.span && <span className="text-[11px] text-ink-tertiary">{part.span}</span>}
-        {/* 顶层那一层的来历要念出来：作者要知道这一组是 `volumes` 里的还是 `acts` 里的，
-            不然两份并存的旧数据在界面上长得一模一样 */}
-        {part.depth === 0 && part.origin && (
-          <span className="text-[11px] text-ink-tertiary shrink-0">来自「{part.origin}」</span>
+    <div className="rounded-md border border-line-1 bg-white dark:bg-[#1c1c1e] px-2.5 py-1.5">
+      <p className="flex items-baseline gap-1.5 text-[12px] leading-relaxed">
+        <span className="font-medium text-ink-primary truncate">{heading}</span>
+        {badge && (
+          <span className="text-[10px] shrink-0 rounded bg-warning/10 text-warning px-1">
+            {badge}
+          </span>
         )}
-      </header>
-      <div className="px-2.5 py-1.5 space-y-0.5">
-        {part.notes.map((s, i) => (
-          <Slot key={`n${i}`} slot={s} />
-        ))}
-        {part.rows.map((r, i) => (
-          <Row key={`r${i}`} row={r} />
-        ))}
-        {!part.notes.length && !part.rows.length && (
-          <p className="text-[11px] text-ink-tertiary">这一组里没读出内容</p>
+        {isPendingAdoption(row.adoption) && (
+          <span className="sr-only">这一条还没被作者采纳，agent 读不到它</span>
         )}
-      </div>
-    </section>
-  )
-}
-
-function Row({ row }: { row: OutlineRowView }) {
-  return (
-    <div className="py-1">
-      <p className="text-[12px] text-ink-primary leading-relaxed">
-        {row.heading && <span className="font-medium">{row.heading}</span>}
-        {row.heading && row.text && <span className="text-ink-tertiary"> — </span>}
-        {row.text}
+        {row.in_volumes.length > 0 && (
+          <span className="text-[11px] text-ink-tertiary shrink-0">
+            落在 {row.in_volumes.join('、')}
+          </span>
+        )}
       </p>
-      {row.slots.map((s, i) => (
-        <Slot key={i} slot={s} indent />
+      {row.cells.map((cell) => (
+        <Cell key={cell.key} cell={cell} />
       ))}
     </div>
   )
 }
 
-function Slot({ slot, indent }: { slot: OutlineSlot; indent?: boolean }) {
-  // 来源键名直接念给作者看：这些格子今天**在系统里没有一个对应的位置**，
-  // 藏起来就等于把它们抹掉（那正是这一刀要治的病）。
+function Cell({ cell }: { cell: OutlineCell }) {
   return (
-    <p
-      className={`text-[11px] leading-relaxed text-ink-secondary ${indent ? 'pl-3.5' : ''}`}
-      title={`盘上这一格叫 ${slot.key}`}
-    >
-      <span className="text-ink-tertiary">{slot.key}：</span>
-      {slot.text}
+    <p className="text-[11px] leading-relaxed pl-3.5 text-ink-secondary" title={cell.key}>
+      <span className="text-ink-tertiary">{cell.label}：</span>
+      {cell.blank ? <span className="text-ink-tertiary italic">还没填</span> : cell.text}
     </p>
   )
 }
 
-function Dropped({ items }: { items: OutlineView['dropped_keys'] }) {
+/** 格子名只有一个产地：后端随读数交出 `cell_labels`，这里只念，不另拼一份。 */
+function Legend({ labels }: { labels: OutlineView['cell_labels'] }) {
+  return (
+    <div className="space-y-0.5">
+      {(['volumes', 'events'] as const).map((kind) =>
+        labels[kind].length ? (
+          <p key={kind} className="text-[11px] text-ink-tertiary leading-relaxed">
+            {kind === 'volumes' ? '一卷要定的是：' : '一条事件要定的是：'}
+            {labels[kind].map((l) => l.label).join(' ／ ')}
+          </p>
+        ) : null
+      )}
+    </div>
+  )
+}
+
+function Unknown({ items }: { items: OutlineView['unknown_keys'] }) {
   return (
     <Warn
       text={

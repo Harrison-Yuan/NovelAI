@@ -56,7 +56,8 @@ class DataSource(str, Enum):
 
 #: 条目上"作者批没批"那一格的字段名。**唯一产地**：`fill.SYSTEM_FIELDS`、写侧防线
 #: （`assets.adoption_flip_reason`）、交付面都引它，不许各处再拼一遍 `"adoption"` 字面量
-#: —— 类里那个属性名与本常量不一致时，由 `test_the_adoption_field_is_where_the_guard_thinks_it_is` 亮红。
+#: —— 类里那个属性名与本常量不一致时，由
+#: `tests/test_asset_adoption.py::test_the_field_name_the_guard_asks_for_is_the_one_models_declares` 亮红。
 ADOPTION_FIELD = "adoption"
 
 
@@ -88,11 +89,16 @@ def is_adopted(entry: object) -> bool:
 
 
 def iter_adoption_entries(node: object):
-    """遍历一份资产，交出其中**真有 `adoption` 这一格**的条目（含嵌套在卷/篇章下面的）。
+    """遍历一份资产，交出其中**真有 `adoption` 这一格**的条目。
 
-    为什么以模型树为准，而不是"看 json 里有 id 就算一条"：带 `id` 的对象远不止这十个
-    条目类（`Act`、`PlotThread`、`CharacterCategory` 这些子对象也各有 id），按 id 扫会把
-    它们一起圈进来 —— 写侧会把"agent 加了一条情节线"误判成"新建了一条未标定的条目"。
+    为什么写"按模型树遍历"而不是"按字段名列表"：2026-11-03 之前大纲是三层树
+    （卷→篇章→情节点），这一格嵌在两层下面，只能靠遍历；今天大纲是**两条平列**
+    （事件队列 + 卷平表），四类可写资产各一条，遍历这一份代码原样还能用，
+    而且以后谁再加一层嵌套不用回来改这里。
+
+    为什么以模型树为准，而不是"看 json 里有 id 就算一条"：带 `id` 的对象远不止条目类
+    （`CharacterCategory` 这类子对象也有 id，2026-11-03 之前大纲的 `Act`/`PlotThread` 同样），
+    按 id 扫会把它们一起圈进来 —— 写侧会把"agent 加了一条情节线"误判成"新建了一条未标定的条目"。
     模型树里哪里有这一格，射程就只到哪里，不多不少。
 
     这条遍历**只有一份**，两个消费者共用它：
@@ -175,95 +181,131 @@ class WorldBibleMeta(AssetModel):
 
 # ==================== Outline 大纲 ====================
 
-class PlotPoint(AssetModel):
-    """情节点"""
-    id: str = Field(..., description="情节点ID")
-    title: str = Field(..., description="标题")
-    description: str = Field(default="", description="描述")
-    arc_id: str = Field(..., description="所属篇章ID")
-    chapter_range: str = Field(default="", description="章节范围，如 '1-5'")
-    order: int = Field(default=0, description="排序")
+#: 条目采纳态那句话的唯一措辞。每个条目类都要带这一格 —— `iter_adoption_entries` 认的就是
+#: 「模型里声明了 `adoption`」这件事：哪里有这一格，写侧防线与作者打标门的射程就到哪里。
+_ADOPTION_DESC = (
+    "作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；"
+    "pending=待打标（agent 读不到这一条）；approved=已采纳"
+)
+
+
+class OutlineEvent(AssetModel):
+    """一条**事件** = 一次不可逆的价值变化。大纲就是这些一行行接起来的队列。
+
+    作者给这一格下的定义是「先写什么、后写什么、各部分如何衔接、因果如何推进」，
+    而他紧跟着那句才是形状的来源：「**我的四问要在大纲中展现明白，并且编辑明白**」
+    ⇒ 一行五格，每格各说一件事，不许两格写同一句话：
+
+    · `hook` 接 —— 从上一步的**哪样东西**接过来（一张身份牌、一个谎、一处伤）
+    · `cause` 因 —— 什么**逼出**这一步（不是"然后"，是"因此"）
+    · `happen` 写 —— 这一场实际发生什么（**唯一必填**：说不出发生什么就不算一步）
+    · `new_fact` 果 —— 读完之后读者知道了什么**不可逆的新事实**
+    · `reader_debt` 递 —— 读者带着**什么期待**离开这一行
+
+    ⚠️ `果` 与 `递` 分成两格是这一形状里唯一一处"看着冗余"的设计，缘由记在这儿：
+    合着写会写成"他输了"；分开写是"输了（果）+ 读者想知道他为什么故意输（递）"。
+    后半句才是下一步 `hook` 要接的东西 —— 合一格，队列就断在因果上，而这一格存在的
+    全部理由就是"规定叙事顺序和节奏"，不是章节清单。
+
+    三样刻意**不存**在模型里的东西，每一件都是付过账的：
+    · **不存 `order`**：队列的顺序就是列表的顺序。存了就会有一天"字段说 3、位置在 5"，
+      那是 N46 刚在时间线上治过的同一形状（**把投影当事实存**）。
+    · **不存 `title`**：一行不给短标题，身份就是 `id`。给了 `title`，
+      `fill.identity_field` 的顺位（name→title→id）会立刻把身份改成标题 ⇒ 两条事件同名时
+      agent 的 fill 找错条、防撞名误判 —— 作者那本书里「清场夜」「坠舰」真的被用过两次
+      以上（N46 现场），不在这里重犯一遍。
+    · **不存章号，也不存章节区间**：上一刀撤掉 `◀ 当前位置 / ✓ 已完成` 那对标记，理由是
+      章号是**显示顺序的投影**（台账第 10 格 ⬛：无 validator、无消费者核对）。这一刀**没有**
+      把它接回来 —— 事件要绑的是章**身份**（`chapter_00042`），而"作者写「第3章」时系统怎么
+      认到这个身份"是另一件还没定的事。绑章身份留作另案，不塞进这一刀。
+    """
+
+    id: str = Field(..., description="这一步的身份，稳定短名（如 ev_003）；agent 建的要作者打标")
+    in_volumes: List[str] = Field(
+        default_factory=list,
+        description="这一步落在哪些卷的 id 上——**标签式：0 个、1 个或多个都行，不设上限**"
+                    "（作者定形「不限制可能更好」：两卷讲同一件事、插叙跨卷、番外都不算违规）",
+    )
+    hook: str = Field(default="", description="接：从上一步的哪样东西接过来")
+    cause: str = Field(default="", description="因：什么逼出这一步")
+    happen: str = Field(..., description="写：这一场实际发生什么（一行只有这格必填）")
+    new_fact: str = Field(default="", description="果：读完之后不可逆的新事实")
+    reader_debt: str = Field(default="", description="递：读者带着什么期待离开这一行")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
-    adoption: Optional[AdoptionState] = Field(
-        default=None,
-        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
-    )
+    adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class Arc(AssetModel):
-    """篇章"""
-    id: str = Field(..., description="篇章ID")
-    title: str = Field(..., description="标题")
-    description: str = Field(default="", description="描述")
-    volume_id: str = Field(..., description="所属卷ID")
-    order: int = Field(default=0, description="排序")
-    plot_points: List[PlotPoint] = Field(default_factory=list, description="情节点列表")
+class VolumePlan(AssetModel):
+    """**卷平表的一行**。卷不再装着事件——它只是"这几格账"，事件用标签认领它。
+
+    为什么还留着"卷"这一格（作者问过「卷的粒度是否必要，我的初步想法是不要，避免逻辑太复杂」，
+    议过一轮之后的结论）：要掉的不是卷的**语义**，是卷的**容器身份**。有四样账天生按卷算，
+    落在单条事件上读不出形状：主角这一卷抱着的错觉、赌注的逐级升级、伏笔在哪一卷收笔、
+    读者对"下一卷该更大"的期待。所以容器去掉（少一层嵌套、少一套外键、增删一条事件
+    不会牵动别人），语义留着（就是这张表），层级换成**标签**。
+
+    两格按作者点的数做（「**卷表先做两格**」），而这两格正是那张错觉账最硬的两格：
+
+    · `he_believes` 他以为 —— 这一卷主角抱着的错觉/误判。它的价值在**它被打掉的那一刻**，
+      所以这一格是给"写到卷末怎么兑现"用的，不是给读者看的简介。
+    · `end_bet` 卷末赌注 —— 这一卷结束时压上去的东西比开头大在哪。它是"节奏"这一项
+      唯一可核对的落点：写完一卷回来看这一格有没有兑现。
+
+    ⚠️ **不存切点，也不存章节范围**：某一卷覆盖哪几行事件，由 `OutlineEvent.in_volumes`
+    那串标签现算（该卷的最后一条事件就是它的切点）。把切点再存一份，就会有一天
+    "标签说在第 3—7 行、切点说 1—12 章"两个答案同时在场，而全仓没有一处能判谁对
+    —— 与上面那条 `order` 是同一条纪律。
+
+    ⚠️ 这一格**没有软上限**。作者定形「事件数软上限不要」⇒ 这里不判"什么叫一步"、
+    不判"多少步算拖"。那种判据要回答"什么叫一步"，而那是内容判断，只有作者能给。
+    """
+
+    id: str = Field(..., description="卷的身份（事件的 in_volumes 引它）")
+    name: str = Field(..., description="卷名。这一格的条目身份认它 ⇒ 同名两卷会被防撞名拒下")
+    he_believes: str = Field(
+        default="", description="他以为：这一卷主角抱着的错觉（卷末被打掉才算兑现）")
+    end_bet: str = Field(
+        default="", description="卷末赌注：这一卷结束时压上去的东西比开头大在哪")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
-    adoption: Optional[AdoptionState] = Field(
-        default=None,
-        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
-    )
+    adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-
-
-class Volume(AssetModel):
-    """卷"""
-    id: str = Field(..., description="卷ID")
-    title: str = Field(..., description="标题")
-    description: str = Field(default="", description="描述")
-    order: int = Field(default=0, description="排序")
-    arcs: List[Arc] = Field(default_factory=list, description="篇章列表")
-    # 元数据
-    source: DataSource = Field(default=DataSource.USER, description="数据来源")
-    adoption: Optional[AdoptionState] = Field(
-        default=None,
-        description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
-    )
-    created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
-    updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
-
-
-# 向后兼容别名
-class Act(AssetModel):
-    """幕/篇章（兼容旧数据）"""
-    id: str = Field(..., description="幕ID")
-    act_num: int = Field(..., description="幕序号")
-    title: str = Field(..., description="标题")
-    chapters: List[int] = Field(default_factory=list, description="包含的章节号")
-    summary: str = Field(default="", description="摘要")
-    key_events: List[str] = Field(default_factory=list, description="关键事件")
-    status: str = Field(default="planning", description="状态")
-
-
-class PlotThread(AssetModel):
-    """情节线（兼容旧数据）"""
-    id: str = Field(..., description="情节线ID")
-    name: str = Field(..., description="名称")
-    type: str = Field(..., description="类型: main/sub/background")
-    description: str = Field(default="", description="描述")
-    status: str = Field(default="planning", description="状态")
-    chapters: List[int] = Field(default_factory=list, description="涉及章节")
-    characters: List[str] = Field(default_factory=list, description="涉及角色")
-    conflicts: List[str] = Field(default_factory=list, description="相关矛盾")
 
 
 class Outline(AssetModel):
-    """大纲"""
-    version: str = Field(default="1.0.0", description="版本")
+    """大纲 = **一条事件队列 + 一张卷的平表**。两样都是列表，没有第三层。
+
+    2026-11-03 换本体。原来那三层 `Volume → Arc → PlotPoint` 连同两个"向后兼容别名"
+    （`Act` / `PlotThread`）整条撤掉，**不做兼容**（作者原话「旧大纲清理丢弃，
+    不做兼容直接使用新版本」）。撤的依据不是"看着旧"，是现跑：
+    · 三层树从来没装过作者真正要记的东西——他那本真书是**扁平 6 卷 + 12 个章行 + 伏笔 11 条**，
+      一层 `arcs` 都没有，于是按三层读它的那段代码渲染出 **0 字符**（N47 的现场）；
+    · `acts` / `plot_threads` 那两个旧结构：`readiness` 不认它们、`iter_adoption_entries`
+      挖不到它们（那两类根本没有 `adoption` 这一格）、REST 里没有任何通路能新建它们
+      ⇒ 零读者、零写入方，留着只是让下一个读码人以为还有第二套形状。
+
+    换形之后**读不懂就是读不懂**：旧那份文件（`volumes` 里的行没有 `id`/`name`、顶着一个
+    `he_wants`）现在会在 `_read_partition` 当场判 `AuthorAssetUnreadable` 并指名缺哪几格，
+    不再像上一刀那样"尽力读出能读的"。上一刀那套"任意形状都能读"的认法表随本体一起撤
+    （见 `outline_view.py`）。
+
+    ⚠️ `version` 这一格**没有任何代码读**（现跑：`app/` 里读到 `.version` 的四处全是
+    `prompt_registry` 那个同名而无关的类）。留着的唯一理由是它与另外四格资产同构
+    （五份 JSON 都有这一格），而"顺手统一五格"不属本刀射程。它不是闸门、不是判据，
+    改它不改变任何行为 —— 所以把它当"形状版本"来读的人会被误导，这句话得写在这儿。
+    """
+    version: str = Field(default="2.0.0", description="形状记号（无人读，理由见类注释）")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     updated_by: DataSource = Field(default=DataSource.USER, description="更新者")
 
-    # 新结构：卷 → 篇章 → 情节点
-    volumes: List[Volume] = Field(default_factory=list, description="卷列表")
-
-    # 旧结构（兼容）
-    acts: List[Act] = Field(default_factory=list, description="幕列表（旧）")
-    plot_threads: List[PlotThread] = Field(default_factory=list, description="情节线列表（旧）")
+    events: List[OutlineEvent] = Field(
+        default_factory=list, description="事件队列（**列表顺序就是叙事顺序**）")
+    volumes: List[VolumePlan] = Field(
+        default_factory=list, description="卷的平表（切点式，不装着事件）")
 
 
 # ==================== Character 角色 ====================

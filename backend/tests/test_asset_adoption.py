@@ -47,7 +47,6 @@ from app.services.world_bible.manager import WorldBibleManager
 from app.services.world_bible.models import (
     ADOPTION_FIELD,
     AdoptionState,
-    Arc,
     Character,
     Characters,
     Concept,
@@ -57,9 +56,9 @@ from app.services.world_bible.models import (
     Location,
     Organization,
     Outline,
-    PlotPoint,
+    OutlineEvent,
     PowerSystem,
-    Volume,
+    VolumePlan,
     find_adoption_entry,
     is_adopted,
     iter_adoption_entries,
@@ -71,10 +70,14 @@ APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 SESSION = "sess_adoption"
 
-#: 十个带采纳态的条目类（`models.py` 里点名要圈住的那些）
+#: 九个带采纳态的条目类（`models.py` 里点名要圈住的那些）。
+#: ⚠️ 2026-11-03 第 2 刀换本体：这里原来是十类，其中 `Arc` / `PlotPoint`（三层树的下两层）
+#: 随那三层一起撤了，换上来 `OutlineEvent` / `VolumePlan`（事件队列与卷的平表）。
+#: 数目从十变成九是**巧合**，不是守恒 —— 真正守恒的是这条判据的下半截：
+#: "模型里声明这一格的地方有几处，这张表就得列几类"（多一类少一类都当场红）。
 ENTRY_CLASSES = (
-    Arc, Character, Concept, Conflict, Foreshadowing, Location,
-    Organization, PlotPoint, PowerSystem, Volume,
+    Character, Concept, Conflict, Foreshadowing, Location,
+    Organization, OutlineEvent, PowerSystem, VolumePlan,
 )
 
 #: 常驻段里那句申报的样子（产地是 `_pending_note`，这里只核对它念出来是什么）
@@ -198,15 +201,17 @@ def test_the_containers_are_not_entries():
     """容器模型（`Characters` 那一层）没有这一格 —— 遍历不许把外壳算成一条。
 
     算进去的话，"另有 N 条待打标"会把五份文件本身数成五条建议。
-    反过来，嵌套在卷/篇章下面的条目**必须**被挖出来：大纲那一格的结构就是三层嵌套。
+    反过来，**列表里那一条条必须被挖出来**：大纲现在是两条平列（事件队列 + 卷的平表），
+    第 2 刀之前它是三层树，遍历靠的是递归下钻；换成平列之后这一条仍然必须成立，
+    否则"两条列表"里少认一条，面板与防线就各算各的数。
     """
     for cls in (Characters, Outline):
         assert ADOPTION_FIELD not in cls.model_fields, cls.__name__
-    tree = Outline(volumes=[Volume(id="v1", title="一卷", arcs=[
-        Arc(id="a1", title="一篇", volume_id="v1", plot_points=[
-            PlotPoint(id="p1", title="一点", arc_id="a1")])])])
-    ids = [getattr(node, "id", None) for node in iter_adoption_entries(tree)]
-    assert ids == ["v1", "a1", "p1"], f"嵌套条目没被挖出来（或外壳混进来了）：{ids}"
+    flat = Outline(events=[OutlineEvent(id="ev_1", happen="一点"),
+                           OutlineEvent(id="ev_2", happen="二点")],
+                   volumes=[VolumePlan(id="v1", name="一卷")])
+    ids = [getattr(node, "id", None) for node in iter_adoption_entries(flat)]
+    assert ids == ["ev_1", "ev_2", "v1"], f"两条列表没都被挖出来（或外壳混进来了）：{ids}"
 
 
 def test_a_field_we_never_recorded_is_not_a_refusal():
@@ -413,19 +418,21 @@ def test_the_unreadable_side_is_judged_asymmetrically():
 
 
 def test_a_brand_new_outline_volume_must_declare_itself_pending():
-    """刀 1 与刀 2 交界处的形状：AI 整份重设大纲、新长出一卷 ⇒ 那一卷要自带 pending。
+    """AI 整份重设大纲、新长出一卷 ⇒ 那一卷要自带 pending。
 
-    这不是刁难：大纲那一格今天**不开** `edit_world_bible` 的门（作者定形"先不开大纲那一格"），
-    所以通用写盘口是它唯一的入口 —— 那里如果不要求新条目表态，agent 就能绕开打标这一整套
-    规矩凭空造出一卷"看起来是作者定的"大纲。
+    ⚠️ 2026-11-03 换了措辞、没换判据。这一条原来写的是"大纲那一格今天**不开**
+    `edit_world_bible` 的门，所以通用写盘口是它唯一的入口" —— 作者撤禁令之后那句不成立了，
+    门开了。但它拦的东西一点没松：`write_file` / `edit_file` / `json_edit` 这三条通用口
+    **仍然开着而且以后也不会封**（封了作者就没法自己改文件），所以"新条目必须自己表态"
+    这件事必须由这条防线管，不管它从哪扇门进来。
     这条同时是 `test_asset_baseline.py::AGENT_DOC` 为什么长那样（带 pending）的凭据：
     那族测的是基线可复原，payload 合规之后测的仍然是那件事。
     """
-    author = {"volumes": [{"id": "v1", "title": "作者攒了三年的卷"}]}
-    reset_silent = {"volumes": [{"id": "v1", "title": "AI 重设的一卷"},
-                                {"id": "v2", "title": "AI 重设的二卷"}]}
-    reset_declared = {"volumes": [{"id": "v1", "title": "AI 重设的一卷"},
-                                  {"id": "v2", "title": "AI 重设的二卷",
+    author = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}
+    reset_silent = {"volumes": [{"id": "v1", "name": "AI 重设的一卷"},
+                                {"id": "v2", "name": "AI 重设的二卷"}]}
+    reset_declared = {"volumes": [{"id": "v1", "name": "AI 重设的一卷"},
+                                  {"id": "v2", "name": "AI 重设的二卷",
                                    ADOPTION_FIELD: "pending"}]}
     target = Path("/book") / f"{WB}/outline.json"
     for doc in (author, reset_silent, reset_declared):
@@ -436,33 +443,57 @@ def test_a_brand_new_outline_volume_must_declare_itself_pending():
                                 _dump(reset_declared)) is None
 
 
-def test_sub_objects_with_an_id_are_not_entries(work):
-    """`PlotThread` / `CharacterCategory` 也带 id，但它们没有这一格。
+def test_a_new_event_row_is_an_entry_not_a_shell():
+    """平表换掉三层树之后，**新增的那一条是事件行**：它带这一格 ⇒ 必须进堆。
 
-    按"有 id 就算一条"去判，agent 每加一条情节线都会被当成"新建了一条未标定的条目"——
+    这一条是上一条的另一半，也是本刀新立的：`iter_adoption_entries` 走的是模型字段，
+    而大纲的两个列表新换了名字（`events` / `volumes`）。名字换了而这里没跟着换的话，
+    表现是"agent 新建一条事件、防线看不见它"—— 一句假绿，没有任何别处会红。
+    """
+    author = {"events": [{"id": "ev_1", "happen": "作者写的那一步"}]}
+    suggested = {"events": [{"id": "ev_1", "happen": "作者写的那一步"},
+                            {"id": "ev_2", "happen": "agent 建议的下一步"}]}
+    target = Path("/book") / f"{WB}/outline.json"
+    _, pending, _ = _buckets(Outline, _dump(suggested))
+    assert pending == set(), "新建的事件行没被认成条目（防线扫到零条 ⇒ 每次自批都'判过了'）"
+    assert adoption_flip_reason(Path("/book"), target, _dump(author),
+                                _dump(suggested)) is not None
+
+
+def test_sub_objects_with_an_id_are_not_entries(work):
+    """带 `id` 不等于是一条条目：`CharacterCategory`（角色分类）也带 id，却没有这一格。
+
+    按"有 id 就算一条"去判，agent 每加一个分类都会被当成"新建了一条未标定的条目"——
     误报多了，下一次真自批也就没人信了。判据的射程必须与模型的射程一致。
 
-    两半都要钉：**这一格不在的那些不许进堆**（`untracked == set()`），
+    两半都要钉：**这一格不在的那些不许进堆**（三堆全空），
     而**真条目进了堆**（同一份 payload 里加一卷，就得被算成新建条目并拦下来）——
     只钉前一半，测试会因为 fixture 根本读不出来而假绿。
+
+    ⚠️ 2026-11-03 换了证物：原来这一条拿大纲的 `plot_threads`（`PlotThread` 带 id、
+    没有这一格）当"子对象"的活例子。第 2 刀把那三层撤了，于是大纲里**不再有**
+    "带 id 却不是条目"的子对象 —— 它的两个列表全都算条目。那个形状今天的活例子在
+    `Characters.categories`，判据跟着搬过去，立场一个字没改。
     """
-    threads = [{"id": "t1", "name": "旧线", "type": "main"},
-               {"id": "t2", "name": "新线", "type": "sub"}]
-    old = {"plot_threads": threads[:1]}
-    new = {"plot_threads": threads, "categories": [{"id": "cat1", "name": "主要角色",
-                                                    "sort_order": 1}]}
-    _, _, untracked_old = _buckets(Outline, _dump(old))
-    _, _, untracked_new = _buckets(Outline, _dump(new))
-    assert untracked_old == untracked_new == set(), (
-        f"子对象被当成条目了：{untracked_old} / {untracked_new}")
-    assert adoption_flip_reason(work, work / f"{WB}/outline.json",
+    categories = [{"id": "cat1", "name": "主要角色", "sort_order": 1},
+                  {"id": "cat2", "name": "配角", "sort_order": 2}]
+    old = {"characters": [], "categories": categories[:1]}
+    new = {"characters": [], "categories": categories}
+    _buckets(Characters, _dump(old))
+    pending_new, approved_new, untracked_new = _buckets(Characters, _dump(new))
+    assert (pending_new, approved_new, untracked_new) == (set(), set(), set()), (
+        f"分类被当成条目了：{pending_new} / {approved_new} / {untracked_new}")
+    assert adoption_flip_reason(work, work / f"{WB}/characters.json",
                                 _dump(old), _dump(new)) is None
 
-    with_volume = dict(new, volumes=[{"id": "v9", "title": "AI 新加的一卷"}])
+    with_volume = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"},
+                               {"id": "v9", "name": "AI 新加的一卷"}]}
     _, _, untracked_added = _buckets(Outline, _dump(with_volume))
-    assert untracked_added == {"v9"}, f"真条目没进堆，上面那条放行也是假的：{untracked_added}"
+    assert untracked_added == {"v1", "v9"}, (
+        f"真条目没进堆，上面那条放行也是假的：{untracked_added}")
     assert adoption_flip_reason(work, work / f"{WB}/outline.json",
-                                _dump(old), _dump(with_volume)) is not None
+                                _dump({"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}),
+                                _dump(with_volume)) is not None
 
 
 def test_write_file_cannot_promote_its_own_suggestion(work):
