@@ -19,7 +19,7 @@ import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPane
 import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
 import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
-import { OutlineCanvasPage } from './pages/OutlineCanvasPage'
+import { OutlineCanvasDialog } from './components/outline/OutlineCanvasDialog'
 import { CommunityDrawer } from './components/community/CommunityDrawer'
 import { FloatPanel } from './components/panel/FloatPanel'
 import { useRightPanelStore } from './stores/rightPanel.store'
@@ -156,7 +156,6 @@ function App() {
     }
 
     boot()
-     
   }, [])
 
   // 🔥 窗口获得焦点时，把后端「当前项目」同步为本窗口的作品（多窗口共享单后端）
@@ -177,6 +176,9 @@ function App() {
   const closeTool = useRightPanelStore((s) => s.close)
   // 🔥 快速取名对话框（右侧工具栏入口，弹窗类不占用面板布局）
   const [quickNameOpen, setQuickNameOpen] = useState(false)
+  // 🔥 大纲画布弹窗（入口在大纲面板头上那枚「画布」）。这一格开关**不写进 currentView**：
+  // 画布是一扇盖在正文上的窗，不是"作者离开了编辑页"，切走主区会把他的正文藏起来。
+  const [outlineCanvasOpen, setOutlineCanvasOpen] = useState(false)
   // 🔥 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起）
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
@@ -306,8 +308,8 @@ function App() {
 
   const inEditor = currentView === 'editor' && currentNovel
   // 右侧工具栏/面板在编辑页与大纲详情页都展示（模版详情保持面板可用）
-  // 大纲画布也留着右侧面板：作者要的就是"画布上摆结构、面板里对着正文"这种并读
-  const showPanel = inEditor || currentView === 'outline-detail' || currentView === 'outline-canvas'
+  // 大纲画布**不在此列**：它是一扇盖在一切都上面的窗，右侧面板该照常留在底下
+  const showPanel = inEditor || currentView === 'outline-detail'
 
   /** 驻留面板的内容。id 到组件的对应关系只此一处，容器形态由 `lib/rightPanel` 决定 */
   const renderDockedPanel = (id: string) => {
@@ -323,7 +325,12 @@ function App() {
       case 'conflicts':
         return currentNovel ? <ConflictPanel workId={currentNovel.id} /> : null
       case 'outline':
-        return <OutlinePanel projectPath={lastOpenedProjectPath || ''} />
+        return (
+          <OutlinePanel
+            projectPath={lastOpenedProjectPath || ''}
+            onOpenCanvas={() => setOutlineCanvasOpen(true)}
+          />
+        )
       default:
         // 只有"分到 docked 一档、但这里没登记组件"才会走到 —— 新增工具时两处要一起加。
         // 报出来而不是静默画一片空白：空白看起来像加载慢，而它其实是漏接线。
@@ -384,8 +391,6 @@ function App() {
             <EditorSkeleton />
           ) : currentView === 'outline-detail' ? (
             <OutlineDetail />
-          ) : currentView === 'outline-canvas' ? (
-            <OutlineCanvasPage projectPath={lastOpenedProjectPath || ''} />
           ) : currentView === 'empty' ? (
             <EmptyEditor
               onNewWork={() => setCreateOpen(true)}
@@ -499,6 +504,15 @@ function App() {
         open={quickNameOpen}
         onOpenChange={setQuickNameOpen}
         onSelectName={handleSelectName}
+      />
+
+      {/* 大纲画布（入口只有大纲面板头上那一枚 ⇒ 开关住在这一层就够。
+          哪天命令面板也要开它，就照下面 ModelKeyDialog 那句先例把开关搬进 store ——
+          两个入口各持一份布尔，会得到两扇关不掉的窗。 */}
+      <OutlineCanvasDialog
+        open={outlineCanvasOpen}
+        onOpenChange={setOutlineCanvasOpen}
+        projectPath={lastOpenedProjectPath || ''}
       />
 
       {/* 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起） */}

@@ -109,12 +109,71 @@ def test_the_canvas_is_the_reader_of_the_route_it_needs():
 
     上一刀明写过"等作者在面板上要逐条改事件时，那一条路连同它的判据一起补"；
     这一条钉的是**这次真的补了读者**：画布（经 api 层）在调它。
+    容器从主区视图换成弹窗那天，读者换成了 `OutlineCanvasDialog.tsx`（账见下面那条单入口封条）。
     """
     api = _frontend_code("api/world-bible.api.ts")
     assert re.search(r"apiClient\.post\(\s*'/api/outline/entry'", api), "api 层没在打那条端点"
-    page = _frontend_code("pages/OutlineCanvasPage.tsx")
-    assert "patchEntry" in page, "页面没把写通路注进画布：作者每一次编辑都落不了盘"
+    page = _frontend_code("components/outline/OutlineCanvasDialog.tsx")
+    assert "patchEntry" in page, "弹窗没把写通路注进画布：作者每一次编辑都落不了盘"
     assert "bibleAdoptionApi" in page, "第 29 格那枚按钮没接上打标那扇门"
+
+
+def test_the_canvas_has_exactly_one_entry_and_it_is_a_dialog():
+    """画布只有一个入口（大纲面板头上那枚「画布」开的弹窗），主区那一档必须已经撤干净。
+
+    作者先要的是主区视图，同一天改口「**画布使用弹窗形式，这样方便用户操作**」。
+    换版面本身是小改动，**留着旧通路才是那格债**：`currentView` 里那一档 `'outline-canvas'`
+    与弹窗开关并存，会得到两个入口指同一屏 —— 其中一条改了尺寸/快捷键，另一条不会跟着改，
+    而作者只知道"我按那枚按钮出来的那张画布"。所以这里钉的是**只剩一条**：
+
+    · `App.tsx` 必须渲染弹窗并接住开关；`currentView === 'outline-canvas'` 那一种写法不许在场；
+    · `novel.store.ts` 的**代码**里（剥掉注释）不许再出现 `'outline-canvas'` 那一档 ——
+      注释里讲这段历史是允许的，代码里留着就是第二个家；
+    · 面板那一侧必须走注入的 `onOpenCanvas`，不许自己再去切主区；
+    · 旧容器文件 `pages/OutlineCanvasPage.tsx` 不许回来（它一在，两条通路就都能跑）。
+    """
+    app = _frontend_code("App.tsx")
+    assert "<OutlineCanvasDialog" in app, "画布弹窗没挂上去：那枚按钮点不出东西"
+    assert "currentView === 'outline-canvas'" not in app, "主区里还留着画布那一档 ⇒ 同一屏两个入口"
+
+    store = _frontend_code("stores/novel.store.ts")
+    assert "'outline-canvas'" not in store, (
+        "currentView 的类型里还留着画布那一档：撤版面时漏撤了它，两处入口早晚给出两张画布"
+    )
+
+    panel = _frontend_code("components/outline/OutlinePanel.tsx")
+    assert re.search(r"onClick=\{onOpenCanvas\}", panel), (
+        "面板那枚「画布」不再指路 ⇒ 作者只剩一块看得到动不了的字"
+        "（匹配接线那一次，不是匹配类型声明里的那个字样 —— 后者恒真）"
+    )
+    assert "setCurrentView" not in panel, "面板自己去切主区了：入口的归属又长出第二处"
+
+    assert not (FRONTEND / "pages" / "OutlineCanvasPage.tsx").exists(), (
+        "旧的主区容器还在：删掉它才叫换版面，留着它就是第二条通路"
+    )
+
+
+def test_the_escape_belongs_to_the_canvas_while_typing():
+    """打字中那一次 Esc 必须**只**退编辑，不许同时把窗收掉。
+
+    这条防的是一次按键两个主人：Radix 的 `DialogContent` 自己在 `document` 上听 Esc
+    （`hooks/useEscapeClose.ts` 的文件头把这件事记过一遍），而 React 的根容器在它下面 ——
+    所以拦下它的唯一形状是画布在处理 `blur` 那一段里 `stopPropagation()`。
+    ⚠️ 断言取的是**那一段 case**，不是整只文件：整只文件里 `stopPropagation` 出现在别处
+    （比如拖拽那一段）也算过，那就是本仓记过好几次的"射程太宽导致顶包"。
+    """
+    src = _canvas_code("OutlineCanvas.tsx")
+    case = re.search(r"case 'blur':(.*?)(?=case |^\s*\}\s*$)", src, flags=re.S | re.M)
+    assert case, "找不到处理 blur 的那一段 —— 打字中的 Esc 交给谁了？"
+    assert "stopPropagation" in case.group(1), (
+        "blur 那一段没拦住往上冒的按键：Radix 会跟着关窗，"
+        "而那一格的提交只发生在 onBlur（卸载不补发）⇒ 作者正在敲的半句被吃掉"
+    )
+    dialog = _frontend_code("components/outline/OutlineCanvasDialog.tsx")
+    assert "onEscapeKeyDown" not in dialog, (
+        "容器把 Radix 的 Esc 整个拦掉了：焦点不在画布卡上时（刚开窗、焦点在窗本身）"
+        "按 Esc 会什么都不发生 —— 那扇窗就关不掉了"
+    )
 
 
 # ═════════════ ③ 展示层一个字节都不许走到这条边上 ═════════════
@@ -163,6 +222,9 @@ def test_the_view_state_has_exactly_one_home():
     for name in ("canvasStore.ts", "canvasCommands.ts", "OutlineCanvas.tsx", "CanvasNode.tsx"):
         src = _canvas_code(name)
         assert "localStorage" not in src, f"{name} 自己写 localStorage：落点就有了第二个家"
+    # 容器那一层（弹窗）也一样：它拿得到 projectPath，最"顺手"就越过 viewStorage 直接写盘
+    dialog = _frontend_code("components/outline/OutlineCanvasDialog.tsx")
+    assert "localStorage" not in dialog, "画布容器自己写 localStorage：视图态就有了第二个落点"
     for name in ("viewStorage.ts", "canvasCommands.ts", "canvasStore.ts"):
         src = _canvas_code(name)
         assert "writeFileSync" not in src and "fetch(" not in src, f"{name} 绕过了 api 层"

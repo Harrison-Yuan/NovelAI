@@ -14,7 +14,9 @@
  * 归属改成每行身上那一串《落在哪几卷》的标签（0 个也合法）。
  *
  * **这一块面板仍然只读**（2026-11-03 两次改口之后剩下的那句实话）：
- * 逐条改事件落在**大纲画布**那一屏（右上角那枚「画布」），这里只负责"并排对着正文读"。
+ * 逐条改事件落在**大纲画布**那扇弹窗（右上角那枚「画布」开的，`OutlineCanvasDialog`），
+ * 这里只负责"并排对着正文读"。画布从主区视图换成弹窗也在同一天（作者：「画布使用弹窗形式，
+ * 这样方便用户操作」）⇒ 面板不切走主区，正文留在底下。
  * 旧面板那套"新建篇章 / 双击改标题"走的是六条三层子路由，它们与本体的那三层一起撤了；
  * 留着等于摆三个点下去必然失败的按钮，所以整片摘掉。
  * 判据：`tests/test_outline_view.py::test_the_panel_promises_nothing_it_cannot_do`
@@ -31,11 +33,12 @@ import { Button } from '@/components/ui/button'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { outlineApi } from '@/api/world-bible.api'
 import { adoptionBadge, isPendingAdoption } from '@/lib/entryAdoption'
-import { useNovelStore } from '@/stores/novel.store'
 import type { OutlineCell, OutlineRowView, OutlineView } from '@/types/outline.types'
 
 interface OutlinePanelProps {
   projectPath: string
+  /** 打开**大纲画布**那扇弹窗（由 `App` 持有那格开关；这里只负责指路，不持版面状态）。 */
+  onOpenCanvas: () => void
 }
 
 /** 空的投影：只在"还没读到"之前占位，让下面每一处都不用写 `?.`。 */
@@ -53,11 +56,10 @@ const EMPTY: OutlineView = {
   cell_labels: { events: [], volumes: [] },
 }
 
-export function OutlinePanel({ projectPath }: OutlinePanelProps) {
+export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
   const [view, setView] = useState<OutlineView>(EMPTY)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState('')
-  const { setCurrentView } = useNovelStore()
 
   const load = useCallback(async () => {
     if (!projectPath) {
@@ -94,7 +96,7 @@ export function OutlinePanel({ projectPath }: OutlinePanelProps) {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setCurrentView('outline-canvas')}
+            onClick={onOpenCanvas}
             className="h-7 px-1.5 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
             title="在画布上逐条改（横道是一卷，从左到右是叙事顺序；这里仍然只能看）"
           >

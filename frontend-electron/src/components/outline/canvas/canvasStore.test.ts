@@ -372,6 +372,16 @@ describe('键位：Tab/Enter 的语义按两条平列改写，不是父子', () 
     assert.deepEqual(intentOf({ key: 'z', metaKey: true, editing: true }, { selection: 'ev_001' }), { type: 'undo' })
   })
 
+  test('没在打字时 Esc 收起画布；正在打字时 Esc 只退编辑、**不许**顺手收窗', () => {
+    // 弹窗那一版的键位改口（作者：「画布使用弹窗形式，这样方便用户操作」）。
+    // 两条必须一起钉：只钉前一条会放过"把 Escape 一律翻成 close"那种实现 ——
+    // 那会让作者正在敲的半句被一次关窗吃掉（提交只发生在 blur，卸载不补发 blur）。
+    assert.deepEqual(intentOf({ key: 'Escape' }, { selection: 'ev_001' }), { type: 'close' })
+    assert.deepEqual(intentOf({ key: 'Escape', editing: true }, { selection: 'ev_001' }), { type: 'blur' })
+    assert.notDeepEqual(intentOf({ key: 'Escape', editing: true }, { selection: null }), { type: 'close' },
+      '打字中的 Esc 被拿去收窗了：那一格未提交的文字会随卸载丢掉')
+  })
+
   test('意图里没有任何"子节点/同级"这种树词汇', () => {
     const words = JSON.stringify([
       intentOf({ key: 'Tab' }, { selection: 'ev_001' }),

@@ -779,7 +779,11 @@ def test_the_panel_promises_nothing_it_cannot_do():
     for forbidden in ("createArc", "updateArc", "deleteArc", "createPlotPoint",
                       "updateOutline", "patchEntry", "saveOutline"):
         assert forbidden not in src, f"这块只读列表还在调 {forbidden}：它不该发写请求"
-    assert "outline-canvas" in src, "面板没把能改的那一屏指出去 —— 作者只能以为这里就是不能改"
+    assert re.search(r"onClick=\{onOpenCanvas\}", src), (
+        "面板没把「画布」那枚按钮接到真能改的地方 —— 作者只能以为这里就是不能改。"
+        "⚠️ 这里必须匹配**按钮那一次接线**，不是文件里出现过 `onOpenCanvas` 这个字样："
+        "props 的类型声明里天然就有它，那种断言把 onClick 换成别的方法照样绿（本口变异 c19 抓的正是这个）"
+    )
     assert "画布" in src, "同上：指路的话要说人话，别让作者猜那一屏叫什么"
     assert "只能看不能改" not in src, (
         "这句已经过期了：画布能做逐条编辑，这里再写它就是在自己脸上说谎"

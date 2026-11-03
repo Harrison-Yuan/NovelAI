@@ -12,7 +12,8 @@
  * · `⌘Enter` = 新建一卷（平表加一行，它不在链上，因为卷不是叙事的一步）
  * · `Delete` = 删掉选中那条（卷会连带摘掉别处事件身上的标签，后端那条 `unlinked` 说清了是谁）
  * · `⌘Z` / `⌘⇧Z` = 撤销 / 重做
- * · `Esc` = 退出编辑
+ * · `Esc` = **正在打字**时只退出编辑；**没在打字**时收起画布（弹窗那一版加的第二次改口：
+ *   一次按键只认一个主人，所以容器那侧的 Esc 让给了这里）
  * · `⌘0` / `⌘1` = 回到 100% / 一键整理排版
  *
  * 还有一条同样重要：**正在打字的时候除了 `Esc` 一律不劫持**。
@@ -32,6 +33,9 @@ type CanvasIntent =
   | { type: 'reset-zoom' }
   | { type: 'auto-layout' }
   | { type: 'blur' }
+  /** 收起画布（改成弹窗那一版加的）。它**不**叫"关闭大纲"：这一层只说"这屏别占着了"，
+   *  收掉之后露出什么、那个开关态住在哪，全在容器那侧 —— 画布不知道自己被装在哪儿。 */
+  | { type: 'close' }
 
 interface KeyEventLike {
   key: string
@@ -66,6 +70,10 @@ export function intentOf(event: KeyEventLike, ctx: IntentContext): CanvasIntent 
 
   if (event.editing) {
     // 打字中：只让出 Esc 与那对撤销键（其余留给输入框）
+    // ⚠️ 这里的 Esc **只**退编辑、不关窗：作者正在打的那半句比"有没有按错"更要紧。
+    //  拦下容器那一路（Radix 在 document 上收 Esc）是 `OutlineCanvas` 那句 `stopPropagation` 的事，
+    //  不在这一层判 —— 这一层只把键翻成意图。与 `hooks/useEscapeClose.ts` 那条"谁在最上面谁收 Esc"一致：
+    //  正在输入的格子就是最上面那一个。
     if (event.key === 'Escape') return { type: 'blur' }
     return null
   }
@@ -82,6 +90,9 @@ export function intentOf(event: KeyEventLike, ctx: IntentContext): CanvasIntent 
     case 'Delete':
     case 'Backspace':
       return ctx.selection ? { type: 'delete' } : null
+    case 'Escape':
+      // 没在打字 ⇒ Esc 收起画布（弹窗形态下这是最省事的那条出路；容器把 Radix 的 Esc 让了过来）
+      return { type: 'close' }
     default:
       return null
   }

@@ -27,7 +27,14 @@ import { Button } from '@/components/ui/button'
 import type { Point, OutlineView } from './outlineCanvas.types'
 import { OutlineCanvasStore, type WriteAdoption, type WriteEntry } from './canvasStore'
 import {
-  clearPositions, createNode, deleteNode, moveNode, setCollapsed, setPosition, setVolumes, updateCell,
+  clearPositions,
+  createNode,
+  deleteNode,
+  moveNode,
+  setCollapsed,
+  setPosition,
+  setVolumes,
+  updateCell,
 } from './canvasCommands'
 import { layoutOutline, ORIGIN_X, ORIGIN_Y, type Layout } from './canvasLayout'
 import { beginDrag, dragTo, laneHit, type DragTarget } from './dragMath'
@@ -36,7 +43,7 @@ import { CanvasToolbar, SelectionActions } from './CanvasToolbar'
 import { EdgeLayer } from './EdgeLayer'
 import { intentOf } from './canvasShortcuts'
 import { visibleLanes, visibleNodeIds } from './viewportCull'
-import { clampScale, containerTransform, panBy, worldToScreen, worldWindow, zoomAt } from './viewportMath'
+import { clampScale, containerTransform, panBy, worldWindow, zoomAt } from './viewportMath'
 import { loadView, saveView } from './viewStorage'
 
 interface OutlineCanvasProps {
@@ -46,6 +53,11 @@ interface OutlineCanvasProps {
   /** 注入的两条写通路 —— 视图层不 import api 文件，否则测试里塞不进假的。 */
   write: WriteEntry
   writeAdoption: WriteAdoption
+  /**
+   * 注入的"收屏"动作（与那两条写通路同族：画布不知道自己被装在弹窗还是别处，
+   * 它只说"这屏该收了"）。必填 ⇒ 不会出现"那个容器忘了接，Esc 从此没反应"那种形状。
+   */
+  onRequestClose: () => void
 }
 
 let tempSeq = 0
@@ -57,7 +69,7 @@ const tempId = (kind: 'event' | 'volume'): string => {
 }
 
 export function OutlineCanvas(props: OutlineCanvasProps) {
-  const { projectPath, view, write, writeAdoption } = props
+  const { projectPath, view, write, writeAdoption, onRequestClose } = props
 
   const storeRef = useRef<OutlineCanvasStore | null>(null)
   if (!storeRef.current) storeRef.current = new OutlineCanvasStore(view, loadView(projectPath))
@@ -113,7 +125,9 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
   }, [layout])
 
   // ⚠️ 裁切只决定"这一帧画哪些 DOM"：顺序、链线、计数一律从全量算（看不见 ≠ 不存在）
-  const visible = visibleNodeIds(layout.nodes, snapshot.view.viewport, measured, [snapshot.selection])
+  const visible = visibleNodeIds(layout.nodes, snapshot.view.viewport, measured, [
+    snapshot.selection,
+  ])
   const lanesShown = visibleLanes(layout.lanes, snapshot.view.viewport, measured)
   const volumeName = useCallback(
     (id: string) => snapshot.volumes.find((v) => v.id === id)?.cells.name ?? id,
@@ -125,6 +139,11 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     const timer = setTimeout(() => saveView(projectPath, store.viewState()), 400)
     return () => clearTimeout(timer)
   }, [projectPath, store, snapshot.view])
+
+  // ⚠️ 卸载那一下必须追写一次：上面那条防抖 400ms，而弹窗说收就收 ——
+  // 不追这一下，作者最后摆好的位置与缩放会静默丢掉，重开画布时他以为"画布没记住我摆的东西"，
+  // 其实是那 400ms 没写完。`projectPath` 与 `store` 在一本书里都不变 ⇒ 这只清理只在卸载时跑到。
+  useEffect(() => () => saveView(projectPath, store.viewState()), [projectPath, store])
 
   const selectedKind = snapshot.selection ? store.kindOf(snapshot.selection) : null
   const selectedNode = snapshot.selection ? store.nodeById(snapshot.selection) : undefined
@@ -224,11 +243,29 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
           store.dispatch(clearPositions({ ...snapshot.view.positions }))
           break
         case 'blur':
-          (document.activeElement as HTMLElement | null)?.blur()
+          // 打字中按 Esc：退编辑，并且**别让这次按键继续往上冒**。
+          // Radix 弹窗在 document 上听 Esc（`hooks/useEscapeClose.ts` 的文件头记着这件事），
+          // 而 React 的根容器在它下面 ⇒ 这一句 stopPropagation 正好把"关窗"拦在画布外。
+          // 少了它会丢字：那一格的提交只发生在 `onBlur`（`CanvasNode.tsx`），
+          // 而组件被卸载时不会补发 blur —— 关窗等于把正在敲的那半句扔掉。
+          event.stopPropagation()
+          ;(document.activeElement as HTMLElement | null)?.blur()
+          break
+        case 'close':
+          onRequestClose()
           break
       }
     },
-    [appendEvent, addVolume, removeSelected, snapshot.selection, snapshot.view, store, write]
+    [
+      appendEvent,
+      addVolume,
+      removeSelected,
+      snapshot.selection,
+      snapshot.view,
+      store,
+      write,
+      onRequestClose,
+    ]
   )
 
   const onWheel = useCallback(
@@ -278,7 +315,8 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
       if (!session) return
       const to = dragTo(session, localPoint(event.clientX, event.clientY))
       movedRef.current = to
-      if (session.target.kind === 'canvas') store.setViewport({ ...snapshot.view.viewport, x: to.x, y: to.y })
+      if (session.target.kind === 'canvas')
+        store.setViewport({ ...snapshot.view.viewport, x: to.x, y: to.y })
       else store.moveLive(session.target.id, to)
     },
     [snapshot.view.viewport, store]
@@ -298,13 +336,11 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
       // 一次拖动到这儿才成为**一条**命令：`from` 是起手那一格，撤销就回到起手那一格
       void store.dispatch(setPosition(id, session.origin, moved))
       // 落点算归属：拖进哪道横道 = 给 `in_volumes` 加一个标签（**不是**换父节点）
-      const inView = worldToScreen(snapshot.view.viewport, moved)
       const hit = laneHit(layout.lanes, moved)
       const node = store.nodeById(id)
       if (node && node.kind === 'event' && hit && !node.inVolumes.includes(hit)) {
         void store.dispatch(setVolumes(id, [...node.inVolumes, hit]), write)
       }
-      void inView
     },
     [layout.lanes, snapshot.view.viewport, store, write]
   )
@@ -322,7 +358,8 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         counts={{
           events: snapshot.events.length,
           volumes: snapshot.volumes.length,
-          pending: [...snapshot.events, ...snapshot.volumes].filter((n) => n.adoption === 'pending').length,
+          pending: [...snapshot.events, ...snapshot.volumes].filter((n) => n.adoption === 'pending')
+            .length,
         }}
         onUndo={() => void store.undo(write)}
         onRedo={() => void store.redo(write)}
@@ -352,7 +389,11 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         {/* 全场只有这一处 transform：容器套矩阵，节点坐标一动不动（手写画布的核心那一招） */}
         <div
           className="absolute left-0 top-0 origin-top-left"
-          style={{ transform: containerTransform(snapshot.view.viewport), width: bounds.width, height: bounds.height }}
+          style={{
+            transform: containerTransform(snapshot.view.viewport),
+            width: bounds.width,
+            height: bounds.height,
+          }}
         >
           {layout.lanes.map((lane, index) =>
             lanesShown.has(index) ? (
@@ -383,7 +424,11 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
             if (!node) return null
             const isEvent = node.kind === 'event'
             return (
-              <div key={placed.id} className="absolute" style={{ left: placed.x, top: placed.y, width: placed.width }}>
+              <div
+                key={placed.id}
+                className="absolute"
+                style={{ left: placed.x, top: placed.y, width: placed.width }}
+              >
                 <CanvasNodeCard
                   node={node}
                   labels={isEvent ? snapshot.cellLabels.events : snapshot.cellLabels.volumes}
@@ -396,7 +441,9 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
                   onEditStart={(on) => {
                     editingRef.current = on
                   }}
-                  onCellCommit={(key, text) => void store.dispatch(updateCell(node.kind, node.id, key, text), write)}
+                  onCellCommit={(key, text) =>
+                    void store.dispatch(updateCell(node.kind, node.id, key, text), write)
+                  }
                   onToggleCollapse={() => {
                     const before = store.isCollapsed(node.id)
                     store.dispatch(setCollapsed(node.id, before, !before))
@@ -418,7 +465,8 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
           </span>
           {/* 这句话说的是"这一帧画了多少个 DOM"，**不是**盘上有多少条（看不见 ≠ 不存在） */}
           <span className="ml-auto shrink-0 opacity-70">
-            画了 {visible.size}/{layout.nodes.length} 个节点 · 可视区 {Math.round(window_.width)}×{Math.round(window_.height)}
+            画了 {visible.size}/{layout.nodes.length} 个节点 · 可视区 {Math.round(window_.width)}×
+            {Math.round(window_.height)}
           </span>
         </div>
 
@@ -470,7 +518,8 @@ function positionOfLayout(layout: Layout, id: string): Point {
 
 /** 四句真话各是一格：没这份文件 / 有但读不出来 / 有字但没格子放 / 刚被后端拒绝那一句。 */
 function Banner({
-  view, notice,
+  view,
+  notice,
 }: {
   view: OutlineView
   notice: { kind: 'saved' | 'refused'; text: string } | null
@@ -486,7 +535,8 @@ function Banner({
   if (!view.exists) {
     return (
       <div className="border-b border-line-1 px-3 py-1.5 text-[11px] leading-relaxed text-ink-tertiary">
-        这本书还没有大纲文件 —— 按 <kbd>Enter</kbd> 摆第一条。（盘上那份有字的 <code>story_outline.md</code>
+        这本书还没有大纲文件 —— 按 <kbd>Enter</kbd> 摆第一条。（盘上那份有字的{' '}
+        <code>story_outline.md</code>
         是给人看的伴生草稿、不是另一份大纲：作者定过，大纲的真值只住 <code>outline.json</code>。）
       </div>
     )
@@ -494,8 +544,8 @@ function Banner({
   if (!view.parsable) {
     return (
       <div className="border-b border-line-1 bg-warning/5 px-3 py-1.5 text-[11px] leading-relaxed text-warning">
-        这份大纲在盘上，但系统读不出来：{view.parse_error || '未知原因'}。
-        内容没被改动也没被删 —— 是**我们**对不上它的形状，所以画布上画不出它。
+        这份大纲在盘上，但系统读不出来：{view.parse_error || '未知原因'}。 内容没被改动也没被删 ——
+        是**我们**对不上它的形状，所以画布上画不出它。
       </div>
     )
   }

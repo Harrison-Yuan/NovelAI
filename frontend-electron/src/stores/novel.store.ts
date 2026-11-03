@@ -66,10 +66,11 @@ interface NovelState {
   // 激活项不在此重复记录——currentChapter 是唯一真源。
   openedChapterIds: string[]
 
-  // 当前视图：'editor' 表示编辑页，'empty' 表示空编辑器（无作品引导），'outline-detail' 表示大纲详情页，
-  // 'outline-canvas' 表示**大纲画布**（2026-11-03 作者要的那一屏；它是主区视图，不是右侧面板 ——
-  // 面板那一档实测只有 320–760px，装不下横道与链，而"把画布压扁去迁就版面"就是被否掉的那件事）
-  currentView: 'editor' | 'outline-detail' | 'outline-canvas' | 'empty'
+  // 当前视图：'editor' 表示编辑页，'empty' 表示空编辑器（无作品引导），'outline-detail' 表示大纲详情页。
+  // ⚠️ 这里曾经有过第四档 'outline-canvas'（大纲画布占主区）—— 2026-11-03 同一天作者把画布要成了
+  // 弹窗（「画布使用弹窗形式，这样方便用户操作」），那一档**整条撤掉**：弹窗盖在正文上，
+  // 主区不必知道有这一屏。留着一档没人走的视图 = 下一句"画布在哪"就有了两个答案。
+  currentView: 'editor' | 'outline-detail' | 'empty'
   currentTemplateId: string | null  // 当前查看的模板 ID
   importedTemplates: OutlineTemplate[]  // 导入的模板列表
   deletedTemplateIds: string[]  // 已删除的模板 ID 列表（用于隐藏内置模板）
@@ -110,7 +111,7 @@ interface NovelState {
   // 返回是否成功取到正文——openChapter 据此决定要不要留这个 tab
   refreshChapter: (chapterId: string) => Promise<boolean>
   refreshChapterList: () => Promise<void>
-  setCurrentView: (view: 'editor' | 'outline-detail' | 'outline-canvas' | 'empty', templateId?: string) => void
+  setCurrentView: (view: 'editor' | 'outline-detail' | 'empty', templateId?: string) => void
   closeNovel: (novelId: string) => void
   updateChapterContent: (chapterId: string, content: string) => void
   // 🔥 未保存记账：只在真实用户输出处标脏，从后端拉回的内容不标
@@ -159,7 +160,7 @@ export const useNovelStore = create<NovelState>()(
         currentNovel: null,
         currentChapter: null,
         openedChapterIds: [],
-        currentView: 'empty' as 'editor' | 'outline-detail' | 'outline-canvas' | 'empty',
+        currentView: 'empty' as 'editor' | 'outline-detail' | 'empty',
         currentTemplateId: null,
         importedTemplates: [],
         deletedTemplateIds: [],
@@ -173,7 +174,7 @@ export const useNovelStore = create<NovelState>()(
         // Actions
         setLastOpenedProjectPath: (path) => set({ lastOpenedProjectPath: path }),
 
-        setCurrentView: (view: 'editor' | 'outline-detail' | 'outline-canvas' | 'empty', templateId?: string) => {
+        setCurrentView: (view: 'editor' | 'outline-detail' | 'empty', templateId?: string) => {
           set({ currentView: view, currentTemplateId: templateId || null })
         },
 

@@ -1,6 +1,6 @@
 # 数据来源规范
 
-> 版本：v5.0
+> 版本：v5.1
 > 更新时间：2026-11-03
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
@@ -58,6 +58,14 @@
 > `.novelai/world_bible/outline.json` 那一份，变的只是"谁替作者写这一格"
 > （从前只有 agent 与整份 PUT，现在多一条条目级通路）。
 > 第 29 格同日结（`BibleGrid` 四格→五格，大纲也有打标按钮）。
+> **v5.1 只做一件事**：**大纲画布的版面从"主区视图"改口成"弹窗"**（登记 `ARCHITECTURE.md` v2.38 / N51，
+> 回执 `docs/impact-surface.md` §二十九）—— 作者原话「**画布使用弹窗形式，这样方便用户操作**」。
+> ⚠️ 这一件与"数据住哪"**无关**，本文只有一句关于版面的说法要改：`currentView` 里那一档
+> `'outline-canvas'` 整条撤掉（不留第二个入口），画布改由大纲面板那枚「画布」按钮开成一扇
+> 盖在正文上的窗（容器 `components/outline/OutlineCanvasDialog.tsx`，旧文件 `pages/OutlineCanvasPage.tsx` 已删）。
+> **盘上落点、写路、视图态存储三件事一个字节都没变**：大纲仍只有 `.novelai/world_bible/outline.json`
+> 那一份，作者面仍走 `POST /api/outline/entry`，画布坐标/折叠/视角仍只住 `localStorage`
+> —— 变的只有"收窗那一下必须把视图态追写一次"（防抖 400ms 等不到那么久）。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
@@ -705,9 +713,12 @@ GET/工具 search_chapters(query, limit)
    写进去就是"把投影当事实存"（N46 同族），而且它不会静默：`extra='allow'` 照收，
    下一次 `GET /api/outline` 把它进 `unknown_keys`、`render_for_prompt` 当场对模型念
    「另有 N 处内容系统里没有格子放」。写侧那道 `_reject_invented` 是同一件事的第二道闸。
-   ⚠️ **界面上现在能改了**（2026-11-03 第四口，作者把展示层要成画布）：上面那句"面板只能看不能改"
-   只对**只读面板**成立 —— 主区视图（`currentView = 'outline-canvas'`）里可以逐条新建/改格/
-   拖顺序/改归属/删除/撤销重做，面板上加了一枚「画布」指路。**第 29 格同日结**：
+  - ⚠️ **界面上现在能改了**（2026-11-03，作者把展示层要成画布；同日把版面从主区视图改口成弹窗）：上面那句"面板只能看不能改"
+   只对**只读面板**成立 —— 画布是一扇盖在正文上的窗（`components/outline/OutlineCanvasDialog.tsx`，
+   由面板那枚「画布」按钮开），里面可以逐条新建/改格/拖顺序/改归属/删除/撤销重做。
+   ⚠️ `currentView` 里曾经有过的那一档 `'outline-canvas'` **整条撤掉了**：入口只留一条，
+   同一屏留两份实现，改尺寸与改快捷键的人只会改自己那一条。
+   **第 29 格同日结**：
    大纲那格的打标按钮做了（`BibleGrid` 四格→五格，与另四格共用同一枚 `AdoptionFlipButton`
    与同一族三态判据），agent 建的待批条目在画布上**点得动**了。
  - **这三份的内容进常驻上下文时，"哪一栏算作者的设计"只有一个产地**：`readiness::DESIGN_SPECS`。

@@ -3459,6 +3459,10 @@ got an unexpected keyword argument 'chapter_num'`，随后 `:618` 打 `⚠️ L1
 > [docs/impact-surface.md](./impact-surface.md) §二十八）**：上面那句"面板仍只读 ⇒ 看得见点不动"
 > 当日过期。作者把这一格的展示层要成画布（「**用可视化形式展示我们的大纲结构，而不是用大纲适配可视化**」），
 > 于是主区新增视图 `outline-canvas`（逐条新建 / 改格 / 拖顺序 / 改归属 / 删除 / 撤销重做），
+> ⚠️ **同日又改口一次**（作者：「**画布使用弹窗形式，这样方便用户操作**」）：那一档 `currentView`
+> **整条撤掉**、旧容器文件删掉，画布改由面板那枚「画布」按钮开成一扇盖在正文上的窗
+> （`OutlineCanvasDialog.tsx`）—— 上面"主区新增视图"那句是当时的记录，留着不改写；
+> 判据与四条落法见 [docs/impact-surface.md](./impact-surface.md) §二十九 与 `ARCHITECTURE.md` N51。
 > 写侧新开作者面 `POST /api/outline/entry`（四动作，判据产地 `world_bible/outline_edit.py`），
 > **第 29 格同日结**（`BibleGrid` 四格→五格，画布节点卡与另四格共用同一枚打标按钮）。
 > ⚠️ 三处边界不许读过头：① 作者定的是**加一个视图**，那块 docked 只读面板**仍是只读**（只多一枚「画布」指路）；
