@@ -1,6 +1,6 @@
 # 改动影响面台账（作者动了什么，哪些派生数据跟着错）
 
-> 版本：v1.27 · 2026-11-04（这一路是从下面的**修订记录**逐行读出来的，不是凭记忆写的：
+> 版本：v1.28 · 2026-11-04（这一路是从下面的**修订记录**逐行读出来的，不是凭记忆写的：
 > v1.0 盘点 → v1.1 加 §八 → v1.2 §十（P0-a/a2）→ v1.3 §十一（P0-b）→ v1.4 §十二（P0-a3＋第二次事故）
 > → v1.5 §十三（D2）→ v1.6 §十四（第 0 刀）→ v1.7 §十五（第 1 刀）→ v1.8 只落文档（D7 定形）
 > → v1.9 §十六（刀 1b）→ v1.10 §十七（刀 1c）→ v1.11 §十八（刀 2）→ v1.12 §十九（第 3 刀）
@@ -12,7 +12,8 @@
 > → v1.24 §三十（组件化：`canvas/` 做到零项目 import）
 > → v1.25 §三十一（版面第三次改口：弹窗 → 独立 `BrowserWindow`）
 > → v1.26 §三十二（作者当场指出：那扇窗开出来**推不走**）
-> → v1.27 §三十三（作者要的手感：**以极佳的用户体验接通卡片增删改查**）**）
+> → v1.27 §三十三（作者要的手感：**以极佳的用户体验接通卡片增删改查**）
+> → v1.28 §三十三 ⑦（作者当场报的那次 400：**拖一张卷卡发了一条"改事件归属"**）**）
 > ⚠️ **头部这一格曾长期停在 v1.21 / 而修订记录已写到 v1.23**（同一形状第三次：加正文的人没回头改头部）
 > —— 本口抬齐，但**它仍然没有判据盯着**（`test_docs_links.py` 只管链接点不点得过去，不管版本号与
 > 修订记录是否对齐）⇒ 它还会再漂一次，直到有人拿脚本对账这两处。这一句是留给那条脚本的。
@@ -3290,6 +3291,43 @@ Esc 的归属随版面一起变：容器那一头**不再自己听任何键**（
 ⇒ 凡是"手感"这一族，落之前先把缺口**数出来**（现跑读文件，不凭印象），落之后把每只起因**并到同一只回调**，
 再由判据钉住那个数量 —— 数量比形容词可验证得多。
 
+### ⑦ 作者当场报的一次 400：「events 里没有 id 为「vol_001」的那一条」
+
+> `url: '/api/outline/entry', method: 'post', status: 400, message: 'Request failed with status code 400',
+> backendMessage: 'events 里没有 id 为「vol_001」的那一条（它可能已经被删掉了 —— 先刷新画布，别按这里点）'`
+
+**这不是后端在说胡话，是画布发错了一条请求。** 现跑把它拆成一句：
+
+- 触发动作：**拖一张卷卡**（不是拖事件卡）；
+- 发出去的那条补丁：`{collection:'events', entry_id:'vol_001', fields:{in_volumes:[…]}}`；
+- 后端照着 `collection='events'` 去队列里找 `vol_001` —— 找不到，回那句"先刷新画布"。
+
+三处都没有问过**"这一列有没有归属"**，而这三处恰好是三道独立的门，缺任何一道都会复发：
+
+| 层 | 原来的判断 | 为什么它是错的 |
+| --- | --- | --- |
+| 视图（手势） | `hit && node && !node.laneIds.includes(hit)` | 横道卡自己的 `laneIds` 是**空数组** ⇒ `!includes(hit)` **恒真** ⇒ 一拖就发 |
+| 动作（回调） | 直接把 `(id, laneIds)` 派给 `setLanes` | 它不知道 `id` 是哪一列，而 `setLanes` 的 `collection` **硬取 `sequence`** |
+| 命令（`setLanes`） | 找不到那一条也照改本地、照发一条 `entry_id` | 于是"给一条不存在的事件改归属"这件事被**发到了线上** |
+
+第 4 道是**兜底**，修的过程里现发现：`dispatch` 对"一个补丁都发不出去的**内容命令**"仍会
+`push 撤销栈 + 置脏 + 报「已写入」` —— 一次什么都没做的动作会得到一句"已写入"，比没有反应更坏。
+现在它直接返回（不进栈、不置脏、不报话），**但两种来由要分清**（写进代码注释里了）：
+「那一条不在这张表里」= 命令自己什么都没改，不用回滚；「这一列本来没有这一格」（调用方没声明
+`tagField`）= 标签只活在画布上，本地照改、不发盘 —— 那是"这一格不属于这份文件"，**不是**"这次没做成"。
+⚠️ 我第一版把这两种混成一种（零补丁就 `revert`），当场把一条既有判据打红：
+那条判据钉的正是"没声明 `tagField` 时本地照改、一个字节都不发"。**闸开太宽也会杀人**，也是现跑才看见。
+
+判据：新立 `test_a_lane_card_has_no_lane_of_its_own`（三处各认**动作**，外加 `dispatch` 那一条兜底），
+`test_outline_canvas.py` 21 → **22 passed**；数据层加两条（横道卡改归属 ⇒ 零补丁 + 本地不动 +
+不脏 + 不报话 + 不进栈；挪一条不存在 ⇒ 同样什么都不做），`test:canvas` 103 → **105**。
+变异 `s42`–`s45` 四组（摘视图那道、摘动作那道、摘命令那道、摘兜底那道）各杀一条，**121/121 全杀**。
+
+⚠️ 这一口没做的一件事要说清：**卷卡的「＋」与「✕」不受影响**（它们走 `createLane` / `removeOne`，
+`collection` 来自 `columnOf`，本来就是对的）；坏掉的只有"拖"这一支 —— 而它坏在"拖"这个手势
+**没有先问被拖的是谁**。⇒ 手感这一族的下一条规矩：**一个手势的语义必须按"被拖/被点的那一个是哪一列"分**，
+不能按"落点在哪一列"分。
+
 ---
 
 ## 复现
@@ -3695,12 +3733,13 @@ Esc 的归属随版面一起变：容器那一头**不再自己听任何键**（
     （本口犯的是"没去读同族那份实现"，与契约 30 那条"名字只有一个产地"同一族，只是这次丢的是**做法**）。
 43. **"接通卡片增删改查"那一口怎么复跑**（§三十三）：这一口的读数全在"通路数量"与"三只纯函数"上，
     复跑分三层，缺一层就会把"看着有按钮"当成"接通了"：
-    ① 纯函数（不要渲染夹具，直接跑）：`cd frontend-electron && npm run test:canvas` ⇒ **103 条**
-      （新立四族：滚到可见 / 查 / 走 / 新意图，另加措辞表那一族）；
-    ② 跨仓封条：`backend/.venv/bin/python -m pytest backend/tests/test_outline_canvas.py -q` ⇒ **21 passed**
-      （三只新函数：`test_every_editing_action_has_a_mouse_entry_and_exactly_one_home`、
+    ① 纯函数（不要渲染夹具，直接跑）：`cd frontend-electron && npm run test:canvas` ⇒ **105 条**
+      （新立四族：滚到可见 / 查 / 走 / 新意图，另加措辞表那一族；`§三十三 ⑦` 又添了"横道卡没有归属"两条）；
+    ② 跨仓封条：`backend/.venv/bin/python -m pytest backend/tests/test_outline_canvas.py -q` ⇒ **22 passed**
+      （四只新函数：`test_every_editing_action_has_a_mouse_entry_and_exactly_one_home`、
       `test_the_search_and_the_walk_are_fed_by_the_same_math_as_the_viewport`、
-      `test_the_blank_canvas_and_the_blank_spot_are_both_actionable`）。
+      `test_the_blank_canvas_and_the_blank_spot_are_both_actionable`、
+      `test_a_lane_card_has_no_lane_of_its_own`）。
       ⚠️ 它们认的是**调用点**，复跑时别按"文件里有没有这个词"读：
       `grep -c "actions.appendSequence(" frontend-electron/src/components/outline/canvas/OutlineCanvas.tsx` ⇒ **1**
       （多处就是第二条通路）、`grep -c "navigate.goTo(" …/OutlineCanvas.tsx` ⇒ **3**
@@ -3712,11 +3751,15 @@ Esc 的归属随版面一起变：容器那一头**不再自己听任何键**（
       「卡片 hover 那两枚」「删一卷是否要两下」「点空白是否取消选区」「⌘F 找一处、Enter 走到尽头是否回绕
       并把那一句念出来」「↑↓←→ 是否逐条走」。
     ⚠️ **变异名单要先对账再跑**（本口新写的一把尺子）：`python3 /tmp/check_red_names.py`
-    ⇒ 现存 py 判据 75 只 / ts 167 条，名单里 127 个点名必须全在里面。本口它先抓到 `t15` 在等一条**已改名的测试**
-    （那一组即便真红也会被记成"存活"），而它自己第一版也在空转（cwd 写错 ⇒ ts 侧收到 **0** 条名字，
-    于是把 60 个没问题的点名报成"不存在"）—— 两面都记在 §三十三 ⑤。
-    终盘：`python3 /tmp/c_mutations.py` ⇒ **117/117 全杀**、被保护 57 只逐组真树指纹未变。
+     ⇒ 现存 py 判据 76 只 / ts 判据若干，名单里每个点名都必须在里面。本口它先抓到 `t15` 在等一条**已改名的测试**
+     （那一组即便真红也会被记成"存活"），而它自己第一版也在空转（cwd 写错 ⇒ ts 侧收到 **0** 条名字，
+     于是把 60 个没问题的点名报成"不存在"）—— 两面都记在 §三十三 ⑤。
+     终盘：`python3 /tmp/c_mutations.py` ⇒ **121/121 全杀**、被保护 57 只逐组真树指纹未变。
     ⚠️ **同一时刻只许有一把变异跑**：影子树是**单写者**资源，两把并发会让其中一把的终盘不作数（本口犯过一次）。
+    ④ `§三十三 ⑦` 那一支（**横道卡没有归属**）单独复跑：`grep -n "columnOf(id) === 'sequence'" …/hooks/useDragSession.ts`
+    ⇒ **1**（拖拽那一段必须先问被拖的是哪一列）；`grep -n "columnOf(id) !== 'sequence'" …/hooks/useCanvasActions.ts` ⇒ **1**；
+    `grep -n "if (!found) return \[\]" …/store/canvasCommands.ts` ⇒ **1**；`grep -n "patchFor('apply').length" …/store/canvasStore.ts` ⇒ **1**。
+    四道闸任意摘一道，`test_a_lane_card_has_no_lane_of_its_own` 或那条数据层判据就红（变异 `s42`–`s45` 各钉一道）。
 
 ## 修订记录
 

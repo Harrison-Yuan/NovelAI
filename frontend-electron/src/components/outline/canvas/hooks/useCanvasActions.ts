@@ -139,9 +139,12 @@ export function useCanvasActions(
     [store]
   )
 
-  /** 落点算归属：拖进哪道 = 多挂一个标签（**不是**换父节点）。 */
+  /** 落点算归属：拖进哪道 = 多挂一个标签（**不是**换父节点）。只有队列那一列有归属。 */
   const attachLane = useCallback(
     (id: string, laneIds: string[]) => {
+      // 横道卡不挂横道：放进来一条就是"给 events 里一个不存在的东西改归属"，
+      // 后端会回「先刷新画布」——那句把人指到了错的方向（`setLanes` 那一道闸是第二道）。
+      if (store.columnOf(id) !== 'sequence') return
       void store.dispatch(setLanes(ctx, id, laneIds), write)
     },
     [store, schema, messages, write]

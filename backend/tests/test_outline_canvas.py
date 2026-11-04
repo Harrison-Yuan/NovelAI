@@ -703,6 +703,38 @@ def test_the_search_and_the_walk_are_fed_by_the_same_math_as_the_viewport():
     assert "title={cellKey}" not in field, "键名又挂回 `title` 上了：作者会看见 `happen` 那种 API 名字"
 
 
+def test_a_lane_card_has_no_lane_of_its_own():
+    """横道卡**没有归属**：拖它一下不许发"给某条事件改归属"。
+
+    作者真撞上过一次 400：拖一张卷卡，画布发出
+    `{"collection":"events","entry_id":"vol_001","fields":{"in_volumes":[...]}}`，后端回
+    「events 里没有 id 为「vol_001」的那一条（先刷新画布）」—— 而画布上刚被拖的是**卷**。
+    那句指路把人指到了错的方向，比"什么都没发生"更难查。
+
+    三处各有一道闸（只钉一处等于另外两处随便谁改回来就复发）：
+    · 视图层那次手势（只有队列那一列才谈归属）；
+    · 动作层那只回调（横道卡进来直接返回）；
+    · 命令层（`id` 不在队列里 ⇒ `apply` 什么都不改、`patchFor` 空、`store` 连"已写入"都不许报）。
+    """
+    drag = _canvas_code("hooks/useDragSession.ts")
+    assert re.search(r"store\.columnOf\(id\) === 'sequence' \? store\.nodeById\(id\) : undefined", drag), (
+        "拖拽那一段不再区分这一列有没有归属：拖一张横道卡会发出「改事件归属」，而那边没有这一条"
+    )
+    actions = _canvas_code("hooks/useCanvasActions.ts")
+    attach = actions.split("const attachLane = useCallback(")[1].split("}, [")
+    assert "columnOf(id) !== 'sequence'" in attach[0], "动作层那只 attachLane 没有这道闸（第二道）"
+
+    cmds = _canvas_code("store/canvasCommands.ts")
+    body = cmds.split("export function setLanes(")[1].split("\n}\n")[0]
+    assert "if (!found) return []" in body, "命令层不再判「这一条在不在队列里」（第三道）"
+    assert re.search(r"if \(!row\) return", body), "`apply` 在找不到那一条时仍会往下改本地"
+    # 兜底：一个补丁都发不出去的内容命令，不许报「已写入」（否则作者以为盘上也变了）
+    store = _canvas_code("store/canvasStore.ts")
+    assert re.search(r"if \(!command\.patchFor\('apply'\)\.length\) return Promise\.resolve\(\)", store), (
+        "兜底那一支没了：一次什么都没做的动作会进撤销栈、举脏标记、并报一句「已写入」"
+    )
+
+
 def test_the_blank_canvas_and_the_blank_spot_are_both_actionable():
     """空画布给一只可点的起点，点空白取消选区 —— 那两件事都在"没有东西可指"的那一片。
 

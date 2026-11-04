@@ -201,6 +201,28 @@ describe('新建那条：编号的家在调用方', () => {
       '把临时号发出去 = 一条指向不存在的东西的标签（归属是标签式的，那边多半不校验）')
   })
 
+  test('**横道卡自己**没有归属：给它改标签 ⇒ 一个补丁都不发，本地也不许改', async () => {
+    // 作者真撞上过的一次 400：拖一张卷卡，视图层那条归属判断发出
+    // `{collection:'rows', entry_id:'g_001', fields:{group_ids:['g_001']}}`，
+    // 那边回「rows 里没有 id 为「g_001」的那一条」—— 而画布上刚被拖的是**卷**。
+    const s = store()
+    const w = fakeWrite()
+    await s.dispatch(setLanes(ctx, 'g_001', ['g_001']), w.fn)
+    assert.deepEqual(w.sent, [], '给横道卡发了一次"改归属"：那边没有这一条，回的是句把人指错方向的话')
+    assert.deepEqual(s.nodeById('g_001')!.laneIds, [], '本地也长出了一条归属：画布上有、盘上没有')
+    assert.equal(s.dirty, false, '一次什么都没做的动作把脏标记举起来了')
+    assert.equal(s.notice, null, '什么都没发生却报了句话（尤其不许是「已写入」）')
+    assert.equal(s.canUndo(), false, '一次"什么都没做"进了撤销栈：⌘Z 会先撤掉一个不存在的动作')
+  })
+
+  test('挪一条不存在的 ⇒ 同样什么也不做（同一道兜底闸的两个入口）', async () => {
+    const s = store()
+    const w = fakeWrite()
+    await s.dispatch(moveNode(ctx, 'sequence', 'r_999', 0), w.fn)
+    assert.deepEqual(w.sent, [])
+    assert.equal(s.canUndo(), false)
+  })
+
   test('撤销一次新建 = 请那边把它删掉', async () => {
     const s = store()
     const w = fakeWrite('ok', [{ entry_id: 'r_003' }])

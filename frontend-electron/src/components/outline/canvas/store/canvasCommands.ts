@@ -98,10 +98,21 @@ export function updateCell(
   }
 }
 
-/** 改一行的归属标签（拖进/拖出某一条横道 = 改这个列表，**不是**改父子）。 */
+/**
+ * 改一行的归属标签（拖进/拖出某一条横道 = 改这个列表，**不是**改父子）。
+ *
+ * ⚠️ 只有**队列那一列**有归属；`id` 不在这张表里时**一个字节都不许动、也不许发补丁**。
+ * 少了这道闸的形状很具体（作者真撞上过）：拖一张横道卡自己，视图层那条归属判断发出
+ * `{collection:'events', entry_id:'vol_001', …}`，后端在 events 里找不到 `vol_001`，
+ * 回一句「先刷新画布」—— 而画布上刚被拖的是**卷**，那句话把人指到了错的方向。
+ * 若只让 `patchFor` 返回空、却照改本地，那就是更坏的另一种：画布上有归属、盘上没有，
+ * 下一次重新读数那条标签自己消失（"读不懂 ≠ 没有"那一族）。
+ */
 export function setLanes(ctx: CommandContext, id: string, laneIds: string[]): CanvasCommand {
   let snap: Snapshot | null = null
   let previous: string[] = []
+  /** 这一条到底在不在队列里：不在就什么都不做（`apply` 与 `patchFor` 共用这一个判据）。 */
+  let found = false
   const next = [...laneIds]
   const collection = collectionOf(ctx, 'sequence')
   const tagField = tagFieldOf(ctx)
@@ -110,7 +121,10 @@ export function setLanes(ctx: CommandContext, id: string, laneIds: string[]): Ca
     content: true,
     apply(state) {
       snap = capture(state)
-      previous = [...(state.sequence.find((node) => node.id === id)?.laneIds ?? [])]
+      const row = state.sequence.find((node) => node.id === id)
+      found = !!row
+      if (!row) return
+      previous = [...row.laneIds]
       state.sequence = state.sequence.map((node) =>
         node.id === id ? { ...node, laneIds: [...next] } : node
       )
@@ -119,6 +133,8 @@ export function setLanes(ctx: CommandContext, id: string, laneIds: string[]): Ca
       if (snap) restore(state, snap)
     },
     patchFor(phase) {
+      // 不在队列里 ⇒ 没有可发的（横道卡不该有归属）
+      if (!found) return []
       // 没声明 `tagField` = 调用方不要这一格：标签只活在画布上，**一个字节都不发**
       if (!tagField) return []
       if (phase === 'revert' && !snap) return []

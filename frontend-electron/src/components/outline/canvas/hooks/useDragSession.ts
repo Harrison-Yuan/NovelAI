@@ -116,8 +116,14 @@ export function useDragSession(args: DragSessionArgs) {
       const id = session.target.id
       onCommit(id, session.origin, moved)
       // 落点算归属：拖进哪一道 = 给这一行多挂一个标签（已经在的那些原样带上）
+      //
+      // ⚠️ **只有队列那一列有归属**。少了 `columnOf === 'sequence'` 这一道，拖一张**横道卡自己**
+      // 也会落进这里：它的 `laneIds` 是空数组 ⇒ `!includes(hit)` 恒真 ⇒ 发出
+      // `{collection:'events', entry_id:'vol_001', fields:{in_volumes:[…]}}`，后端在 events 里
+      // 找不到 `vol_001`，作者看到的是「events 里没有 id 为「vol_001」的那一条」而画布上刚被拖的是**卷**。
+      // 归属是"行挂在横道上"，横道不挂横道 —— 这是数据形状的事实，不是可选的校验。
+      const node = store.columnOf(id) === 'sequence' ? store.nodeById(id) : undefined
       const hit = laneHit(layout.lanes, moved)
-      const node = store.nodeById(id)
       if (hit && node && !node.laneIds.includes(hit)) onLaneHit(id, [...node.laneIds, hit])
     },
     [layout.lanes, onCommit, onLaneHit, store]

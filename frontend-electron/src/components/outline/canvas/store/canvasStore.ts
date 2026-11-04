@@ -162,6 +162,15 @@ export class CanvasStore {
     }
 
     const item: StackItem = { command, landed: false }
+    // ⚠️ 一条**内容命令**一个补丁都发不出去，只有两种来由，两种都**不许**报「已写入」：
+    // · **那一条不在这张表里**（拖一张横道卡去改归属那种）：命令自己在 `apply` 里就什么都不改
+    //   —— 所以这里也不回滚，回滚会把"本题就没动"又演成一次动作；
+    // · **这一列本来没有这一格**（调用方没声明 `tagField`）：标签只活在画布上，本地照改、不发盘
+    //   （那是"这一格不属于这份文件"，不是"这次没做成"）。
+    // 两种都不该进撤销栈、不该举脏标记、更不该报一句「已写入」—— 那句话会让作者以为盘上也跟着变了。
+    // 正常路径上这一支到不了（动作层各自有闸），它兜的是"闸漏了一处"。
+    if (!command.patchFor('apply').length) return Promise.resolve()
+
     this.undoStack.push(item)
     this.redoStack = []
     this.dirty = true
