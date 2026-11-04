@@ -17,6 +17,9 @@ import { describe, test } from 'node:test'
 import {
   OUTLINE_CANVAS_MESSAGES, outlineCanvasSchema, toCanvasData, toCanvasReceipt, toEntryPatch,
 } from './outlineCanvasBridge.ts'
+// 组件那份**缺省表**：这一头是全场唯一同时拿得到两份表的地方，`{token}` 那本账只能在这里对
+import { zhCN } from './canvas/messages.ts'
+import type { CanvasMessageKey } from './canvas/messages.ts'
 import type { OutlineView } from '@/types/outline.types'
 
 const VIEW: OutlineView = {
@@ -172,6 +175,48 @@ describe('措辞的产地在本项目这一头', () => {
     assert.equal(OUTLINE_CANVAS_MESSAGES['lane.unplaced'], '还没归到任何一卷')
     // `undo.notRevertible` 那句要说得清是"卷号由后端起"，而组件那份只能讲通用话
     assert.match(OUTLINE_CANVAS_MESSAGES['undo.notRevertible']!, /卷的编号由后端起/)
+  })
+
+  test('增删改查那四件的新话也在这一头（组件那份只能讲"一条/横道"）', () => {
+    // 这一族是**手感那一口**新长的句子。漏一条不会崩，但作者会在通用话与本体的话之间来回看见两种叫法
+    for (const key of [
+      'toolbar.newSequence', 'node.insertAfterTitle', 'node.deleteAgain',
+      'search.none', 'empty.title', 'hint.shortcuts',
+    ] as const) {
+      assert.ok(OUTLINE_CANVAS_MESSAGES[key], `那一句没在本项目这头定下来：${key}`)
+    }
+    assert.match(OUTLINE_CANVAS_MESSAGES['toolbar.newSequence']!, /事件/)
+    assert.match(OUTLINE_CANVAS_MESSAGES['node.deleteAgainTitle']!, /卷号由后端起/)
+    // 空态那两句必须真的讲"还没有"，不是演一句"点这里就能开始"的漂亮话
+    assert.match(OUTLINE_CANVAS_MESSAGES['empty.title']!, /空的/)
+    assert.match(OUTLINE_CANVAS_MESSAGES['search.none']!, /没有哪一格/)
+    // 键位那句要说全新增的通路（方向键、⌘F、双击空白都算这一口的契约）
+    const shortcuts = OUTLINE_CANVAS_MESSAGES['hint.shortcuts']!
+    for (const key of ['Tab', '⌘Enter', '⌘F', '←→↑↓', '双击空白']) {
+      assert.ok(shortcuts.includes(key), `那行键位说明漏了 ${key}：作者按它没有反应，而没人告诉他该按什么`)
+    }
+  })
+
+  test('措辞里没有一句带 markdown 星号（它们全渲染成 plain text）', () => {
+    // `title` 与按钮文字不吃 markdown：留着 `**这句**` 就是让作者看见两个星号
+    // （画布窗口那一头已经犯过三次，判据立在这里钉住整张表）
+    const withStars = Object.entries(OUTLINE_CANVAS_MESSAGES).filter(([, text]) => text?.includes('**'))
+    assert.deepEqual(withStars.map(([key]) => key), [], '这些句子里有 markdown 星号，界面会原样画出来')
+  })
+
+  test('覆盖那一份不许造组件不会替换的 `{token}`（那种占位符会原样画给作者看）', () => {
+    // `t()` 只替换调用点真传进来的那些名字。这一头写错一个名字（`{count}` 而组件给的是 `{at}`），
+    // 作者看见的就是那句字面量 —— 而这条只能在这里对账：两边的表都只有这一头同时拿得到。
+    for (const [key, text] of Object.entries(OUTLINE_CANVAS_MESSAGES)) {
+      const mine = [...(text ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1] as string)
+      if (!mine.length) continue
+      const base = new Set(
+        [...zhCN[key as CanvasMessageKey].matchAll(/\{(\w+)\}/g)].map((m) => m[1] as string)
+      )
+      for (const token of mine) {
+        assert.ok(base.has(token), `${key} 用了 {${token}}，而组件那一头只替换 ${[...base].join(' / ') || '（没有占位符）'}`)
+      }
+    }
   })
 
   test('`schema` 那份措辞材料交给组件（`noun` / `unit`），组件不许自己拼', () => {

@@ -8,7 +8,7 @@
  * 所有措辞走 `messages`；所有样式走 `styles/outline-canvas.css` 里那套 `.oc-*` 类
  * （组件不依赖任何外部样式框架，也不依赖调用方的 token）。
  */
-import { Maximize2, Redo2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { Maximize2, Plus, Redo2, Search, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { t } from '../messages.ts'
@@ -31,11 +31,14 @@ interface ToolbarProps {
   messages?: CanvasMessages
   /** 调用方加在右侧的额外读数（本项目 = 「N 条待批」）。 */
   extra?: ReactNode
+  /** 鼠标那一枚「新建」与键盘 `Tab` 用的是**同一只**回调（新建之后的滚动与进编辑才只有一份规矩）。 */
+  onAddSequence: () => void
   onUndo: () => void
   onRedo: () => void
   onZoom: (direction: ZoomDirection) => void
   onAutoLayout: () => void
   onAddLane: () => void
+  onOpenSearch: () => void
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -94,6 +97,17 @@ export function Toolbar(props: ToolbarProps) {
 
       <span className="oc-divider" />
 
+      {/* 「新建一条」是 Tab 的那同一件事的鼠标版本（同一只回调）；「按内容找」只读也照常能用 */}
+      <button
+        type="button"
+        className="oc-btn oc-btn-primary"
+        disabled={readOnly}
+        title={t('toolbar.newSequenceTitle', { noun: schema.sequence.noun }, messages)}
+        onClick={props.onAddSequence}
+      >
+        <Plus className="oc-ic-sm" />
+        {t('toolbar.newSequence', { noun: schema.sequence.noun }, messages)}
+      </button>
       <button
         type="button"
         className="oc-btn"
@@ -102,6 +116,14 @@ export function Toolbar(props: ToolbarProps) {
         onClick={props.onAddLane}
       >
         {t('toolbar.newLane', { noun: schema.lane.noun }, messages)}
+      </button>
+      <button
+        type="button"
+        className="oc-btn oc-btn-icon"
+        title={t('toolbar.search', undefined, messages)}
+        onClick={props.onOpenSearch}
+      >
+        <Search className="oc-ic" />
       </button>
 
       {/* 读数那句的材料全在 schema 与 messages 里：组件不许把「条」「卷」写死在这儿 */}

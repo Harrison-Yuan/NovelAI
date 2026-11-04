@@ -570,3 +570,176 @@ def test_the_canvas_never_claims_a_saved_state_it_has_not_earned():
     assert banner.count("oc-notice-saved") == 1 and banner.count("oc-notice-refused") == 1, (
         "横幅不再两种下落各画一副：那一句『已写入』就没了落脚的地方"
     )
+
+
+# ═════════════ ⑦ 卡片增删改查的手感：一件动作只许有一个家 ═════════════
+#
+# 这一族钉的不是"有没有这些功能"，而是**它们各自由谁发起**：多一只入口就多一份规矩
+# （滚不滚、进不进编辑、删之前要不要确认），而那几份规矩迟早会漂。
+# ⚠️ 全部认**调用形状**（`re.search` 抓 `xxx={` 那一处），不认组件里有没有出现过那个词：
+# 把接线删掉、名字留在 props 声明里，判据就该红（本仓"顶包"那一族）。
+
+
+def test_every_editing_action_has_a_mouse_entry_and_exactly_one_home():
+    """新建/删除/查找都既有鼠标入口，又只有**一只**实现。
+
+    这一口之前最坏的一处不是"没有按钮"，而是**两只按钮各走各的**：
+    工具条那枚只 `select()` 不滚，卡片上那枚滚了又不进编辑 —— 作者按两次会看见两种结果，
+    而他只会怀疑画布坏了。所以这里同时钉"入口齐了"与"通路只有一条"。
+    """
+    toolbar = _canvas_code("chrome/Toolbar.tsx")
+    assert re.search(r"onClick=\{props\.onAddSequence\}", toolbar), "工具条那枚『新建一条』没接线"
+    assert re.search(r"onClick=\{props\.onOpenSearch\}", toolbar), "工具条那枚『按内容找』没接线"
+
+    canvas = _canvas_code("OutlineCanvas.tsx")
+    # 四处起因（工具条、卡片上的 ＋、空画布起点、双击空白）都汇到 `createSequence`
+    assert canvas.count("createSequence(") >= 4, f"鼠标入口少了：现在只有 {canvas.count('createSequence(')} 处调它"
+    # 而它里面**只许**调一次那只 action —— 第二处就是第二个家
+    assert canvas.count("actions.appendSequence(") == 1, "新建队列那一条有了第二处实现：滚与不滚会分成两种结果"
+    assert canvas.count("actions.addLane(") == 1, "新建横道同上"
+    assert canvas.count("actions.removeOne(") == 1, "删某一条同上"
+    # 只许**这一只**文件造节点（`canvasCommands` 里那只 `createNode` 由 action 用，视图层不许直接碰）
+    for forbidden in ("createNode(", "deleteNode("):
+        assert forbidden not in canvas, f"根组件绕过 action 直接造命令：{forbidden}"
+
+    # 建完那一条必须**交回作者眼前**：滚过去 + 直接进调用方点名那一格。
+    # 这一处最阴的形状是"三处入口只有一处记得滚"—— 于是作者按工具条有效、按卡片没反应。
+    assert canvas.count("navigate.goTo(") == 3, (
+        f"跳某一条这件事的落点数变了（现在 {canvas.count('navigate.goTo(')} 处）：三处起因（新建两条 + 查找跳转）各一处"
+    )
+    for column in ("sequence", "lane"):
+        assert re.search(rf"navigate\.goTo\(id, data\.schema\.{column}\.headline\)", canvas), (
+            f"新建 {column} 那一条建完就丢在原地：作者还得自己滚过去、自己点进那一格"
+        )
+
+    # 只读那一档不给"按不动的按钮"：入口在**传不传**那一层就断掉（不是 disabled 摆在那儿）
+    # ⚠️ 取的是那个属性那一整段（格式化会把三元表达式拆成几行）：只认这一处赋值，不认全文出现过 undefined
+    for prop in ("onInsertAfter", "onDelete"):
+        site = re.search(rf"{prop}=\{{(.*?)\}}\n", canvas, flags=re.S)
+        assert site, f"卡片上那枚按钮的接线不见了：{prop}"
+        body = site.group(1)
+        assert "readOnly" in body and "undefined" in body, (
+            f"{prop} 在只读时仍被整枚递出去了：作者会看见一枚按不动的按钮"
+        )
+    # 藏起来只用透明度：`display:none` 会把那两枚**移出焦点序列** —— 键盘 Tab 到不了它们，
+    # 于是"看不见时点不到"对了，"看得见靠鼠标才够"也一起错了（看不见 ≠ 按得到 那一族）
+    css = _canvas_code("styles/outline-canvas.css")
+    tools = css.split(".oc-node-tools {")
+    assert len(tools) > 1, "读不到那两枚就近动作的样式：下面三条断言就是空转"
+    hidden = tools[1].split("}")[0]
+    assert "display: none" not in hidden and "visibility: hidden" not in hidden, (
+        "那两枚被整块移出了焦点序列：键盘作者再也 Tab 不到『在这条之后加一条』"
+    )
+    assert "opacity: 0" in hidden and "pointer-events: none" in hidden, (
+        "看不见时还点得到：作者会在没看见按钮的位置上删掉一条"
+    )
+    # 撤不回来的那一类删**要两下**（横道的编号由调用方起，撤销建不回原号）
+    assert re.search(r"columnOf\(id\) === 'lane' && armedDelete !== id", canvas), (
+        "删一卷又变回一次点击就永久少一条：那一下没有反悔的余地"
+    )
+
+
+def test_the_search_and_the_walk_are_fed_by_the_same_math_as_the_viewport():
+    """"跳过去"与"滚到可见"只许用那一套矩阵，搜索的口径只许住在引擎层。
+
+    这一处最容易被"顺手写一个差不多的"毁掉：在 hook 里另算一份 `x * scale + viewport.x`，
+    于是滚轮那一头与跳转这一头会在某一天给出两个锚点 —— 现象是"跳过去之后还要手动挪一下"。
+    """
+    nav = _canvas_code("hooks/useCanvasNavigate.ts")
+    assert "panToReveal(" in nav, "跳某一条没走那只最小平移：它会跳到半张卡在屏幕外"
+    assert "worldToScreen" not in nav and ".scale" not in nav, (
+        "那只 hook 里自己算了一次屏幕↔世界换算：矩阵从此有第二个家"
+    )
+    # 延到下一次提交再收尾（本帧的布局里还没有刚建那张卡）
+    assert "useEffect(" in nav, "跳转没等下一次提交就动手：新建那条还不在这一帧的布局里"
+    # 到位之后还要**进那一格**：这一段是"建完就能写"的后半，掉了它就变成"建完还得自己点一下"
+    assert "phase: 'focus'" in nav and "focusCellNow(boxRef" in nav, (
+        "跳过去那一段之后没有『进某一格』那一步了：新建一条要作者自己找到它、自己点进去"
+    )
+    assert '[data-node="' in nav, "那一格靠 `data-cell` 定位的那条查询不见了：进编辑会无处落"
+
+    # 搜索与漫游的判断都在**引擎层**：视图层只把读数画出来（能被纯函数测试直接跑的那一族）
+    search = _canvas_code("engine/canvasSearch.ts")
+    assert "input.query.trim()" in search, "空输入不再等于零命中：它会被演成『全部匹配』"
+    assert re.search(r"\.toLowerCase\(\)\.includes\(", search), "大小写不敏感那一条不在了"
+    assert "schema" in search, "搜索不再只吃那份 schema 声明过的格：界面上看不见的东西也能跳过去"
+
+    keys = _canvas_code("hooks/useCanvasKeys.ts")
+    assert "navigate.focusStep(intent.direction)" in keys, "方向键不再交给那只纯函数：邻居是谁开始由视图层猜"
+    assert re.search(r"intent\.type === 'search' && !onOpenSearch", keys), (
+        "调用方没接查找时照样吞 ⌘F ⇒ 别的使用者拿到一个静默失灵的键"
+    )
+    # 查找框是一只 `<input>`：它不算"在打字"就会发生在里面按 Tab 凭空多出一条记录
+    assert re.search(r"tag === 'INPUT'", keys), "『在打字』只认 contenteditable：查找框里的键会被画布抢走"
+    assert "isTypingTarget(target)" in keys, "算 `editing` 时没读那一对判断"
+
+    # 查找那一层**只**由"有没有打开"决定：它不改一个字节，把只读算进渲染条件就是不让看的人找东西
+    canvas = _canvas_code("OutlineCanvas.tsx")
+    assert re.search(r"\{searchOpen && \(\n\s*<SearchBar", canvas), (
+        "查找那一层的渲染条件不再是『有没有打开』：只读那一档它本该照常能用"
+    )
+    bar = _canvas_code("chrome/SearchBar.tsx")
+    assert "readOnly" not in bar, "查找框自己判起只读来了：那一档它不该拦"
+    assert bar.count("stopPropagation") >= 3, (
+        "框里那三把键（回车 / Esc / 上下）不再逐条拦住 ⇒ 事件冒到画布上：在框里按 Tab 会凭空多出一条记录"
+    )
+    # 用完一次查找要把焦点**交回**那块画布：画布那一路键挂在 `.oc-viewport` 上，
+    # 而框一卸载焦点就落到 `body` —— 不交回去，"用完查找键盘就哑了"，作者只会以为画布坏了。
+    close = canvas.split("const closeSearch = useCallback(")[1]
+    assert "boxRef.current?.focus()" in close.split("}, [")[0], (
+        "收起查找那一段没把焦点交回画布：那一路键位（Tab / Delete / 方向键）从此按了没反应"
+    )
+
+    # 工具条那两枚新建在只读时按不动（早看见），而查找那枚照常给：两件事分别钉
+    toolbar = _canvas_code("chrome/Toolbar.tsx")
+    assert toolbar.count("disabled={readOnly}") == 2, (
+        f"工具条上按只读挡住的应当是那两枚新建（现在 {toolbar.count('disabled={readOnly}')} 处）"
+    )
+    assert re.search(r"onClick=\{props\.onOpenSearch\}\n", toolbar), "查找那枚不该被只读挡掉"
+
+    # 高亮与聚焦都吃 `data-cell`，而**它不许是作者看得见的文字**（API 键名漏到界面上那一族）
+    field = _canvas_code("nodes/NodeField.tsx")
+    assert 'data-cell={cellKey}' in field, "某一格没有定位钩子了：跳过去之后高亮与聚焦都无处落"
+    assert "title={cellKey}" not in field, "键名又挂回 `title` 上了：作者会看见 `happen` 那种 API 名字"
+
+
+def test_the_blank_canvas_and_the_blank_spot_are_both_actionable():
+    """空画布给一只可点的起点，点空白取消选区 —— 那两件事都在"没有东西可指"的那一片。
+
+    漏前一条：第一趟只能靠记住键盘（而那时还没有选区，`Tab` 恰好也翻不出意图）。
+    漏后一条：右上角那排浮着的动作指的是**上一条**，而作者刚点的是别处，读起来像在说眼前这片。
+    """
+    canvas = _canvas_code("OutlineCanvas.tsx")
+    assert re.search(r"\{isEmpty && \(", canvas), "空态那个起点不见了（`isEmpty` 还活着但没人画它）"
+    assert re.search(r"onClick=\{\(\) => createSequence\(null\)\}", canvas), "空态那只按钮没接到新建那条的通路"
+    # 双击空白 = 末尾加一条（与 `Enter` 同一只通路）。认的是**那一路的判据**：
+    # 只钉 `onDoubleClick=` 存在的话，接线换成一句空话也不会红。
+    dbl = canvas.split("onDoubleClick={")[1].split("}}")[0]
+    assert "isBlankSpot(" in dbl and "createSequence(null)" in dbl, "双击空白那一路不再走新建那条了"
+    assert "readOnly" in dbl, "只读那一档还能双击空白建一条：内容命令会被拦下，但那是一次按了没反应的动作"
+
+    # 卡片上那两枚的渲染条件是"有没有传"，不是"是不是只读"：闸只留一处（在传不传那一层）
+    card = _canvas_code("nodes/NodeCard.tsx")
+    assert re.search(r"\{\(onInsertAfter \|\| onDelete\) && \(", card), (
+        "那两枚的渲染条件不再是『有没有传进来』：只读那一档会在卡片上长出按不动的按钮"
+    )
+
+    drag = _canvas_code("hooks/useDragSession.ts")
+    branch = drag.split("session.target.kind === 'canvas'")[-1]
+    assert "select(null)" in branch, "点空白不再取消选区：那排动作会继续指一条已经点走的地方"
+    # ⚠️ 阈值要钉在**动手之前**那一段：它是在 `select(null)` 之前算出来的，
+    #  按"canvas 那一支之后"取范围就会把它整段取掉（第一条能红、后面几条永远空转）——
+    #  所以下面三条一律在整只文件上认**那一处比较**与**那一次返回**。
+    # ⚠️ 钉的是 `Math.abs(...) > CLICK_SLOP` 这一处比较，不是"文件里出现过 CLICK_SLOP"：
+    #  只查标识符的话，把 `> CLICK_SLOP` 改成 `>= 0` 也算过（声明还在那儿）
+    #  —— 本仓"认文本不认动作"的第五种形状（变异 s33 抓到的正是这一处）。
+    assert re.search(r"Math\.abs\(moved\.x - session\.origin\.x\) > CLICK_SLOP", drag), (
+        "取消选区之前没判那几步阈值：拖过半屏也算点了一下"
+    )
+    assert drag.count("CLICK_SLOP") == 3, (
+        f"那几步阈值该被用两次（取消选区与不造挪位命令各一处），现在出现 {drag.count('CLICK_SLOP')} 次"
+    )
+    assert "if (!dragged) return" in drag, (
+        "点与拖之间没了那几步阈值：手抖一次就多一条『挪位置』的撤销，而 ⌘Z 得先撤掉它"
+    )
+

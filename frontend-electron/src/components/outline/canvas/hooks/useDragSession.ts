@@ -41,6 +41,14 @@ function positionOfLayout(layout: Layout, id: string): CanvasPoint {
   return node ? { x: node.x, y: node.y } : { x: ORIGIN_X, y: ORIGIN_Y }
 }
 
+/**
+ * 一次"点"与一次"拖"之间那几步像素。
+ * 没有它，手抖 1 个像素就既改了位置又算点了 —— 前者多出一条撤销（⌘Z 得先撤一次没发生过的挪动），
+ * 后者该取消的选区没取消。单位按目标那一支自己算（拖画布是屏幕像素、拖节点是画布坐标），
+ * 这是个**手感阈值**而不是几何量，所以不随 `scale` 折算。
+ */
+const CLICK_SLOP = 4
+
 export function useDragSession(args: DragSessionArgs) {
   const { store, viewport, layout, boxRef, editingRef, onCommit, onLaneHit } = args
   const sessionRef = useRef<ReturnType<typeof beginDrag> | null>(null)
@@ -94,9 +102,17 @@ export function useDragSession(args: DragSessionArgs) {
       movedRef.current = null
       event.currentTarget.releasePointerCapture?.(event.pointerId)
       if (!session || !moved) return
+      // 手抖那几像素不算"拖过"：一次点击不该造出一条"挪位置"的撤销（作者会莫名其妙多按一次 ⌘Z）
+      const dragged =
+        Math.abs(moved.x - session.origin.x) > CLICK_SLOP || Math.abs(moved.y - session.origin.y) > CLICK_SLOP
+      if (session.target.kind === 'canvas') {
+        // 点空白 = 取消选区。这一条与"看不见 ≠ 不存在"是同一族：选着一条再去点别处，
+        // 那排浮在右上角的动作还留着，作者会以为它指的是他刚点的那片空白。
+        if (!dragged) store.select(null)
+        return
+      }
+      if (!dragged) return
       // 视角不进撤销栈（理由见 `canvasCommands.ts` 末尾那一段）
-      if (session.target.kind === 'canvas') return
-
       const id = session.target.id
       onCommit(id, session.origin, moved)
       // 落点算归属：拖进哪一道 = 给这一行多挂一个标签（已经在的那些原样带上）

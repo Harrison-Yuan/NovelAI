@@ -45,6 +45,9 @@ export type CanvasMessageKey =
   | 'toolbar.redo'
   | 'toolbar.newLane'
   | 'toolbar.newLaneTitle'
+  | 'toolbar.newSequence'
+  | 'toolbar.newSequenceTitle'
+  | 'toolbar.search'
   | 'toolbar.counts'
   | 'toolbar.saving'
   | 'toolbar.synced'
@@ -54,6 +57,17 @@ export type CanvasMessageKey =
   | 'selection.deleteLaneTitle'
   | 'selection.moveBack'
   | 'selection.moveForward'
+  // ── 查找（只读也照常可用：它不改一个字节） ──
+  | 'search.placeholder'
+  | 'search.close'
+  | 'search.none'
+  | 'search.count'
+  | 'search.total'
+  | 'search.jumpHint'
+  | 'search.wrappedForward'
+  | 'search.wrappedBackward'
+  | 'search.next'
+  | 'search.prev'
   // ── 节点卡 ──
   | 'node.collapseTitle'
   | 'node.expandTitle'
@@ -61,7 +75,14 @@ export type CanvasMessageKey =
   | 'node.laneTag'
   | 'node.restCells'
   | 'node.blankCell'
+  | 'node.insertAfterTitle'
+  | 'node.deleteAgain'
+  | 'node.deleteAgainTitle'
   | 'lane.unplaced'
+  // ── 空画布那个起点（只有能改的时候才给两枚按钮） ──
+  | 'empty.title'
+  | 'empty.hint'
+  | 'empty.readOnly'
   // ── 底那两条说明 ──
   | 'hint.shortcuts'
   | 'hint.culled'
@@ -105,15 +126,29 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'toolbar.redo': '重做（⌘⇧Z）',
   'toolbar.newLane': '新建{noun}',
   'toolbar.newLaneTitle': '新建{noun}：它是一条横道，不在链上',
+  'toolbar.newSequence': '新建{noun}',
+  'toolbar.newSequenceTitle': '新建{noun}：选中了哪一条就插在那条之后，否则追到队尾（与 Tab 同一个动作）',
+  'toolbar.search': '按内容找（⌘F）',
   'toolbar.counts': '{sequence} 项 · {lane} 组',
   'toolbar.saving': '正在写…',
   'toolbar.synced': '已同步',
 
   'selection.delete': '删掉这一条',
   'selection.deleteSequenceTitle': '删掉队列里这一条（撤销会建回来：内容一样，编号会变）',
-  'selection.deleteLaneTitle': '删掉这一条横道，别处挂在它身上的标签会一起摘掉；**这一条撤销不回来**（编号由写入那一头起）',
+  'selection.deleteLaneTitle': '删掉这一条横道，别处挂在它身上的标签会一起摘掉；这一条撤销不回来（编号由写入那一头起）',
   'selection.moveBack': '往前挪一拍（改列表位置 = 改顺序；那边没有 order 这一格可写）',
   'selection.moveForward': '往后挪一拍',
+
+  'search.placeholder': '输入要找的文字',
+  'search.close': '收起查找（Esc）',
+  'search.none': '没有哪一格写着这几个字',
+  'search.count': '第 {at}/{total} 处',
+  'search.total': '{total} 处命中',
+  'search.jumpHint': '回车逐处跳 · ⇧回车反向',
+  'search.wrappedForward': '最后一处之后，回到第 1 处',
+  'search.wrappedBackward': '第 1 处之前，回到最后一处',
+  'search.next': '下一处',
+  'search.prev': '上一处',
 
   'node.collapseTitle': '收起这一条',
   'node.expandTitle': '展开这一条',
@@ -121,9 +156,17 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'node.laneTag': '落在 {lanes}',
   'node.restCells': '还有 {n} 格（点开看）',
   'node.blankCell': '这一格还空着',
+  'node.insertAfterTitle': '在这条之后新建{noun}',
+  'node.deleteAgain': '再点一次',
+  'node.deleteAgainTitle': '这一条删掉之后撤不回来（编号由写入那一头起）：再点一次才真的删',
   'lane.unplaced': '还没归到任何一条横道',
 
-  'hint.shortcuts': '滚轮平移 · ⌘滚轮缩放 · Tab 在这条之后加一条 · Enter 末尾加一条 · ⌘Enter 新建横道 · Delete 删选中 · ⌘Z 撤销 · ⌘1 整理排版',
+  'empty.title': '这里还什么都没有',
+  'empty.hint': '从下面两个起点开始',
+  'empty.readOnly': '这份数据里还没有任何一条',
+
+  'hint.shortcuts':
+    '滚轮平移 · ⌘滚轮缩放 · Tab 在这条之后加一条 · Enter 末尾加一条 · 双击空白也是末尾加一条 · ⌘Enter 新建横道 · ←→↑↓ 逐条走 · ⌘F 查找 · Delete 删选中 · ⌘Z 撤销 · ⌘1 整理排版',
   'hint.culled': '画了 {shown}/{total} 个节点 · 可视区 {width}×{height}',
   'canvas.aria': '画布'
 }

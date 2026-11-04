@@ -8,6 +8,8 @@
  * · `⌘Enter` = 新建一条横道
  * · `Delete` / `Backspace` = 删掉选中那条
  * · `⌘Z` / `⌘⇧Z`（或 `⌘Y`）= 撤销 / 重做
+ * · `⌘F` = 按名字找一条（**打字中也拦得下来**，它不往文本里塞字符）
+ * · `←`/`→`/`↑`/`↓` = 走到相邻那一条（**只有没在打字时**；打字中方向键归那段文字）
  * · `Esc` = **正在打字**时只退出编辑；**没在打字**时收起这一屏
  * · `⌘0` / `⌘1` = 回到 100% / 一键整理排版
  *
@@ -30,6 +32,14 @@ export type CanvasIntent =
   | { type: 'reset-zoom' }
   | { type: 'auto-layout' }
   | { type: 'blur' }
+  /**
+   * 逐条走（`←`/`→` 沿链，`↑`/`↓` 换横道）。**只有没在打字时**才翻得出来 ——
+   * 光标在某一格里的方向键属于那段文字，抢走它作者就退不回一个字。
+   * 走到哪一条由 `engine/canvasFocus.ts` 从布局算，这一层只把键翻成意图。
+   */
+  | { type: 'focus-step'; direction: 'left' | 'right' | 'up' | 'down' }
+  /** `⌘F` 打开搜索（读数与跳转都在视图层，这里只说"作者想按名字找一条"）。 */
+  | { type: 'search' }
   /**
    * 收起这一屏。它**不**叫"关闭某个模块"：这一层只说"这屏别占着了"，
    * 收掉之后露出什么、那个开关态住在哪，全在调用方 —— 画布不知道自己被装在哪儿。
@@ -68,6 +78,9 @@ export function intentOf(event: KeyEventLike, ctx: IntentContext): CanvasIntent 
 
   if (mod && event.key.toLowerCase() === 'z') return event.shiftKey ? { type: 'redo' } : { type: 'undo' }
   if (mod && event.key.toLowerCase() === 'y') return { type: 'redo' }
+  // ⌘F 与那对撤销键同一档：**打字中也拦下来**（它不往文本里塞字符，拦下来不会丢一个字），
+  // 而作者大概率正是打到一半想去找另一条。
+  if (mod && event.key.toLowerCase() === 'f') return { type: 'search' }
 
   if (event.editing) {
     // 打字中：只让出 Esc 与那对撤销键（其余留给输入框）
@@ -91,6 +104,14 @@ export function intentOf(event: KeyEventLike, ctx: IntentContext): CanvasIntent 
     case 'Delete':
     case 'Backspace':
       return ctx.selection ? { type: 'delete' } : null
+    case 'ArrowLeft':
+      return { type: 'focus-step', direction: 'left' }
+    case 'ArrowRight':
+      return { type: 'focus-step', direction: 'right' }
+    case 'ArrowUp':
+      return { type: 'focus-step', direction: 'up' }
+    case 'ArrowDown':
+      return { type: 'focus-step', direction: 'down' }
     case 'Escape':
       // 没在打字 ⇒ Esc 收起这一屏（装在弹窗里时这是最省事的那条出路）
       return { type: 'close' }

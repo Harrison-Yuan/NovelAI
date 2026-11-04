@@ -14,6 +14,7 @@
  */
 import { useEffect } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import { Plus, X } from 'lucide-react'
 
 import type { CanvasColumnSpec, CanvasNodeData } from '../types.ts'
 import { t } from '../messages.ts'
@@ -33,11 +34,22 @@ interface NodeCardProps {
   /** 新建那条还没拿到回执 —— 画成虚线并说明"还没落到盘上"，不许演成已保存。 */
   provisional: boolean
   readOnly: boolean
+  /** 查找落在这张卡上的那一处（没有就什么都不加）：`current` = 作者此刻停在这一处。 */
+  hit?: { cellKey: string; current: boolean }
   messages?: CanvasMessages
   /** 三个插槽：组件**不读** `payload`，整片交给它们（不传就什么都不画）。 */
   renderBadge?: (node: CanvasNodeData) => ReactNode
   renderActions?: (node: CanvasNodeData, ctx: CanvasNodeSlotContext) => ReactNode
   renderStatus?: (node: CanvasNodeData) => ReactNode
+  /**
+   * 卡片上那两枚**就近动作**。只读时调用方一枚都不给（`SelectionBar` 同一条理由：
+   * 一排放着按不动的按钮，比不放更糟）。两枚各自"不传就不画" —— 横道卡没有「＋」，
+   * 因为"插在某条之后"对一张平表没有意义，那一条的顺序是调用方的事。
+   */
+  onInsertAfter?: () => void
+  onDelete?: () => void
+  /** 那枚 ✕ 是否已经**确认过一次的**状态（撤不回来的那一类删要两下，规矩在外面）。 */
+  deleteArmed?: boolean
   /** 插槽里那句"那边已经改好了"的回写口（不发补丁、不进撤销栈）。 */
   onCommitPayload: (payload: Record<string, unknown>) => void
   onEditStart: (editing: boolean) => void
@@ -55,10 +67,14 @@ export function NodeCard(props: NodeCardProps) {
     selected,
     provisional,
     readOnly,
+    hit,
     messages,
     renderBadge,
     renderActions,
     renderStatus,
+    onInsertAfter,
+    onDelete,
+    deleteArmed,
     onCommitPayload,
     onEditStart,
     onCellCommit,
@@ -88,6 +104,41 @@ export function NodeCard(props: NodeCardProps) {
         onToggleCollapse={onToggleCollapse}
       />
 
+      {/* 就近那两枚：作者指着哪一条，动作就在哪一条上。`onPointerDown` 那一句是**必须**的 ——
+          不拦下这一笔，按下按钮的同时会起手一次拖拽，卡会跟着手跑。 */}
+      {(onInsertAfter || onDelete) && (
+        <div className="oc-node-tools" onPointerDown={(event) => event.stopPropagation()}>
+          {onInsertAfter && (
+            <button
+              type="button"
+              className="oc-btn oc-btn-icon"
+              title={t('node.insertAfterTitle', { noun: column.noun }, messages)}
+              onClick={onInsertAfter}
+            >
+              <Plus className="oc-ic" />
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              className={
+                deleteArmed
+                  ? 'oc-btn oc-btn-danger oc-btn-armed'
+                  : 'oc-btn oc-btn-icon oc-btn-danger'
+              }
+              title={t(
+                deleteArmed ? 'node.deleteAgainTitle' : 'selection.delete',
+                undefined,
+                messages
+              )}
+              onClick={onDelete}
+            >
+              {deleteArmed ? t('node.deleteAgain', undefined, messages) : <X className="oc-ic" />}
+            </button>
+          )}
+        </div>
+      )}
+
       {laneNames.length > 0 && (
         <p className="oc-node-lanes" title={laneNames.join('、')}>
           {t('node.laneTag', { lanes: laneNames.join('、') }, messages)}
@@ -105,6 +156,9 @@ export function NodeCard(props: NodeCardProps) {
               text={node.cells[cell.key] ?? ''}
               collapsed={collapsed}
               readOnly={readOnly}
+              hit={
+                hit && cell.key === hit.cellKey ? (hit.current ? 'current' : 'other') : undefined
+              }
               messages={messages}
               onEditStart={onEditStart}
               onCommit={onCellCommit}

@@ -24,6 +24,8 @@ import {
 } from './store/canvasCommands.ts'
 import type { CommandContext } from './store/canvasCommands.ts'
 import { intentOf } from './engine/canvasShortcuts.ts'
+import { t, zhCN } from './messages.ts'
+import type { CanvasMessageKey } from './messages.ts'
 import { emptyViewState, normalizeViewState } from './store/viewState.ts'
 import type { CanvasData, CanvasPatch, CanvasReceipt } from './types.ts'
 
@@ -417,12 +419,35 @@ describe('键位：那两列的动作，不是父子', () => {
     assert.deepEqual(intentOf({ key: 'Enter', metaKey: true }, { selection: 'r_001' }), { type: 'new-lane' })
   })
 
-  test('正在打字时除了 Esc 一律不劫持（输入法与 Tab 的命门）', () => {
-    for (const key of ['Tab', 'Enter', 'Delete', 'Backspace', 'a', '1']) {
+  test('正在打字时除了 Esc 与那对撤销键一律不劫持（输入法与 Tab 的命门）', () => {
+    // 方向键也在这一档里：光标在某一格里时它们属于**那段文字**（退格、移光标），
+    // 抢走它作者就退不回一个字、也选不了词 —— 漫游那件事只在没打字时才有。
+    for (const key of ['Tab', 'Enter', 'Delete', 'Backspace', 'a', '1', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
       assert.equal(intentOf({ key, editing: true }, { selection: 'r_001' }), null, `${key} 在打字时被抢了`)
     }
     assert.deepEqual(intentOf({ key: 'Escape', editing: true }, { selection: 'r_001' }), { type: 'blur' })
     assert.deepEqual(intentOf({ key: 'z', metaKey: true, editing: true }, { selection: 'r_001' }), { type: 'undo' })
+  })
+
+  test('没打字时四个方向键翻成"走到相邻那一条"，且四个方向各是各的', () => {
+    // 四条一起钉：漏一条就是那个键按了没反应（而"按了没反应"在这一族里最难查）
+    assert.deepEqual(intentOf({ key: 'ArrowLeft' }, { selection: 'r_001' }), { type: 'focus-step', direction: 'left' })
+    assert.deepEqual(intentOf({ key: 'ArrowRight' }, { selection: 'r_001' }), { type: 'focus-step', direction: 'right' })
+    assert.deepEqual(intentOf({ key: 'ArrowUp' }, { selection: null }), { type: 'focus-step', direction: 'up' })
+    assert.deepEqual(intentOf({ key: 'ArrowDown' }, { selection: null }), { type: 'focus-step', direction: 'down' })
+  })
+
+  test('⌘F 翻成"查找"，而且**打字中也拦得下来**（它不往文本里塞字符）', () => {
+    assert.deepEqual(intentOf({ key: 'f', metaKey: true }, { selection: null }), { type: 'search' })
+    assert.deepEqual(intentOf({ key: 'f', ctrlKey: true }, { selection: null }), { type: 'search' })
+    assert.deepEqual(
+      intentOf({ key: 'F', metaKey: true, editing: true }, { selection: 'r_001' }),
+      { type: 'search' },
+      '打到一半想去找另一条：那一次 ⌘F 被当成打字放掉了'
+    )
+    // 没有修饰键的 f 归文本：不许把作者敲的那个字母变成一次查找
+    assert.equal(intentOf({ key: 'f' }, { selection: 'r_001' }), null)
+    assert.equal(intentOf({ key: 'f', editing: true }, { selection: 'r_001' }), null)
   })
 
   test('没在打字时 Esc 收起这一屏；正在打字时 Esc 只退编辑、**不许**顺手收屏', () => {
@@ -445,5 +470,46 @@ describe('键位：那两列的动作，不是父子', () => {
   test('Ctrl 与 ⌘ 算同一个修饰键（不拿一个操作系统为难另一个的用户）', () => {
     assert.deepEqual(intentOf({ key: 'z', ctrlKey: true }, { selection: null }), { type: 'undo' })
     assert.deepEqual(intentOf({ key: 'z', ctrlKey: true, shiftKey: true }, { selection: null }), { type: 'redo' })
+  })
+})
+
+describe('措辞表：作者看得见的那几句话都要有产地', () => {
+  /** 组件**只会**替换这些名字（`t()` 的调用面）。表里出现一个没在这里列出的，作者就看见 `{count}`。 */
+  const PASSABLE = {
+    noun: '一条记录', unit: '条', label: '改一格内容', detail: '那边说的那句话',
+    lanes: '第一组', n: 2, sequence: 12, lane: 3, shown: 9, total: 4, width: 800, height: 600, at: 1,
+  }
+
+  test('每一句里的 `{token}` 都换得掉（漏传一个参数在屏幕上看得见）', () => {
+    for (const key of Object.keys(zhCN) as CanvasMessageKey[]) {
+      const left = [...t(key, PASSABLE).matchAll(/\{(\w+)\}/g)].map((m) => m[1])
+      assert.deepEqual(left, [], `${key} 里有组件不会替换的占位符：${left}`)
+    }
+  })
+
+  test('没有一句带 markdown 星号（`title` 与按钮文字都是 plain text）', () => {
+    const withStars = (Object.keys(zhCN) as CanvasMessageKey[]).filter((key) => zhCN[key].includes('**'))
+    assert.deepEqual(withStars, [], '这些句子里有星号：作者会真的看见两个星号')
+  })
+
+  test('这一口新长的句子都在表里（漏一句 = 界面上出现一句空话或一个键名）', () => {
+    for (const key of [
+      'toolbar.newSequence', 'toolbar.newSequenceTitle', 'toolbar.search',
+      'search.placeholder', 'search.close', 'search.none', 'search.count', 'search.total',
+      'search.jumpHint', 'search.wrappedForward', 'search.wrappedBackward', 'search.next', 'search.prev',
+      'node.insertAfterTitle', 'node.deleteAgain', 'node.deleteAgainTitle',
+      'empty.title', 'empty.hint', 'empty.readOnly',
+    ] as CanvasMessageKey[]) {
+      assert.ok(zhCN[key], `表里没有那一句：${key}`)
+    }
+    // 缺省那一份**不许**认识本项目：它只能说"一条/横道"那种通用话
+    for (const key of ['empty.title', 'search.none', 'node.deleteAgainTitle'] as CanvasMessageKey[]) {
+      assert.ok(!/事件|卷|大纲/.test(zhCN[key]), `组件那份缺省话说成了本体：${key} → ${zhCN[key]}`)
+    }
+  })
+
+  test('计数那一句用 `{at}/{total}`（作者要的"跳到第几处"就靠它）', () => {
+    assert.equal(t('search.count', { at: 3, total: 12 }), '第 3/12 处')
+    assert.equal(t('search.total', { total: 12 }), '12 处命中')
   })
 })

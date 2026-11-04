@@ -36,11 +36,15 @@ function blankFields(schema: CanvasSchema, column: CanvasColumn): Record<string,
 }
 
 export interface CanvasActions {
-  /** 有选区 = 在它**之后**插一条；没有 = 追到队尾。 */
-  appendSequence: (state: CanvasState, afterId: string | null) => void
-  /** 新建一条横道：预填的那几格来自 props（`newLaneFields`），组件自己**不编内容**。 */
-  addLane: () => void
-  removeSelected: (state: CanvasState) => void
+  /**
+   * 有选区 = 在它**之后**插一条；没有 = 追到队尾。返回新建那条的号（临时号），
+   * 调用方拿它去"滚到可见 + 直接进那一格"（`useCanvasNavigate`）。
+   */
+  appendSequence: (state: CanvasState, afterId: string | null) => string
+  /** 新建一条横道（同样返回那条的号）：预填的几格来自 props（`newLaneFields`），组件自己**不编内容**。 */
+  addLane: () => string
+  /** 点名删哪一条：卡片上那枚 ✕、选区那排删、键盘 Delete 三条起因都汇到这一只（**不许各自去读"现在选中了谁"**）。 */
+  removeOne: (id: string | null) => void
   moveSelected: (state: CanvasState, step: number) => void
   commitCell: (column: CanvasColumn, id: string, key: string, text: string) => void
   toggleCollapse: (id: string) => void
@@ -65,6 +69,7 @@ export function useCanvasActions(
       const id = makeTempId('sequence')
       store.select(id)
       void store.dispatch(createNode(ctx, 'sequence', id, blankFields(schema, 'sequence'), [], at), write)
+      return id
     },
     [store, schema, messages, write]
   )
@@ -76,17 +81,18 @@ export function useCanvasActions(
       const fields = { ...blankFields(schema, 'lane'), ...(newLaneFields ?? {}) }
       store.select(id)
       void store.dispatch(createNode(ctx, 'lane', id, fields, []), write)
+      return id
     },
     [store, schema, messages, write, newLaneFields]
   )
 
-  const removeSelected = useCallback(
-    (state: CanvasState) => {
-      if (!state.selection) return
-      const column = store.columnOf(state.selection)
+  const removeOne = useCallback(
+    (id: string | null) => {
+      if (!id) return
+      const column = store.columnOf(id)
       if (!column) return
-      void store.dispatch(deleteNode(ctx, column, state.selection), write)
-      store.select(null)
+      void store.dispatch(deleteNode(ctx, column, id), write)
+      if (store.getState().selection === id) store.select(null)
     },
     [store, schema, messages, write]
   )
@@ -144,7 +150,7 @@ export function useCanvasActions(
   return {
     appendSequence,
     addLane,
-    removeSelected,
+    removeOne,
     moveSelected,
     commitCell,
     toggleCollapse,

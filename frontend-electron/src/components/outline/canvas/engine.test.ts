@@ -12,6 +12,10 @@
  *   这条同时是"不许把数据拍成树"的那一半 —— 输入里没有一个 parent 字段，
  *   所以哪天有人给行加了 parent，这只文件的形状就先不对了（见那条"没有父子"的判据）。
  * · **裁切不许改读数**：看不见 ≠ 不存在。顺序、链线、计数都从全量算。
+ * · **滚到可见**：只平移、不改缩放，且给的是**最小**那一次移动；已经看得见就一动不动。
+ *   少了这一族，"按下＋什么都没发生"就是常态（那条卡在视口外，而渲染了不等于看得见）。
+ * · **查与走**：搜索只认那份 schema 声明过的格、一行只出一处；方向键的邻居从**布局**算。
+ *   这两条一旦散进组件就会各猜一遍"哪一格算命中""谁算相邻"。
  *
  * ⚠️ 夹具用的是**通用形状**（`sequence` / `lane` / `laneIds`）：这一族判据属于组件，
  * 组件里出现一个项目词汇，它就真的认识那个项目了（`canvasStore.test.ts` 头部同一条理由）。
@@ -20,12 +24,15 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
-  clampScale, containerTransform, panBy, screenToWorld, worldToScreen, worldWindow, zoomAt,
+  clampScale, containerTransform, panBy, panToReveal, screenToWorld, worldToScreen, worldWindow, zoomAt,
 } from './engine/viewportMath.ts'
 import { beginDrag, dragTo, laneHit } from './engine/dragMath.ts'
 import { NODE_W, autoLayout, layoutOutline } from './engine/canvasLayout.ts'
 import { visibleNodeIds } from './engine/viewportCull.ts'
-import type { CanvasNodeData } from './types.ts'
+import { searchNodes, stepHit } from './engine/canvasSearch.ts'
+import { focusNodes, stepFocus } from './engine/canvasFocus.ts'
+import type { FocusNode } from './engine/canvasFocus.ts'
+import type { CanvasNodeData, CanvasSchema } from './types.ts'
 
 const CELLS = { sequence: 3, lane: 2 }
 
@@ -208,5 +215,210 @@ describe('视口外卸载：只决定画哪些 DOM，不决定哪些条目算数
     const small = visibleNodeIds(laid.nodes, { x: 0, y: 0, scale: 0.3 }, size)
     const big = visibleNodeIds(laid.nodes, { x: 0, y: 0, scale: 1.5 }, size)
     assert.ok(small.size > big.size, `${small.size} ≤ ${big.size}：可视区没按 scale 折算`)
+  })
+})
+
+describe('滚到可见：那条卡必须在屏幕上（在视口外 = 作者以为按下没反应）', () => {
+  const size = { width: 800, height: 600 }
+  const flat = { x: 0, y: 0, scale: 1 }
+
+  test('已经看得见 ⇒ 一个像素都不动（最小平移，不许整屏跳）', () => {
+    const next = panToReveal(flat, { x: 100, y: 100, width: 200, height: 100 }, size)
+    assert.deepEqual({ x: next.x, y: next.y }, { x: 0, y: 0 }, '本来就看得见还挪 ⇒ 作者以为画布被重置了')
+  })
+
+  test('差一点看得见 ⇒ 只挪到刚好贴进边距', () => {
+    const next = panToReveal(flat, { x: 900, y: 100, width: 240, height: 120 }, size, 48)
+    // 右边缘正好落在 800-48：多一像素都不许（那是"最小"那两个字的判据）
+    assert.equal(next.x, -388)
+    const shown = worldToScreen(next, { x: 900, y: 100 })
+    assert.equal(shown.x + 240, size.width - 48, '没有贴进边距：要么挪多了，要么那条还露不出去')
+    assert.equal(next.y, 0, 'y 本来就看得见，不该被顺手挪动')
+  })
+
+  test('不许顺手改缩放（定位一条不是替他放大）', () => {
+    const next = panToReveal({ x: 0, y: 0, scale: 0.5 }, { x: 2000, y: 2000, width: 100, height: 60 }, size)
+    assert.equal(next.scale, 0.5)
+    assert.ok(next.x < 0 && next.y < 0, '目标在右下方而视角没往负方向挪：那条还在视口外')
+  })
+
+  test('那块比可视区还大 ⇒ 居中（贴边那种放法两边都撒谎）', () => {
+    const next = panToReveal(flat, { x: 0, y: 0, width: 2000, height: 100 }, size, 48)
+    const center = worldToScreen(next, { x: 1000, y: 50 })
+    assert.ok(Math.abs(center.x - size.width / 2) < 1e-9, `没居中：${center.x}`)
+  })
+
+  test('放大两倍时按**屏幕像素**判断（换算与 worldToScreen 同源）', () => {
+    const zoomed = { x: 0, y: 0, scale: 2 }
+    const next = panToReveal(zoomed, { x: 500, y: 0, width: 240, height: 100 }, size, 48)
+    const right = worldToScreen(next, { x: 500 + 240, y: 0 })
+    assert.equal(right.x, size.width - 48, '没按 scale 折算：放大之后挪的量差一倍')
+  })
+
+  test('坏读数（NaN 尺寸 / 容器还没量到）不许动视角', () => {
+    assert.equal(panToReveal(flat, { x: Number.NaN, y: 0, width: 100, height: 100 }, size), flat)
+    assert.equal(panToReveal(flat, { x: 0, y: 0, width: 100, height: 100 }, { width: 0, height: 0 }), flat)
+  })
+})
+
+describe('查找：只认那份 schema、一行只出一处、到尽头回绕', () => {
+  const SCHEMA: CanvasSchema = {
+    sequence: {
+      collection: 'rows',
+      noun: '一条',
+      unit: '项',
+      headline: 'what',
+      cells: [
+        { key: 'what', label: '发生' },
+        { key: 'why', label: '为什么' },
+        { key: 'next', label: '下一步' },
+      ],
+    },
+    lane: {
+      collection: 'groups',
+      noun: '一组',
+      unit: '组',
+      headline: 'title',
+      cells: [
+        { key: 'title', label: '名字' },
+        { key: 'bet', label: '赌什么' },
+      ],
+    },
+  }
+  const cellRow = (id: string, cells: Record<string, string>, laneIds: string[] = []): CanvasNodeData => ({
+    id, cells: { what: '', why: '', next: '', ...cells }, laneIds,
+  })
+  const find = (sequence: CanvasNodeData[], lane: CanvasNodeData[], query: string) =>
+    searchNodes({ sequence, lane, schema: SCHEMA, query })
+
+  test('空输入 = 零命中（不许演成"全部匹配"）', () => {
+    const rows = [cellRow('r_001', { what: '甲' }), cellRow('r_002', { what: '乙' })]
+    for (const query of ['', '   ']) {
+      assert.deepEqual(find(rows, [], query), [], `空输入找到了 ${find(rows, [], query).length} 条`)
+    }
+  })
+
+  test('名单外的格不算命中：界面上看不见的东西跳不过去', () => {
+    // 这一格里写着那几个字，但那份 schema 没声明它 ⇒ 画布上根本没有这一行可高亮
+    const hit = find([cellRow('r_001', { undeclared: '只有这里写着它' })], [], '只有这里写着它')
+    assert.deepEqual(hit, [], '跳过去之后没有一格被点亮 ⇒ 比搜不到更难查')
+  })
+
+  test('一行两格都命中只出**一处**，且取 headline 那一格', () => {
+    const hits = find([cellRow('r_001', { what: '同一句', why: '同一句' })], [], '同一句')
+    assert.equal(hits.length, 1, '同一行列了两处 ⇒ 连按两次回车会停在同一张卡上两次，那是计数在说谎')
+    assert.equal(hits[0]?.cellKey, 'what')
+    assert.equal(hits[0]?.column, 'sequence')
+  })
+
+  test('headline 排在名单**后面**时仍然优先（那份名单的顺序是版面，不是身份）', () => {
+    const reordered: CanvasSchema = {
+      ...SCHEMA,
+      sequence: {
+        ...SCHEMA.sequence,
+        headline: 'next',
+        cells: [
+          { key: 'what', label: '发生' },
+          { key: 'why', label: '为什么' },
+          { key: 'next', label: '下一步' },
+        ],
+      },
+    }
+    const hits = searchNodes({
+      sequence: [cellRow('r_001', { what: '两处都写', why: '两处都写', next: '两处都写' })],
+      lane: [],
+      schema: reordered,
+      query: '两处都写',
+    })
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0]?.cellKey, 'next', '高亮点到了名单里第一格而不是调用方点名的那一格：那一行有两处时作者会看岔')
+  })
+
+  test('大小写不敏感（拉丁混排的书名人名常撞大小写）', () => {
+    assert.equal(find([cellRow('r_001', { next: 'Alpha Beta' })], [], 'alpha').length, 1)
+  })
+
+  test('顺序 = 队列在前、横道按平表在后（逐条跳就是顺着读一遍这张画布）', () => {
+    const rows = [
+      cellRow('r_001', { what: '都写着它' }),
+      cellRow('r_002', { why: '都写着它' }),
+    ]
+    const groups = [
+      { id: 'g_001', cells: { title: '别的', bet: '都写着它' }, laneIds: [] },
+      { id: 'g_002', cells: { title: '都写着它', bet: '' }, laneIds: [] },
+    ]
+    assert.deepEqual(
+      find(rows, groups, '都写着它').map((h) => h.id),
+      ['r_001', 'r_002', 'g_001', 'g_002']
+    )
+    // 横道那一格取的是它自己那份名单里的命中（`bet` 而非 headline）：高亮别猜错格子
+    assert.equal(find(rows, groups, '都写着它')[2]?.cellKey, 'bet')
+  })
+
+  test('逐条跳：到尽头**回绕**（画布上按一个键没反应是最容易被当成 bug 的事）', () => {
+    assert.equal(stepHit(0, -1, 1), -1, '一处命中都没有时不许编出第 0 处')
+    assert.equal(stepHit(3, -1, 1), 0, '第一次回车该落在第 1 处')
+    assert.equal(stepHit(3, -1, -1), 2, '反向第一次该落在最后处')
+    assert.equal(stepHit(3, 0, -1), 2)
+    assert.equal(stepHit(3, 2, 1), 0)
+    assert.equal(stepHit(3, 1, 1), 2, '正常那一趟也要走一格')
+    assert.equal(stepHit(1, 0, 1), 0, '只有一处时回绕仍是它自己')
+  })
+})
+
+describe('方向键漫游：邻居从布局算，链有头尾（与查找那一族不同形）', () => {
+  const sequence = [row('r_001', ['g_001']), row('r_002', ['g_001', 'g_002']), row('r_003', [])]
+  const lane = [group('g_001', '第一组'), group('g_002', '第二组')]
+  const laid = layoutOutline({ sequence, lane, collapsed: {}, cellCounts: CELLS })
+
+  test('`order` 的来源：队列取列表位置，横道卡取平表位置', () => {
+    const nodes = focusNodes(laid)
+    const at = (id: string) => nodes.find((n) => n.id === id)
+    assert.equal(at('r_001')?.order, 0)
+    assert.equal(at('r_003')?.order, 2, '没归属那条被排到链外去了')
+    assert.equal(at('g_001')?.order, 0)
+    assert.equal(at('g_002')?.order, 1, '横道卡的顺序没取平表位置')
+  })
+
+  test('队列的 ←/→ 走的是**链**（与它挂在哪条横道无关），边界不回绕', () => {
+    const walk = (current: string | null, direction: 'left' | 'right') =>
+      stepFocus({ nodes: focusNodes(laid), chain: laid.order, current, direction })
+    assert.equal(walk('r_001', 'right'), 'r_002')
+    assert.equal(walk('r_002', 'left'), 'r_001')
+    assert.equal(walk('r_003', 'right'), 'r_003', '链的尽头回绕 ⇒ 分不清自己在第几拍（那一族属于查找，不属于这里）')
+    assert.equal(walk('r_001', 'left'), 'r_001')
+  })
+
+  test('横道卡的 ←/→ 走它自己那张平表（横道不在链上，给它链的邻居是撒谎）', () => {
+    const walk = (current: string, direction: 'left' | 'right') =>
+      stepFocus({ nodes: focusNodes(laid), chain: laid.order, current, direction })
+    assert.equal(walk('g_001', 'right'), 'g_002')
+    assert.equal(walk('g_002', 'right'), 'g_002')
+    assert.equal(walk('g_002', 'left'), 'g_001')
+  })
+
+  test('空选区起手落链头/链尾（刚开一扇窗按方向键 = 从这里开始读）', () => {
+    const start = (direction: 'left' | 'right') =>
+      stepFocus({ nodes: focusNodes(laid), chain: laid.order, current: null, direction })
+    assert.equal(start('left'), 'r_001')
+    assert.equal(start('right'), 'r_003')
+  })
+
+  test('↑/↓：竖直方向严格分离的那些卡里，先垂直距离、再水平距离', () => {
+    const nodes: FocusNode[] = [
+      { id: 'top_left', kind: 'sequence', x: 0, y: 0, width: 100, height: 50, order: 0 },
+      { id: 'top_right', kind: 'sequence', x: 400, y: 0, width: 100, height: 50, order: 1 },
+      { id: 'here', kind: 'sequence', x: 380, y: 200, width: 100, height: 50, order: 2 },
+    ]
+    const chain = ['top_left', 'top_right', 'here']
+    // 同一档垂直距离里取 x 中心最近的那一张：`top_right` 中心 450 比 `top_left` 中心 50 更靠近 430
+    assert.equal(stepFocus({ nodes, chain, current: 'here', direction: 'up' }), 'top_right')
+    assert.equal(stepFocus({ nodes, chain, current: 'top_left', direction: 'down' }), 'here')
+    // 头顶上什么都没有 ⇒ 停在原地（不许跳到别的横道上去演一次"我动了"）
+    assert.equal(stepFocus({ nodes, chain, current: 'top_right', direction: 'up' }), 'top_right')
+  })
+
+  test('没有任何卡时不编出一个 id', () => {
+    assert.equal(stepFocus({ nodes: [], chain: [], current: null, direction: 'right' }), null)
   })
 })

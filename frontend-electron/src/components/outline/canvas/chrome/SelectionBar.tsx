@@ -14,27 +14,38 @@ import type { CanvasMessages } from '../messages.ts'
 interface SelectionBarProps {
   /** 选中的那一列是哪个角色：`lane` 那一条不给挪位置。 */
   column: 'sequence' | 'lane'
-  /** 删不还得由调用方判：这一条命令的 `revertible` 在 Store 那一头已经拦住了。 */
+  /** 删不还得由调用方判：撤不回来的那一类要先确认（那一道闸在根组件，不在这里）。 */
   onDelete: () => void
+  /** 已按下一次、还差一下：那句话必须**看得见**，静默吞掉一次删除是最坏的一种礼貌。 */
+  deleteArmed?: boolean
   onMove: (step: number) => void
   readOnly: boolean
   messages?: CanvasMessages
 }
 
 export function SelectionBar(props: SelectionBarProps) {
-  const { column, onDelete, onMove, readOnly, messages } = props
+  const { column, onDelete, deleteArmed, onMove, readOnly, messages } = props
   if (readOnly) return null
   // 删两列的后果不一样（摘标签 vs 断链），所以两句话；措辞的产地在 `messages`
   const deleteTitle = t(
-    column === 'sequence' ? 'selection.deleteSequenceTitle' : 'selection.deleteLaneTitle',
+    deleteArmed
+      ? 'node.deleteAgainTitle'
+      : column === 'sequence'
+        ? 'selection.deleteSequenceTitle'
+        : 'selection.deleteLaneTitle',
     undefined,
     messages
   )
   return (
     <div className="oc-selection">
-      <button type="button" className="oc-btn oc-btn-danger" onClick={onDelete} title={deleteTitle}>
+      <button
+        type="button"
+        className={deleteArmed ? 'oc-btn oc-btn-danger oc-btn-armed' : 'oc-btn oc-btn-danger'}
+        onClick={onDelete}
+        title={deleteTitle}
+      >
         <Trash2 className="oc-ic-sm" />
-        {t('selection.delete', undefined, messages)}
+        {deleteArmed ? t('node.deleteAgain', undefined, messages) : t('selection.delete', undefined, messages)}
       </button>
       {column === 'sequence' && (
         <>

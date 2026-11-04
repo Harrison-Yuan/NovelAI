@@ -39,6 +39,7 @@ export {
   clampScale,
   containerTransform,
   panBy,
+  panToReveal,
   screenToWorld,
   worldToScreen,
   worldWindow,
@@ -52,6 +53,11 @@ export type { DragSession, DragTarget, Lane } from './engine/dragMath.ts'
 export { visibleNodeIds, visibleLanes } from './engine/viewportCull.ts'
 export { intentOf } from './engine/canvasShortcuts.ts'
 export type { CanvasIntent } from './engine/canvasShortcuts.ts'
+// 查与走：调用方想自己做一层查找/漫游（比如把画布嵌进别的面板）时，口径必须与组件里那一套同源
+export { searchNodes, stepHit } from './engine/canvasSearch.ts'
+export type { SearchHit, SearchInput } from './engine/canvasSearch.ts'
+export { focusNodes, stepFocus } from './engine/canvasFocus.ts'
+export type { FocusDirection, FocusInput, FocusNode } from './engine/canvasFocus.ts'
 
 // ── 视图态那份东西的形状守卫（**存哪儿仍然是调用方的事**，这里只保证读回来的东西合法）──
 export { emptyViewState, normalizeViewState } from './store/viewState.ts'

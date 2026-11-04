@@ -31,20 +31,33 @@ interface NodeFieldProps {
   text: string
   collapsed: boolean
   readOnly: boolean
+  /**
+   * 查找命中：`'other'` = 这一格写着那几个字，`'current'` = 作者此刻停在这一处。
+   * 不传就什么都不加。**高亮不许由视图层再猜一次"哪一格是标题"**（猜 = 第二个家）。
+   */
+  hit?: 'other' | 'current'
   messages?: CanvasMessages
   onEditStart: (editing: boolean) => void
   onCommit: (key: string, text: string) => void
 }
 
 export function NodeField(props: NodeFieldProps) {
-  const { cellKey, label, text, collapsed, readOnly, messages, onEditStart, onCommit } = props
+  const { cellKey, label, text, collapsed, readOnly, hit, messages, onEditStart, onCommit } = props
   const seeded = useRef(false)
 
+  // ⚠️ 键名只进 `data-cell`（那只 hook 用它定位某一格），**绝不进 `title`**：
+  // `title` 是作者会看见的 —— 把 API 键名挂到界面上就是本仓批过好几轮的那处漏。
+  const cls = ['oc-cell-text']
+  if (!text) cls.push('oc-cell-blank')
+  if (hit) cls.push('oc-cell-hit')
+  if (hit === 'current') cls.push('oc-cell-hit-current')
+
   return (
-    <p className="oc-cell" title={cellKey}>
+    <p className="oc-cell">
       {label && <span className="oc-cell-label">{label}：</span>}
       <span
-        className={'oc-cell-text' + (text ? '' : ' oc-cell-blank')}
+        className={cls.join(' ')}
+        data-cell={cellKey}
         contentEditable={!readOnly}
         suppressContentEditableWarning
         ref={(el) => {

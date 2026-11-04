@@ -62,6 +62,49 @@ export function worldToScreen(viewport: CanvasViewport, point: CanvasPoint): Can
   return { x: point.x * viewport.scale + viewport.x, y: point.y * viewport.scale + viewport.y }
 }
 
+/**
+ * 把世界里的某一块**移进可视区**：只平移、不改缩放，且给的是**最小**那一次移动。
+ *
+ * 为什么要有这一只：作者新建一条、搜索跳到一条、按方向键走到一条之后，那条**必须在屏幕上**。
+ * 只做 `select()` 而不滚过去，画出来的那张卡可能整个在视口外 —— 裁切那里会把它的 DOM 渲染出来
+ * （`visibleNodeIds` 的 `keep`），而"渲染了"从来不等于"看得见"（看不见 ≠ 不存在 那一族的反面）。
+ * 于是最坏的现象是：作者按下「＋」，什么都没发生。
+ *
+ * 三条刻意的做法：
+ * · **最小平移**：已经看得见就一个字都不动；差 10 个像素就只挪 10 个 —— 整屏跳一次
+ *   会让人以为画布被重置了（视角这东西一动就该有理由）；
+ * · **不改 `scale`**：缩放是作者自己定的，定位一条不该顺手替他放大；
+ * · **那块比可视区还大时居中**：两头的约束互相矛盾（`lo > hi`），这时候"贴左边"会让
+ *   右半边看不见，居中是唯一两边都不撒谎的放法。
+ *
+ * ⚠️ 换算走 `worldToScreen` 那一只（全场唯一能信的那一套屏幕↔世界换算），这里不另写公式 ——
+ * 另写一份"看起来一样的"就是第二个家，早晚与滚轮缩放那一头给出两个锚点。
+ */
+export function panToReveal(
+  viewport: CanvasViewport,
+  rect: Rect,
+  size: Size,
+  margin = 48
+): CanvasViewport {
+  if (![rect.x, rect.y, rect.width, rect.height].every((n) => Number.isFinite(n))) return viewport
+  if (size.width <= 0 || size.height <= 0) return viewport
+  const scale = viewport.scale
+  const topLeft = worldToScreen(viewport, { x: rect.x, y: rect.y })
+  const w = rect.width * scale
+  const h = rect.height * scale
+
+  const axis = (screenPos: number, extent: number, available: number): number => {
+    const lo = margin - screenPos // 左/上边缘不许跑到可视区外
+    const hi = available - margin - screenPos - extent // 右/下边缘同理
+    if (lo > hi) return (available - extent) / 2 - screenPos // 那块比可视区大 ⇒ 居中
+    // 已经看得见时这一对约束一正一负，`Math.min(Math.max(0, lo), hi)` 自己就给回 0 ——
+    // 不必再写一条"看得见就返回"的短路（那条是死支：它挡不住任何一种写错的挪法）
+    return Math.min(Math.max(0, lo), hi)
+  }
+
+  return { ...viewport, x: viewport.x + axis(topLeft.x, w, size.width), y: viewport.y + axis(topLeft.y, h, size.height) }
+}
+
 /** 容器那一条 CSS transform。**顺序有意义**：先平移再缩放（与 `screenToWorld` 同源）。 */
 export function containerTransform(viewport: CanvasViewport): string {
   return `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`

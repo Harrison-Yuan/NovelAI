@@ -79,6 +79,29 @@
   color: var(--oc-warning);
 }
 
+/* 主行动那枚（新建一条）：一进这屏最该按的就是它 */
+.oc-btn-primary {
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-node-radius);
+  background: color-mix(in srgb, var(--oc-accent) 8%, var(--oc-surface));
+  color: var(--oc-accent);
+}
+
+.oc-btn-primary:hover {
+  background: color-mix(in srgb, var(--oc-accent) 14%, var(--oc-surface));
+  color: var(--oc-accent);
+}
+
+/* ✕ 按第一次之后的样子：还没删，所以它得长得"差一下"（换了底色也换了字） */
+.oc-btn-armed {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--oc-warning) 18%, transparent);
+  color: var(--oc-warning);
+  font-size: 10px;
+}
+
 .oc-scale {
   width: 48px;
   text-align: center;
@@ -196,10 +219,39 @@
 /* ── 一张卡 ── */
 
 .oc-node {
+  position: relative;
   border: 1px solid var(--oc-line);
   border-radius: var(--oc-radius);
   background: var(--oc-surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+/* ── 卡片上那两枚就近动作 ──
+   ⚠️ 藏起来只用 `opacity` + `pointer-events`，**不许改成 `display:none`**：
+   那两枚是按钮，被移出焦点序列之后键盘就 Tab 不到 —— "看不见"不等于"不存在"，
+   而"存在"也不等于"按得到"。看不见时它们同样不该点得到，所以两件事一起走。 */
+.oc-node-tools {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--oc-line);
+  border-radius: 6px;
+  background: var(--oc-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.oc-node:hover .oc-node-tools,
+.oc-node:focus-within .oc-node-tools,
+.oc-node-selected .oc-node-tools {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .oc-node-selected {
@@ -318,6 +370,17 @@
   color: var(--oc-ink-3);
 }
 
+/* 查找命中：所有命中都淡淡地标出来（作者要知道"这几处都写着"），
+   他此刻停的那一处才重一档 —— 只标当前那一处会让人以为全书只有这一处。 */
+.oc-cell-hit {
+  background: color-mix(in srgb, var(--oc-warning) 16%, transparent);
+}
+
+.oc-cell-hit-current {
+  background: color-mix(in srgb, var(--oc-warning) 34%, transparent);
+  color: var(--oc-ink-1);
+}
+
 /* ── 选中之后那一排 ── */
 
 .oc-selection {
@@ -332,6 +395,87 @@
   border-radius: 6px;
   background: var(--oc-surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+/* ── 查找那一层（钉在画布左上角，与右上角那排选区动作各占一边） ── */
+
+.oc-search {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 380px;
+  padding: 2px 4px;
+  border: 1px solid var(--oc-line);
+  border-radius: 6px;
+  background: var(--oc-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.oc-search-icon {
+  flex: 0 0 auto;
+  color: var(--oc-ink-3);
+}
+
+.oc-search-input {
+  flex: 1 1 120px;
+  min-width: 120px;
+  height: 24px;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--oc-ink-1);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.oc-search-count {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-3);
+}
+
+/* 第二行：回绕那一句 / 怎么跳那一句（同一时刻只有一句，见 `SearchBar.tsx`） */
+.oc-search-note {
+  flex: 0 0 100%;
+  padding: 0 4px 2px 20px;
+  font-size: 10px;
+  color: var(--oc-ink-3);
+}
+
+/* ── 空画布那个起点（只在什么都还没有时出现，两枚按钮与工具条那两枚是同一对回调） ── */
+
+.oc-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  padding: 16px 20px;
+  border: 1px dashed var(--oc-line-strong);
+  border-radius: 10px;
+  background: var(--oc-surface);
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+.oc-empty p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--oc-ink-3);
+}
+
+.oc-empty-actions {
+  display: flex;
+  gap: 6px;
 }
 
 /* ── 底那两条说明 ── */
