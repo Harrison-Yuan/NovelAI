@@ -20,7 +20,10 @@
  * （`listWorks()` 那一张清单给），因为大纲那两条端点都收显式 `project_path`。
  * 顺手"打开"一次就把后端的当前作品换了 —— 而正文窗口可能正在写另一本书。
  *
- * 三条与容器本身有关的做法：
+ * 四条与容器本身有关的做法：
+ * · **这扇窗要能整条拖走**：主进程给所有窗口用的是 `titleBarStyle: 'hiddenInset'`（系统标题栏被藏掉），
+ *   所以顶部那块 DOM **不会**自动变成可拖区域 —— 拖动带必须自己声明（`WebkitAppRegion: 'drag'`，
+ *   红绿灯让位 70px），见下面 `TitleBar`。少这一句，"能拖到另一块屏、与正文并排"就是空话。
  * · **Esc 归画布**：正在打字时它退编辑、没在打字时它**关这扇窗**（`canvas/engine/canvasShortcuts.ts`
  *   那两条分支 + `canvas/hooks/useCanvasKeys.ts` 里 `blur` 那一段的 `stopPropagation`）。
  *   容器这一头不再听任何键：一次按键只能有一个主人。
@@ -30,7 +33,7 @@
  * · **没有"点外面关掉"这一说**：这是一块编辑面，误点不该毁掉正在写的窗。关它有标题栏那枚红按钮、
  *   头部那枚「收起」、以及 Esc 三条明确的动作。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { Loader2, RefreshCw, X } from 'lucide-react'
 
@@ -42,10 +45,19 @@ import { tokenRefreshManager } from '@/utils/tokenRefreshManager'
 import { OutlineCanvas } from './components/outline/canvas/index.ts'
 import type { CanvasPatch } from './components/outline/canvas/types.ts'
 import {
-  EMPTY_OUTLINE_VIEW, OUTLINE_CANVAS_MESSAGES, toCanvasData, toCanvasReceipt, toEntryPatch,
+  EMPTY_OUTLINE_VIEW,
+  OUTLINE_CANVAS_MESSAGES,
+  toCanvasData,
+  toCanvasReceipt,
+  toEntryPatch,
 } from './components/outline/outlineCanvasBridge.ts'
 import { loadViewState, saveViewState } from './components/outline/canvasViewStorage.ts'
-import { CanvasNodeActions, CanvasNodeBadge, CanvasNodeStatus, CanvasPendingCount } from './components/outline/OutlineCanvasAdoption.tsx'
+import {
+  CanvasNodeActions,
+  CanvasNodeBadge,
+  CanvasNodeStatus,
+  CanvasPendingCount,
+} from './components/outline/OutlineCanvasAdoption.tsx'
 import { closeCanvasWindow, resolveWorkPath } from './lib/outlineCanvasWindow.ts'
 import type { OutlineView } from './types/outline.types'
 
@@ -78,13 +90,17 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
       }
       if (!workId) {
         setResolving(false)
-        setResolveError('这条画布路由没带作品编号 —— 请回到正文，从大纲面板那枚「画布」重新开一次。')
+        setResolveError(
+          '这条画布路由没带作品编号 —— 请回到正文，从大纲面板那枚「画布」重新开一次。'
+        )
         return
       }
       const found = await resolveWorkPath(workId)
       if (cancelled) return
       if (!found) {
-        setResolveError('没找到这部作品（它可能已被移走或删掉，也可能后端还没答上来）。画布上先不画，避免照着一份不认识的路径改出别的东西。')
+        setResolveError(
+          '没找到这部作品（它可能已被移走或删掉，也可能后端还没答上来）。画布上先不画，避免照着一份不认识的路径改出别的东西。'
+        )
       } else {
         setProjectPath(found.path)
         setWorkTitle(found.title)
@@ -92,7 +108,9 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
       setResolving(false)
     }
     void boot()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [workId])
 
   const load = useCallback(async () => {
@@ -103,7 +121,9 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
       setFailed('')
     } catch (error) {
       console.error('加载大纲失败:', error)
-      setFailed('这一次没读到大纲（后端没答上来）。这**不等于**这本书没有大纲 —— 画布上先不画，避免照着空态改出一本书。')
+      setFailed(
+        '这一次没读到大纲（后端没答上来）。这不等于这本书没有大纲 —— 画布上先不画，避免照着空态改出一本书。'
+      )
     } finally {
       setLoading(false)
     }
@@ -116,7 +136,8 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
 
   /** 唯一那条内容写通路：组件交一条通用补丁，这一头换成后端那一个请求体、再把回执换回去。 */
   const write = useCallback(
-    async (patch: CanvasPatch) => toCanvasReceipt(await outlineApi.patchEntry(projectPath, toEntryPatch(patch))),
+    async (patch: CanvasPatch) =>
+      toCanvasReceipt(await outlineApi.patchEntry(projectPath, toEntryPatch(patch))),
     [projectPath]
   )
 
@@ -130,14 +151,24 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
   )
 
   // 认不出路的时候不许挂画布：那会画出一块"能编辑但写不到任何一本书上"的假画布
-  const defaultViewState = useMemo(() => (projectPath ? loadViewState(projectPath) : undefined), [projectPath])
+  const defaultViewState = useMemo(
+    () => (projectPath ? loadViewState(projectPath) : undefined),
+    [projectPath]
+  )
+
+  // 标题栏那句书名（认得出就说得出，认不出只说"大纲画布"，不编一个名字）
+  const barTitle = workTitle ? `《${workTitle}》· 大纲画布` : '大纲画布'
 
   if (resolving) {
-    return <WindowShell><Spinner text="正在认这部作品…" /></WindowShell>
+    return (
+      <WindowShell title={barTitle}>
+        <Spinner text="正在认这部作品…" />
+      </WindowShell>
+    )
   }
   if (resolveError || !projectPath) {
     return (
-      <WindowShell>
+      <WindowShell title={barTitle}>
         <div className="border-b border-line-1 bg-warning/10 px-4 py-3 text-[12px] leading-relaxed text-warning">
           {resolveError || '没有可用的作品路径。'}
         </div>
@@ -147,30 +178,46 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
 
   return (
     <div className="flex h-screen flex-col bg-surface-1">
-      <header className="flex items-center gap-3 border-b border-line-1 bg-white px-4 py-2 dark:border-slate-700 dark:bg-[#1c1c1e]">
-        <span className="shrink-0 text-[13px] font-medium text-ink-primary">
-          {workTitle ? `《${workTitle}》· 大纲画布` : '大纲画布'}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-ink-tertiary" title={projectPath}>
-          横着读是叙事顺序，一横道是一卷；改动**逐条落盘**，坐标与视角只留在这台机器上。
-          关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="shrink-0"
-          onClick={() => void load()}
-          disabled={loading}
-          title="重新读取（后端说「先刷新」之后就按这枚）"
-        >
-          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-          <span className="ml-1 text-[11px]">重新读取</span>
-        </Button>
-        <Button variant="ghost" size="sm" className="shrink-0" onClick={() => { closeCanvasWindow(); toast.info('已收起大纲画布') }} title="收起画布（Esc）">
-          <X className="h-3.5 w-3.5" />
-          <span className="ml-1 text-[11px]">收起</span>
-        </Button>
-      </header>
+      <TitleBar
+        title={barTitle}
+        hintTitle={projectPath}
+        hint={
+          '横着读是叙事顺序，一横道是一卷；改动逐条落盘，坐标与视角只留在这台机器上。' +
+          '关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。'
+        }
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              onClick={() => void load()}
+              disabled={loading}
+              title="重新读取（后端说「先刷新」之后就按这枚）"
+            >
+              {loading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span className="ml-1 text-[11px]">重新读取</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              onClick={() => {
+                closeCanvasWindow()
+                toast.info('已收起大纲画布')
+              }}
+              title="收起画布（Esc）"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span className="ml-1 text-[11px]">收起</span>
+            </Button>
+          </>
+        }
+      />
 
       {failed && (
         <div className="border-b border-line-1 bg-warning/10 px-4 py-2 text-[11px] leading-relaxed text-warning">
@@ -202,8 +249,61 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
   )
 }
 
-function WindowShell({ children }: { children: React.ReactNode }) {
-  return <div className="flex h-screen flex-col bg-surface-1">{children}</div>
+/**
+ * 画布窗口那条头部 —— 它同时是**唯一的拖动带**
+ *
+ * ⚠️ 为什么必须自己声明：这扇窗用的是 `titleBarStyle: 'hiddenInset'`（主进程里所有窗口都是），
+ * 系统标题栏被藏掉了，顶部那块 DOM **不会**自动变成可拖区域。编辑台那一侧的拖动带住在
+ * `components/layout/TabBar.tsx`（整条 `drag`、只有真控件 `no-drag`）—— 画布窗口不挂 `App`，
+ * 那条带子在这儿根本不存在，所以**这里必须再来一条**，否则这扇窗开出来是"推不走"的：
+ * 作者要的"能拖到另一块屏、与正文并排"当场没了。
+ * 左边让出 70px 是给红绿灯的（`trafficLightPosition: { x: 10, y: 13 }`），那个数与 `TabBar.tsx`
+ * 抄的是同一个，由 `test_the_canvas_window_is_a_real_draggable_window` 钉着不许漂。
+ */
+function TitleBar({
+  title,
+  hint,
+  hintTitle,
+  actions,
+}: {
+  title: string
+  hint?: string
+  hintTitle?: string
+  actions?: ReactNode
+}) {
+  return (
+    <header
+      className="flex h-10 shrink-0 items-center gap-3 border-b border-line-1 bg-white pr-4 dark:border-slate-700 dark:bg-[#1c1c1e]"
+      style={{ WebkitAppRegion: 'drag', paddingLeft: '70px' } as React.CSSProperties}
+    >
+      <span className="shrink-0 select-none text-[13px] font-medium text-ink-primary">{title}</span>
+      {hint && (
+        <span
+          className="min-w-0 flex-1 select-none truncate text-[11px] text-ink-tertiary"
+          title={hintTitle}
+        >
+          {hint}
+        </span>
+      )}
+      {actions && (
+        <div
+          className="flex shrink-0 items-center gap-1"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
+          {actions}
+        </div>
+      )}
+    </header>
+  )
+}
+
+function WindowShell({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex h-screen flex-col bg-surface-1">
+      <TitleBar title={title} />
+      {children}
+    </div>
+  )
 }
 
 function Spinner({ text }: { text: string }) {
@@ -227,8 +327,8 @@ function OutlineDocBanner({ view }: { view: OutlineView }) {
     return (
       <div className="border-b border-line-1 px-3 py-1.5 text-[11px] leading-relaxed text-ink-tertiary">
         这本书还没有大纲文件 —— 按 <kbd>Enter</kbd> 摆第一条。（盘上那份有字的{' '}
-        <code>story_outline.md</code> 是给人看的伴生草稿、不是另一份大纲：作者定过，
-        大纲的真值只住 <code>outline.json</code>。）
+        <code>story_outline.md</code> 是给人看的伴生草稿、不是另一份大纲：作者定过， 大纲的真值只住{' '}
+        <code>outline.json</code>。）
       </div>
     )
   }
@@ -236,7 +336,7 @@ function OutlineDocBanner({ view }: { view: OutlineView }) {
     return (
       <div className="border-b border-line-1 bg-warning/5 px-3 py-1.5 text-[11px] leading-relaxed text-warning">
         这份大纲在盘上，但系统读不出来：{view.parse_error || '未知原因'}。 内容没被改动也没被删 ——
-        是**我们**对不上它的形状，所以画布上画不出它。
+        是我们对不上它的形状，所以画布上画不出它。
       </div>
     )
   }

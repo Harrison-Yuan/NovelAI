@@ -317,6 +317,55 @@ def test_the_canvas_window_lines_up_on_both_sides_of_the_bridge():
         assert forbidden not in window, f"画布窗口里出现了 {forbidden}：它会去抢那本书的归属"
 
 
+def test_the_canvas_window_is_a_real_draggable_window():
+    """画布那扇窗必须是**能整条拖走的顶层窗**，而不是"开出来推不走"的一块内容。
+
+    两个相反的方向各有一种坏形状，而两种都不报错：
+    · 主进程那一侧一旦给窗口加上 `modal` / `parent` / `alwaysOnTop`，它就退化成依附在正文窗上的一块面板
+      —— 作者要的"拖到另一块屏、与正文并排"当场没了；
+    · 渲染进程这一侧，本应用所有窗口用的都是 `titleBarStyle: 'hiddenInset'`（系统标题栏被藏掉），
+      所以顶部那块 DOM **不会**自动变成可拖区域。编辑台那条拖动带住在 `layout/TabBar.tsx`
+      （整条 `WebkitAppRegion: 'drag'` + 给红绿灯让出 70px，只有真控件 `no-drag`），
+      而画布窗口**不挂 `App`** ⇒ 那条带子对它根本不存在，必须在自己的头部再声明一次。
+      ⚠️ 上一版就是这么漏的：窗口是开出来了，也确实是顶层窗，可顶部一条 DOM 把拖动区盖满 ⇒
+      推不走，而作者要这件东西的**全部理由**就是把它拖走。
+    ⚠️ 红绿灯那个让位数**手抄了两遍**（`TabBar.tsx` 一份、画布窗口一份），抄就得对上：
+    一边改了另一边不会跟着改，漂出来的形状是"书名被红绿灯压住"。
+    """
+    main_js = _read(ELECTRON / "main.js")
+    window = _read(CANVAS_WINDOW)
+    tab_bar = _frontend_code("components/layout/TabBar.tsx")
+
+    # 主进程那一头：顶层窗 —— 正例锚先摆上，否则"没出现"可能只是整只文件读不到了
+    assert "titleBarStyle: 'hiddenInset'" in main_js, (
+        "读不到那条标题栏样式：这条判据的对象可能整段没了（不是它通过了）"
+    )
+    for forbidden in ("modal: true", "parent:", "alwaysOnTop"):
+        assert forbidden not in main_js, (
+            f"主进程给窗口加了 {forbidden}：那扇窗就不再是独立可拖走的顶层窗"
+        )
+
+    # 渲染进程那一头：拖动带必须真挂在那条头部上，而不是文件里提一句
+    assert re.search(r"<header[\s\S]{0,400}?WebkitAppRegion:\s*'drag'", window), (
+        "画布窗口的头部没声明拖动带：hiddenInset 之下顶部 DOM 不会自动可拖 ⇒ 这扇窗开出来推不走"
+    )
+    assert re.search(r"WebkitAppRegion:\s*'no-drag'", window), (
+        "可点的控件没让出拖动区：drag 带会把按钮吃掉（`TabBar.tsx` 那条注释写的正是这个坑）"
+    )
+    # 每一种下落都得带着这条带子（认不出路的那两扇窗同样要能拖走）
+    assert re.search(r"function WindowShell[\s\S]{0,400}?<TitleBar", window), (
+        "`WindowShell` 没带拖动带：认路失败那两种下落里这扇窗还是推不走"
+    )
+
+    # 那个让位数：两处手抄必须同一个数，且它得真让得开红绿灯
+    light = re.search(r"trafficLightPosition:\s*\{\s*x:\s*(\d+)", main_js)
+    assert light, "读不到红绿灯位置那一站：这条对账就成了摆设"
+    rooms = {int(n) for n in re.findall(r"paddingLeft:\s*'(\d+)px'", window + tab_bar)}
+    assert rooms, "两处都没声明红绿灯让位数：那条拖动带会被按钮压住"
+    assert len(rooms) == 1, f"红绿灯让位数漂了：{sorted(rooms)} —— 抄了两遍就得对得上"
+    assert next(iter(rooms)) > int(light.group(1)), "让位数比红绿灯的 x 还小：文字会被按钮压住"
+
+
 def test_the_escape_belongs_to_the_canvas_while_typing():
     """打字中那一次 Esc 必须**只**退编辑，不许同时把窗收掉。
 

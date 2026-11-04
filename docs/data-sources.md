@@ -1,7 +1,7 @@
 # 数据来源规范
 
-> 版本：v5.2
-> 更新时间：2026-11-03
+> 版本：v5.3
+> 更新时间：2026-11-04
 > ⚠️ 这两格本身订过一次：头部长期停在 v3.2 / 2026-08-29，而正文早已写进 v4.0 的撤除记录与
 > §E5 的 metadata 口径 —— **一份"数据来源规范"的头部与自己的正文对不上账**，属本文反复清理的
 > 那一类（派生值不与事实源对账）。以后改正文必须同时改这两格，改不动就在正文里说明为什么不改。
@@ -82,6 +82,13 @@
 > 主窗口与画布窗口共用那一份键）。新记一条**归属上的自律**：画布那扇窗**不认领作品归属、不调
 > `/api/project/open`**，只取路径 ⇒ 后端的"当前作品"仍由正文那一侧决定（它顺手"打开"一次，
 > 正文窗口下一次报归属就会收到 `ownedElsewhere`，而它明明一直开着那本书）。
+> **v5.3 只补一句**（2026-11-04，`ARCHITECTURE.md` v2.41 / N54，回执 §三十二）：那扇窗**还必须能被拖走** ——
+> 上一版做成的是"顶层窗口对象"，而本应用所有窗口用 `titleBarStyle: 'hiddenInset'`（系统标题栏被藏掉），
+> 按 Electron 的说法这类应用必须自己用 `app-region: drag` 声明可拖区域，画布窗口因为不挂 `App`
+> 拿不到编辑台那条带子（`components/layout/TabBar.tsx`），于是开出来推不走。现在头部那条 `TitleBar`
+> 自己声明 drag（动作组 `no-drag`、给红绿灯让位 70px）。⚠️ **本文关于盘上数据的一句都没改**：
+> 大纲仍只有那一份 `outline.json`、作者面仍走 `POST /api/outline/entry`、视图态仍只住 `localStorage`
+> —— 这一口动的只有"这扇窗怎么拿在手里"。
 > 路径权威定义分两处，不要混用：
 > 项目级（`{project_path}/.novelai/**`，含 Agent 事件流）→ `app/services/summary/storage_config.py::StorageConfig`；
 > 全局用户级（`{USER_DATA_DIR}/**`）→ `app/core/paths.py` + `app/core/settings.py::USER_DATA_DIR`。
