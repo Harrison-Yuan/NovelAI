@@ -14,9 +14,10 @@ import { useCallback } from 'react'
 import type { CanvasStore, WritePatch } from '../store/canvasStore.ts'
 import type { CommandContext } from '../store/canvasCommands.ts'
 import type { CanvasMessages } from '../messages.ts'
-import type { CanvasColumn, CanvasPoint, CanvasSchema, CanvasState } from '../types.ts'
+import type { CanvasColumn, CanvasPointMove, CanvasSchema, CanvasState } from '../types.ts'
 import {
-  clearPositions, createNode, deleteNode, moveNode, setCollapsed, setLanes, setPosition, updateCell,
+  clearPositions, createNode, deleteMany, deleteNode, moveNode, setCollapsed, setCollapsedMany, setLanes,
+  setLanesMany, setPositions, updateCell,
 } from '../store/canvasCommands.ts'
 
 /** 临时号只在画布里活着：**编号的家在调用方**（`store.isProvisional` 认的就是这个前缀）。 */
@@ -45,12 +46,25 @@ export interface CanvasActions {
   addLane: () => string
   /** 点名删哪一条：卡片上那枚 ✕、选区那排删、键盘 Delete 三条起因都汇到这一只（**不许各自去读"现在选中了谁"**）。 */
   removeOne: (id: string | null) => void
+  /** 一次删掉一批（框选之后一次 Delete）：一条撤销。 */
+  removeMany: (ids: string[]) => void
   moveSelected: (state: CanvasState, step: number) => void
+  /** 拖到另一张卡身上 = 换到它那个位置（叙事顺序）；这一笔会让被拖那张的手动坐标失效。 */
+  reorderSequence: (id: string, toIndex: number) => void
   commitCell: (column: CanvasColumn, id: string, key: string, text: string) => void
   toggleCollapse: (id: string) => void
-  commitPosition: (id: string, from: CanvasPoint | undefined, to: CanvasPoint) => void
-  clearAllPositions: (before: Record<string, CanvasPoint>) => void
+  /** 一次收起 / 展开这一列所有的横道（一批 = 一条撤销）。 */
+  toggleAllCollapsed: () => void
+  /** 一批位置一起落（框选之后拖动 = 一条撤销）。 */
+  commitPositions: (moves: CanvasPointMove[]) => void
+  clearAllPositions: (before: Record<string, CanvasPointMove['to']>) => void
   attachLane: (id: string, laneIds: string[]) => void
+  /** 一批行一起挂到同一道（`laneId` 交 `null` = 从所有横道摘掉）。 */
+  attachLaneMany: (ids: string[], laneId: string | null) => void
+  /** 从某一条横道里摘掉（卷标签上那枚 ×）。 */
+  detachLane: (id: string, laneId: string) => void
+  /** 卷卡上下拖 = 换它在那张平表里的位置。 */
+  moveLane: (id: string, toIndex: number) => void
 }
 
 export function useCanvasActions(
@@ -92,7 +106,19 @@ export function useCanvasActions(
       const column = store.columnOf(id)
       if (!column) return
       void store.dispatch(deleteNode(ctx, column, id), write)
-      if (store.getState().selection === id) store.select(null)
+      // 删完只把它自己从选区里摘掉：多选时别的那几条还选着（框选一次要摆好几张是常态）
+      store.deselect(id)
+    },
+    [store, schema, messages, write]
+  )
+
+  /** 一次删掉一批（框选之后一次 Delete）：几十条一次点掉，撤销也只按一次。 */
+  const removeMany = useCallback(
+    (ids: string[]) => {
+      const rows = ids.filter((id) => store.columnOf(id) === 'sequence')
+      if (!rows.length) return
+      void store.dispatch(deleteMany(ctx, rows), write)
+      for (const id of rows) store.deselect(id)
     },
     [store, schema, messages, write]
   )
@@ -100,11 +126,28 @@ export function useCanvasActions(
   /** 改顺序 = 改**列表位置**。存储里没有 `order` 那一格可写，也不该有。 */
   const moveSelected = useCallback(
     (state: CanvasState, step: number) => {
-      if (!state.selection) return
-      if (store.columnOf(state.selection) !== 'sequence') return
-      const at = state.sequence.findIndex((row) => row.id === state.selection)
+      const id = state.selection.length ? state.selection[state.selection.length - 1] : null
+      if (!id) return
+      if (store.columnOf(id) !== 'sequence') return
+      const at = state.sequence.findIndex((row) => row.id === id)
       if (at < 0) return
-      void store.dispatch(moveNode(ctx, 'sequence', state.selection, at + step), write)
+      void store.dispatch(moveNode(ctx, 'sequence', id, at + step), write)
+    },
+    [store, schema, messages, write]
+  )
+
+  /**
+   * 拖到另一张卡身上 = 换到它那个位置。
+   *
+   * `dropPositions: [id]` 是必须的：这张卡可能被手动摆过，而换序之后它的"位置"由新下标决定
+   * —— 留着那份绝对坐标，它会停在老地方、链却说它在另一处（两种说法各一份）。
+   */
+  const reorderSequence = useCallback(
+    (id: string, toIndex: number) => {
+      if (store.columnOf(id) !== 'sequence') return
+      const at = store.getState().sequence.findIndex((row) => row.id === id)
+      if (at < 0 || at === toIndex) return
+      void store.dispatch(moveNode(ctx, 'sequence', id, toIndex, [id]), write)
     },
     [store, schema, messages, write]
   )
@@ -124,16 +167,27 @@ export function useCanvasActions(
     [store, messages]
   )
 
+  /** 一次收起 / 展开这一列**所有**横道：读一次现状、派一条命令（= 一条撤销）。 */
+  const toggleAllCollapsed = useCallback(() => {
+    const state = store.getState()
+    if (!state.lane.length) return
+    const before: Record<string, boolean> = {}
+    for (const lane of state.lane) before[lane.id] = !!state.view.collapsed[lane.id]
+    const all = Object.values(before).every(Boolean)
+    store.dispatch(setCollapsedMany(before, !all, messages))
+  }, [store, messages])
+
   /** 松手那一下才成为**一条**命令：`from` 是起手那一格，撤销就回到起手那一格。 */
-  const commitPosition = useCallback(
-    (id: string, from: CanvasPoint | undefined, to: CanvasPoint) => {
-      store.dispatch(setPosition(id, from, to))
+  const commitPositions = useCallback(
+    (moves: CanvasPointMove[]) => {
+      if (!moves.length) return
+      store.dispatch(setPositions(moves))
     },
     [store]
   )
 
   const clearAllPositions = useCallback(
-    (before: Record<string, CanvasPoint>) => {
+    (before: Record<string, CanvasPointMove['to']>) => {
       store.dispatch(clearPositions({ ...before }))
     },
     [store]
@@ -150,15 +204,80 @@ export function useCanvasActions(
     [store, schema, messages, write]
   )
 
+  /**
+   * 一批行一起挂到同一道（框选之后拖进去一次）。
+   *
+   * 与单条那条是**两个入口、同一件事**：单条走 `setLanes`（那一道闸只认队列列），
+   * 批量走 `setLanesMany`（同样只认队列列，横道卡进来直接过滤掉）。
+   */
+  const attachLaneMany = useCallback(
+    (ids: string[], laneId: string | null) => {
+      const changes = ids
+        .filter((id) => store.columnOf(id) === 'sequence')
+        .map((id) => {
+          const row = store.nodeById(id)
+          if (!row) return null
+          const next = laneId === null ? [] : (row.laneIds.includes(laneId) ? row.laneIds : [...row.laneIds, laneId])
+          return { id, laneIds: next }
+        })
+        .filter((change): change is { id: string; laneIds: string[] } => !!change)
+      if (!changes.length) return
+      void store.dispatch(setLanesMany(ctx, changes), write)
+    },
+    [store, schema, messages, write]
+  )
+
+  /** 从某一条横道里摘掉这一行（那枚 ×）：与"拖进「没归属」道"是同一个动作的两个入口。 */
+  const detachLane = useCallback(
+    (id: string, laneId: string) => {
+      if (store.columnOf(id) !== 'sequence') return
+      const row = store.nodeById(id)
+      if (!row || !row.laneIds.includes(laneId)) return
+      void store.dispatch(setLanes(ctx, id, row.laneIds.filter((x) => x !== laneId)), write)
+    },
+    [store, schema, messages, write]
+  )
+
+  /**
+   * 卷卡上下拖 = 换它在那张平表里的位置（后端那四条动作里本来就有 `move`）。
+   *
+   * ⚠️ 换位会让**这一段里所有道的 y** 一起动，而排过位置的事件用的是绝对坐标 ⇒
+   * 那些坐标必须一起丢（`dropPositions`）。**按数据算**，不看布局：
+   * 这一段里被挪动的那些横道，加上所有挂在这些横道上的行。
+   */
+  const moveLane = useCallback(
+    (id: string, toIndex: number) => {
+      const state = store.getState()
+      const from = state.lane.findIndex((row) => row.id === id)
+      if (from < 0) return
+      const to = Math.max(0, Math.min(toIndex, state.lane.length - 1))
+      if (to === from) return
+      const lo = Math.min(from, to)
+      const hi = Math.max(from, to)
+      const laneIds = state.lane.slice(lo, hi + 1).map((row) => row.id)
+      const affected = state.sequence
+        .filter((row) => row.laneIds.some((lid) => laneIds.includes(lid)))
+        .map((row) => row.id)
+      void store.dispatch(moveNode(ctx, 'lane', id, to, [...laneIds, ...affected]), write)
+    },
+    [store, schema, messages, write]
+  )
+
   return {
     appendSequence,
     addLane,
     removeOne,
+    removeMany,
     moveSelected,
+    reorderSequence,
     commitCell,
     toggleCollapse,
-    commitPosition,
+    toggleAllCollapsed,
+    commitPositions,
     clearAllPositions,
     attachLane,
+    attachLaneMany,
+    detachLane,
+    moveLane,
   }
 }

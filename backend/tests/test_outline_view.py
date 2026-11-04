@@ -46,6 +46,8 @@ from app.services.world_bible.outline_view import (
     OutlineRow,
     OutlineView,
     VOLUME_CELLS,
+    VOLUME_NAME_CELL,
+    VOLUME_ROW_CELLS,
     project_outline,
     read_outline_view,
     render_for_prompt,
@@ -416,6 +418,34 @@ def test_the_two_tables_are_what_the_author_settled():
 
     for _key, label in EVENT_CELLS:
         assert label in render_for_prompt(project_outline(MODEL_SHAPED))
+
+
+def test_the_volume_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
+    """卷名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容两格」。
+
+    作者 2026-11-04 那句「画布能不能完全支持大纲的创作编辑」逐条核下来，这一格是唯一
+    一个**真的缺功能**的地方：后端早把名字放在 `label` 里，而画布只认 `cells`
+    ⇒ 带子上显示的是 `vol_001`，新建一卷之后连"改个名字"都无处下手，搜索也搜不到它。
+
+    三条一起钉（少一条都会退回去）：
+    · 投影那一行的**第一格**是 `name`，值是 `label` 同一个字；
+    · `cell_labels["volumes"]` **也**以它开头（格名只有一个产地，画布照它渲染）；
+    · 它**不在** `VOLUME_CELLS` 里 —— 那份名单仍然是作者的「内容两格」，
+      而 agent 面不重复念它（名字已经念在 `《》` 里）。
+    """
+    view = project_outline(MODEL_SHAPED)
+    assert VOLUME_NAME_CELL == ("name", "卷名")
+    assert VOLUME_ROW_CELLS[0] == VOLUME_NAME_CELL
+    assert VOLUME_ROW_CELLS[1:] == VOLUME_CELLS, "身份格把「内容两格」挤掉了"
+
+    for row in view.volumes:
+        assert [key for key, _n, _t in row.cells][0] == "name", row.id
+        assert row.cells[0][2] == row.label, "身份格与 label 说的不是同一个字"
+
+    labels = view.to_api()["cell_labels"]["volumes"]
+    # 正例锚：内容两格还在（否则"第一格是 name"可以靠"只剩一格"通过）
+    assert [c["key"] for c in labels] == ["name", "he_believes", "end_bet"]
+    assert "卷名：" not in render_for_prompt(view), "agent 面把卷名念了两遍"
 
 
 def test_the_three_things_we_deliberately_do_not_store():

@@ -485,13 +485,17 @@ def _function_chunk(src: str, name: str) -> str:
     raise AssertionError(f"没有这只函数：{name} —— 判据的对象不见了，不是它通过了")
 
 
-@pytest.mark.parametrize("name", ["setPosition", "setCollapsed", "clearPositions"])
+@pytest.mark.parametrize("name", ["setPositions", "setCollapsed", "setCollapsedMany", "clearPositions"])
 def test_no_view_state_is_ever_sent_to_the_backend(name: str):
-    """坐标、折叠、整理排版那三条命令必须各自 `content: false` 且**不发任何补丁**。
+    """坐标、折叠、整理排版那几条命令必须各自 `content: false` 且**不发任何补丁**。
 
     后端那侧有 `outline_edit._reject_invented` 拦得住（现跑判据在
     `test_outline_entry_edit.py::test_a_canvas_coordinate_is_refused_where_a_cell_is_accepted`），
     但只靠那一侧就等于"前端尽管发、后端负责骂" —— 作者会看见一堆他看不懂的 400。
+
+    ⚠️ 这一族在"框选 + 批量"那一口改过名：`setPosition(id, from, to)` 变成
+    `setPositions([{ id, from?, to }])`（一批位置 = 一条撤销），锚点跟着搬到新名字上 ——
+    **名字换了，这几条闸一条没松**；`setCollapsedMany`（一次收起一批）同日加进来，同一个理由。
     """
     body = _function_chunk(_canvas_code("store/canvasCommands.ts"), name)
     assert "content: false" in body, f"{name} 被当成内容改动 ⇒ 会往盘上发"
@@ -633,9 +637,14 @@ def test_every_editing_action_has_a_mouse_entry_and_exactly_one_home():
     assert "opacity: 0" in hidden and "pointer-events: none" in hidden, (
         "看不见时还点得到：作者会在没看见按钮的位置上删掉一条"
     )
-    # 撤不回来的那一类删**要两下**（横道的编号由调用方起，撤销建不回原号）
-    assert re.search(r"columnOf\(id\) === 'lane' && armedDelete !== id", canvas), (
-        "删一卷又变回一次点击就永久少一条：那一下没有反悔的余地"
+    # 删卷**一次点击**：从前那条"撤不回来 ⇒ 要两下"的规矩，在这一口被**撤销真的成立**替代掉了
+    # （重建成新号 + 用 `followUp` 把别处被摘掉的标签补回去）⇒ 待确认态必须一起撤掉，
+    # 留着它就是"两次点击换一个已经存在的撤销"。
+    assert "armedDelete" not in canvas, "删卷又长出待确认态：撤销已经成立，两次点击换不回任何东西"
+    cmds = _canvas_code("store/canvasCommands.ts")
+    delete_body = cmds.split("export function deleteNode(")[1].split("\nexport function ")[0]
+    assert "followUp(" in delete_body, (
+        "删卷没有后续补丁：撤销只能重建一个空卷，别处事件身上的标签回不来"
     )
 
 

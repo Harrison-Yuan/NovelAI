@@ -92,25 +92,27 @@ export function useCanvasNavigate(args: NavigateArgs): CanvasNavigate {
     else setJob(job.frames + 1 >= MAX_FRAMES ? null : { ...job, frames: job.frames + 1 })
   }, [job, store, layout, size, boxRef])
 
-  const focusStep = useCallback(
-    (direction: FocusDirection) => {
-      const selection = store.getState().selection
-      const next = stepFocus({ nodes: focusNodes(layout), chain: layout.order, current: selection, direction })
-      if (!next || next === selection) return
-      store.select(next)
-      // 这一张的布局此刻就在这份 `layout` 里：能就地滚就别再排队
-      if (revealNow(store, layout, size, next)) return
-      setJob({ id: next, phase: 'reveal', frames: 0 })
-    },
-    [store, layout, size]
-  )
-
   const goTo = useCallback(
     (id: string, editCellKey?: string) => {
+      // ⚠️ **收起着的横道**里那一条，先把它那道展开：不展开就等于"搜到了、跳不过去"
+      // （布局里根本不画它，追 `MAX_FRAMES` 帧也追不到，而作者只看到"按了没反应"）。
+      // 展开**不进撤销栈**（那是"看得见"的前提，不是他对内容做的一次动作）。
+      const lane = store.nodeById(id)?.laneIds.find((lid) => store.columnOf(lid) === 'lane')
+      if (lane && store.isCollapsed(lane)) store.expandCollapsed(lane)
       store.select(id)
       setJob({ id, cellKey: editCellKey, phase: 'reveal', frames: 0 })
     },
     [store]
+  )
+
+  const focusStep = useCallback(
+    (direction: FocusDirection) => {
+      const current = store.primarySelection()
+      const next = stepFocus({ nodes: focusNodes(layout), chain: layout.order, current, direction })
+      if (!next || next === current) return
+      goTo(next)
+    },
+    [store, layout, goTo]
   )
 
   return { focusStep, goTo }

@@ -74,7 +74,7 @@ export class CanvasStore {
         positions: { ...(viewState?.positions ?? {}) },
         collapsed: { ...(viewState?.collapsed ?? {}) },
       },
-      selection: null,
+      selection: [],
     }
   }
 
@@ -111,11 +111,55 @@ export class CanvasStore {
     this.emit()
   }
 
-  select(id: string | null): void {
-    if (this.state.selection === id) return
+  /**
+   * 换一片选区。**只在真的变了的时候通知**（`useStoreState` 靠对象身份判有没有变），
+   * 否则一次 `pointermove` 里写一次同值选区就会让整棵树重画。
+   */
+  private setSelection(next: string[]): void {
+    const cur = this.state.selection
+    if (cur.length === next.length && cur.every((id, index) => id === next[index])) return
     // 选区既不是内容也不是布局：它不进撤销栈（撤销一次改字不该顺手改他选了哪一条）
-    this.state = { ...this.state, selection: id }
+    this.state = { ...this.state, selection: next }
     this.emit()
+  }
+
+  /** 单选：`null` = 清空（点空白、删完那一条之后）。 */
+  select(id: string | null): void {
+    this.setSelection(id ? [id] : [])
+  }
+
+  /** Shift / ⌘ 点选：已选就摘掉，没选就接到末尾（末尾 = 主选区）。 */
+  toggleSelected(id: string): void {
+    const cur = this.state.selection
+    this.setSelection(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id])
+  }
+
+  /** 框选：整片换掉（`additive` 那一支由调用方先拼好再交进来）。 */
+  selectMany(ids: string[]): void {
+    const seen = new Set<string>()
+    this.setSelection(ids.filter((id) => {
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    }))
+  }
+
+  /** 某一条被删掉之后把它从选区里摘掉（其余的那几条还选着）。 */
+  deselect(id: string): void {
+    this.setSelection(this.state.selection.filter((x) => x !== id))
+  }
+
+  isSelected(id: string): boolean {
+    return this.state.selection.includes(id)
+  }
+
+  /**
+   * 主选区 = **最后一个被选中的**那一条。键盘（Tab / Enter / Delete / 方向键）与
+   * 右上角那排动作认它 —— 多选时"删"仍然只删这一条，那排动作不替一批数据做主。
+   */
+  primarySelection(): string | null {
+    const sel = this.state.selection
+    return sel.length ? sel[sel.length - 1]! : null
   }
 
   resolveId(id: string): string {
@@ -199,6 +243,7 @@ export class CanvasStore {
           this.aliases.set(item.command.tempId, receipt.entry_id ?? item.command.tempId)
         }
         if (receipt.shifted && Object.keys(receipt.shifted).length) this.applyShifted(receipt.shifted)
+        await this.sendFollowUps(item.command, receipt, 'apply', write)
       } catch (error) {
         const at = this.undoStack.indexOf(item)
         if (at >= 0) this.undoStack.splice(at, 1)
@@ -218,6 +263,21 @@ export class CanvasStore {
       text: t('notice.saved', { label: item.command.label }, this.messages),
     }
     this.emit()
+  }
+
+  /**
+   * 一条命令的**后续补丁**（`followUp`）—— 只有"撤销删掉一卷"用它：
+   * 新卷号是上一条 `create` 的产物，所以"把标签改回新号"只能在那之后发。
+   */
+  private async sendFollowUps(
+    command: CanvasCommand, receipt: CanvasReceipt, phase: 'apply' | 'revert', write: WritePatch
+  ): Promise<void> {
+    if (!command.followUp) return
+    for (const patch of command.followUp(receipt, phase)) {
+      const sent = this.resolvePatch(patch)
+      const extra = await write(sent)
+      if (extra.shifted && Object.keys(extra.shifted).length) this.applyShifted(extra.shifted)
+    }
   }
 
   private anyUnlanded(): boolean {
@@ -278,22 +338,20 @@ export class CanvasStore {
   // ── 撤销 / 重做 ──
 
   /**
-   * 撤销做不做得成；做不成的那**四种**都要说得出为什么，不许让 ⌘Z 静默失灵：
+   * 撤销做不做得成；做不成的**三种**都要说得出为什么，不许让 ⌘Z 静默失灵：
    * · 栈是空的；
-   * · 栈顶那一条还没落上（撤一个不知道有没有写进去的东西，撤完界面与存储各说一套）；
-   * · 栈顶那条的回执还没到；
-   * · 栈顶是"删掉一条横道"（编号由调用方起，撤销只能建出一条新号，而被摘掉的那些标签对不上新号）。
+   * · 栈顶那条的回执还没到（撤一个不知道有没有写进去的东西，撤完界面与存储各说一套）；
+   * · 栈顶那条是内容命令、而它还没落上。
+   *
+   * ⚠️ 从前还有第四种「删掉一条横道撤不回来」（编号由调用方起、新号对不上旧号）——
+   * 现在横道删除也走"重建成新号 + 把标签补回去"（`followUp`），于是那一条**消失了**，
+   * 不是被放宽：它对应的那个"撤不回来"的事实已经不存在了。
    */
   undoBlocker(): string | null {
     const top = this.undoStack[this.undoStack.length - 1]
     if (!top) return t('undo.empty', undefined, this.messages)
     if (top.command.settled && !top.command.settled()) {
       return t('undo.unsettled', undefined, this.messages)
-    }
-    if (top.command.revertible === false) {
-      // 那句话的主语就是命令自己的 label（'删掉一卷'），不另立一格"这一列叫什么"——
-      // 立了就等于让措辞有第二个产地。
-      return t('undo.notRevertible', { label: top.command.label }, this.messages)
     }
     if (top.command.content && !top.landed) return t('undo.unlanded', undefined, this.messages)
     return null
@@ -330,6 +388,7 @@ export class CanvasStore {
           const receipt = await write(sent)
           if (sent.action === 'create' && item.command.adopt) item.command.adopt(receipt, this.state)
           if (receipt.shifted) this.applyShifted(receipt.shifted)
+          await this.sendFollowUps(item.command, receipt, 'revert', write)
         } catch (error) {
           // 撤销没写成 = 存储里仍是撤销前的样子，而本地已经撤了 ⇒ 这句必须让用户看见
           this.notice = {
@@ -355,7 +414,8 @@ export class CanvasStore {
     this.queue = this.queue.then(async () => {
       for (const patch of patches) {
         try {
-          await write(this.resolvePatch(patch))
+          const receipt = await write(this.resolvePatch(patch))
+          await this.sendFollowUps(item.command, receipt, 'apply', write)
         } catch (error) {
           this.notice = {
             kind: 'refused',
@@ -412,10 +472,48 @@ export class CanvasStore {
    * 这仍然守铁律：改的是 Store，视图只是随后重画。
    */
   moveLive(id: string, to: CanvasPoint): void {
+    this.moveLiveMany({ [id]: to })
+  }
+
+  /** 一批实时位置：框选之后一起拖时**只通知一次**（逐条写会把整棵树重画 N 遍）。 */
+  moveLiveMany(positions: Record<string, CanvasPoint>): void {
     this.state = {
       ...this.state,
-      view: { ...this.state.view, positions: { ...this.state.view.positions, [id]: to } },
+      view: { ...this.state.view, positions: { ...this.state.view.positions, ...positions } },
     }
+    this.emit()
+  }
+
+  /**
+   * 丢掉这几条的手动坐标（**不进撤销栈**）：这是"这一次手势没有语义"的收尾。
+   *
+   * 两种来由：① 卷卡拖了一下但没换到别的位置 —— 它本来就没有"自由摆"这件事；
+   * ② 小于 `CLICK_SLOP` 的那一下手抖已经把实时位置写进来了，那一次不该留下痕迹。
+   */
+  dropManualPositions(ids: string[]): void {
+    if (!ids.length) return
+    const next = { ...this.state.view.positions }
+    let changed = false
+    for (const id of ids) {
+      if (id in next) {
+        delete next[id]
+        changed = true
+      }
+    }
+    if (!changed) return
+    this.state = { ...this.state, view: { ...this.state.view, positions: next } }
+    this.emit()
+  }
+
+  /**
+   * 把某一条展开（跳转落进一条收起着的横道里的行时用）。
+   * **不进撤销栈**：那是"看得见"的前提，不是作者对内容做的一次动作。
+   */
+  expandCollapsed(id: string): void {
+    if (!this.state.view.collapsed[id]) return
+    const next = { ...this.state.view.collapsed }
+    delete next[id]
+    this.state = { ...this.state, view: { ...this.state.view, collapsed: next } }
     this.emit()
   }
 
@@ -443,7 +541,7 @@ export class CanvasStore {
       sequence: data.sequence.map(cloneNode),
       lane: data.lane.map(cloneNode),
       view: this.state.view,
-      selection: null,
+      selection: [],
     }
     this.undoStack = []
     this.redoStack = []

@@ -173,26 +173,27 @@ describe('措辞的产地在本项目这一头', () => {
     assert.equal(OUTLINE_CANVAS_MESSAGES['cmd.move'], '挪叙事顺序')
     assert.equal(OUTLINE_CANVAS_MESSAGES['toolbar.newLane'], '新的一卷')
     assert.equal(OUTLINE_CANVAS_MESSAGES['lane.unplaced'], '还没归到任何一卷')
-    // `undo.notRevertible` 那句要说得清是"卷号由后端起"，而组件那份只能讲通用话
-    assert.match(OUTLINE_CANVAS_MESSAGES['undo.notRevertible']!, /卷的编号由后端起/)
+    // 删一卷那一句要说清"撤销会重建新号并把标签补回去"（从前那句是"撤不回来、所以按两下"）
+    assert.match(OUTLINE_CANVAS_MESSAGES['selection.deleteLaneTitle']!, /新号/)
   })
 
   test('增删改查那四件的新话也在这一头（组件那份只能讲"一条/横道"）', () => {
     // 这一族是**手感那一口**新长的句子。漏一条不会崩，但作者会在通用话与本体的话之间来回看见两种叫法
     for (const key of [
-      'toolbar.newSequence', 'node.insertAfterTitle', 'node.deleteAgain',
+      'toolbar.newSequence', 'node.insertAfterTitle', 'node.deleteTitle',
       'search.none', 'empty.title', 'hint.shortcuts',
+      'selection.deleteMany', 'selection.deleteManyTitle',
     ] as const) {
       assert.ok(OUTLINE_CANVAS_MESSAGES[key], `那一句没在本项目这头定下来：${key}`)
     }
     assert.match(OUTLINE_CANVAS_MESSAGES['toolbar.newSequence']!, /事件/)
-    assert.match(OUTLINE_CANVAS_MESSAGES['node.deleteAgainTitle']!, /卷号由后端起/)
+    assert.match(OUTLINE_CANVAS_MESSAGES['node.deleteTitle']!, /撤销/)
     // 空态那两句必须真的讲"还没有"，不是演一句"点这里就能开始"的漂亮话
     assert.match(OUTLINE_CANVAS_MESSAGES['empty.title']!, /空的/)
     assert.match(OUTLINE_CANVAS_MESSAGES['search.none']!, /没有哪一格/)
     // 键位那句要说全新增的通路（方向键、⌘F、双击空白都算这一口的契约）
     const shortcuts = OUTLINE_CANVAS_MESSAGES['hint.shortcuts']!
-    for (const key of ['Tab', '⌘Enter', '⌘F', '←→↑↓', '双击空白']) {
+    for (const key of ['Tab', '⌘Enter', '⌘F', '←→↑↓', '双击空白', '拖到另一条事件上', '⌘2']) {
       assert.ok(shortcuts.includes(key), `那行键位说明漏了 ${key}：作者按它没有反应，而没人告诉他该按什么`)
     }
   })

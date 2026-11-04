@@ -45,20 +45,25 @@ interface CanvasKeysArgs {
   /** 那三枚鼠标入口与键盘共用的**同一只**新建/删除回调。 */
   onCreateSequence: (afterId: string | null) => void
   onCreateLane: () => void
-  onDelete: (id: string | null) => void
+  /** 删**当前选区**（一条或一批）：键盘不该自己再判"选中了几条"（那会多出第二份规矩）。 */
+  onDelete: () => void
   /** 没接 ⇒ `⌘F` 不吞事件（与 `onRequestClose` 同一个理由）。 */
   onOpenSearch?: () => void
+  /** 没接 ⇒ `⌘2` 不吞事件（同上：不接管一个做不到的动作）。 */
+  onFitView?: () => void
   onRequestClose?: () => void
 }
 
 export function useCanvasKeys(args: CanvasKeysArgs) {
-  const { store, actions, write, editingRef, navigate, onCreateSequence, onCreateLane, onDelete, onOpenSearch, onRequestClose } =
+  const { store, actions, write, editingRef, navigate, onCreateSequence, onCreateLane, onDelete, onOpenSearch, onFitView, onRequestClose } =
     args
 
   return useCallback(
     (event: React.KeyboardEvent) => {
       const target = event.target as HTMLElement
       const state = store.getState()
+      // 键盘只认**主选区**（最后一个被选中的那一条）：多选时"删"不替一批数据做主
+      const primary = store.primarySelection()
       const intent = intentOf(
         {
           key: event.key,
@@ -67,17 +72,18 @@ export function useCanvasKeys(args: CanvasKeysArgs) {
           shiftKey: event.shiftKey,
           editing: editingRef.current || isTypingTarget(target),
         },
-        { selection: state.selection }
+        { selection: primary }
       )
       if (!intent) return
       // 没接那一件事 ⇒ 这次按键不该被画布拿走（拿走了就是一次静默失灵）
       if (intent.type === 'close' && !onRequestClose) return
       if (intent.type === 'search' && !onOpenSearch) return
+      if (intent.type === 'fit-view' && !onFitView) return
       // 翻得出意图才吞事件；翻不出（打字中的那一大片）一律留给浏览器 —— 输入法与 Tab 的命门
       event.preventDefault()
       switch (intent.type) {
         case 'append-after':
-          onCreateSequence(state.selection)
+          onCreateSequence(primary)
           break
         case 'append-end':
           onCreateSequence(null)
@@ -86,7 +92,7 @@ export function useCanvasKeys(args: CanvasKeysArgs) {
           onCreateLane()
           break
         case 'delete':
-          onDelete(state.selection)
+          onDelete()
           break
         case 'focus-step':
           navigate.focusStep(intent.direction)
@@ -103,6 +109,9 @@ export function useCanvasKeys(args: CanvasKeysArgs) {
         case 'auto-layout':
           actions.clearAllPositions(state.view.positions)
           break
+        case 'fit-view':
+          onFitView?.()
+          break
         case 'blur':
           // 打字中按 Esc：退编辑，并且**别让这次按键继续往上冒**。
           event.stopPropagation()
@@ -113,6 +122,6 @@ export function useCanvasKeys(args: CanvasKeysArgs) {
           break
       }
     },
-    [store, actions, write, editingRef, navigate, onCreateSequence, onCreateLane, onDelete, onOpenSearch, onRequestClose]
+    [store, actions, write, editingRef, navigate, onCreateSequence, onCreateLane, onDelete, onOpenSearch, onFitView, onRequestClose]
   )
 }

@@ -11,7 +11,7 @@
  * · `⌘F` = 按名字找一条（**打字中也拦得下来**，它不往文本里塞字符）
  * · `←`/`→`/`↑`/`↓` = 走到相邻那一条（**只有没在打字时**；打字中方向键归那段文字）
  * · `Esc` = **正在打字**时只退出编辑；**没在打字**时收起这一屏
- * · `⌘0` / `⌘1` = 回到 100% / 一键整理排版
+ * · `⌘0` / `⌘1` / `⌘2` = 回到 100% / 一键整理排版 / 适应视图
  *
  * 为什么 `Tab` 不是"新建子节点"（思维导图那套习惯）：这一层的数据里**没有父子**。
  * 一条队列加一组横道，归属是行身上的标签（0/1/N 个）—— 照抄"子节点/同级"就必须先造出父子，
@@ -31,6 +31,8 @@ export type CanvasIntent =
   | { type: 'redo' }
   | { type: 'reset-zoom' }
   | { type: 'auto-layout' }
+  /** `⌘2` = 适应视图（把所有内容装进这一屏）。 */
+  | { type: 'fit-view' }
   | { type: 'blur' }
   /**
    * 逐条走（`←`/`→` 沿链，`↑`/`↓` 换横道）。**只有没在打字时**才翻得出来 ——
@@ -94,6 +96,7 @@ export function intentOf(event: KeyEventLike, ctx: IntentContext): CanvasIntent 
 
   if (mod && event.key === '0') return { type: 'reset-zoom' }
   if (mod && event.key === '1') return { type: 'auto-layout' }
+  if (mod && event.key === '2') return { type: 'fit-view' }
   if (mod && event.key === 'Enter') return { type: 'new-lane' }
 
   switch (event.key) {

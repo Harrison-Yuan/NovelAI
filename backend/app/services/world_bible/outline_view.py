@@ -62,6 +62,15 @@ VOLUME_CELLS: Tuple[Tuple[str, str], ...] = (
     ("end_bet", "卷末赌注"),
 )
 
+#: 卷的**身份格**：名字既要在画布上显示、又要能改，所以投影里也得占一格。
+#: ⚠️ 它**不进** `VOLUME_CELLS` —— 那份名单是「内容两格」（作者定形），而 `name` 是身份；
+#: 上面那条判据量的是**模型字段**，把身份混进内容名单会让"卷表先做两格"这句话当场失真。
+VOLUME_NAME_CELL: Tuple[str, str] = ("name", "卷名")
+
+#: 投影交给前端的那一行：**身份格在前，内容两格在后**。
+#: 画布按 `cell_labels` 渲染、按格名回报补丁 ⇒ 卷名从此可显示、可改、可被找到。
+VOLUME_ROW_CELLS: Tuple[Tuple[str, str], ...] = (VOLUME_NAME_CELL,) + VOLUME_CELLS
+
 
 def _text(value: Any) -> str:
     """把一格值压成一句话。**只认真实存在的形态**，不为假想情况加分支。"""
@@ -161,7 +170,7 @@ class OutlineView:
             "pending_count": len(self.pending_rows),
             "cell_labels": {
                 "events": [{"key": k, "label": n} for k, n in EVENT_CELLS],
-                "volumes": [{"key": k, "label": n} for k, n in VOLUME_CELLS],
+                "volumes": [{"key": k, "label": n} for k, n in VOLUME_ROW_CELLS],
             },
         }
 
@@ -246,7 +255,7 @@ def project_outline(raw: Any) -> OutlineView:
     volumes = [
         OutlineRow(
             id=_text(v.id), label=_text(v.name),
-            cells=_cells_of(v, VOLUME_CELLS),
+            cells=_cells_of(v, VOLUME_ROW_CELLS),
             adoption=v.adoption,
         )
         for v in outline.volumes
@@ -334,7 +343,10 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
     def volume_block(row: OutlineRow, first: bool) -> List[str]:
         out = ["【卷的平表】", f"· 《{row.label}》｜{row.id}"] if first \
             else [f"· 《{row.label}》｜{row.id}"]
-        for _, name, text in row.cells:
+        for key, name, text in row.cells:
+            if key == VOLUME_NAME_CELL[0]:
+                # 名字已经念在上一行的《》里了 —— 同一句话在一段里念两遍是纯噪音
+                continue
             out.append(f"  {name}：{text or '（还没填）'}")
         return out
 

@@ -28,8 +28,10 @@ interface NodeCardProps {
   /** 中文名与顺序都来自调用方那份 schema（这里不许拼一份）。 */
   column: CanvasColumnSpec
   collapsed: boolean
-  /** 这一行挂在哪几条横道上，换成**名字**之后的那一串（映射在调用方给的那份数据里）。 */
-  laneNames: string[]
+  /** 这一行挂在哪几条横道上（id + 名字）。名字由调用方映射，组件不猜。 */
+  lanes: Array<{ id: string; name: string }>
+  /** 从某一条摘掉（只读时调用方不传 ⇒ 那枚 × 一个都不画）。 */
+  onDetachLane?: (laneId: string) => void
   selected: boolean
   /** 新建那条还没拿到回执 —— 画成虚线并说明"还没落到盘上"，不许演成已保存。 */
   provisional: boolean
@@ -48,8 +50,11 @@ interface NodeCardProps {
    */
   onInsertAfter?: () => void
   onDelete?: () => void
-  /** 那枚 ✕ 是否已经**确认过一次的**状态（撤不回来的那一类删要两下，规矩在外面）。 */
-  deleteArmed?: boolean
+  /**
+   * 正被拖的那一张**落在它身上**：松手就换到它这个位置（叙事顺序）。
+   * 只有拖拽那一段会点亮它 —— 作者在松手之前就知道会落到哪。
+   */
+  dropTarget?: boolean
   /** 插槽里那句"那边已经改好了"的回写口（不发补丁、不进撤销栈）。 */
   onCommitPayload: (payload: Record<string, unknown>) => void
   onEditStart: (editing: boolean) => void
@@ -63,7 +68,8 @@ export function NodeCard(props: NodeCardProps) {
     node,
     column,
     collapsed,
-    laneNames,
+    lanes,
+    onDetachLane,
     selected,
     provisional,
     readOnly,
@@ -74,7 +80,7 @@ export function NodeCard(props: NodeCardProps) {
     renderStatus,
     onInsertAfter,
     onDelete,
-    deleteArmed,
+    dropTarget,
     onCommitPayload,
     onEditStart,
     onCellCommit,
@@ -91,6 +97,7 @@ export function NodeCard(props: NodeCardProps) {
   const cls = ['oc-node']
   if (selected) cls.push('oc-node-selected')
   if (provisional) cls.push('oc-node-provisional')
+  if (dropTarget) cls.push('oc-node-drop-target')
 
   return (
     <div data-node={node.id} onPointerDown={onPointerDownCard} className={cls.join(' ')}>
@@ -121,28 +128,39 @@ export function NodeCard(props: NodeCardProps) {
           {onDelete && (
             <button
               type="button"
-              className={
-                deleteArmed
-                  ? 'oc-btn oc-btn-danger oc-btn-armed'
-                  : 'oc-btn oc-btn-icon oc-btn-danger'
-              }
-              title={t(
-                deleteArmed ? 'node.deleteAgainTitle' : 'selection.delete',
-                undefined,
-                messages
-              )}
+              className="oc-btn oc-btn-icon oc-btn-danger"
+              title={t('node.deleteTitle', { noun: column.noun }, messages)}
               onClick={onDelete}
             >
-              {deleteArmed ? t('node.deleteAgain', undefined, messages) : <X className="oc-ic" />}
+              <X className="oc-ic" />
             </button>
           )}
         </div>
       )}
 
-      {laneNames.length > 0 && (
-        <p className="oc-node-lanes" title={laneNames.join('、')}>
-          {t('node.laneTag', { lanes: laneNames.join('、') }, messages)}
-        </p>
+      {lanes.length > 0 && (
+        <div
+          className="oc-node-lanes"
+          title={t('node.laneTag', { lanes: lanes.map((lane) => lane.name).join('、') }, messages)}
+        >
+          {lanes.map((lane) => (
+            <span key={lane.id} className="oc-node-lane-chip">
+              {lane.name}
+              {onDetachLane && (
+                <button
+                  type="button"
+                  className="oc-lane-x"
+                  title={t('node.detachLaneTitle', { lane: lane.name }, messages)}
+                  // 不拦下这一笔，按下 × 的同时会起手一次拖拽，卡跟着手跑
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => onDetachLane(lane.id)}
+                >
+                  <X className="oc-ic-xs" />
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
       )}
 
       <div className="oc-node-body">

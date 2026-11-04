@@ -23,15 +23,19 @@ interface EdgeLayerProps {
   nodes: LayoutNode[]
   chain: ChainLink[]
   labels: LabelLink[]
-  /** 选中的那一条：它的进出一条线加粗（用户要看得见"这一步接的是谁、下一步是谁"）。 */
-  selected: string | null
+  /** 选中的那些：它们的进出一条线加粗（用户要看得见"这一步接的是谁、下一步是谁"）。 */
+  selected: string[]
   width: number
   height: number
   /** 分槽类名（`classNames.edge`）。 */
   className?: string
 }
 
-function anchor(node: LayoutNode): { left: [number, number]; right: [number, number]; top: [number, number] } {
+function anchor(node: LayoutNode): {
+  left: [number, number]
+  right: [number, number]
+  top: [number, number]
+} {
   return {
     left: [node.x, node.y + node.height / 2],
     right: [node.x + node.width, node.y + node.height / 2],
@@ -61,7 +65,13 @@ function labelPath(row: LayoutNode, lane: LayoutNode): string {
 }
 
 export const EdgeLayer = memo(function EdgeLayer({
-  nodes, chain, labels, selected, width, height, className,
+  nodes,
+  chain,
+  labels,
+  selected,
+  width,
+  height,
+  className,
 }: EdgeLayerProps) {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   return (
@@ -82,7 +92,7 @@ export const EdgeLayer = memo(function EdgeLayer({
         const from = byId.get(link.from)
         const to = byId.get(link.to)
         if (!from || !to) return null
-        const hot = selected === link.from || selected === link.to
+        const hot = selected.includes(link.from) || selected.includes(link.to)
         return (
           <path
             key={`${link.from}->${link.to}`}

@@ -33,7 +33,6 @@ export type CanvasMessageKey =
   | 'notice.readOnly'
   | 'undo.empty'
   | 'undo.unsettled'
-  | 'undo.notRevertible'
   | 'undo.unlanded'
   // ── 工具条 ──
   | 'toolbar.zoomIn'
@@ -51,12 +50,21 @@ export type CanvasMessageKey =
   | 'toolbar.counts'
   | 'toolbar.saving'
   | 'toolbar.synced'
+  | 'toolbar.fitView'
+  | 'toolbar.fitViewTitle'
+  | 'toolbar.collapseAll'
+  | 'toolbar.expandAll'
+  | 'toolbar.collapseAllTitle'
   // ── 选区那一排 ──
   | 'selection.delete'
   | 'selection.deleteSequenceTitle'
   | 'selection.deleteLaneTitle'
   | 'selection.moveBack'
   | 'selection.moveForward'
+  | 'selection.many'
+  | 'selection.clear'
+  | 'selection.deleteMany'
+  | 'selection.deleteManyTitle'
   // ── 查找（只读也照常可用：它不改一个字节） ──
   | 'search.placeholder'
   | 'search.close'
@@ -76,9 +84,10 @@ export type CanvasMessageKey =
   | 'node.restCells'
   | 'node.blankCell'
   | 'node.insertAfterTitle'
-  | 'node.deleteAgain'
-  | 'node.deleteAgainTitle'
+  | 'node.deleteTitle'
+  | 'node.detachLaneTitle'
   | 'lane.unplaced'
+  | 'lane.collapsedCount'
   // ── 空画布那个起点（只有能改的时候才给两枚按钮） ──
   | 'empty.title'
   | 'empty.hint'
@@ -113,8 +122,6 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'notice.readOnly': '现在是只读：这些内容不许改',
   'undo.empty': '没有可撤销的动作了',
   'undo.unsettled': '刚新建的那一条还没等到回执 —— 等它落定，或让它落定之后再撤',
-  'undo.notRevertible':
-    '{label}不能撤销：它的编号由写入那一头起，撤销只能建出一条新号，而刚才被摘掉的那些归属标签对不上新号',
   'undo.unlanded': '这一次还没落定，等它写完再撤',
 
   'toolbar.zoomIn': '放大',
@@ -132,12 +139,21 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'toolbar.counts': '{sequence} 项 · {lane} 组',
   'toolbar.saving': '正在写…',
   'toolbar.synced': '已同步',
+  'toolbar.fitView': '适应视图',
+  'toolbar.fitViewTitle': '把所有内容装进这一屏（只缩小、不放大）',
+  'toolbar.collapseAll': '全部收起',
+  'toolbar.expandAll': '全部展开',
+  'toolbar.collapseAllTitle': '把每一条横道都收起 / 展开：只省纵向空间，内容一个字节不动',
 
   'selection.delete': '删掉这一条',
   'selection.deleteSequenceTitle': '删掉队列里这一条（撤销会建回来：内容一样，编号会变）',
-  'selection.deleteLaneTitle': '删掉这一条横道，别处挂在它身上的标签会一起摘掉；这一条撤销不回来（编号由写入那一头起）',
+  'selection.deleteLaneTitle': '删掉这一条横道，别处挂在它身上的标签会一起摘掉；撤销会重建一条（新号）并把这些标签补回去',
   'selection.moveBack': '往前挪一拍（改列表位置 = 改顺序；那边没有 order 这一格可写）',
   'selection.moveForward': '往后挪一拍',
+  'selection.many': '已选 {n} 条',
+  'selection.clear': '取消选择',
+  'selection.deleteMany': '删掉这 {n} 条',
+  'selection.deleteManyTitle': '删掉选中的 {n} 条（撤销会建回来：内容一样，编号会变）',
 
   'search.placeholder': '输入要找的文字',
   'search.close': '收起查找（Esc）',
@@ -157,16 +173,17 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'node.restCells': '还有 {n} 格（点开看）',
   'node.blankCell': '这一格还空着',
   'node.insertAfterTitle': '在这条之后新建{noun}',
-  'node.deleteAgain': '再点一次',
-  'node.deleteAgainTitle': '这一条删掉之后撤不回来（编号由写入那一头起）：再点一次才真的删',
+  'node.deleteTitle': '删掉{noun}（可撤销：撤销会建一条新号的回来，内容一样）',
+  'node.detachLaneTitle': '从「{lane}」里摘掉这一条（它在画布上的位置不动）',
   'lane.unplaced': '还没归到任何一条横道',
+  'lane.collapsedCount': '{n} {unit}（已收起）',
 
   'empty.title': '这里还什么都没有',
   'empty.hint': '从下面两个起点开始',
   'empty.readOnly': '这份数据里还没有任何一条',
 
   'hint.shortcuts':
-    '滚轮平移 · ⌘滚轮缩放 · Tab 在这条之后加一条 · Enter 末尾加一条 · 双击空白也是末尾加一条 · ⌘Enter 新建横道 · ←→↑↓ 逐条走 · ⌘F 查找 · Delete 删选中 · ⌘Z 撤销 · ⌘1 整理排版',
+    '滚轮平移 · ⌘滚轮缩放 · Shift 拖空白框选 · 拖到另一张卡上换顺序 · 拖进另一道改归属（拖进「没归属」道摘掉） · 卷卡上下拖换卷序 · Tab 在这条之后加一条 · Enter 末尾加一条 · 双击空白也是末尾加一条 · ⌘Enter 新建横道 · ←→↑↓ 逐条走 · ⌘F 查找 · Delete 删选中 · ⌘Z 撤销 · ⌘1 整理排版 · ⌘2 适应视图',
   'hint.culled': '画了 {shown}/{total} 个节点 · 可视区 {width}×{height}',
   'canvas.aria': '画布'
 }

@@ -92,16 +92,6 @@
   color: var(--oc-accent);
 }
 
-/* ✕ 按第一次之后的样子：还没删，所以它得长得"差一下"（换了底色也换了字） */
-.oc-btn-armed {
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--oc-warning) 18%, transparent);
-  color: var(--oc-warning);
-  font-size: 10px;
-}
-
 .oc-scale {
   width: 48px;
   text-align: center;
@@ -134,6 +124,11 @@
 .oc-ic-sm {
   width: 12px;
   height: 12px;
+}
+
+.oc-ic-xs {
+  width: 10px;
+  height: 10px;
 }
 
 /* ── 落盘下落 / 调用方那块说明 ── */
@@ -174,11 +169,31 @@
   transform-origin: top left;
 }
 
+/* 框选那一块：屏幕坐标、不套矩阵，所以放在 `.oc-viewport` 里而不是 `.oc-world` 里 */
+.oc-marquee {
+  position: absolute;
+  border: 1px solid var(--oc-accent);
+  background: color-mix(in srgb, var(--oc-accent) 10%, transparent);
+  pointer-events: none;
+  z-index: 6;
+}
+
 .oc-lane {
   position: absolute;
   border: 1px dashed var(--oc-line-strong);
   border-radius: 12px;
   background: color-mix(in srgb, var(--oc-surface) 40%, transparent);
+}
+
+/* 收起的那一道：矮、底色实一点（里面没有卡，空着也看得出"它是收起来的"） */
+.oc-lane-collapsed {
+  background: color-mix(in srgb, var(--oc-surface) 72%, transparent);
+}
+
+/* 拖卷卡时松手会落在这一道：作者在松手**之前**就知道它会排到第几 */
+.oc-lane-drop {
+  border-color: var(--oc-accent);
+  background: color-mix(in srgb, var(--oc-accent) 8%, transparent);
 }
 
 .oc-lane-label {
@@ -259,6 +274,12 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--oc-accent) 30%, transparent);
 }
 
+/* 拖到它身上 = 松手就换到这个位置：虚线框比选中那圈更"临时"，两种状态不会看混 */
+.oc-node-drop-target {
+  outline: 2px dashed var(--oc-accent);
+  outline-offset: 2px;
+}
+
 .oc-node-provisional {
   border-style: dashed;
   opacity: 0.8;
@@ -308,13 +329,48 @@
 }
 
 .oc-node-lanes {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
   margin: 0;
   padding: 2px 8px 0;
   font-size: 10px;
   color: var(--oc-ink-3);
   overflow: hidden;
   white-space: nowrap;
+}
+
+/* 一枚归属标签：名字 + 那枚"摘掉"的 ×（只读时 × 不画，见 NodeCard） */
+.oc-node-lane-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 120px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--oc-surface-2);
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.oc-lane-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--oc-ink-3);
+  cursor: pointer;
+}
+
+.oc-lane-x:hover {
+  background: color-mix(in srgb, var(--oc-warning) 14%, transparent);
+  color: var(--oc-warning);
 }
 
 .oc-node-body {
@@ -395,6 +451,12 @@
   border-radius: 6px;
   background: var(--oc-surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.oc-selection-count {
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--oc-ink-2);
 }
 
 /* ── 查找那一层（钉在画布左上角，与右上角那排选区动作各占一边） ── */

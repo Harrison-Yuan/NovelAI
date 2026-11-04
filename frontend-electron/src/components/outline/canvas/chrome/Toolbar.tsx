@@ -8,7 +8,7 @@
  * 所有措辞走 `messages`；所有样式走 `styles/outline-canvas.css` 里那套 `.oc-*` 类
  * （组件不依赖任何外部样式框架，也不依赖调用方的 token）。
  */
-import { Maximize2, Plus, Redo2, Search, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { Maximize2, Plus, Redo2, Scan, Search, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { t } from '../messages.ts'
@@ -37,8 +37,13 @@ interface ToolbarProps {
   onRedo: () => void
   onZoom: (direction: ZoomDirection) => void
   onAutoLayout: () => void
+  /** 适应视图（⌘2）：把所有内容装进这一屏。 */
+  onFitView: () => void
   onAddLane: () => void
   onOpenSearch: () => void
+  /** 这一列所有的横道是不是都收起着（决定那枚按钮说"全部收起"还是"全部展开"）。 */
+  allLanesCollapsed: boolean
+  onToggleCollapseAll: () => void
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -72,6 +77,15 @@ export function Toolbar(props: ToolbarProps) {
       >
         <Maximize2 className="oc-ic-sm" />
         {t('toolbar.autoLayout', undefined, messages)}
+      </button>
+      <button
+        type="button"
+        className="oc-btn"
+        title={t('toolbar.fitViewTitle', undefined, messages)}
+        onClick={props.onFitView}
+      >
+        <Scan className="oc-ic-sm" />
+        {t('toolbar.fitView', undefined, messages)}
       </button>
 
       <span className="oc-divider" />
@@ -117,6 +131,19 @@ export function Toolbar(props: ToolbarProps) {
       >
         {t('toolbar.newLane', { noun: schema.lane.noun }, messages)}
       </button>
+      {/* 一条横道都没有时不画它：一枚按下去什么都不发生的按钮比不画更糟 */}
+      {counts.lane > 0 && (
+        <button
+          type="button"
+          className="oc-btn"
+          title={t('toolbar.collapseAllTitle', undefined, messages)}
+          onClick={props.onToggleCollapseAll}
+        >
+          {props.allLanesCollapsed
+            ? t('toolbar.expandAll', undefined, messages)
+            : t('toolbar.collapseAll', undefined, messages)}
+        </button>
+      )}
       <button
         type="button"
         className="oc-btn oc-btn-icon"

@@ -25,7 +25,21 @@ import type { Lane } from './dragMath.ts'
 export const NODE_W = 240
 const GAP_X = 48
 const LANE_H = 208
+/** 收起之后那一道只有一行：带子缩到这么高，里面的事件不画（条数写在带子名字后面）。 */
+const LANE_COLLAPSED_H = 76
 const LANE_PAD = 24
+/** 行卡在带子里的顶边距（与 `LANE_PAD` 分开：那张横道卡坐在带上，行卡要再往下让一截）。 */
+const ROW_TOP = 64
+/** 卡头的固定高度（标题那一行 + 卡身留白）。 */
+const HEAD_H = 44
+/** 一行文字的高度（`font-size: 11px` × `line-height: 1.6`，向上取整到 18）。 */
+const LINE_H = 18
+/** 格与格之间。 */
+const CELL_GAP = 4
+/** 「落在 …」那一行归属标签。 */
+const LANE_TAG_H = 16
+/** 一格大约放得下几个汉字（卡宽 240 减两侧留白）。估不准时宁可多算一行。 */
+const CHARS_PER_LINE = 18
 /** 横道左边留给那一行横道自己的卡（它就是这一道的名字）。 */
 const HEADER_W = 200
 export const ORIGIN_X = 32
@@ -65,28 +79,38 @@ export interface Layout {
   order: string[]
 }
 
-export interface LayoutCells {
-  /** 队列那一列有几格（决定卡高，收起时只画 headline 那一格）。 */
-  sequence: number
-  /** 横道那一列有几格。 */
-  lane: number
-}
-
 interface LayoutInput {
   sequence: CanvasNodeData[]
   /** 横道那张平表。这一格的名字与 `CanvasState.lane` 一致（同一个东西不许有两个叫法）。 */
   lane: CanvasNodeData[]
   collapsed: Record<string, boolean>
-  /** 两列各自的格数：卡高按**自己那一列**算（写死一个数会让横道卡下面空出一段假空白）。 */
-  cellCounts: LayoutCells
   /** 用户手动摆过的（覆盖投影）；**只在前端这一侧**。 */
   manual?: Record<string, CanvasPoint>
 }
 
-function nodeHeight(collapsed: boolean, cellCount: number): number {
-  const ROW = 30
-  const HEAD = 34
-  return collapsed ? HEAD : HEAD + Math.max(1, cellCount) * ROW
+/** 一格大约几行：换行按段算，段内按字数折行（至少一行）。 */
+function wrappedLines(text: string): number {
+  if (!text) return 1
+  return text
+    .split('\n')
+    .reduce((n, para) => n + Math.max(1, Math.ceil([...para].length / CHARS_PER_LINE)), 0)
+}
+
+/**
+ * 一张卡的高度：**按内容估**，不再按"有几格"算死。
+ *
+ * 旧算法（`HEAD + 格数 × 30`）在五格写满、每格换行时会把真实高度少算几十像素，
+ * 而带子之间的间距按固定高算 ⇒ 卡直接压到下一道的卡上（写作场景必然遇到）。
+ * ⚠️ 估高了只是多留一点空白，估矮了是两张卡叠在一起 —— 代价不对称，
+ * 所以字数一律向上取整、每格至少一行（空着的那格也要占一行位置）。
+ */
+function nodeHeight(collapsed: boolean, node: CanvasNodeData): number {
+  if (collapsed) return 34
+  const texts = Object.values(node.cells)
+  const lines = texts.length ? texts.reduce((n, text) => n + wrappedLines(text), 0) : 1
+  const gaps = Math.max(0, texts.length - 1) * CELL_GAP
+  const tag = node.laneIds.length ? LANE_TAG_H : 0
+  return HEAD_H + lines * LINE_H + gaps + tag
 }
 
 /**
@@ -114,13 +138,34 @@ export function layoutOutline(input: LayoutInput): Layout {
 
   const widest = Math.max(1, ...[...rowsByLane.values()].map((rows) => rows.length))
   const laneWidth = HEADER_W + GAP_X + widest * (NODE_W + GAP_X) + LANE_PAD
-  const lanes: Lane[] = laneOrder.map((id, row) => ({
-    laneId: id === UNPLACED ? null : id,
-    x: ORIGIN_X,
-    y: ORIGIN_Y + row * (LANE_H + LANE_PAD),
-    width: laneWidth,
-    height: LANE_H,
-  }))
+  // ⚠️ 高度**逐道累加**，不是 `下标 × 固定高`：收起的那一道矮，用大字卡又比默认高，
+  // 用乘法算会让它下面所有道都留一段假空白（或者反过来，让卡压到下一道上）
+  const laneById = new Map(input.lane.map((lane) => [lane.id, lane]))
+  const lanes: Lane[] = []
+  let cursorY = ORIGIN_Y
+  for (const id of laneOrder) {
+    const collapsed = id !== UNPLACED && !!input.collapsed[id]
+    const laneNode = id === UNPLACED ? undefined : laneById.get(id)
+    // 这一道要装得下两样：它自己那张卡，以及这一道里**最高的那张行卡**
+    const laneCardH = laneNode ? nodeHeight(collapsed, laneNode) : 0
+    const tallestRow = (rowsByLane.get(id) ?? []).reduce(
+      (tallest, row) => Math.max(tallest, nodeHeight(!!input.collapsed[row.id], row)),
+      0
+    )
+    const height = collapsed
+      ? LANE_COLLAPSED_H
+      : Math.max(LANE_H, LANE_PAD + laneCardH + LANE_PAD, ROW_TOP + tallestRow + LANE_PAD)
+    lanes.push({
+      laneId: id === UNPLACED ? null : id,
+      x: ORIGIN_X,
+      y: cursorY,
+      width: laneWidth,
+      height,
+      collapsed,
+      count: rowsByLane.get(id)?.length ?? 0,
+    })
+    cursorY += height + LANE_PAD
+  }
 
   const nodes: LayoutNode[] = []
 
@@ -134,7 +179,7 @@ export function layoutOutline(input: LayoutInput): Layout {
       x: hand ? hand.x : box.x + LANE_PAD,
       y: hand ? hand.y : box.y + LANE_PAD,
       width: HEADER_W - GAP_X,
-      height: nodeHeight(!!input.collapsed[lane.id], input.cellCounts.lane),
+      height: nodeHeight(!!input.collapsed[lane.id], lane),
       laneOrder: row,
     })
   })
@@ -143,6 +188,9 @@ export function layoutOutline(input: LayoutInput): Layout {
   //    这样"从左到右读一遍"永远等于"按列表顺序读一遍"，与它挂在哪条横道无关。
   input.sequence.forEach((row, index) => {
     const laneId = row.laneIds.find((id) => laneIds.has(id)) ?? UNPLACED
+    // 收起的那一道：行**不画**（条数写在带子上）。数据一条都没少 ——
+    // 跳转那一路会先把那道展开，否则"搜到了却跳不过去"就是新的死路。
+    if (laneId !== UNPLACED && input.collapsed[laneId]) return
     const box = lanes[laneOrder.indexOf(laneId)]
     const inLane = rowsByLane.get(laneId) ?? []
     const hand = manual[row.id]
@@ -150,9 +198,9 @@ export function layoutOutline(input: LayoutInput): Layout {
       id: row.id,
       kind: 'sequence',
       x: hand ? hand.x : ORIGIN_X + LANE_PAD + HEADER_W + index * (NODE_W + GAP_X),
-      y: hand ? hand.y : box.y + 64,
+      y: hand ? hand.y : box.y + ROW_TOP,
       width: NODE_W,
-      height: nodeHeight(!!input.collapsed[row.id], input.cellCounts.sequence),
+      height: nodeHeight(!!input.collapsed[row.id], row),
       laneOrder: inLane.findIndex((e) => e.id === row.id),
     })
   })

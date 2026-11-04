@@ -236,7 +236,8 @@ function Event({ row, heading }: { row: OutlineRowView; heading: string }) {
         )}
       </p>
       {row.cells.map((cell) => (
-        <Cell key={cell.key} cell={cell} />
+        // 卷名那一格（`name`）就是这一行的标题 —— 上面已经念过一次，正文里不再重复
+        cell.key === 'name' ? null : <Cell key={cell.key} cell={cell} />
       ))}
     </div>
   )

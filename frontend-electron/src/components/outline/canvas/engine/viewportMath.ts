@@ -111,6 +111,38 @@ export function containerTransform(viewport: CanvasViewport): string {
 }
 
 /**
+ * 适应视图：把所有东西**装进这一屏**，居中，且**不放大**（`scale ≤ 1`）。
+ *
+ * 为什么要有这一只：长队列 + 多卷之后，"我到底有多少条、它们怎么分布"这件事得有一眼看得见的地方。
+ * 三条刻意的做法：
+ * · **不放大**：两三条内容被撑到满屏只会让人以为画布坏了（`fit` 的意思是"装得下"，不是"填满"）；
+ * · **居中**：留白两边相等，否则一按就贴到某个角上，作者还得自己挪回来；
+ * · **坏读数不动**：没有矩形、容器还没量到、矩形全是 NaN ⇒ 交回 `IDENTITY`（视图层会原样写回去）。
+ */
+export function fitViewport(rects: Rect[], size: Size, padding = 48): CanvasViewport {
+  const usable = rects.filter((rect) => (
+    [rect.x, rect.y, rect.width, rect.height].every((n) => Number.isFinite(n)) && rect.width > 0 && rect.height > 0
+  ))
+  if (!usable.length || size.width <= 0 || size.height <= 0) return IDENTITY
+  const minX = Math.min(...usable.map((rect) => rect.x))
+  const minY = Math.min(...usable.map((rect) => rect.y))
+  const maxX = Math.max(...usable.map((rect) => rect.x + rect.width))
+  const maxY = Math.max(...usable.map((rect) => rect.y + rect.height))
+  const width = Math.max(1, maxX - minX)
+  const height = Math.max(1, maxY - minY)
+  const room = {
+    width: Math.max(1, size.width - padding * 2),
+    height: Math.max(1, size.height - padding * 2),
+  }
+  const scale = clampScale(Math.min(room.width / width, room.height / height, 1))
+  return {
+    scale,
+    x: (size.width - width * scale) / 2 - minX * scale,
+    y: (size.height - height * scale) / 2 - minY * scale,
+  }
+}
+
+/**
  * 视口在世界坐标系里看得见的那一块 —— 裁切（`viewportCull.ts`）与"滚到某一条"都吃它。
  */
 export function worldWindow(viewport: CanvasViewport, size: Size): Rect {

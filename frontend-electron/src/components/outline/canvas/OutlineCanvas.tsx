@@ -31,7 +31,7 @@ import type { CanvasNodeData } from './types.ts'
 import { CanvasStore } from './store/canvasStore.ts'
 import { layoutOutline, ORIGIN_X, ORIGIN_Y } from './engine/canvasLayout.ts'
 import { visibleLanes, visibleNodeIds } from './engine/viewportCull.ts'
-import { containerTransform, worldWindow, zoomAt } from './engine/viewportMath.ts'
+import { containerTransform, fitViewport, worldWindow, zoomAt } from './engine/viewportMath.ts'
 import { searchNodes, stepHit } from './engine/canvasSearch.ts'
 import { t } from './messages.ts'
 import { useStoreState } from './hooks/useStoreState.ts'
@@ -57,9 +57,6 @@ import './styles/outline-canvas.css'
 function cls(base: string, extra: string | undefined): string {
   return extra ? `${base} ${extra}` : base
 }
-
-/** 那枚 ✕ 按第一次之后多久自动收回（作者走开一会儿回来，不该看见一枚待确认的删除键）。 */
-const DELETE_ARM_MS = 6000
 
 /**
  * "空白"= 不在任何一张卡、也不在任何一层浮块上。
@@ -130,10 +127,6 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         sequence: state.sequence,
         lane: state.lane,
         collapsed: state.view.collapsed,
-        cellCounts: {
-          sequence: Math.max(1, data.schema.sequence.cells.length),
-          lane: Math.max(1, data.schema.lane.cells.length),
-        },
         manual: state.view.positions,
       }),
     [state.sequence, state.lane, state.view.collapsed, state.view.positions, data.schema]
@@ -152,8 +145,15 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     return { width: right, height: bottom }
   }, [layout])
 
+  /** 适应视图（按钮与 `⌘2` 共用这一只）：内容整块装进这一屏。 */
+  const fitView = useCallback(() => {
+    store.setViewport(
+      fitViewport([{ x: 0, y: 0, width: bounds.width, height: bounds.height }], measured, 24)
+    )
+  }, [store, bounds.width, bounds.height, measured])
+
   // ⚠️ 裁切只决定"这一帧画哪些 DOM"：顺序、链线、计数一律从全量算（看不见 ≠ 不存在）
-  const visible = visibleNodeIds(layout.nodes, state.view.viewport, measured, [state.selection])
+  const visible = visibleNodeIds(layout.nodes, state.view.viewport, measured, state.selection)
   const lanesShown = visibleLanes(layout.lanes, state.view.viewport, measured)
 
   /** 横道叫什么：取调用方点名那一格（组件不许猜"哪一格是它的名字"）。 */
@@ -178,31 +178,29 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     navigate.goTo(id, data.schema.lane.headline)
   }, [actions, navigate, data.schema.lane.headline])
 
-  const [armedDelete, setArmedDelete] = useState<string | null>(null)
-  // 换了选区就收回：作者已经去看别的东西了，那枚待确认的 ✕ 不该还举着
-  useEffect(() => setArmedDelete(null), [state.selection])
-  useEffect(() => {
-    if (!armedDelete) return
-    const timer = setTimeout(() => setArmedDelete(null), DELETE_ARM_MS)
-    return () => clearTimeout(timer)
-  }, [armedDelete])
-
   /**
-   * 删。撤不回来的那一类（横道：编号由写入那一头起，撤销只能建出一条新号）
-   * **先变成"再点一次"，不直接删** —— 一次误点就永久少掉一条，那种账没人认得起。
+   * 删**一条**（卡片上那枚 ✕、或点名哪一条的入口）。
+   *
+   * ⚠️ 删一卷**不再要两下**：这一口把"撤销"做成真的了（重建成新号 + 把别处被摘掉的标签补回去），
+   * 于是误删有反悔的余地 —— 两次确认原本是**替代那不存在的撤销**，撤销真了，它就该撤掉。
    */
   const requestDelete = useCallback(
     (id: string | null) => {
       if (!id) return
-      if (store.columnOf(id) === 'lane' && armedDelete !== id) {
-        setArmedDelete(id)
-        return
-      }
-      setArmedDelete(null)
       actions.removeOne(id)
     },
-    [store, actions, armedDelete]
+    [actions]
   )
+
+  /** 删**当前选区**：全是行且不止一条才走批量；否则只删主选区那一条（不替混合选区做半截事）。 */
+  const requestDeleteSelection = useCallback(() => {
+    const ids = store.getState().selection
+    if (ids.length > 1 && ids.every((id) => store.columnOf(id) === 'sequence')) {
+      actions.removeMany(ids)
+      return
+    }
+    requestDelete(store.primarySelection())
+  }, [store, actions, requestDelete])
 
   // ── 查（只读也照常可用：它一个字节都不改）──
   const [searchOpen, setSearchOpen] = useState(false)
@@ -265,8 +263,9 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     navigate,
     onCreateSequence: createSequence,
     onCreateLane: createLane,
-    onDelete: requestDelete,
+    onDelete: requestDeleteSelection,
     onOpenSearch: openSearch,
+    onFitView: fitView,
     onRequestClose,
   })
   const onWheel = useWheelZoom(store, boxRef, state.view.viewport)
@@ -276,12 +275,22 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     layout,
     boxRef,
     editingRef,
-    onCommit: actions.commitPosition,
+    onCommit: actions.commitPositions,
     onLaneHit: actions.attachLane,
+    onLaneHitMany: actions.attachLaneMany,
+    onReorder: actions.reorderSequence,
+    onLaneMove: actions.moveLane,
   })
 
-  const selectedNode = state.selection ? store.nodeById(state.selection) : undefined
-  const selectedColumn = state.selection ? store.columnOf(state.selection) : null
+  // 键盘与右上角那排动作只认**主选区**（最后一个被选中的那一条）
+  const primary = store.primarySelection()
+  const selectedNode = primary ? store.nodeById(primary) : undefined
+  const selectedColumn = primary ? store.columnOf(primary) : null
+  /** 多选里全是队列那一列才给批量删（横道没有批量删这条通路）。 */
+  const selectionAllSequence =
+    state.selection.length > 1 && state.selection.every((id) => store.columnOf(id) === 'sequence')
+  const allLanesCollapsed =
+    state.lane.length > 0 && state.lane.every((row) => !!state.view.collapsed[row.id])
   const windowRect = worldWindow(state.view.viewport, measured)
   const isEmpty = !state.sequence.length && !state.lane.length
 
@@ -302,7 +311,7 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         counts={{ sequence: state.sequence.length, lane: state.lane.length }}
         readOnly={readOnly}
         extra={renderToolbarExtra?.({ sequence: state.sequence, lane: state.lane })}
-        onAddSequence={() => createSequence(state.selection)}
+        onAddSequence={() => createSequence(primary)}
         onUndo={() => void store.undo(onPatch)}
         onRedo={() => void store.redo(onPatch)}
         onZoom={(direction) => {
@@ -314,8 +323,11 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
           store.setViewport(zoomAt(base, factor, cursor))
         }}
         onAutoLayout={() => actions.clearAllPositions(state.view.positions)}
+        onFitView={fitView}
         onAddLane={createLane}
         onOpenSearch={openSearch}
+        allLanesCollapsed={allLanesCollapsed}
+        onToggleCollapseAll={actions.toggleAllCollapsed}
       />
 
       <NoticeBanner notice={store.notice} header={renderHeader?.()} />
@@ -350,6 +362,8 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
             lanes={layout.lanes}
             shown={lanesShown}
             nameOf={laneName}
+            unit={data.schema.lane.unit}
+            dropAt={drag.laneDropAt}
             messages={messages}
             className={classNames?.lane}
           />
@@ -379,8 +393,15 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
                   node={node}
                   column={column}
                   collapsed={store.isCollapsed(node.id)}
-                  laneNames={placed.kind === 'sequence' ? node.laneIds.map(laneName) : []}
-                  selected={state.selection === node.id}
+                  lanes={
+                    placed.kind === 'sequence'
+                      ? node.laneIds.map((laneId) => ({ id: laneId, name: laneName(laneId) }))
+                      : []
+                  }
+                  onDetachLane={
+                    readOnly ? undefined : (laneId) => actions.detachLane(node.id, laneId)
+                  }
+                  selected={store.isSelected(node.id)}
                   provisional={store.isProvisional(node.id)}
                   readOnly={readOnly}
                   hit={hitByNode.get(node.id)}
@@ -396,7 +417,7 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
                       : () => createSequence(node.id)
                   }
                   onDelete={readOnly ? undefined : () => requestDelete(node.id)}
-                  deleteArmed={armedDelete === node.id}
+                  dropTarget={drag.dragOverId === node.id}
                   onCommitPayload={(payload) => store.commitPayload(node.id, payload)}
                   onEditStart={(on) => {
                     editingRef.current = on
@@ -412,6 +433,19 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
             )
           })}
         </div>
+
+        {/* 框选那一块（屏幕坐标，不套矩阵）：松手之前作者要看得见自己框住了哪一片 */}
+        {drag.marquee && (
+          <div
+            className="oc-marquee"
+            style={{
+              left: drag.marquee.x,
+              top: drag.marquee.y,
+              width: drag.marquee.width,
+              height: drag.marquee.height,
+            }}
+          />
+        )}
 
         {/* 空画布也给一只起点：否则第一趟只能靠记住键盘上的 Tab —— 而这时还没有选区 */}
         {isEmpty && (
@@ -473,11 +507,16 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         {selectedNode && selectedColumn && (
           <SelectionBar
             column={selectedColumn}
-            deleteArmed={armedDelete === selectedNode.id}
+            count={state.selection.length}
+            canDeleteMany={selectionAllSequence}
             readOnly={readOnly}
             messages={messages}
-            onDelete={() => requestDelete(selectedNode.id)}
+            onDelete={() => {
+              if (state.selection.length > 1) requestDeleteSelection()
+              else requestDelete(selectedNode.id)
+            }}
             onMove={(step) => actions.moveSelected(state, step)}
+            onClear={() => store.select(null)}
           />
         )}
       </div>

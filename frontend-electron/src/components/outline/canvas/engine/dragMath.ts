@@ -58,12 +58,62 @@ export function dragTo(session: DragSession, to: CanvasPoint): CanvasPoint {
  * ⚠️ 命中判据只用**布局算出来的矩形**，不用 DOM 量出来的 —— 视图层可以被裁切（视口外不渲染），
  * 那时 DOM 上根本没有这个节点，而归属必须照样能算（"看不见 ≠ 不存在"那一族老病）。
  * 落在所有横道之外 ⇒ `null`（不猜测、不吸附、不改标签）。
+ *
+ * ⚠️ 命中「没归属」那一道时交回的是 `{ laneId: null }` 而**不是** `null`：
+ * 那道不是一条横道，但它是一个**明确的落点** —— 把一条事件丢进去 = "从所有横道里摘掉"。
+ * 这里若返回 `null`，归属就只能加、不能减（作者唯一的办法是删掉整卷）。
  */
-export function laneHit(lanes: Lane[], point: CanvasPoint): string | null {
+export interface LaneHit {
+  /** `null` = 落在「没归属」那一道上（它是落点，不是横道）。 */
+  laneId: string | null
+}
+
+export function laneHit(lanes: Lane[], point: CanvasPoint): LaneHit | null {
   for (const lane of lanes) {
-    if (inRect(point, lane)) return lane.laneId
+    if (inRect(point, lane)) return { laneId: lane.laneId }
   }
   return null
+}
+
+/** 落在第几道（只看真横道，`没归属` 那道不参与排序）。落点在上半 = 那道之前的空位。 */
+export function laneDropIndex(lanes: Lane[], point: CanvasPoint): number {
+  let index = 0
+  for (const lane of lanes) {
+    if (lane.laneId === null) continue
+    if (point.y >= lane.y + lane.height / 2) index += 1
+  }
+  return index
+}
+
+/** 一张最小的布局矩形（与 `LayoutNode` 结构相同，但不 import 它 —— 引擎层两只文件不许互相当类型根）。 */
+interface RectNode {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 框选：这一块世界矩形里碰到了哪几张。半边相交也算（与裁切同一套判定）。 */
+export function nodesInRect(nodes: RectNode[], rect: { x: number; y: number; width: number; height: number }): string[] {
+  return nodes
+    .filter((node) => (
+      node.x < rect.x + rect.width &&
+      node.x + node.width > rect.x &&
+      node.y < rect.y + rect.height &&
+      node.y + node.height > rect.y
+    ))
+    .map((node) => node.id)
+}
+
+/** 这一点在不在这张卡的矩形里（"拖到另一张卡身上 = 换到它那个位置"用它）。 */
+export function hitNode(node: RectNode, point: CanvasPoint): boolean {
+  return (
+    point.x >= node.x &&
+    point.x <= node.x + node.width &&
+    point.y >= node.y &&
+    point.y <= node.y + node.height
+  )
 }
 
 export interface Lane {
@@ -73,6 +123,10 @@ export interface Lane {
   y: number
   width: number
   height: number
+  /** 这一道是否收起（收起时行不画、条数写在带上）。布局算出来的读数。 */
+  collapsed?: boolean
+  /** 这一道里有多少行（收起时那句"还有几条"要用它）。 */
+  count?: number
 }
 
 function inRect(point: CanvasPoint, rect: { x: number; y: number; width: number; height: number }): boolean {

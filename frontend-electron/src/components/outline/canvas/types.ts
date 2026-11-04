@@ -119,6 +119,18 @@ export interface CanvasPoint {
 }
 
 /**
+ * 一条"挪到这儿"的意图（框选之后一起挪 = 一批 = 一条撤销）。
+ *
+ * `from` 缺省 = 这条本来没有手动坐标（撤销时**删掉那一格**，让它回到布局算出来的位置），
+ * 而不是"挪回 0,0" —— 后者会让撤销之后它仍挂着一份手动坐标，一键整理再也拉不回它。
+ */
+export interface CanvasPointMove {
+  id: string
+  from?: CanvasPoint
+  to: CanvasPoint
+}
+
+/**
  * 展示层投影。**永不进内容**。
  * 组件在 `onViewStateChange` 里报出去，报给谁、存哪儿、什么时候读，全是调用方的事。
  */
@@ -135,14 +147,20 @@ export interface CanvasCommand {
   readonly label: string
   /** 内容改动才需要落盘、才算脏；纯视图动作（拖动、折叠、缩放）只在本地可撤销。 */
   readonly content: boolean
-  /** 撤销这一次时**能不能**把它恢复原样。不能的那一种必须说得出为什么（见 `undoBlocker`）。 */
-  readonly revertible?: boolean
   /** 新建那条的本地临时号 —— 回执回来后由 Store 记进别名表（**编号的家在调用方**）。 */
   readonly tempId?: string
   /** 落盘之后要把回执里的东西落地到哪一条（新建那条的真 id 在这里认回来）。 */
   adopt?(receipt: CanvasReceipt, state: CanvasState): void
   /** 回执到了没有 —— 没到的那一条不许撤销（撤一个不知道有没有写进盘的东西最危险）。 */
   settled?(): boolean
+  /**
+   * 一次写入**成功之后**还要接着发的补丁。
+   *
+   * 只有一种来由：撤销"删掉一卷"时，新卷号要等 `create` 的回执回来才知道，
+   * 而"把别处事件身上的标签改回新号"这件事只能在那之后发 —— 一条命令发多步，
+   * 中间那一步的编号是上一步的产物。
+   */
+  followUp?(receipt: CanvasReceipt, phase: 'apply' | 'revert'): CanvasPatch[]
   patchFor(phase: 'apply' | 'revert'): CanvasPatch[]
   apply(state: CanvasState): void
   revert(state: CanvasState): void
@@ -157,7 +175,14 @@ export interface CanvasContentState {
 /** Store 的全部状态：内容 + 展示层投影 + 选区。 */
 export interface CanvasState extends CanvasContentState {
   view: CanvasViewState
-  selection: string | null
+  /**
+   * 选区 = **一组 id**（框选 / Shift 点选），数组末尾那一条是**主选区**：
+   * 键盘（Tab / Enter / Delete / 方向键）与右上角那排动作认它。
+   *
+   * ⚠️ 不许改回"一个 id + 一份 multi"那两格：两份选区各有各的过期时间，
+   * 而"我到底选中了哪几条"必须只有一个答案。
+   */
+  selection: string[]
 }
 
 /**

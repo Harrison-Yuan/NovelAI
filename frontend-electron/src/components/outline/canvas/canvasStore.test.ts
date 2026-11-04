@@ -20,7 +20,8 @@ import { describe, test } from 'node:test'
 
 import { CanvasStore } from './store/canvasStore.ts'
 import {
-  clearPositions, createNode, deleteNode, moveNode, setCollapsed, setLanes, setPosition, updateCell,
+  clearPositions, createNode, deleteMany, deleteNode, moveNode, setCollapsed, setCollapsedMany, setLanes,
+  setLanesMany, setPositions, updateCell,
 } from './store/canvasCommands.ts'
 import type { CommandContext } from './store/canvasCommands.ts'
 import { intentOf } from './engine/canvasShortcuts.ts'
@@ -252,13 +253,24 @@ describe('顺序：列表位置就是顺序，那边没有 `order` 这一格', (
     assert.equal(s.getState().sequence[1]!.id, 'r_003')
   })
 
-  test('删掉一条横道不许撤销，而那句话要说得出为什么', async () => {
+  test('删掉一条横道：撤销 = 重建成新号 + 把别处的标签改回新号（一次点击删、一次 ⌘Z 退）', async () => {
     const s = store()
-    const w = fakeWrite()
+    // 第 1 次写是 delete；撤销时先 create（回执给新号），再把 r_001 身上那条标签改回新号
+    const w = fakeWrite('ok', [{}, { entry_id: 'g_009' }, {}])
     await s.dispatch(deleteNode(ctx, 'lane', 'g_001'), w.fn)
     assert.deepEqual(s.getState().sequence[0]!.laneIds, [], '横道没了而标签还挂着')
-    assert.equal(s.canUndo(), false)
-    assert.match(s.undoBlocker()!, /撤销只能建出一条新号|撤不回来/)
+    assert.equal(s.canUndo(), true, '删一卷仍然不许撤销 ⇒ 只能退回"按两下"')
+
+    await s.undo(w.fn)
+    assert.deepEqual(s.getState().lane.map((n) => n.id), ['g_009'], '没有把那一卷重建到画布上')
+    assert.deepEqual(s.nodeById('r_001')!.laneIds, ['g_009'],
+      '标签没改认新号：画布上归到一条已经不存在的横道')
+    const sent = w.sent.slice(1)
+    assert.equal(sent[0]!.action, 'create')
+    assert.deepEqual(sent[0]!.fields, { title: '第一组', bet: '程序走完就没人能定他的错' })
+    assert.deepEqual(sent[1], {
+      collection: 'rows', action: 'update', entry_id: 'r_001', fields: { group_ids: ['g_009'] },
+    })
   })
 
   test('删掉队列里的一条可以撤销（内容回来，编号会变）', async () => {
@@ -280,7 +292,7 @@ describe('展示层那一半：本地可撤销，一个字节都不发给 onPatc
     s.moveLive('r_001', { x: 10, y: 10 })
     s.moveLive('r_001', { x: 90, y: 60 })
     assert.equal(s.canUndo(), false, '还没派发命令就有东西可撤 = 每帧一条')
-    s.dispatch(setPosition('r_001', undefined, { x: 90, y: 60 }))
+    s.dispatch(setPositions([{ id: 'r_001', to: { x: 90, y: 60 } }]))
     assert.equal(w.sent.length, 0, '坐标被当成内容发出去了（那是投影当事实存）')
     await s.undo()
     assert.equal(s.positionOf('r_001'), undefined, '撤销一次拖动没回到原位')
@@ -303,7 +315,7 @@ describe('展示层那一半：本地可撤销，一个字节都不发给 onPatc
   test('一键整理只丢投影，不动内容也不发补丁', () => {
     const s = store()
     const before = s.getState().sequence.map((n) => n.id)
-    s.dispatch(setPosition('r_001', undefined, { x: 1, y: 2 }))
+    s.dispatch(setPositions([{ id: 'r_001', to: { x: 1, y: 2 } }]))
     const w = fakeWrite()
     s.dispatch(clearPositions({ r_001: { x: 1, y: 2 } }), w.fn)
     assert.equal(w.sent.length, 0)
@@ -337,6 +349,152 @@ describe('展示层那一半：本地可撤销，一个字节都不发给 onPatc
     assert.equal(normalizeViewState('nonsense', fallback).viewport.x, 0)
     assert.deepEqual(normalizeViewState({ positions: { e: { x: Number.NaN, y: 3 } } }, fallback).positions, {},
       'NaN 坐标收下来 = 整片画布空白而没有任何报错')
+  })
+})
+
+describe('选区：一组 id，主选区 = 最后一个被选中的', () => {
+  test('单选 / Shift 点选 / 框选 / 删掉那一条只摘它自己', () => {
+    const s = store()
+    s.select('r_001')
+    assert.deepEqual(s.getState().selection, ['r_001'])
+    assert.equal(s.primarySelection(), 'r_001')
+    s.toggleSelected('r_002')
+    assert.deepEqual(s.getState().selection, ['r_001', 'r_002'])
+    assert.equal(s.primarySelection(), 'r_002', '主选区不是最后选中的那一条 ⇒ 键盘会操作另一张卡')
+    s.toggleSelected('r_001')
+    assert.deepEqual(s.getState().selection, ['r_002'])
+    s.selectMany(['r_001', 'r_001', 'g_001'])
+    assert.deepEqual(s.getState().selection, ['r_001', 'g_001'], '框选进来两个同样的 id')
+    assert.equal(s.isSelected('r_001'), true)
+    s.deselect('r_001')
+    assert.deepEqual(s.getState().selection, ['g_001'], '删一条把整片选区都清空了（另外几条还选着）')
+    s.select(null)
+    assert.deepEqual(s.getState().selection, [])
+    assert.equal(s.primarySelection(), null)
+  })
+
+  test('重新读数把选区清空（旧 id 可能已经不在那份数据里）', () => {
+    const s = store()
+    s.selectMany(['r_001', 'r_002'])
+    s.reload(DATA)
+    assert.deepEqual(s.getState().selection, [])
+  })
+})
+
+describe('框选之后一起挪：一批 = 一条撤销', () => {
+  test('五张一起挪只压一条栈；撤销回到各自起手那一格（没摆过的回到投影）', async () => {
+    const s = store()
+    s.dispatch(setPositions([
+      { id: 'r_001', to: { x: 10, y: 10 } },
+      { id: 'r_002', from: { x: 5, y: 5 }, to: { x: 20, y: 20 } },
+    ]))
+    assert.equal(s.canUndo(), true)
+    await s.undo()
+    assert.equal(s.positionOf('r_001'), undefined, '本来没有手动坐标的那条：撤销之后还挂着一条')
+    assert.deepEqual(s.positionOf('r_002'), { x: 5, y: 5 })
+    assert.equal(s.canUndo(), false, '一批位置把撤销栈撑成了两条')
+  })
+})
+
+describe('卷换序：顺序变了，那一段里的绝对坐标也跟着失效', () => {
+  const TWO: CanvasData = {
+    ...DATA,
+    lane: [
+      { id: 'g_001', cells: { title: '第一组', bet: '' }, laneIds: [] },
+      { id: 'g_002', cells: { title: '第二组', bet: '' }, laneIds: [] },
+    ],
+    sequence: [
+      { id: 'r_001', cells: { what: '', why: '', next: '' }, laneIds: ['g_001'] },
+      { id: 'r_002', cells: { what: '', why: '', next: '' }, laneIds: ['g_002'] },
+    ],
+  }
+
+  test('发一条 move（两列共用同一只命令），并把受影响的手动坐标丢掉；撤销时连坐标一起回来', async () => {
+    const s = new CanvasStore(TWO)
+    s.dispatch(setPositions([
+      { id: 'r_001', to: { x: 1, y: 100 } },
+      { id: 'r_002', to: { x: 2, y: 300 } },
+      { id: 'g_002', to: { x: 3, y: 300 } },
+    ]))
+    const w = fakeWrite()
+    // g_002 上移一格 ⇒ 受影响的是一整段（两道）与挂在上面的两行
+    await s.dispatch(moveNode(ctx, 'lane', 'g_002', 0, ['g_001', 'g_002', 'r_001', 'r_002']), w.fn)
+    assert.deepEqual(w.sent[0], { collection: 'groups', action: 'move', entry_id: 'g_002', to_index: 0 })
+    assert.deepEqual(s.getState().lane.map((n) => n.id), ['g_002', 'g_001'])
+    assert.equal(s.positionOf('r_001'), undefined, '换序之后还留着绝对坐标：卡会留在原来那道里，标签却说它在另一卷')
+    assert.equal(s.positionOf('r_002'), undefined)
+    assert.equal(s.positionOf('g_002'), undefined)
+    await s.undo(w.fn)
+    assert.deepEqual(s.getState().lane.map((n) => n.id), ['g_001', 'g_002'])
+    assert.deepEqual(s.positionOf('r_001'), { x: 1, y: 100 }, '撤销换序坐标没回来（内容对了、位置回不来）')
+  })
+})
+
+describe('整卷收起：一次收起一批 = 一条撤销', () => {
+  test('全部收起之后一次撤销全放回来', () => {
+    const s = store()
+    s.dispatch(setCollapsedMany({ g_001: false, g_002: false }, true))
+    assert.equal(s.isCollapsed('g_001'), true)
+    assert.equal(s.isCollapsed('g_002'), true)
+    s.undo()
+    assert.equal(s.isCollapsed('g_001'), false)
+    assert.equal(s.isCollapsed('g_002'), false)
+    assert.equal(s.canUndo(), false, '批量收起在栈里留了多条')
+  })
+})
+
+describe('归属要能减：摘掉一个标签发的仍是整串', () => {
+  test('摘掉之后补丁里那一格少一个（不是发一条 delete）', async () => {
+    const s = store()
+    const w = fakeWrite()
+    await s.dispatch(setLanes(ctx, 'r_001', []), w.fn)
+    assert.deepEqual(w.sent[0], {
+      collection: 'rows', action: 'update', entry_id: 'r_001', fields: { group_ids: [] },
+    })
+    assert.deepEqual(s.nodeById('r_001')!.laneIds, [])
+  })
+})
+
+describe('批量：一次手势 = 一条撤销', () => {
+  test('框选几条拖进同一卷：一条命令发几条补丁，撤销一次全退', async () => {
+    const s = store()
+    const w = fakeWrite()
+    await s.dispatch(setLanesMany(ctx, [
+      { id: 'r_001', laneIds: ['g_001'] },
+      { id: 'r_002', laneIds: ['g_001'] },
+    ]), w.fn)
+    assert.equal(w.sent.length, 2, '两条各一条补丁')
+    assert.deepEqual(w.sent.map((patch) => patch.fields), [
+      { group_ids: ['g_001'] }, { group_ids: ['g_001'] },
+    ])
+    assert.deepEqual(s.nodeById('r_002')!.laneIds, ['g_001'])
+    await s.undo(w.fn)
+    assert.deepEqual(s.nodeById('r_002')!.laneIds, [], '撤销没退回')
+    assert.deepEqual(w.sent[w.sent.length - 1]!.fields, { group_ids: [] },
+      '撤销发出去的还是"改后"那一串：盘上等于没撤')
+    assert.equal(s.canUndo(), false, '批量归属在栈里留了多条')
+  })
+
+  test('一次删一条（批次那条路）：撤销按**原位**重建，且编号会变', async () => {
+    const s = store()
+    // 一次 delete + 撤销时一次 create 的回执
+    const w = fakeWrite('ok', [{}, { entry_id: 'r_101' }])
+    await s.dispatch(deleteMany(ctx, ['r_001']), w.fn)
+    assert.deepEqual(s.getState().sequence.map((node) => node.id), ['r_002'])
+    await s.undo(w.fn)
+    assert.deepEqual(s.getState().sequence.map((node) => node.id), ['r_101', 'r_002'],
+      '重建回来插到了队尾：原位那条顺序没了（to_index 丢了）')
+    assert.equal(w.sent[w.sent.length - 1]!.to_index, 0, '发出去的 create 没带原位（盘上会插到队尾）')
+    assert.equal(s.canUndo(), false, '批量删除在栈里留了多条')
+  })
+
+  test('一次删两条：一条命令、两条 delete', async () => {
+    const s = store()
+    const w = fakeWrite('ok', [{}, {}, { entry_id: 'r_101' }, { entry_id: 'r_102' }])
+    await s.dispatch(deleteMany(ctx, ['r_001', 'r_002']), w.fn)
+    assert.equal(w.sent.filter((patch) => patch.action === 'delete').length, 2)
+    assert.equal(s.canUndo(), true, '一次删两条压了不止一条栈')
+    assert.deepEqual(s.getState().sequence, [])
   })
 })
 
@@ -519,13 +677,14 @@ describe('措辞表：作者看得见的那几句话都要有产地', () => {
       'toolbar.newSequence', 'toolbar.newSequenceTitle', 'toolbar.search',
       'search.placeholder', 'search.close', 'search.none', 'search.count', 'search.total',
       'search.jumpHint', 'search.wrappedForward', 'search.wrappedBackward', 'search.next', 'search.prev',
-      'node.insertAfterTitle', 'node.deleteAgain', 'node.deleteAgainTitle',
+      'node.insertAfterTitle', 'node.deleteTitle',
+      'selection.deleteMany', 'selection.deleteManyTitle',
       'empty.title', 'empty.hint', 'empty.readOnly',
     ] as CanvasMessageKey[]) {
       assert.ok(zhCN[key], `表里没有那一句：${key}`)
     }
     // 缺省那一份**不许**认识本项目：它只能说"一条/横道"那种通用话
-    for (const key of ['empty.title', 'search.none', 'node.deleteAgainTitle'] as CanvasMessageKey[]) {
+    for (const key of ['empty.title', 'search.none', 'node.deleteTitle'] as CanvasMessageKey[]) {
       assert.ok(!/事件|卷|大纲/.test(zhCN[key]), `组件那份缺省话说成了本体：${key} → ${zhCN[key]}`)
     }
   })

@@ -38,6 +38,7 @@ export {
   IDENTITY,
   clampScale,
   containerTransform,
+  fitViewport,
   panBy,
   panToReveal,
   screenToWorld,
@@ -47,9 +48,9 @@ export {
 } from './engine/viewportMath.ts'
 export type { Rect, Size } from './engine/viewportMath.ts'
 export { layoutOutline, autoLayout, NODE_W, ORIGIN_X, ORIGIN_Y } from './engine/canvasLayout.ts'
-export type { ChainLink, LabelLink, Layout, LayoutCells, LayoutNode } from './engine/canvasLayout.ts'
-export { laneHit, beginDrag, dragTo } from './engine/dragMath.ts'
-export type { DragSession, DragTarget, Lane } from './engine/dragMath.ts'
+export type { ChainLink, LabelLink, Layout, LayoutNode } from './engine/canvasLayout.ts'
+export { laneHit, laneDropIndex, nodesInRect, hitNode, beginDrag, dragTo } from './engine/dragMath.ts'
+export type { DragSession, DragTarget, Lane, LaneHit } from './engine/dragMath.ts'
 export { visibleNodeIds, visibleLanes } from './engine/viewportCull.ts'
 export { intentOf } from './engine/canvasShortcuts.ts'
 export type { CanvasIntent } from './engine/canvasShortcuts.ts'

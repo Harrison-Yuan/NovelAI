@@ -24,9 +24,9 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
-  clampScale, containerTransform, panBy, panToReveal, screenToWorld, worldToScreen, worldWindow, zoomAt,
+  clampScale, containerTransform, fitViewport, panBy, panToReveal, screenToWorld, worldToScreen, worldWindow, zoomAt,
 } from './engine/viewportMath.ts'
-import { beginDrag, dragTo, laneHit } from './engine/dragMath.ts'
+import { beginDrag, dragTo, laneDropIndex, laneHit, nodesInRect } from './engine/dragMath.ts'
 import { NODE_W, autoLayout, layoutOutline } from './engine/canvasLayout.ts'
 import { visibleNodeIds } from './engine/viewportCull.ts'
 import { searchNodes, stepHit } from './engine/canvasSearch.ts'
@@ -34,7 +34,6 @@ import { focusNodes, stepFocus } from './engine/canvasFocus.ts'
 import type { FocusNode } from './engine/canvasFocus.ts'
 import type { CanvasNodeData, CanvasSchema } from './types.ts'
 
-const CELLS = { sequence: 3, lane: 2 }
 
 const row = (id: string, laneIds: string[] = [], what = '发生什么'): CanvasNodeData => ({
   id, cells: { what, why: '', next: '' }, laneIds,
@@ -90,6 +89,17 @@ describe('视口矩阵：容器一只 transform，节点坐标不动', () => {
     assert.ok(Math.abs(w.width - 400) < 1e-9, `裁切会多画一倍：${w.width}`)
     assert.ok(Math.abs(w.height - 300) < 1e-9, String(w.height))
   })
+
+  test('适应视图：装得下、居中、不放大；坏读数回落成缺省', () => {
+    const v = fitViewport([{ x: 0, y: 0, width: 2000, height: 1000 }], { width: 800, height: 600 }, 40)
+    assert.ok(v.scale < 1 && v.scale >= 0.2, `scale=${v.scale}`)
+    const center = worldToScreen(v, { x: 1000, y: 500 })
+    assert.ok(Math.abs(center.x - 400) < 1e-9 && Math.abs(center.y - 300) < 1e-9,
+      `内容中心没落在屏幕中心：${JSON.stringify(center)}`)
+    // 两三条内容被撑到满屏只会让人以为画布坏了
+    assert.equal(fitViewport([{ x: 0, y: 0, width: 100, height: 100 }], { width: 800, height: 600 }).scale, 1)
+    assert.deepEqual(fitViewport([], { width: 800, height: 600 }), { x: 0, y: 0, scale: 1 })
+  })
 })
 
 describe('拖拽：两种拖是两种量，混一次就全画歪', () => {
@@ -120,16 +130,41 @@ describe('拖拽：两种拖是两种量，混一次就全画歪', () => {
       { laneId: 'g_001', x: 0, y: 0, width: 1000, height: 200 },
       { laneId: null, x: 0, y: 224, width: 1000, height: 200 },
     ]
-    assert.equal(laneHit(lanes, { x: 500, y: 100 }), 'g_001')
-    assert.equal(laneHit(lanes, { x: 500, y: 300 }), null, '「没归属」那道不是一条横道，不该被当成归属认领')
+    assert.deepEqual(laneHit(lanes, { x: 500, y: 100 }), { laneId: 'g_001' })
+    // 「没归属」那道**不是**一条横道，但它是一个明确的落点：丢进去 = 从所有横道摘掉。
+    // 这里若返回 `null`，归属就只能加、不能减（当时唯一的办法是删掉整卷）。
+    assert.deepEqual(laneHit(lanes, { x: 500, y: 300 }), { laneId: null },
+      '落在「没归属」道却被当成"什么都没发生"')
     assert.equal(laneHit(lanes, { x: 5000, y: 5000 }), null)
+  })
+
+  test('卷卡落点：上半 = 那道之前，下半 = 之后（「没归属」那道不参与排序）', () => {
+    const lanes = [
+      { laneId: 'g_001', x: 0, y: 0, width: 100, height: 200 },
+      { laneId: 'g_002', x: 0, y: 200, width: 100, height: 200 },
+      { laneId: null, x: 0, y: 400, width: 100, height: 200 },
+    ]
+    assert.equal(laneDropIndex(lanes, { x: 10, y: 10 }), 0)
+    assert.equal(laneDropIndex(lanes, { x: 10, y: 150 }), 1)
+    assert.equal(laneDropIndex(lanes, { x: 10, y: 390 }), 2)
+    assert.equal(laneDropIndex(lanes, { x: 10, y: 999 }), 2, '「没归属」那道被算进顺序里了')
+  })
+
+  test('框选：碰到哪几张就选哪几张（半边相交也算）', () => {
+    const nodes = [
+      { id: 'a', x: 0, y: 0, width: 100, height: 50 },
+      { id: 'b', x: 400, y: 400, width: 100, height: 50 },
+    ]
+    assert.deepEqual(nodesInRect(nodes, { x: 50, y: 20, width: 30, height: 30 }), ['a'])
+    assert.deepEqual(nodesInRect(nodes, { x: 380, y: 380, width: 30, height: 30 }), ['b'])
+    assert.deepEqual(nodesInRect(nodes, { x: 120, y: 0, width: 200, height: 60 }), [], '没碰到也选上了')
   })
 })
 
 describe('自动布局：两个轴各自来自数据里一件真实的事', () => {
   const sequence = [row('r_001', ['g_001']), row('r_002', ['g_001', 'g_002']), row('r_003', [])]
   const lane = [group('g_001', '第一组'), group('g_002', '第二组')]
-  const input = { sequence, lane, collapsed: {}, cellCounts: CELLS }
+  const input = { sequence, lane, collapsed: {} }
 
   test('x 来自队列位置，与挂在哪条横道无关', () => {
     const laid = layoutOutline(input)
@@ -185,16 +220,55 @@ describe('自动布局：两个轴各自来自数据里一件真实的事', () =
   })
 
   test('空数据也要能画（新建第一条时布局不能炸）', () => {
-    const laid = layoutOutline({ sequence: [], lane: [], collapsed: {}, cellCounts: CELLS })
+    const laid = layoutOutline({ sequence: [], lane: [], collapsed: {} })
     assert.deepEqual(laid.nodes, [])
     assert.deepEqual(laid.chain, [])
     assert.deepEqual(laid.lanes, [], '没有横道就没有道；「没归属」那道只在**有行**时才需要')
+  })
+
+  test('收起一道：那道变矮、后面的道跟着上移，行不画而条数还在', () => {
+    const laid = layoutOutline({ ...input, collapsed: { g_001: true } })
+    const first = laid.lanes[0]!
+    const second = laid.lanes[1]!
+    assert.equal(first.collapsed, true)
+    assert.ok(first.height < second.height, '收起了还占着一样的纵向空间 ⇒ 折了个寂寞')
+    assert.equal(first.count, 2, '带上那句"还有几条"没有读数')
+    assert.equal(laid.nodes.some((node) => node.id === 'r_001'), false,
+      '收起那道里的行还在画：它会压在那条矮带子上')
+    assert.equal(laid.order.length, 3, '顺序按可见集算了（条数会随折叠跳）')
+    // 第二道的 y 必须按第一道**实际高度**接上，而不是"下标 × 固定高"
+    assert.equal(second.y, first.y + first.height + 24)
+  })
+
+  test('一行写长了，带子跟着长高（卡不再压到下一道）', () => {
+    // 一格写满长句（写作场景里这不是极端情况，是常态）—— 按格数算死高度的话，卡会压到下一道
+    const long = '这一格写得很长'.repeat(20)
+    const short = layoutOutline({
+      sequence: [{ id: 'r_001', cells: { what: '短', why: '', next: '' }, laneIds: ['g_001'] }],
+      lane: [group('g_001', '第一组')],
+      collapsed: {},
+    })
+    const sequence = [
+      { id: 'r_001', cells: { what: long, why: '', next: '' }, laneIds: ['g_001'] },
+    ]
+    const lane = [group('g_001', '第一组'), group('g_002', '第二组')]
+    const laid = layoutOutline({ sequence, lane, collapsed: {} })
+    const first = laid.lanes[0]!
+    const second = laid.lanes[1]!
+    const card = laid.nodes.find((node) => node.id === 'r_001')!
+    const shortCard = short.nodes.find((node) => node.id === 'r_001')!
+    // 同样三格、同样一条带子：长句那张卡必须**真的更高**（按格数算死时两张一样高）
+    assert.ok(card.height > shortCard.height + 60,
+      `长文没有把卡撑高：长 ${card.height} / 短 ${shortCard.height}`)
+    assert.ok(first.height > 208, `带子没跟着内容长高：${first.height}`)
+    assert.ok(card.y + card.height <= first.y + first.height, '卡超出了自己那道')
+    assert.ok(second.y >= card.y + card.height, '下一道压在这张卡上（那正是要治的形状）')
   })
 })
 
 describe('视口外卸载：只决定画哪些 DOM，不决定哪些条目算数', () => {
   const many = Array.from({ length: 50 }, (_, i) => row(`r_${String(i + 1).padStart(3, '0')}`))
-  const laid = layoutOutline({ sequence: many, lane: [], collapsed: {}, cellCounts: CELLS })
+  const laid = layoutOutline({ sequence: many, lane: [], collapsed: {} })
 
   test('裁切确实少画了，而读数仍是全量', () => {
     const visible = visibleNodeIds(laid.nodes, { x: 0, y: 0, scale: 1 }, { width: 600, height: 600 })
@@ -369,7 +443,7 @@ describe('查找：只认那份 schema、一行只出一处、到尽头回绕', 
 describe('方向键漫游：邻居从布局算，链有头尾（与查找那一族不同形）', () => {
   const sequence = [row('r_001', ['g_001']), row('r_002', ['g_001', 'g_002']), row('r_003', [])]
   const lane = [group('g_001', '第一组'), group('g_002', '第二组')]
-  const laid = layoutOutline({ sequence, lane, collapsed: {}, cellCounts: CELLS })
+  const laid = layoutOutline({ sequence, lane, collapsed: {} })
 
   test('`order` 的来源：队列取列表位置，横道卡取平表位置', () => {
     const nodes = focusNodes(laid)
