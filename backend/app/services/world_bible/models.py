@@ -190,22 +190,28 @@ _ADOPTION_DESC = (
 
 
 class OutlineEvent(AssetModel):
-    """一条**事件** = 一次不可逆的价值变化。大纲就是这些一行行接起来的队列。
+    """一条**事件** = 这一场戏凭什么好看、可信、让人往下翻。大纲就是这些一行行接起来的队列。
 
     作者给这一格下的定义是「先写什么、后写什么、各部分如何衔接、因果如何推进」，
-    而他紧跟着那句才是形状的来源：「**我的四问要在大纲中展现明白，并且编辑明白**」
-    ⇒ 一行五格，每格各说一件事，不许两格写同一句话：
+    而他 2026-11-04 又补了形状的归宿：「**卷纲管方向和拐点，事件场景层管这一场戏凭什么
+    好看、凭什么可信、凭什么让读者往下翻**」。于是这一行是「写」加七样，每格各说一件事，
+    不许两格写同一句话：
 
-    · `hook` 接 —— 从上一步的**哪样东西**接过来（一张身份牌、一个谎、一处伤）
-    · `cause` 因 —— 什么**逼出**这一步（不是"然后"，是"因此"）
-    · `happen` 写 —— 这一场实际发生什么（**唯一必填**：说不出发生什么就不算一步）
-    · `new_fact` 果 —— 读完之后读者知道了什么**不可逆的新事实**
-    · `reader_debt` 递 —— 读者带着**什么期待**离开这一行
+    · `happen` 写 —— 这一场戏实际发生什么（**唯一必填**：说不出发生什么就不算一场戏）
+    · `conflict_shape` 冲突形态 —— 这一场戏的冲突长什么样
+    · `choice_cost` 选择代价 —— 主角为这一步要付什么
+    · `info_gap` 信息差 —— 谁知道、谁不知道，落差在哪
+    · `hook_in` 进钩 —— 读者凭什么被勾进来（从上一步接什么）
+    · `hook_out` 出钩 —— 读者凭什么往下翻（离开时留什么）
+    · `emotion_beat` 情绪落点 —— 这一场结束读者停在什么情绪
+    · `setting_check` 设定校验 —— 这一场有没有违背设定、有没有把设定用上
+    · `foreshadow` 伏笔标记 —— 这一场埋了/收了哪条伏笔
 
-    ⚠️ `果` 与 `递` 分成两格是这一形状里唯一一处"看着冗余"的设计，缘由记在这儿：
-    合着写会写成"他输了"；分开写是"输了（果）+ 读者想知道他为什么故意输（递）"。
-    后半句才是下一步 `hook` 要接的东西 —— 合一格，队列就断在因果上，而这一格存在的
-    全部理由就是"规定叙事顺序和节奏"，不是章节清单。
+    ⚠️ 这七样是从旧的因果五格（接/因/写/果/递）重定形来的：`hook_in`/`hook_out` 就是
+    拆开的「接」与「递」（进、出是两个时刻，拆开才分别核对），`conflict_shape` 是更具体的
+    「因」，「emotion_beat」是更具体的「果」。`写` 仍唯一必填 —— 它是那七样围绕的"戏"本身。
+    ⚠️ `进钩` 要接的是上一场的 `出钩` 留下的钩子（不是接着写"然后"）：队列靠这个钩子
+    成因果链，这一格存在的全部理由就是"规定叙事顺序和节奏"，不是章节清单。
 
     三样刻意**不存**在模型里的东西，每一件都是付过账的：
     · **不存 `order`**：队列的顺序就是列表的顺序。存了就会有一天"字段说 3、位置在 5"，
@@ -226,11 +232,15 @@ class OutlineEvent(AssetModel):
         description="这一步落在哪些卷的 id 上——**标签式：0 个、1 个或多个都行，不设上限**"
                     "（作者定形「不限制可能更好」：两卷讲同一件事、插叙跨卷、番外都不算违规）",
     )
-    hook: str = Field(default="", description="接：从上一步的哪样东西接过来")
-    cause: str = Field(default="", description="因：什么逼出这一步")
-    happen: str = Field(..., description="写：这一场实际发生什么（一行只有这格必填）")
-    new_fact: str = Field(default="", description="果：读完之后不可逆的新事实")
-    reader_debt: str = Field(default="", description="递：读者带着什么期待离开这一行")
+    happen: str = Field(..., description="写：这一场戏实际发生什么（一行只有这格必填）")
+    conflict_shape: str = Field(default="", description="冲突形态：这一场戏的冲突长什么样")
+    choice_cost: str = Field(default="", description="选择代价：主角为这一步要付什么")
+    info_gap: str = Field(default="", description="信息差：谁知道、谁不知道，落差在哪")
+    hook_in: str = Field(default="", description="进钩：读者凭什么被勾进来（从上一步接什么）")
+    hook_out: str = Field(default="", description="出钩：读者凭什么往下翻（离开时留什么）")
+    emotion_beat: str = Field(default="", description="情绪落点：这一场结束读者停在什么情绪")
+    setting_check: str = Field(default="", description="设定校验：这一场有没有违背设定、有没有把设定用上")
+    foreshadow: str = Field(default="", description="伏笔标记：这一场埋了/收了哪条伏笔")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
@@ -242,17 +252,17 @@ class VolumePlan(AssetModel):
     """**卷平表的一行**。卷不再装着事件——它只是"这几格账"，事件用标签认领它。
 
     为什么还留着"卷"这一格（作者问过「卷的粒度是否必要，我的初步想法是不要，避免逻辑太复杂」，
-    议过一轮之后的结论）：要掉的不是卷的**语义**，是卷的**容器身份**。有四样账天生按卷算，
-    落在单条事件上读不出形状：主角这一卷抱着的错觉、赌注的逐级升级、伏笔在哪一卷收笔、
-    读者对"下一卷该更大"的期待。所以容器去掉（少一层嵌套、少一套外键、增删一条事件
-    不会牵动别人），语义留着（就是这张表），层级换成**标签**。
+    议过一轮之后的结论）：要掉的不是卷的**语义**，是卷的**容器身份**。卷这一层管的是
+    **方向和拐点**（作者 2026-11-04 定形），落在单条事件上读不出形状：这一卷要达成什么、
+    绕着什么矛盾转、情绪怎么起伏、人物怎么变。所以容器去掉（少一层嵌套、少一套外键、
+    增删一条事件不会牵动别人），语义留着（就是这张表），层级换成**标签**。
 
-    两格按作者点的数做（「**卷表先做两格**」），而这两格正是那张错觉账最硬的两格：
+    四格按作者 2026-11-04 点的做（从「卷表先做两格」扩成四格）：
 
-    · `he_believes` 他以为 —— 这一卷主角抱着的错觉/误判。它的价值在**它被打掉的那一刻**，
-      所以这一格是给"写到卷末怎么兑现"用的，不是给读者看的简介。
-    · `end_bet` 卷末赌注 —— 这一卷结束时压上去的东西比开头大在哪。它是"节奏"这一项
-      唯一可核对的落点：写完一卷回来看这一格有没有兑现。
+    · `goal` 目标 —— 这一卷要达成什么（方向）。
+    · `core_conflict` 核心矛盾 —— 这一卷绕着什么矛盾转。
+    · `emotion_arc` 情绪弧线 —— 这一卷情绪怎么起伏（拐点）。
+    · `character_arc` 人物弧线 —— 这一卷人物怎么变（拐点）。
 
     ⚠️ **不存切点，也不存章节范围**：某一卷覆盖哪几行事件，由 `OutlineEvent.in_volumes`
     那串标签现算（该卷的最后一条事件就是它的切点）。把切点再存一份，就会有一天
@@ -265,10 +275,10 @@ class VolumePlan(AssetModel):
 
     id: str = Field(..., description="卷的身份（事件的 in_volumes 引它）")
     name: str = Field(..., description="卷名。这一格的条目身份认它 ⇒ 同名两卷会被防撞名拒下")
-    he_believes: str = Field(
-        default="", description="他以为：这一卷主角抱着的错觉（卷末被打掉才算兑现）")
-    end_bet: str = Field(
-        default="", description="卷末赌注：这一卷结束时压上去的东西比开头大在哪")
+    goal: str = Field(default="", description="目标：这一卷要达成什么（方向）")
+    core_conflict: str = Field(default="", description="核心矛盾：这一卷绕着什么矛盾转")
+    emotion_arc: str = Field(default="", description="情绪弧线：这一卷情绪怎么起伏（拐点）")
+    character_arc: str = Field(default="", description="人物弧线：这一卷人物怎么变（拐点）")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)

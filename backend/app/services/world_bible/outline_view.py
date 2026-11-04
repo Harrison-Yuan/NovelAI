@@ -40,34 +40,41 @@ from pydantic import ValidationError
 from .models import AdoptionState, Outline, is_adopted
 
 # ═══════════════════════════════════════════════════════════
-# 五格与两格：显示名的唯一产地
+# 九格与四格：显示名的唯一产地
 # ═══════════════════════════════════════════════════════════
 #
 # ⚠️ 中文名住在这儿、由后端随读数一起交出（每一格带 `label`），**前端不许再拼一份**——
 # 那等于给同一个名字两个家，改一处忘一处，作者看到的和模型看到的早晚分叉。
-# 顺序就是这一行的阅读顺序：接 → 因 → 写 → 果 → 递。
+# 顺序就是这一行的阅读顺序：写 → 冲突形态 → 选择代价 → 信息差 → 进钩 → 出钩 → 情绪落点
+# → 设定校验 → 伏笔标记（写是唯一必填，其余七样围绕它）。
 
-#: 一条事件的五格：(模型字段, 对作者说话的名字)
+#: 一条事件的九格：(模型字段, 对作者说话的名字)。「写」+ 七样（进/出钩拆两格）。
 EVENT_CELLS: Tuple[Tuple[str, str], ...] = (
-    ("hook", "接"),
-    ("cause", "因"),
     ("happen", "写"),
-    ("new_fact", "果"),
-    ("reader_debt", "递"),
+    ("conflict_shape", "冲突形态"),
+    ("choice_cost", "选择代价"),
+    ("info_gap", "信息差"),
+    ("hook_in", "进钩"),
+    ("hook_out", "出钩"),
+    ("emotion_beat", "情绪落点"),
+    ("setting_check", "设定校验"),
+    ("foreshadow", "伏笔标记"),
 )
 
-#: 卷平表的两格（作者定形「卷表先做两格」，就是这两格）。
+#: 卷平表的四格（作者 2026-11-04 从「卷表先做两格」扩成四格：方向 + 拐点）。
 VOLUME_CELLS: Tuple[Tuple[str, str], ...] = (
-    ("he_believes", "他以为"),
-    ("end_bet", "卷末赌注"),
+    ("goal", "目标"),
+    ("core_conflict", "核心矛盾"),
+    ("emotion_arc", "情绪弧线"),
+    ("character_arc", "人物弧线"),
 )
 
 #: 卷的**身份格**：名字既要在画布上显示、又要能改，所以投影里也得占一格。
-#: ⚠️ 它**不进** `VOLUME_CELLS` —— 那份名单是「内容两格」（作者定形），而 `name` 是身份；
-#: 上面那条判据量的是**模型字段**，把身份混进内容名单会让"卷表先做两格"这句话当场失真。
+#: ⚠️ 它**不进** `VOLUME_CELLS` —— 那份名单是「内容四格」（作者定形），而 `name` 是身份；
+#: 上面那条判据量的是**模型字段**，把身份混进内容名单会让"卷表先做四格"这句话当场失真。
 VOLUME_NAME_CELL: Tuple[str, str] = ("name", "卷名")
 
-#: 投影交给前端的那一行：**身份格在前，内容两格在后**。
+#: 投影交给前端的那一行：**身份格在前，内容四格在后**。
 #: 画布按 `cell_labels` 渲染、按格名回报补丁 ⇒ 卷名从此可显示、可改、可被找到。
 VOLUME_ROW_CELLS: Tuple[Tuple[str, str], ...] = (VOLUME_NAME_CELL,) + VOLUME_CELLS
 
@@ -333,7 +340,7 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
     def event_block(row: OutlineRow) -> List[str]:
         parts = [f"{name}：{text}" for _, name, text in row.cells if text]
         blanks = row.blanks
-        line = f"· [{row.id}] " + (" ／ ".join(parts) if parts else "（五个格子都还空着）")
+        line = f"· [{row.id}] " + (" ／ ".join(parts) if parts else "（这些格子都还空着）")
         if row.in_volumes:
             line += f"（落在 {'、'.join(row.in_volumes)}）"
         if blanks:

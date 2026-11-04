@@ -62,7 +62,7 @@ EMPTY_OUTLINE = {"version": "2.0.0", "updated_at": "2026-01-01T00:00:00",
                  "updated_by": "user", "events": [], "volumes": []}
 
 #: **新本体那一份**：一条事件队列（三条）+ 一张卷的平表（两卷）。
-#: 三件事各占一种下落：`ev_002` 有两格还空着（作者没填）、`ev_003` 是 agent 建的建议
+#: 三件事各占一种下落：`ev_002` 有几格还空着（作者没填）、`ev_003` 是 agent 建的建议
 #: （待打标 ⇒ 只许出现在作者面）、`v2` 带一个模型外的键（不静默丢）。
 MODEL_SHAPED = {
     "version": "2.0.0",
@@ -70,21 +70,32 @@ MODEL_SHAPED = {
     "updated_by": "user",
     "events": [
         {"id": "ev_001", "in_volumes": ["v1"],
-         "hook": "上一卷末尾那道没回执的电", "cause": "补给船提前离开",
          "happen": "他一个人在采季站守完了整个冬天",
-         "new_fact": "名单上他的名字被划掉了", "reader_debt": "他为什么不去解释",
+         "conflict_shape": "补给船提前离开，他只能一个人守",
+         "choice_cost": "他放弃了跟船回去的机会",
+         "info_gap": "他不知道自己已经被名单划掉",
+         "hook_in": "上一卷末尾那道没回执的电",
+         "hook_out": "他为什么不去解释",
+         "emotion_beat": "孤绝里的一丝不安",
+         "setting_check": "采季站的补给周期被打断",
+         "foreshadow": "被划掉的名字",
          "source": "user"},
         {"id": "ev_002", "in_volumes": ["v1", "v2"],
-         "hook": "名单被划掉这件事", "cause": "",
-         "happen": "他登上一艘不该靠港的货船", "new_fact": "", "reader_debt": ""},
+         "happen": "他登上一艘不该靠港的货船",
+         "conflict_shape": "货船不该靠港却靠了港",
+         "hook_in": "名单被划掉这件事",
+         "source": "user"},
         {"id": "ev_003", "in_volumes": [],
-         "hook": "", "cause": "", "happen": "建议在坠舰之后加一场清场夜",
-         "new_fact": "", "reader_debt": "", "adoption": "pending"},
+         "happen": "建议在坠舰之后加一场清场夜",
+         "adoption": "pending"},
     ],
     "volumes": [
-        {"id": "v1", "name": "长夜", "he_believes": "只要不出错就没人记得他",
-         "end_bet": "他得当众念出自己被划掉的名字"},
-        {"id": "v2", "name": "坠舰", "he_believes": "", "end_bet": "三条人命换一次回执",
+        {"id": "v1", "name": "长夜", "goal": "活着离开采季站",
+         "core_conflict": "他以为只要不出错就没人记得他",
+         "emotion_arc": "从孤绝到被划掉名字的恐惧",
+         "character_arc": "从守规矩的人变成被追查的人"},
+        {"id": "v2", "name": "坠舰", "goal": "三条人命换一次回执",
+         "core_conflict": "", "emotion_arc": "", "character_arc": "",
          "cost": "作者后来自己加的一格，模型里没有"},
     ],
 }
@@ -105,22 +116,24 @@ ONLY_SELFDESC_OUTLINE = {
 
 #: 一份**故意超出预算**的大纲。预算那两条必须拿它跑：别的那几份都只有两三行，
 #: 紧版与整版一样长，判据就在空转（这一族今天真的空转过一次，是它自己告出来的）。
-#: ⚠️ 卷要够多：卷那一块是**三行**（标题 + 两格），事件是**一行**——
+#: ⚠️ 卷要够多：卷那一块是**五行**（标题 + 四格），事件是**一行**——
 #: 只有多行块才量得出"截断只许发生在块边界"，纯一行时半块与整块没有区别。
 BIG_OUTLINE = {
     "version": "2.0.0",
     "updated_at": "2026-11-03T00:00:00",
     "volumes": [
         {"id": f"v{i}", "name": f"第{i}卷",
-         "he_believes": f"他以为这一卷只要不出错就没人记得他{i}",
-         "end_bet": f"卷末压上去的东西比开头大了整整一圈，第{i}次"}
+         "goal": f"这一卷要达成的事{i}",
+         "core_conflict": f"这一卷绕着的矛盾{i}"}
         for i in range(1, 9)
     ],
     "events": [
         {"id": f"ev_{i:03d}", "in_volumes": [f"v{(i % 8) + 1}"],
-         "hook": f"接住上一步留下的那笔账{i}", "cause": f"一件由头逼得他没有第二个选择{i}",
          "happen": f"这一场实际发生的事占了若干个字{i}",
-         "new_fact": f"读完之后不可逆的新事实{i}", "reader_debt": f"读者带着期待离开这一行{i}"}
+         "conflict_shape": f"冲突的形态{i}",
+         "hook_in": f"接住上一步留下的那笔账{i}",
+         "hook_out": f"读者带着期待离开这一行{i}",
+         "emotion_beat": f"读完之后停下的情绪{i}"}
         for i in range(1, 31)
     ],
 }
@@ -178,7 +191,7 @@ def test_the_unreadable_names_the_row_not_just_the_file(work):
     """
     view = project_outline({"events": [
         {"id": "ev_001", "happen": "有这一格"},
-        {"id": "ev_002", "hook": "缺 happen 的是这一条"},
+        {"id": "ev_002", "hook_in": "缺 happen 的是这一条"},
     ]})
     assert not view.parsable
     where = [w for w, _ in view.missing_cells]
@@ -391,25 +404,29 @@ METADATA_CELLS = {"source", "adoption", "created_at", "updated_at"}
 
 
 def test_the_two_tables_are_what_the_author_settled():
-    """作者定形「卷表先做两格」：就是 `he_believes` + `end_bet`，**不多做**。
+    """作者定形「卷表先做四格」：`goal` + `core_conflict` + `emotion_arc` + `character_arc`，**不多做**。
 
     这一条是那句决定的落点。软上限"不要"也在这里 —— 表里不许长出 `max_events` 之类
     由系统替作者判断"这一卷拖不拖"的格子。
 
     ⚠️ 这里刻意量**两次**：先量产地那两份名单常量，再量**模型自己**的字段集。
-    只量常量的话，有人往 `VolumePlan` 里加第三格（`tempo` 之类）而**不**把它挂进
-    `VOLUME_CELLS`，判据照样绿 —— 而那正是"卷表先做两格"被悄悄扩成一格的最常见走法：
+    只量常量的话，有人往 `VolumePlan` 里加第五格而**不**把它挂进
+    `VOLUME_CELLS`，判据照样绿 —— 而那正是"卷表先做四格"被悄悄扩成一格的最常见走法：
     新字段在界面上看不见、在 `edit_world_bible` 里却是合法字段，两边各说一套。
     这一半是变异 N05 自己告出来的（第一版它落在名单之外，全绿）。
     """
-    assert VOLUME_CELLS == (("he_believes", "他以为"), ("end_bet", "卷末赌注"))
-    assert EVENT_CELLS == (("hook", "接"), ("cause", "因"), ("happen", "写"),
-                          ("new_fact", "果"), ("reader_debt", "递"))
+    assert VOLUME_CELLS == (("goal", "目标"), ("core_conflict", "核心矛盾"),
+                            ("emotion_arc", "情绪弧线"), ("character_arc", "人物弧线"))
+    assert EVENT_CELLS == (("happen", "写"), ("conflict_shape", "冲突形态"),
+                          ("choice_cost", "选择代价"), ("info_gap", "信息差"),
+                          ("hook_in", "进钩"), ("hook_out", "出钩"),
+                          ("emotion_beat", "情绪落点"), ("setting_check", "设定校验"),
+                          ("foreshadow", "伏笔标记"))
 
     volume_fields = set(VolumePlan.model_fields) - {"id", "name"} - METADATA_CELLS
     assert volume_fields == {k for k, _ in VOLUME_CELLS}, (
         f"卷那一格的内容字段是 {sorted(volume_fields)}，名单里却是 {sorted(dict(VOLUME_CELLS))}"
-        " —— 有一边说了谎：作者定的是两格"
+        " —— 有一边说了谎：作者定的是四格"
     )
     event_fields = set(OutlineEvent.model_fields) - {"id", "in_volumes"} - METADATA_CELLS
     assert event_fields == {k for k, _ in EVENT_CELLS}, (
@@ -421,7 +438,7 @@ def test_the_two_tables_are_what_the_author_settled():
 
 
 def test_the_volume_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
-    """卷名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容两格」。
+    """卷名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容四格」。
 
     作者 2026-11-04 那句「画布能不能完全支持大纲的创作编辑」逐条核下来，这一格是唯一
     一个**真的缺功能**的地方：后端早把名字放在 `label` 里，而画布只认 `cells`
@@ -430,21 +447,21 @@ def test_the_volume_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
     三条一起钉（少一条都会退回去）：
     · 投影那一行的**第一格**是 `name`，值是 `label` 同一个字；
     · `cell_labels["volumes"]` **也**以它开头（格名只有一个产地，画布照它渲染）；
-    · 它**不在** `VOLUME_CELLS` 里 —— 那份名单仍然是作者的「内容两格」，
+    · 它**不在** `VOLUME_CELLS` 里 —— 那份名单仍然是作者的「内容四格」，
       而 agent 面不重复念它（名字已经念在 `《》` 里）。
     """
     view = project_outline(MODEL_SHAPED)
     assert VOLUME_NAME_CELL == ("name", "卷名")
     assert VOLUME_ROW_CELLS[0] == VOLUME_NAME_CELL
-    assert VOLUME_ROW_CELLS[1:] == VOLUME_CELLS, "身份格把「内容两格」挤掉了"
+    assert VOLUME_ROW_CELLS[1:] == VOLUME_CELLS, "身份格把「内容四格」挤掉了"
 
     for row in view.volumes:
         assert [key for key, _n, _t in row.cells][0] == "name", row.id
         assert row.cells[0][2] == row.label, "身份格与 label 说的不是同一个字"
 
     labels = view.to_api()["cell_labels"]["volumes"]
-    # 正例锚：内容两格还在（否则"第一格是 name"可以靠"只剩一格"通过）
-    assert [c["key"] for c in labels] == ["name", "he_believes", "end_bet"]
+    # 正例锚：内容四格还在（否则"第一格是 name"可以靠"只剩一格"通过）
+    assert [c["key"] for c in labels] == ["name", "goal", "core_conflict", "emotion_arc", "character_arc"]
     assert "卷名：" not in render_for_prompt(view), "agent 面把卷名念了两遍"
 
 
@@ -500,13 +517,13 @@ def test_membership_is_a_label_with_no_cap_and_no_check(work):
 
 
 def test_only_happen_is_required(work):
-    """五格里**只有「写」必填**：其余四格空着是常态（作者就是按格子往回填的）。
+    """九格里**只有「写」必填**：其余八格空着是常态（作者就是按格子往回填的）。
 
     这条同时是"不许把空格读成读不懂"的另一半：如果产地把空格补成猜出来的话，
     `invents_no_content` 会红；如果必填放宽到零格，`readiness` 会把空行算成内容。
     """
     assert project_outline({"events": [{"id": "e1", "happen": "只有这一格"}]}).parsable
-    assert not project_outline({"events": [{"id": "e1", "hook": "少了 happen"}]}).parsable
+    assert not project_outline({"events": [{"id": "e1", "hook_in": "少了 happen"}]}).parsable
 
 
 # ═════════════════ ④ 两面分开（这一刀收平的那条不对称）═════════════════
@@ -556,17 +573,17 @@ def test_visibility_has_exactly_one_criterion(work):
     assert project_outline({}).to_api()["events"] == []
 
     # 反向自核：字符串那一支必须真能被这条尺子抓到（尺子自己要有正例）。
-    pretend = OutlineRow(id="e", label="e", cells=(("hook", "接", "x"),),
+    pretend = OutlineRow(id="e", label="e", cells=(("happen", "写", "x"),),
                          adoption=AdoptionState.PENDING)
     assert not pretend.visible_to_agent
 
 
 def test_blanks_stay_visible(work):
-    """空着的格子留在 `cells` 里而不是滤掉：作者要的正是"这一行有五个格子、还缺哪两个"。"""
+    """空着的格子留在 `cells` 里而不是滤掉：作者要的正是"这一行有九个格子、还缺哪几个"。"""
     view = project_outline(MODEL_SHAPED)
     row = next(r for r in view.events if r.id == "ev_002")
     assert len(row.cells) == len(EVENT_CELLS), "格子被滤掉了"
-    assert row.blanks == ["因", "果", "递"], row.blanks
+    assert row.blanks == ["选择代价", "信息差", "出钩", "情绪落点", "设定校验", "伏笔标记"], row.blanks
 
 
 # ═════════════════ ⑤ 预算：整块要么全念要么不念 ═════════════════

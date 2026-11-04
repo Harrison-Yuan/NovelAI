@@ -31,6 +31,13 @@
   color: var(--oc-ink-1);
   background: var(--oc-bg);
   font-size: 12px;
+
+  /* 画布上的手势是"拖一张卡 / 点一条 / 框一片"，不是"拉一段文字"。
+     不关掉默认的选区行为，按住第 4 张卡往左拖的时候，手会从第 1/2/3 张卡上滑过去，
+     那三张的正文就一起被涂蓝 —— 作者看到的是"拖一张，选走了三张的字"。
+     ⚠️ 正文那一格（`.oc-cell-text`）要单独放出来：不放开，那一格就点不进编辑。 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* ── 工具条 ── */
@@ -411,6 +418,10 @@
   color: var(--oc-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
+  /* 根上那条 `user-select: none` 是为了禁掉"拖动顺手拉选区"；
+     这一格是**正文**，改稿与复制都得能选字，所以单独放回来。 */
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .oc-cell-text:hover {
@@ -494,6 +505,9 @@
   color: var(--oc-ink-1);
   font-family: inherit;
   font-size: 11px;
+  /* 输入框里那一段话要能选（根上那条 `none` 会继承下来） */
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .oc-search-count {

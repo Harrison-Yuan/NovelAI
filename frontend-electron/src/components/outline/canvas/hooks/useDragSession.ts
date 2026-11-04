@@ -16,8 +16,12 @@
  *
  * ⚠️ 正在打字时这一笔**不给画布**：那一下是给输入框的（选词、光标），
  * 抢走它作者的中文输入法就废了。
+ *
+ * ⚠️ 指针事件比一帧密得多（高回报率鼠标一秒几百次）：每一笔都改状态就是每一笔都重绘，
+ * 拖起来会一顿一顿的。所以移动先记进 `pendingRef`，一帧只落一次（`requestAnimationFrame`），
+ * 松手那一下再把最后一笔补上 —— 少了那一次补，落点会差最后一小段，正好是松手的那一格。
  */
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { CanvasStore } from '../store/canvasStore.ts'
 import type { CanvasPoint, CanvasPointMove, CanvasViewport } from '../types.ts'
@@ -94,6 +98,9 @@ export function useDragSession(args: DragSessionArgs) {
   const marqueeRef = useRef<{ from: CanvasPoint; additive: boolean } | null>(null)
   const marqueeRectRef = useRef<MarqueeRect | null>(null)
   const overRef = useRef<string | null>(null)
+  /** 这一帧还没落的那一笔（画布坐标）：指针事件一来先记这儿，一帧只处理最后一笔。 */
+  const pendingRef = useRef<CanvasPoint | null>(null)
+  const frameRef = useRef<number | null>(null)
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null)
   const [laneDropAt, setLaneDropAt] = useState<number | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
@@ -115,10 +122,51 @@ export function useDragSession(args: DragSessionArgs) {
     [store]
   )
 
+  /**
+   * 画布上除了**正文那一格**，别的字都不是让人选的。
+   *
+   * 这一道是行为层的闸（样式层那条 `user-select: none` 是同一件事的声明，见 CSS）：
+   * 少了它，按住一张卡往左拖、手从别的卡上滑过去，浏览器就顺手把那几张的正文一起涂蓝 ——
+   * 作者看到的是"拖一张，选走了三张的字"。样式会被调用方覆写，这一道不会。
+   * ⚠️ 正文与输入框**不拦**：那一格里选字是改稿与复制，删掉它等于删功能。
+   */
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const onSelectStart = (event: Event): void => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      event.preventDefault()
+    }
+    el.addEventListener('selectstart', onSelectStart)
+    return () => el.removeEventListener('selectstart', onSelectStart)
+  }, [boxRef])
+
+  /** 那一帧没落完的移动不许留到下一次手势里（否则下一次按下会先跳一下）。 */
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+      pendingRef.current = null
+    },
+    []
+  )
+
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
       if (editingRef.current) return
-      const card = (event.target as HTMLElement).closest('[data-node]') as HTMLElement | null
+      const target = event.target as HTMLElement
+      // 控件与正文各有各的默认行为（按钮要能点、正文要能选字/编辑）：这一笔不归画布
+      if (target.closest('button, input, textarea') || target.isContentEditable) return
+      // 上一次留下的文字选区要收掉：拖动结束还挂着一片高亮，作者会以为刚才那一拖选中了它们
+      window.getSelection()?.removeAllRanges()
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+      pendingRef.current = null
+
+      const card = target.closest('[data-node]') as HTMLElement | null
       const id = card?.dataset.node
       const from = localPoint(event.clientX, event.clientY)
       movedRef.current = null
@@ -166,32 +214,33 @@ export function useDragSession(args: DragSessionArgs) {
     [editingRef, localPoint, store, layout, viewport]
   )
 
-  const onPointerMove = useCallback(
-    (event: React.PointerEvent) => {
+  /** 落一笔移动（一帧一次，或者松手前补的最后一次）。 */
+  const applyMove = useCallback(
+    (to: CanvasPoint) => {
       const marqueeSession = marqueeRef.current
       if (marqueeSession) {
-        const rect = rectBetween(marqueeSession.from, localPoint(event.clientX, event.clientY))
+        const rect = rectBetween(marqueeSession.from, to)
         marqueeRectRef.current = rect
         setMarquee(rect)
         return
       }
       const session = sessionRef.current
       if (!session) return
-      const to = dragTo(session, localPoint(event.clientX, event.clientY))
-      movedRef.current = to
+      const at = dragTo(session, to)
+      movedRef.current = at
       if (session.target.kind === 'canvas') {
-        store.setViewport({ ...viewport, x: to.x, y: to.y })
+        store.setViewport({ ...viewport, x: at.x, y: at.y })
         return
       }
       const id = session.target.id
       if (store.columnOf(id) === 'lane') {
         // 卷卡跟着手走只是"看得见"，松手时它要么换位、要么回原位（那道由平表顺序说了算）
-        store.moveLive(id, to)
-        setLaneDropAt(laneDropIndex(layout.lanes, to))
+        store.moveLive(id, at)
+        setLaneDropAt(laneDropIndex(layout.lanes, at))
         return
       }
-      const dx = to.x - session.origin.x
-      const dy = to.y - session.origin.y
+      const dx = at.x - session.origin.x
+      const dy = at.y - session.origin.y
       const positions: Record<string, CanvasPoint> = {}
       for (const member of membersRef.current) {
         positions[member.id] = { x: member.origin.x + dx, y: member.origin.y + dy }
@@ -212,11 +261,40 @@ export function useDragSession(args: DragSessionArgs) {
       overRef.current = over
       setDragOverId(over)
     },
-    [localPoint, store, viewport, layout.lanes, layout.nodes, primaryLaneOf]
+    [store, viewport, layout.lanes, layout.nodes, primaryLaneOf]
+  )
+
+  /** 把这一帧攒下的那一笔落下去（没有就什么都不做）。 */
+  const flushMove = useCallback(() => {
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    }
+    const at = pendingRef.current
+    pendingRef.current = null
+    if (at) applyMove(at)
+  }, [applyMove])
+
+  const onPointerMove = useCallback(
+    (event: React.PointerEvent) => {
+      // 没有手势时（鼠标只是从画布上掠过）一笔都不记：那是最常见的一路移动，别为它排帧
+      if (!sessionRef.current && !marqueeRef.current) return
+      pendingRef.current = localPoint(event.clientX, event.clientY)
+      if (frameRef.current !== null) return
+      frameRef.current = requestAnimationFrame(() => {
+        frameRef.current = null
+        const at = pendingRef.current
+        pendingRef.current = null
+        if (at) applyMove(at)
+      })
+    },
+    [applyMove, localPoint]
   )
 
   const onPointerUp = useCallback(
     (event: React.PointerEvent) => {
+      // 松手之前把最后一帧补上：不补，落点会差一小段 —— 而那一小段正好是"松手的那一格"
+      flushMove()
       const session = sessionRef.current
       const moved = movedRef.current
       const marqueeSession = marqueeRef.current
@@ -328,7 +406,7 @@ export function useDragSession(args: DragSessionArgs) {
         }
       }
     },
-    [layout.lanes, layout.nodes, onCommit, onLaneHit, onLaneHitMany, onLaneMove, onReorder, store, viewport]
+    [flushMove, layout.lanes, layout.nodes, onCommit, onLaneHit, onLaneHitMany, onLaneMove, onReorder, store, viewport]
   )
 
   return { onPointerDown, onPointerMove, onPointerUp, marquee, laneDropAt, dragOverId }

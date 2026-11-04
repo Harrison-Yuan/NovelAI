@@ -31,22 +31,30 @@ const VIEW: OutlineView = {
     {
       id: 'ev_001', label: 'ev_001', adoption: null, in_volumes: ['vol_001'],
       cells: [
-        { key: 'hook', label: '接', text: '一张身份牌', blank: false },
-        { key: 'cause', label: '因', text: '', blank: true },
         { key: 'happen', label: '写', text: '他签了「待核」', blank: false },
-        { key: 'new_fact', label: '果', text: '他成了要被核证的人', blank: false },
-        { key: 'reader_debt', label: '递', text: '他还留着什么底牌', blank: false },
+        { key: 'conflict_shape', label: '冲突形态', text: '期限到了', blank: false },
+        { key: 'choice_cost', label: '选择代价', text: '', blank: true },
+        { key: 'info_gap', label: '信息差', text: '', blank: true },
+        { key: 'hook_in', label: '进钩', text: '一张身份牌', blank: false },
+        { key: 'hook_out', label: '出钩', text: '他还留着什么底牌', blank: false },
+        { key: 'emotion_beat', label: '情绪落点', text: '他成了要被核证的人', blank: false },
+        { key: 'setting_check', label: '设定校验', text: '', blank: true },
+        { key: 'foreshadow', label: '伏笔标记', text: '', blank: true },
       ],
     },
     {
       // 这条**没有** `adoption` 那一格：读路没交 ≠ 没记过。折叠掉就说不出"读不到"了。
       id: 'ev_002', label: 'ev_002', in_volumes: [],
       cells: [
-        { key: 'hook', label: '接', text: '', blank: true },
-        { key: 'cause', label: '因', text: '', blank: true },
         { key: 'happen', label: '写', text: '档案被调走了', blank: false },
-        { key: 'new_fact', label: '果', text: '', blank: true },
-        { key: 'reader_debt', label: '递', text: '', blank: true },
+        { key: 'conflict_shape', label: '冲突形态', text: '', blank: true },
+        { key: 'choice_cost', label: '选择代价', text: '', blank: true },
+        { key: 'info_gap', label: '信息差', text: '', blank: true },
+        { key: 'hook_in', label: '进钩', text: '', blank: true },
+        { key: 'hook_out', label: '出钩', text: '', blank: true },
+        { key: 'emotion_beat', label: '情绪落点', text: '', blank: true },
+        { key: 'setting_check', label: '设定校验', text: '', blank: true },
+        { key: 'foreshadow', label: '伏笔标记', text: '', blank: true },
       ],
     } as unknown as OutlineView['events'][number],
     {
@@ -59,8 +67,10 @@ const VIEW: OutlineView = {
       id: 'vol_001', label: '卷一 签字台', adoption: null, in_volumes: [],
       cells: [
         { key: 'name', label: '卷名', text: '卷一 签字台', blank: false },
-        { key: 'he_believes', label: '他以为', text: '程序走完就没人能定他的错', blank: false },
-        { key: 'end_bet', label: '卷末赌注', text: '', blank: true },
+        { key: 'goal', label: '目标', text: '', blank: true },
+        { key: 'core_conflict', label: '核心矛盾', text: '程序走完就没人能定他的错', blank: false },
+        { key: 'emotion_arc', label: '情绪弧线', text: '', blank: true },
+        { key: 'character_arc', label: '人物弧线', text: '', blank: true },
       ],
     },
   ],
@@ -70,11 +80,15 @@ const VIEW: OutlineView = {
   pending_count: 1,
   cell_labels: {
     events: [
-      { key: 'hook', label: '接' }, { key: 'cause', label: '因' }, { key: 'happen', label: '写' },
-      { key: 'new_fact', label: '果' }, { key: 'reader_debt', label: '递' },
+      { key: 'happen', label: '写' }, { key: 'conflict_shape', label: '冲突形态' },
+      { key: 'choice_cost', label: '选择代价' }, { key: 'info_gap', label: '信息差' },
+      { key: 'hook_in', label: '进钩' }, { key: 'hook_out', label: '出钩' },
+      { key: 'emotion_beat', label: '情绪落点' }, { key: 'setting_check', label: '设定校验' },
+      { key: 'foreshadow', label: '伏笔标记' },
     ],
     volumes: [
-      { key: 'name', label: '卷名' }, { key: 'he_believes', label: '他以为' }, { key: 'end_bet', label: '卷末赌注' },
+      { key: 'name', label: '卷名' }, { key: 'goal', label: '目标' }, { key: 'core_conflict', label: '核心矛盾' },
+      { key: 'emotion_arc', label: '情绪弧线' }, { key: 'character_arc', label: '人物弧线' },
     ],
   },
 }
@@ -82,9 +96,10 @@ const VIEW: OutlineView = {
 describe('读数转形状：那四种"看不见"一种都不许折叠', () => {
   test('格名与中文名从读数带来，空着的那一格也在', () => {
     const data = toCanvasData(VIEW)
-    assert.deepEqual(data.schema.sequence.cells.map((c) => c.label), ['接', '因', '写', '果', '递'])
+    assert.deepEqual(data.schema.sequence.cells.map((c) => c.label),
+      ['写', '冲突形态', '选择代价', '信息差', '进钩', '出钩', '情绪落点', '设定校验', '伏笔标记'])
     const first = data.sequence[0]!
-    assert.equal(first.cells.cause, '', '空格子被演成了"没有这一格"')
+    assert.equal(first.cells.choice_cost, '', '空格子被演成了"没有这一格"')
     assert.equal(first.cells.happen, '他签了「待核」')
     assert.deepEqual(first.laneIds, ['vol_001'], '归属没从 `in_volumes` 转过来')
   })
@@ -118,8 +133,8 @@ describe('读数转形状：那四种"看不见"一种都不许折叠', () => {
 
 describe('发出去之前核对：列名与动作名都要对上那张表', () => {
   test('逐格换形，不多带一个键', () => {
-    const body = toEntryPatch({ collection: 'events', action: 'update', entry_id: 'ev_001', fields: { cause: '期限到了' } })
-    assert.deepEqual(body, { collection: 'events', action: 'update', entry_id: 'ev_001', fields: { cause: '期限到了' } })
+    const body = toEntryPatch({ collection: 'events', action: 'update', entry_id: 'ev_001', fields: { conflict_shape: '期限到了' } })
+    assert.deepEqual(body, { collection: 'events', action: 'update', entry_id: 'ev_001', fields: { conflict_shape: '期限到了' } })
   })
 
   test('`create` 不带 `entry_id`（编号的家在后端），带 `to_index`', () => {
@@ -233,7 +248,9 @@ describe('反向封条：组件目录里一个项目字面量都不许有', () =
   // 这一族是**大纲本体的名字**。组件叫 `OutlineCanvas` 是可以的（它是"两列 + 泳道"这一块画布），
   // 但它不许认识 `happen` 是哪一格、归属那一格叫什么、采纳态有几种 —— 那些是本项目的事。
   const FORBIDDEN = [
-    'happen', 'new_fact', 'reader_debt', 'he_believes', 'end_bet', 'in_volumes',
+    'happen', 'conflict_shape', 'choice_cost', 'info_gap', 'hook_in', 'hook_out',
+    'emotion_beat', 'setting_check', 'foreshadow',
+    'goal', 'core_conflict', 'emotion_arc', 'character_arc', 'in_volumes',
     'adoption', 'pending', 'approved', 'agent', 'events', 'volumes',
   ]
 

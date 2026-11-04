@@ -37,7 +37,9 @@ CANVAS_ROUTE = "#/outline-canvas"
 
 # 大纲本体的那些名字。它们**只许**出现在项目侧的胶水与插槽里。
 ONTOLOGY = [
-    "happen", "new_fact", "reader_debt", "he_believes", "end_bet", "in_volumes",
+    "happen", "conflict_shape", "choice_cost", "info_gap", "hook_in", "hook_out",
+    "emotion_beat", "setting_check", "foreshadow",
+    "goal", "core_conflict", "emotion_arc", "character_arc", "in_volumes",
     "adoption", "pending", "approved", "events", "volumes",
 ]
 
@@ -46,7 +48,9 @@ ONTOLOGY = [
 # `KeyboardEvent`/`onClick` 那一族词根，后者是这块画布自己的名字（`OutlineCanvas`），
 # 把它们列进来只会造出假红，而假红会把封条磨成噪音（本仓那一族教训）。
 ONTOLOGY_BARE = [
-    "happen", "new_fact", "reader_debt", "he_believes", "end_bet", "in_volumes",
+    "happen", "conflict_shape", "choice_cost", "info_gap", "hook_in", "hook_out",
+    "emotion_beat", "setting_check", "foreshadow",
+    "goal", "core_conflict", "emotion_arc", "character_arc", "in_volumes",
     "adoption", "pending", "approved", "agent", "volume",
 ]
 
@@ -158,7 +162,7 @@ def test_the_glue_layer_is_where_the_ontology_lives():
 
 
 def test_the_canvas_cell_names_come_from_the_backend_projection():
-    """画布**不许自带一份五格名单**，收起时画哪一格也不许它自己挑。
+    """画布**不许自带一份九格名单**，收起时画哪一格也不许它自己挑。
 
     格名与中文名的唯一产地是后端 `outline_view.EVENT_CELLS` / `VOLUME_CELLS`，
     经投影的 `cell_labels` 交给胶水、再由 `CanvasSchema` 注进组件。
@@ -169,7 +173,9 @@ def test_the_canvas_cell_names_come_from_the_backend_projection():
     assert re.findall(r"headline:\s*'(\w+)'", bridge) == ["happen", "name"], (
         "收起时画哪一格必须恰好是那两格，且只在胶水里点名一次"
     )
-    for key in ("hook", "cause", "new_fact", "reader_debt", "he_believes", "end_bet"):
+    for key in ("conflict_shape", "choice_cost", "info_gap", "hook_in", "hook_out",
+                "emotion_beat", "setting_check", "foreshadow",
+                "goal", "core_conflict", "emotion_arc", "character_arc"):
         assert f"'{key}'" not in bridge, f"胶水自己点名的 {key}：那份名单的家在后端投影里"
 
 
@@ -783,4 +789,39 @@ def test_the_blank_canvas_and_the_blank_spot_are_both_actionable():
     assert "if (!dragged) return" in drag, (
         "点与拖之间没了那几步阈值：手抖一次就多一条『挪位置』的撤销，而 ⌘Z 得先撤掉它"
     )
+
+
+def test_a_drag_does_not_paint_the_other_cards_text():
+    """拖一张卡不许把别的卡上的字一起涂蓝（作者的原话："拖事件 4，前 3 个事件内的文字都被选中"）。
+
+    两处各有一道闸，缺一处就会复发：
+    · **样式层**：画布根上关掉默认选区，正文那一格单独放开 ——
+      一起关死，那一格就点不进编辑（改稿与复制都废了）；
+    · **行为层**：`selectstart` 的起点不在正文/输入框上时一律拦下 ——
+      样式会被调用方覆写（那正是这套组件的承诺），而"拖一张、选走三张的字"是行为，不是配色。
+    """
+    css = _canvas_code("styles/outline-canvas.css")
+    root = css.split(".oc-root {")[1].split("\n}")[0]
+    assert "user-select: none" in root, (
+        "画布根上又把默认选区放开了：拖动会顺手把经过的那几张卡的字一起选中"
+    )
+    cell = css.split(".oc-cell-text {")[1].split("\n}")[0]
+    assert "user-select: text" in cell, (
+        "正文那一格跟着根上一起关死了：改稿时连自己的字都选不了（关选区不是删功能）"
+    )
+
+    drag = _canvas_code("hooks/useDragSession.ts")
+    assert "addEventListener('selectstart'" in drag, (
+        "行为层那道闸不见了：换一套主题（或调用方覆写了样式）就复发"
+    )
+    guard = drag.split("const onSelectStart")[1].split("addEventListener('selectstart'")[0]
+    assert "preventDefault()" in guard, "`selectstart` 只监听了、没有拦下：那一笔照样拉出一段选区"
+    assert 'input, textarea, [contenteditable="true"]' in guard, (
+        "那道闸没把正文与输入框放出去：那一格里选字是改稿与复制，拦掉就是删功能"
+    )
+
+    # 指针事件比一帧密得多：移动攒到一帧只落一次，松手前把最后一笔补上（否则落点差一小段）
+    assert "requestAnimationFrame(" in drag, "移动又变成每一笔都改一次状态：高回报率鼠标下会一顿一顿"
+    up = drag.split("const onPointerUp = useCallback(")[1].split("const session = sessionRef.current")[0]
+    assert "flushMove()" in up, "松手前没补最后一帧：落点会差一小段，而那一小段正是松手的那一格"
 

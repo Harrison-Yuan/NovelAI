@@ -42,16 +42,19 @@ from app.services.world_bible.outline_view import read_outline_view
 APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
-#: 作者亲手写的第一条：`hook` 他填过，`cause` 是空格子
+#: 作者亲手写的第一条：`hook_in`（进钩）他填过，agent 不许覆盖它、作者可以
 AUTHOR_EVENT = {
     "id": "ev_001", "in_volumes": ["vol_001"],
-    "hook": "他从档案室拿出来的一张牌", "cause": "期限到了",
-    "happen": "他在签字台上签了「待核」", "new_fact": "他从核证的人变成要被核证的人",
-    "reader_debt": "他手上还留着什么底牌",
+    "happen": "他在签字台上签了「待核」",
+    "conflict_shape": "期限到了",
+    "hook_in": "他从档案室拿出来的一张牌",
+    "hook_out": "他手上还留着什么底牌",
+    "emotion_beat": "他从核证的人变成要被核证的人",
 }
 AUTHOR_VOLUME = {
     "id": "vol_001", "name": "卷一 签字台",
-    "he_believes": "只要程序走完就没人能定他的错", "end_bet": "他得亲手毁掉自己的清白证明",
+    "goal": "他得亲手毁掉自己的清白证明",
+    "core_conflict": "只要程序走完就没人能定他的错",
 }
 
 
@@ -81,18 +84,18 @@ def test_the_author_may_overwrite_what_the_agent_may_not():
     这一条是两面之分的全部理由 —— 作者是他资产里唯一的权威，
     而"只补空格"那条定形是给 agent 的（`fill.py` 顶部三条原话之一）。
     """
-    want = {"hook": "他改成另一句话"}
+    want = {"hook_in": "他改成另一句话"}
 
     refused = apply_entry_edit(_agent_wb(), "outline", "events", "fill",
                                [{"id": "ev_001", **want}])
     assert refused.refused and refused.conflicts, "agent 面居然改得动作者填过的值：那条定形失守了"
-    assert refused.conflicts[0][1] == ["hook"], refused.conflicts
+    assert refused.conflicts[0][1] == ["hook_in"], refused.conflicts
     assert not refused.applied, "拒了却还是 applied=True —— 那份说谎的回执 m-d7 刚治过"
 
     wb = _wb()
     report = apply_outline_edit(wb, "events", "update", entry_id="ev_001", fields=want)
-    assert report.applied and report.written == ["hook"], report.summary()
-    assert wb.outline.events[0].hook == "他改成另一句话"
+    assert report.applied and report.written == ["hook_in"], report.summary()
+    assert wb.outline.events[0].hook_in == "他改成另一句话"
     # 其余各格一个字不许跟着动（画布发的是"改这一格"，不是整份替换）
     assert wb.outline.events[0].happen == AUTHOR_EVENT["happen"]
     assert wb.outline.events[0].in_volumes == ["vol_001"]
@@ -139,7 +142,7 @@ def test_a_deleted_volume_takes_its_label_off_every_event():
     """
     wb = _wb(events=({**AUTHOR_EVENT, "id": "ev_002", "in_volumes": ["vol_001", "vol_002"]},),
              volumes=(AUTHOR_VOLUME,
-                      {"id": "vol_002", "name": "卷二 档案室", "he_believes": "", "end_bet": ""}))
+                      {"id": "vol_002", "name": "卷二 档案室"}))
     report = apply_outline_edit(wb, "volumes", "delete", entry_id="vol_002")
     assert report.unlinked == ["ev_002"], report.summary()
     assert wb.outline.events[0].in_volumes == ["vol_001"]
@@ -168,7 +171,7 @@ def test_a_canvas_coordinate_is_refused_where_a_cell_is_accepted(collection):
     allowed = editable_fields(collection)
     assert "x" not in allowed and "collapsed" not in allowed, "坐标已经变成模型里的格了"
     # 正例：同一格位置、合法格名，写得进去（否则上面那条红的可能是"任何写入都红"）
-    good = "happen" if collection == "events" else "end_bet"
+    good = "happen" if collection == "events" else "goal"
     wb2 = _wb()
     ok = apply_outline_edit(wb2, collection, "update",
                            entry_id="ev_001" if collection == "events" else "vol_001",
@@ -348,14 +351,14 @@ def test_an_entry_edit_lands_on_disk_and_reads_back_one_cell_changed(tmp_path):
                                "volumes": [dict(AUTHOR_VOLUME)]})
     wb = WorldBibleManager.get_instance(root)
     report = apply_outline_edit(wb, "events", "update", entry_id="ev_001",
-                                fields={"cause": "档案被调走的第二天"})
+                                fields={"conflict_shape": "档案被调走的第二天"})
     wb.save_module("outline")
     assert report.applied
 
     view = read_outline_view(root)
     row = next(r for r in view.events if r.id == "ev_001")
     by_key = {key: text for key, _label, text in row.cells}
-    assert by_key["cause"] == "档案被调走的第二天", by_key
+    assert by_key["conflict_shape"] == "档案被调走的第二天", by_key
     assert by_key["happen"] == AUTHOR_EVENT["happen"], "改一格带走别格：整份替换的老病"
     assert not view.unknown_keys, f"落盘长出模型外的键了：{view.unknown_keys}"
 
@@ -371,20 +374,20 @@ def test_a_stale_copy_still_refuses_this_write_path(tmp_path):
     """
     root = _project(tmp_path, {"version": "2.0.0", "events": [dict(AUTHOR_EVENT)], "volumes": []})
     wb = WorldBibleManager.get_instance(root)
-    apply_outline_edit(wb, "events", "update", entry_id="ev_001", fields={"cause": "我要写的"})
+    apply_outline_edit(wb, "events", "update", entry_id="ev_001", fields={"conflict_shape": "我要写的"})
 
     # 有人在作者点这一下之前把盘改了（这里直接落文件模拟那一次写 ——
     # ⚠️ 不能"再取一个实例"来模拟：`get_instance` 按路径缓存，两次拿到的是**同一个对象**，
     # 那样的"陈旧"是假的，这条判据就会空转）。
     disk = root / WB / "outline.json"
     landed = json.loads(disk.read_text(encoding="utf-8"))
-    landed["events"][0]["cause"] = "别人先写了"
+    landed["events"][0]["conflict_shape"] = "别人先写了"
     disk.write_text(json.dumps(landed, ensure_ascii=False), encoding="utf-8")
 
     with pytest.raises(AuthorAssetOutOfDate):
         wb.save_module("outline")
     after = json.loads(disk.read_text(encoding="utf-8"))
-    assert after["events"][0]["cause"] == "别人先写了", "陈旧那份还是盖上去了一次"
+    assert after["events"][0]["conflict_shape"] == "别人先写了", "陈旧那份还是盖上去了一次"
 
 
 def test_the_endpoint_route_saves_through_save_module_and_writes_no_disk_itself():
