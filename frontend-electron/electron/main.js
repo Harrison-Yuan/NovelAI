@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, safeStorage, session, shell, net } = require('electron')
 const path = require('path')
 const BackendManager = require('./backend-manager')
 
@@ -140,6 +140,18 @@ function createMainWindow() {
 
 // 应用准备就绪
 app.whenReady().then(async () => {
+  // 开发期：认证服务的证书已过期（见文件头那段放行）。
+  // `app.on('certificate-error')` 只对 webContents 生效，而主进程的 `net.fetch`
+  // 走 Chromium 网络栈、不吃那一条 —— 所以这里给默认 session 装一个只对认证域名放行的校验
+  // （其他域名 `callback(-3)`，仍走 Chromium 的默认判断）。
+  if (!app.isPackaged) {
+    session.defaultSession.setCertificateVerifyProc((request, callback) => {
+      const host = request.hostname || ''
+      if (host === 'auth.cosvast.com' || host.endsWith('.cosvast.com')) callback(0)
+      else callback(-3)
+    })
+  }
+
   // 开发环境默认不自动启动后端（需要手动启动）
   // 生产环境仍然自动启动后端
   const shouldAutoStartBackend = app.isPackaged || process.env.ENABLE_AUTO_BACKEND === 'true'
@@ -350,26 +362,220 @@ ipcMain.handle('dialog:openDirectory', async (_event, defaultPath) => {
   }
 })
 
-// ==================== 认证令牌安全存储（safeStorage 加密）====================
+// ==================== 认证会话（safeStorage 加密 + 主进程统一刷新）====================
 // refresh token 明文不进 localStorage，由主进程加密持久化到用户数据目录，
 // 渲染进程只能通过 IPC 存取，XSS 无法窃取明文。
+//
+// ⚠️ **刷新只在这里做一次**（全局 single-flight）。曾经是每个渲染进程各刷各的：
+// 编辑台、画布窗口、每个作品窗口各有一个 `isRefreshing`，却共用同一个 refresh token 文件。
+// 两个窗口同时恢复会话时，第一个轮换成功、第二个拿旧令牌被后端判成 reuse detection
+// （整族吊销），而第二个那个 401 还会 `clear()` 掉第一个刚写好的新令牌 ——
+// 表现就是"更新/重开之后所有窗口一起掉登录"。
+//
+// access token 在这里留一份**缓存**：新窗口、页面重载时先复用它，不到临期不轮换。
+// 于是"打开画布窗口"不再等于"再刷一次令牌"，也不会与别的窗口撞车。
+//
+// 认证服务地址：渲染进程那份来自 `VITE_AUTH_API_BASE_URL`（Vite 在构建时内联），
+// 主进程读不到它，所以这里给同一个缺省值，并允许用 `AUTH_API_BASE_URL` 覆盖。
+const AUTH_API_BASE_URL = (process.env.AUTH_API_BASE_URL || 'https://auth.cosvast.com').replace(/\/+$/, '')
+/** 提前多久算"临期"（access token 有效期 60 分钟）。 */
+const ACCESS_TOKEN_MARGIN_MS = 5 * 60 * 1000
 
 const refreshTokenFile = () => path.join(app.getPath('userData'), 'auth', 'refresh_token.bin')
 
+/** 写盘：登录、轮换、退出三处共用（轮换直接走这里，不经过 IPC，免得清掉刚缓存的令牌）。 */
+async function writeRefreshToken(token) {
+  const filePath = refreshTokenFile()
+  await fs.mkdir(path.dirname(filePath), { recursive: true })
+  if (!token) {
+    await fs.writeFile(filePath, Buffer.alloc(0))
+    return
+  }
+  if (safeStorage.isEncryptionAvailable()) {
+    await fs.writeFile(filePath, safeStorage.encryptString(token))
+  } else {
+    // Linux 无 keyring 等场景降级为明文（仍在用户私有目录，优于 localStorage）
+    await fs.writeFile(filePath, Buffer.from(token, 'utf8'))
+  }
+}
+
+/**
+ * 所有写盘排成一条链；读之前先等这条链落完。
+ *
+ * 挡的是一个很窄但真会发生的窗口：刚登录时 `setAuth` 先发起"保存 refresh token"，
+ * 紧接着（同一轮渲染）定时器就可能发起"恢复会话"；如果读跑在写前面，
+ * 读到的会是**上一个账号**的令牌 —— 那不只是掉登录，是串号。
+ */
+let persistInFlight = Promise.resolve()
+
+function queueWrite(token) {
+  const next = persistInFlight.catch(() => {}).then(() => writeRefreshToken(token))
+  persistInFlight = next
+  return next
+}
+
+/**
+ * 登录 / 退出都会 +1。刷新途中若被换代，这一次结果就作废 ——
+ * 否则"退出登录"刚清完盘，一个还在路上的刷新会把新令牌又写回来，下次启动就幽灵登录。
+ */
+let sessionGeneration = 0
+
+/**
+ * 读盘。**三种结果，不是"有/没有"两种**：
+ * · 文件不存在 / 是空的 ⇒ `{ token: null }`（从没登录过）；
+ * · 解不开 ⇒ `{ token: null, reason: 'undecryptable' }`（macOS 上签名或包名变过、
+ *   或上一次是无 keyring 时写的明文）—— 这一种**必须**能和"没登过"分开，
+ *   否则界面上只有一句"请重新登录"，而真正的原因每次更新都会再犯。
+ */
+async function readRefreshToken() {
+  let data
+  try {
+    data = await fs.readFile(refreshTokenFile())
+  } catch (error) {
+    if (error.code === 'ENOENT') return { token: null }
+    return { token: null, reason: 'unreadable', message: error.message }
+  }
+  if (!data || data.length === 0) return { token: null }
+  try {
+    const token = safeStorage.isEncryptionAvailable()
+      ? safeStorage.decryptString(data)
+      : data.toString('utf8')
+    return token ? { token } : { token: null }
+  } catch (error) {
+    return { token: null, reason: 'undecryptable', message: error.message }
+  }
+}
+
+/** 主进程里最近一次刷新拿到的 access token（只在这个进程的内存里，不落盘）。 */
+let sessionCache = { accessToken: null, expiresAt: 0, user: null }
+/** 进行中的那一次刷新：并发来问的窗口共用它（这就是跨窗口的 single-flight）。 */
+let refreshInFlight = null
+
+/** access token 的到期时刻：优先读 JWT 的 `exp`，读不到按 50 分钟算。 */
+function accessTokenExpiry(token) {
+  try {
+    const payload = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'))
+    if (typeof payload.exp === 'number') return payload.exp * 1000
+  } catch {
+    /* 不是标准 JWT：走下面的兜底 */
+  }
+  return Date.now() + 50 * 60 * 1000
+}
+
+/**
+ * 一个最小的 JSON POST。
+ *
+ * 用 Electron 的 `net.fetch` 而不是 Node 的全局 `fetch`/`https.request`：
+ * 它走 Chromium 的网络栈，**系统代理**（Clash/公司代理那类）与证书策略都和渲染进程一致；
+ * Node 那一套默认不认系统代理，会让"开着代理才连得上认证服务"的用户在更新后掉登录。
+ * 开发期的过期证书由上面那条 `setCertificateVerifyProc` 放行。
+ */
+async function postJson(urlString, body) {
+  const response = await net.fetch(urlString, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
+  })
+  const text = await response.text()
+  let json = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {
+    /* 非 JSON：交给调用方按状态码说一句 */
+  }
+  return { status: response.status, json, text }
+}
+
+/** 真去刷一次（不查缓存）。失败也说得出是哪一种失败。 */
+async function performRefresh() {
+  // 先等盘上那一次写落完（见 `queueWrite`），否则可能读到上一个账号的令牌
+  await persistInFlight.catch(() => {})
+  const generation = sessionGeneration
+  const read = await readRefreshToken()
+  if (!read.token) {
+    return { ok: false, reason: read.reason || 'missing', message: read.message }
+  }
+
+  let response
+  try {
+    response = await postJson(`${AUTH_API_BASE_URL}/api/auth/refresh`, { refresh_token: read.token })
+  } catch (error) {
+    return { ok: false, reason: 'network', message: error.message }
+  }
+
+  // 刷新途中有人登录/退出：这一次的结果不属于当前会话，一个字节都不许落地
+  if (generation !== sessionGeneration) {
+    return { ok: false, reason: 'cancelled', message: '会话在刷新途中被重新登录或退出' }
+  }
+
+  const body = response.json || {}
+  if (response.status < 200 || response.status >= 300) {
+    return {
+      ok: false,
+      reason: 'rejected',
+      status: response.status,
+      message: body.detail || body.message || body.error || `刷新失败（HTTP ${response.status}）`,
+    }
+  }
+
+  const data = body.data || body
+  const accessToken = data.access_token
+  if (!accessToken) {
+    return { ok: false, reason: 'malformed', message: '刷新响应里没有 access_token' }
+  }
+
+  // rotation：新 refresh token 必须写回（旧的那一枚在服务端已经作废）
+  if (data.refresh_token) {
+    try {
+      await queueWrite(data.refresh_token)
+    } catch (error) {
+      console.warn('[auth] 新的 refresh token 没写进盘（这一次仍可用，下次启动要重新登录）:', error.message)
+    }
+  }
+
+  sessionCache = {
+    accessToken,
+    expiresAt: accessTokenExpiry(accessToken),
+    user: data.user || null,
+  }
+  return { ok: true, accessToken, user: sessionCache.user }
+}
+
+/**
+ * 恢复/续期：临期才算真刷新，其余情况直接给缓存。
+ * 并发的调用（不管来自几个窗口）共用同一个 promise。
+ *
+ * `force` = 手上这枚 access token 已被服务端拒了（401），缓存救不了，必须真轮换。
+ * 但"正在刷"的时候仍然join 那一次，不许因为 force 而多转一次。
+ */
+async function refreshSession(force = false) {
+  if (!force && sessionCache.accessToken && Date.now() < sessionCache.expiresAt - ACCESS_TOKEN_MARGIN_MS) {
+    return { ok: true, accessToken: sessionCache.accessToken, user: sessionCache.user, cached: true }
+  }
+  if (!refreshInFlight) {
+    refreshInFlight = performRefresh()
+      .then((result) => {
+        if (result.ok) {
+          console.log('[auth] 会话已刷新（主进程统一轮换）')
+        } else {
+          console.warn('[auth] 会话刷新失败:', result.reason, result.status || '', result.message || '')
+        }
+        return result
+      })
+      .finally(() => {
+        refreshInFlight = null
+      })
+  }
+  return refreshInFlight
+}
+
 ipcMain.handle('auth:saveRefreshToken', async (_event, token) => {
   try {
-    const filePath = refreshTokenFile()
-    await fs.mkdir(path.dirname(filePath), { recursive: true })
-    if (!token) {
-      await fs.writeFile(filePath, Buffer.alloc(0))
-      return { success: true }
-    }
-    if (safeStorage.isEncryptionAvailable()) {
-      await fs.writeFile(filePath, safeStorage.encryptString(token))
-    } else {
-      // Linux 无 keyring 等场景降级为明文（仍在用户私有目录，优于 localStorage）
-      await fs.writeFile(filePath, Buffer.from(token, 'utf8'))
-    }
+    sessionGeneration += 1
+    await queueWrite(token)
+    // 登录/换人：旧缓存立刻作废，下一次要按新令牌刷
+    sessionCache = { accessToken: null, expiresAt: 0, user: null }
     return { success: true }
   } catch (error) {
     return { success: false, error: error.message }
@@ -377,26 +583,28 @@ ipcMain.handle('auth:saveRefreshToken', async (_event, token) => {
 })
 
 ipcMain.handle('auth:getRefreshToken', async () => {
-  try {
-    const data = await fs.readFile(refreshTokenFile())
-    if (!data || data.length === 0) return { success: true, token: null }
-    const token = safeStorage.isEncryptionAvailable()
-      ? safeStorage.decryptString(data)
-      : data.toString('utf8')
-    return { success: true, token }
-  } catch (error) {
-    return { success: false, token: null, error: error.message }
+  const read = await readRefreshToken()
+  return {
+    success: !read.reason,
+    token: read.token,
+    reason: read.reason,
+    error: read.message,
   }
 })
 
 ipcMain.handle('auth:clearRefreshToken', async () => {
   try {
-    await fs.writeFile(refreshTokenFile(), Buffer.alloc(0))
+    sessionGeneration += 1
+    await queueWrite(null)
+    sessionCache = { accessToken: null, expiresAt: 0, user: null }
     return { success: true }
   } catch (error) {
     return { success: false, error: error.message }
   }
 })
+
+/** 渲染进程**只**调这一个来拿 access token；它看不到 refresh token 的明文。 */
+ipcMain.handle('auth:refreshSession', async (_event, force) => refreshSession(!!force))
 
 // 打开系统浏览器（设备授权登录用）
 ipcMain.handle('shell:openExternal', async (_event, url) => {

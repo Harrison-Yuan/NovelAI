@@ -16,11 +16,14 @@ export const tokenSecureStore = {
   },
 
   async get(): Promise<string | null> {
-    if (electronAPI?.auth?.getRefreshToken) {
-      const result = await electronAPI.auth.getRefreshToken()
-      return result?.token || null
+    if (!electronAPI?.auth?.getRefreshToken) return null
+    const result = await electronAPI.auth.getRefreshToken()
+    // `success: false` 与"没登过"必须分开：解不开的密文如果静默折成 null，
+    // 界面上就只剩一句"请重新登录"，真正的原因（签名/包名变过）每次更新都会再犯。
+    if (result && result.success === false) {
+      console.warn('[auth] 读刷新令牌失败:', result.reason || result.error || '主进程没给原因')
     }
-    return null
+    return result?.token || null
   },
 
   async clear(): Promise<void> {

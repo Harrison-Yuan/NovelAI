@@ -127,7 +127,8 @@ apiClient.interceptors.response.use(
               ;(originalRequest as any)._retry = true
               try {
                 const { tokenRefreshManager } = await import('@/utils/tokenRefreshManager')
-                const newToken = await tokenRefreshManager.refreshToken()
+                // force：401 说明手上这枚不被服务端认了，主进程的缓存救不了，必须真轮换
+                const newToken = await tokenRefreshManager.refreshToken(true)
                 originalRequest.headers.Authorization = `Bearer ${newToken}`
                 return apiClient.request(originalRequest)
               } catch (refreshError: any) {

@@ -34,9 +34,28 @@ export interface ElectronBridge {
   versions: { node: string; chrome: string; electron: string }
   /** refresh token 由主进程 safeStorage 加密存取，渲染进程拿不到明文 */
   auth: {
-    saveRefreshToken: (token: string | null) => Promise<{ success: boolean }>
-    getRefreshToken: () => Promise<{ success: boolean; token: string | null }>
-    clearRefreshToken: () => Promise<{ success: boolean }>
+    saveRefreshToken: (token: string | null) => Promise<{ success: boolean; error?: string }>
+    getRefreshToken: () => Promise<{
+      success: boolean
+      token: string | null
+      /** 读不出来的原因（`success: false` 时才有）：`unreadable` / `undecryptable`。 */
+      reason?: 'unreadable' | 'undecryptable'
+      error?: string
+    }>
+    clearRefreshToken: () => Promise<{ success: boolean; error?: string }>
+    /**
+     * 刷新会话：**跨窗口 single-flight + 临期才轮换**都由主进程管。
+     * 成功时给 access token（可能来自缓存），失败时 `reason` 说得出是哪一种。
+     */
+    refreshSession: (force?: boolean) => Promise<{
+      ok: boolean
+      accessToken?: string
+      user?: { id: string | number; name?: string; email?: string } | null
+      cached?: boolean
+      reason?: 'missing' | 'unreadable' | 'undecryptable' | 'rejected' | 'network' | 'malformed' | 'cancelled'
+      status?: number
+      message?: string
+    }>
   }
 }
 
