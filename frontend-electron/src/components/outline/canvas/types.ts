@@ -157,6 +157,11 @@ export interface CanvasViewState {
   positions: Record<string, CanvasPoint>
   /** 折叠的节点（收起时只画 `schema` 点名的那一格）。 */
   collapsed: Record<string, boolean>
+  /**
+   * 网格底纹开着没有（默认关）。**纯视觉**：只画格子，不吸附、不改任何落点 ——
+   * 吸附只有对齐那一套（见 `engine/alignGuides.ts`），两套量化规则会互相抢。
+   */
+  grid?: boolean
 }
 
 /** 那一条可撤销的动作（命令模式）。 */

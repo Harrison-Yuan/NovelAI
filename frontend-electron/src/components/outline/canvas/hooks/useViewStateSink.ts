@@ -21,6 +21,7 @@ import type { CanvasViewState } from '../types.ts'
 /** 与外部那一份投影"一样"的判据：三个部分各自比，不比引用。 */
 function sameView(a: CanvasViewState, b: CanvasViewState): boolean {
   if (a.viewport.x !== b.viewport.x || a.viewport.y !== b.viewport.y || a.viewport.scale !== b.viewport.scale) return false
+  if ((a.grid ?? false) !== (b.grid ?? false)) return false
   if (keyCount(a.positions) !== keyCount(b.positions)) return false
   if (keyCount(a.collapsed) !== keyCount(b.collapsed)) return false
   for (const [id, p] of Object.entries(a.positions)) {

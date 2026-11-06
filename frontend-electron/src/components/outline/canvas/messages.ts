@@ -54,6 +54,7 @@ export type CanvasMessageKey =
   | 'toolbar.synced'
   | 'toolbar.fitView'
   | 'toolbar.fitViewTitle'
+  | 'toolbar.gridTitle'
   | 'toolbar.collapseAll'
   | 'toolbar.expandAll'
   | 'toolbar.collapseAllTitle'
@@ -174,6 +175,7 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'toolbar.synced': '已同步',
   'toolbar.fitView': '适应视图',
   'toolbar.fitViewTitle': '把所有内容装进这一屏（只缩小、不放大）',
+  'toolbar.gridTitle': '显示网格底纹（只是参考，不吸附；缩小后会自动变疏）',
   'toolbar.collapseAll': '全部收起',
   'toolbar.expandAll': '全部展开',
   'toolbar.collapseAllTitle': '把每一条横道都收起 / 展开：只省纵向空间，内容一个字节不动',

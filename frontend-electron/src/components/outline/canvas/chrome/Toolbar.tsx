@@ -5,7 +5,7 @@
  * ⚠️ 尤其**不许在这里写"已保存"** —— 那句的家是 `store.notice`。
  * 所有措辞走 `messages`；所有样式走 `styles/outline-canvas.css`。
  */
-import { Maximize2, Plus, Redo2, Scan, Search, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { Grid2x2, Maximize2, Plus, Redo2, Scan, Search, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { t } from '../messages.ts'
@@ -34,6 +34,9 @@ interface ToolbarProps {
   onZoom: (direction: ZoomDirection) => void
   onAutoLayout: () => void
   onFitView: () => void
+  /** 网格底纹开着没有（纯视觉，不吸附）。 */
+  gridOn: boolean
+  onToggleGrid: () => void
   onOpenSearch: () => void
   /** 所有分组是不是都收起着（决定那枚按钮说"全部收起"还是"全部展开"）。 */
   allGroupsCollapsed: boolean
@@ -80,6 +83,15 @@ export function Toolbar(props: ToolbarProps) {
       >
         <Scan className="oc-ic-sm" />
         {t('toolbar.fitView', undefined, messages)}
+      </button>
+      <button
+        type="button"
+        className={props.gridOn ? 'oc-btn oc-btn-icon oc-btn-on' : 'oc-btn oc-btn-icon'}
+        title={t('toolbar.gridTitle', undefined, messages)}
+        aria-pressed={props.gridOn}
+        onClick={props.onToggleGrid}
+      >
+        <Grid2x2 className="oc-ic" />
       </button>
 
       <span className="oc-divider" />
@@ -156,10 +168,18 @@ export function Toolbar(props: ToolbarProps) {
       </button>
 
       <span className="oc-toolbar-right">
-        <span title={t('toolbar.counts', {
-          sequence: counts.events, lane: counts.groups,
-        }, messages)}>
-          {counts.events} {schema.event.unit} · {counts.groups} {schema.group.unit} · {counts.threads} {schema.thread.unit}
+        <span
+          title={t(
+            'toolbar.counts',
+            {
+              sequence: counts.events,
+              lane: counts.groups,
+            },
+            messages
+          )}
+        >
+          {counts.events} {schema.event.unit} · {counts.groups} {schema.group.unit} ·{' '}
+          {counts.threads} {schema.thread.unit}
         </span>
         {props.extra}
         <span aria-live="polite">

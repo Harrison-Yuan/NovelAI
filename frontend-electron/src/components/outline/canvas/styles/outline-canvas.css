@@ -82,6 +82,12 @@
   justify-content: center;
 }
 
+/* 开着的那一枚（网格底纹）：颜色是唯一的"开着"凭据，另配 aria-pressed 给读屏 */
+.oc-btn-on {
+  background: var(--oc-surface-2);
+  color: var(--oc-accent);
+}
+
 .oc-btn-danger:hover {
   color: var(--oc-warning);
 }
@@ -174,6 +180,21 @@
   left: 0;
   top: 0;
   transform-origin: top left;
+}
+
+/*
+ * 网格底纹：**纯视觉**参考，不参与吸附。步长与偏移由 `engine/canvasGrid` 现算
+ * （跟着缩放与平移走）。线只画 1px、透明度很低 —— 4px 一格在 100% 时已经够密，
+ * 再深就是一层灰噪点；缩小之后由那一层换成 16 / 64px 的格子，不会挤成一片。
+ */
+.oc-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--oc-ink-1) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--oc-ink-1) 4%, transparent) 1px, transparent 1px);
 }
 
 /* 框选那一块：屏幕坐标、不套矩阵，所以放在 `.oc-viewport` 里而不是 `.oc-world` 里 */

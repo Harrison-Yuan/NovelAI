@@ -21,7 +21,7 @@ import type { CanvasPoint, CanvasViewState, CanvasViewport } from '../types.ts'
 import { IDENTITY, clampScale } from '../engine/viewportMath.ts'
 
 export function emptyViewState(): CanvasViewState {
-  return { viewport: IDENTITY, positions: {}, collapsed: {} }
+  return { viewport: IDENTITY, positions: {}, collapsed: {}, grid: false }
 }
 
 /**
@@ -35,6 +35,8 @@ export function normalizeViewState(input: unknown, fallback: CanvasViewState = e
     viewport: readViewport(input.viewport, fallback.viewport),
     positions: readPoints(input.positions),
     collapsed: readFlags(input.collapsed),
+    // 只认真正的 boolean：`"yes"` / `1` 这类读数一律回落（否则底纹会"自己开着"）
+    grid: typeof input.grid === 'boolean' ? input.grid : (fallback.grid ?? false),
   }
 }
 

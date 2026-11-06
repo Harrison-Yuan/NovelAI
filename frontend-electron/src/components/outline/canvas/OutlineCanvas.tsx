@@ -20,6 +20,7 @@ import { CanvasStore } from './store/canvasStore.ts'
 import { GAP_X, layoutOutline, NODE_W, ORIGIN_X, ORIGIN_Y, ROW_H } from './engine/canvasLayout.ts'
 import { alignMoves, distributeMoves } from './engine/arrangeNodes.ts'
 import type { AlignMode, DistributeAxis } from './engine/arrangeNodes.ts'
+import { gridStyle } from './engine/canvasGrid.ts'
 import { visibleNodeIds } from './engine/viewportCull.ts'
 import {
   containerTransform,
@@ -492,6 +493,8 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     state.groups.length > 0 && state.groups.every((row) => !!state.view.collapsed[row.id])
   const windowRect = worldWindow(state.view.viewport, measured)
   const isEmpty = !state.events.length && !state.groups.length && !state.threads.length
+  /** 网格底纹：开着且有东西可画时给的 CSS（步长/偏移都从视口现算，见 `engine/canvasGrid`）。 */
+  const grid = state.view.grid ? gridStyle(state.view.viewport) : null
 
   return (
     <div
@@ -531,6 +534,8 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         }}
         onAutoLayout={() => actions.clearAllPositions(state.view.positions)}
         onFitView={fitView}
+        gridOn={!!state.view.grid}
+        onToggleGrid={() => store.setGrid(!state.view.grid)}
         onOpenSearch={openSearch}
         allGroupsCollapsed={allGroupsCollapsed}
         onToggleCollapseAll={actions.toggleAllCollapsed}
@@ -563,6 +568,9 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
           })
         }}
       >
+        {/* 网格底纹：纯视觉（不吸附）。放在世界层**之前**，只在卡片之间的空处露出来 */}
+        {grid && <div className="oc-grid" style={grid} aria-hidden="true" />}
+
         <div
           className={cls('oc-world', classNames?.world)}
           style={{

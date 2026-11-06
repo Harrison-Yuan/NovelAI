@@ -183,6 +183,7 @@ export const OUTLINE_CANVAS_MESSAGES: CanvasMessages = {
   'toolbar.saving': '正在写盘…',
   'toolbar.fitView': '适应视图',
   'toolbar.fitViewTitle': '把整张大纲装进这一屏（⌘2；只缩小、不放大）',
+  'toolbar.gridTitle': '显示 4px 网格底纹（只是参考，不吸附；缩小后自动变疏）',
   'toolbar.collapseAll': '收起所有分组',
   'toolbar.expandAll': '展开所有分组',
   'toolbar.collapseAllTitle': '把每个分组都收起 / 展开：只省纵向空间，大纲内容一个字节不动',

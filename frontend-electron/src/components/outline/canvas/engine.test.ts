@@ -31,6 +31,7 @@ import { connectProblem, newFromProblem, nodeAt, portPoint } from './engine/conn
 import { snapToGuides } from './engine/alignGuides.ts'
 import { alignMoves, distributeMoves } from './engine/arrangeNodes.ts'
 import { miniMapView, miniPoint, viewportCenteredOn, worldAtMini } from './engine/minimap.ts'
+import { GRID_UNIT, gridStep, gridStyle } from './engine/canvasGrid.ts'
 import { visibleNodeIds } from './engine/viewportCull.ts'
 import { searchNodes, stepHit } from './engine/canvasSearch.ts'
 import { focusNodes, stepFocus } from './engine/canvasFocus.ts'
@@ -424,6 +425,34 @@ describe('小地图：画框与跳转用同一份比例', () => {
 
   test('没有卡片时不画（scale = 0）', () => {
     assert.equal(miniMapView([], { width: 176, height: 108 }).scale, 0)
+  })
+})
+
+describe('网格底纹：4px 起，缩小后退档，跟着平移走（不吸附）', () => {
+  test('100% 以上画 4px；每退一档乘 4；太小就不画', () => {
+    assert.equal(GRID_UNIT, 4, '基础格与布局常量同源：500 / 260 / 284 / 548 都要能被它整除')
+    assert.equal(gridStep(1), 4)
+    assert.equal(gridStep(2.5), 4)
+    assert.equal(gridStep(0.75), 16)
+    assert.equal(gridStep(0.5), 16)
+    assert.equal(gridStep(0.3), 64)
+    assert.equal(gridStep(0.2), null, '最小缩放下还画格子 = 一层看不见的噪点')
+  })
+
+  test('屏幕上永远不会挤到 4px 以下（否则就是一层灰噪点）', () => {
+    for (const scale of [2.5, 1, 0.9, 0.5, 0.4, 0.25]) {
+      const step = gridStep(scale)
+      assert.ok(step !== null, `scale=${scale} 这一档没格子`)
+      const screen = step * scale
+      assert.ok(screen >= 4 && screen <= 32, `scale=${scale} 时屏幕上格距 ${screen}px`)
+    }
+  })
+
+  test('平移不会让底纹跟世界脱钩：偏移取模到一个格以内，负平移也对', () => {
+    const style = gridStyle({ x: 10, y: -3, scale: 1 })!
+    assert.equal(style.backgroundSize, '4px 4px')
+    assert.equal(style.backgroundPosition, '2px 1px')
+    assert.equal(gridStyle({ x: 0, y: 0, scale: 0.2 }), null)
   })
 })
 

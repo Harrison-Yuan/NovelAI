@@ -61,6 +61,7 @@ export function saveViewState(
       viewport: view.viewport,
       positions: view.positions,
       collapsed: view.collapsed,
+      grid: !!view.grid,
     }))
   } catch {
     // 见上面那句：可丢的一半，丢了不说

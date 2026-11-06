@@ -69,6 +69,7 @@ export class CanvasStore {
         viewport: viewState?.viewport ?? IDENTITY,
         positions: { ...(viewState?.positions ?? {}) },
         collapsed: { ...(viewState?.collapsed ?? {}) },
+        grid: viewState?.grid ?? false,
       },
       selection: [],
     }
@@ -414,7 +415,18 @@ export class CanvasStore {
       viewport: view.viewport,
       positions: { ...view.positions },
       collapsed: { ...view.collapsed },
+      grid: view.grid ?? false,
     } }
+    this.emit()
+  }
+
+  /**
+   * 网格底纹 = **纯视觉**：与视角同一个待遇 —— 不进撤销栈、不发补丁、不算脏。
+   * 它不参与任何落点判定（吸附只有对齐那一套）。
+   */
+  setGrid(on: boolean): void {
+    if ((this.state.view.grid ?? false) === on) return
+    this.state = { ...this.state, view: { ...this.state.view, grid: on } }
     this.emit()
   }
 

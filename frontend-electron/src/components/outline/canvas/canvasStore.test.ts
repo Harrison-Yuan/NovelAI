@@ -446,6 +446,9 @@ describe('展示层那一半：本地可撤销，一个字节都不发给 onPatc
     assert.equal(normalizeViewState('nonsense', fallback).viewport.x, 0)
     assert.deepEqual(normalizeViewState({ positions: { e: { x: Number.NaN, y: 3 } } }, fallback).positions, {},
       'NaN 坐标收下来 = 整片画布空白而没有任何报错')
+    // 底纹开关只认真正的 boolean：`"yes"` 那种读数收下来 = 网格"自己开着"
+    assert.equal(normalizeViewState({ grid: true }, fallback).grid, true)
+    assert.equal(normalizeViewState({ grid: 'yes' }, fallback).grid, false)
   })
 })
 
