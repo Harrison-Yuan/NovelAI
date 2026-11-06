@@ -216,10 +216,10 @@ class OutlineEvent(AssetModel):
     三样刻意**不存**在模型里的东西，每一件都是付过账的：
     · **不存 `order`**：队列的顺序就是列表的顺序。存了就会有一天"字段说 3、位置在 5"，
       那是 N46 刚在时间线上治过的同一形状（**把投影当事实存**）。
-    · **不存 `title`**：一行不给短标题，身份就是 `id`。给了 `title`，
-      `fill.identity_field` 的顺位（name→title→id）会立刻把身份改成标题 ⇒ 两条事件同名时
-      agent 的 fill 找错条、防撞名误判 —— 作者那本书里「清场夜」「坠舰」真的被用过两次
-      以上（N46 现场），不在这里重犯一遍。
+    · **卡片名存 `label`，不存 `title`**：身份仍然是 `id`（`fill.identity_field` 的顺位是
+      name→title→id，多一个 `title` 就等于把身份改成标题 ⇒ 两条事件同名时 agent 的 fill
+      找错条、防撞名误判 —— 作者那本书里「清场夜」「坠舰」真的被用过两次以上）。
+      `label` 只是一个**显示名**，空着就回落到 `id`，所以它改得动、也不动身份。
     · **不存章号，也不存章节区间**：上一刀撤掉 `◀ 当前位置 / ✓ 已完成` 那对标记，理由是
       章号是**显示顺序的投影**（台账第 10 格 ⬛：无 validator、无消费者核对）。这一刀**没有**
       把它接回来 —— 事件要绑的是章**身份**（`chapter_00042`），而"作者写「第3章」时系统怎么
@@ -227,10 +227,17 @@ class OutlineEvent(AssetModel):
     """
 
     id: str = Field(..., description="这一步的身份，稳定短名（如 ev_003）；agent 建的要作者打标")
-    in_volumes: List[str] = Field(
+    label: str = Field(
+        default="",
+        description="卡片名：作者自己起的短标题（空 = 画布上用 id 当显示名）",
+    )
+    groups: List[str] = Field(
         default_factory=list,
-        description="这一步落在哪些卷的 id 上——**标签式：0 个、1 个或多个都行，不设上限**"
-                    "（作者定形「不限制可能更好」：两卷讲同一件事、插叙跨卷、番外都不算违规）",
+        description="这场戏属于哪几个分组（阶段/卷）——**标签式：0 个、1 个或多个都行**",
+    )
+    threads: List[str] = Field(
+        default_factory=list,
+        description="这场戏落在哪几条线上（人物弧/矛盾/伏笔）——**标签式：0 个、1 个或多个都行**",
     )
     happen: str = Field(..., description="写：这一场戏实际发生什么（一行只有这格必填）")
     conflict_shape: str = Field(default="", description="冲突形态：这一场戏的冲突长什么样")
@@ -248,37 +255,24 @@ class OutlineEvent(AssetModel):
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
-class VolumePlan(AssetModel):
-    """**卷平表的一行**。卷不再装着事件——它只是"这几格账"，事件用标签认领它。
+class Group(AssetModel):
+    """一个**分组**（阶段 / 卷）：作者自定义的命名归类，带一个可选的目标。
 
-    为什么还留着"卷"这一格（作者问过「卷的粒度是否必要，我的初步想法是不要，避免逻辑太复杂」，
-    议过一轮之后的结论）：要掉的不是卷的**语义**，是卷的**容器身份**。卷这一层管的是
-    **方向和拐点**（作者 2026-11-04 定形），落在单条事件上读不出形状：这一卷要达成什么、
-    绕着什么矛盾转、情绪怎么起伏、人物怎么变。所以容器去掉（少一层嵌套、少一套外键、
-    增删一条事件不会牵动别人），语义留着（就是这张表），层级换成**标签**。
+    「第一卷」「高潮部分」「主线」都是分组，作者自己起名 —— 卷只是分组的一种用法。
+    分组**不改变事件的排布**（不是容器、不是泳道），只是贴在节点上的一个色签。
 
-    四格按作者 2026-11-04 点的做（从「卷表先做两格」扩成四格）：
+    相比 v2 的卷，这里刻意**砍掉**了「核心矛盾 / 情绪弧线 / 人物弧线」三格 ——
+    它们本质是「跨节点的轨迹」，v3 里是一等实体 `Thread`（线），不再是分组的格子。
 
-    · `goal` 目标 —— 这一卷要达成什么（方向）。
-    · `core_conflict` 核心矛盾 —— 这一卷绕着什么矛盾转。
-    · `emotion_arc` 情绪弧线 —— 这一卷情绪怎么起伏（拐点）。
-    · `character_arc` 人物弧线 —— 这一卷人物怎么变（拐点）。
+    · `goal` 目标 —— 这一卷/阶段要达成什么（分组层面唯一还留着的"方向"格）。
 
-    ⚠️ **不存切点，也不存章节范围**：某一卷覆盖哪几行事件，由 `OutlineEvent.in_volumes`
-    那串标签现算（该卷的最后一条事件就是它的切点）。把切点再存一份，就会有一天
-    "标签说在第 3—7 行、切点说 1—12 章"两个答案同时在场，而全仓没有一处能判谁对
-    —— 与上面那条 `order` 是同一条纪律。
-
-    ⚠️ 这一格**没有软上限**。作者定形「事件数软上限不要」⇒ 这里不判"什么叫一步"、
-    不判"多少步算拖"。那种判据要回答"什么叫一步"，而那是内容判断，只有作者能给。
+    ⚠️ 分组**没有软上限**，也没有"必须恰好属于一个"的约束 —— 作者定形「不限制可能更好」。
     """
 
-    id: str = Field(..., description="卷的身份（事件的 in_volumes 引它）")
-    name: str = Field(..., description="卷名。这一格的条目身份认它 ⇒ 同名两卷会被防撞名拒下")
-    goal: str = Field(default="", description="目标：这一卷要达成什么（方向）")
-    core_conflict: str = Field(default="", description="核心矛盾：这一卷绕着什么矛盾转")
-    emotion_arc: str = Field(default="", description="情绪弧线：这一卷情绪怎么起伏（拐点）")
-    character_arc: str = Field(default="", description="人物弧线：这一卷人物怎么变（拐点）")
+    id: str = Field(..., description="分组的身份（事件的 groups 引它）")
+    name: str = Field(..., description="分组名。这一格的条目身份认它 ⇒ 同名两个分组会被防撞名拒下")
+    color: Optional[str] = Field(default=None, description="分组的颜色（画布色签；null = 自动分配）")
+    goal: str = Field(default="", description="目标：这一卷/阶段要达成什么（方向）")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
@@ -286,36 +280,82 @@ class VolumePlan(AssetModel):
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
 
+class Thread(AssetModel):
+    """一条**线**：跨节点的变化轨迹（人物弧线 / 剧情弧线 / 情绪弧线 / 核心矛盾 / 伏笔）。
+
+    线的本质是「某样东西随主线推进如何变化」，它**贯穿若干事件**（`OutlineEvent.threads`
+    标签式归属），而**不存自己的顺序** —— 线的先后就是这些事件在主线上的先后。
+
+    人物弧线、核心矛盾、伏笔，区别只是名字和颜色，数据结构一样 —— 这正是一等公民
+    该有的形状：让作者自己命名，语义作者定。
+    """
+
+    id: str = Field(..., description="线的身份（事件的 threads 引它）")
+    name: str = Field(..., description="线名（主角弧线 / 主线矛盾 / 伏笔A / 任何）")
+    color: Optional[str] = Field(default=None, description="线的颜色（画布弧线；null = 自动分配）")
+    # 元数据
+    source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
+    created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
+    updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
+
+
+class Edge(AssetModel):
+    """一条**因果边**：`from_id` 这场戏引出 / 导致了 `to_id` 那场戏。
+
+    允许**分叉**（一场戏多条出边）和**合入**（多场戏指向同一场），但图必须**无环**（DAG）。
+
+    · `main` —— 这条边是不是**主线**（读者读的顺序）。`main: true` 的边整体要构成
+      **单一路径**（每个事件至多一个主线后继 / 前驱），这样主线顺序唯一确定；
+      支线边自由分叉 / 合入。这一条是网文「读者只能按顺序读」的约束落点。
+    """
+
+    id: str = Field(..., description="边的身份，稳定短名（如 e_001）")
+    from_id: str = Field(..., description="起点事件 id（这场戏）")
+    to_id: str = Field(..., description="终点事件 id（被引出的那场戏）")
+    main: bool = Field(default=False, description="是不是主线边（主线边整体构成单一路径）")
+    # 元数据
+    source: DataSource = Field(default=DataSource.USER, description="数据来源")
+    created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
+    updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
+
+
 class Outline(AssetModel):
-    """大纲 = **一条事件队列 + 一张卷的平表**。两样都是列表，没有第三层。
+    """大纲 = **一张因果图（events + edges）+ 分组（groups）+ 线（threads）**。四张列表。
 
-    2026-11-03 换本体。原来那三层 `Volume → Arc → PlotPoint` 连同两个"向后兼容别名"
-    （`Act` / `PlotThread`）整条撤掉，**不做兼容**（作者原话「旧大纲清理丢弃，
-    不做兼容直接使用新版本」）。撤的依据不是"看着旧"，是现跑：
-    · 三层树从来没装过作者真正要记的东西——他那本真书是**扁平 6 卷 + 12 个章行 + 伏笔 11 条**，
-      一层 `arcs` 都没有，于是按三层读它的那段代码渲染出 **0 字符**（N47 的现场）；
-    · `acts` / `plot_threads` 那两个旧结构：`readiness` 不认它们、`iter_adoption_entries`
-      挖不到它们（那两类根本没有 `adoption` 这一格）、REST 里没有任何通路能新建它们
-      ⇒ 零读者、零写入方，留着只是让下一个读码人以为还有第二套形状。
+    2026-11-04 第 3 刀换本体（v3）。v2 是「一条事件队列 + 一张卷平表」，叙事顺序 = 列表顺序、
+    归属 = 卷标签；作者要的是**自由图**（分叉 / 合入 / 树形分支）+ **自定义分组**（不是泳道，
+    卷只是分组的一种）。四层：
+    · `events` 节点 = 一场戏（九格内容不变）；
+    · `edges` 边 = 因果（`from_id` 引出 `to_id`），`main` 边构成**主线单一路径**（读者读的顺序）；
+    · `groups` 分组 = 阶段/卷（作者自定义命名 + 目标），贴色签、不排布；
+    · `threads` 线 = 人物弧/矛盾/伏笔等跨节点的轨迹，顺序 = 主线顺序。
+    设计见 `docs/outline-v3-spec.md`。
 
-    换形之后**读不懂就是读不懂**：旧那份文件（`volumes` 里的行没有 `id`/`name`、顶着一个
-    `he_wants`）现在会在 `_read_partition` 当场判 `AuthorAssetUnreadable` 并指名缺哪几格，
-    不再像上一刀那样"尽力读出能读的"。上一刀那套"任意形状都能读"的认法表随本体一起撤
-    （见 `outline_view.py`）。
+    2026-11-03 第 2 刀换过一次本体：原来三层 `Volume → Arc → PlotPoint` 连同两个别名
+    （`Act` / `PlotThread`）整条撤掉、不做兼容。那次的依据和"读不懂就指名"的纪律
+    仍然成立，只是形状又前进了一版。
+
+    换形之后**读不懂就是读不懂**：对不上 schema 的旧文件会在 `_read_partition` 当场判
+    `AuthorAssetUnreadable` 并指名缺哪几格，不"尽力读出能读的"（见 `outline_view.py`）。
 
     ⚠️ `version` 这一格**没有任何代码读**（现跑：`app/` 里读到 `.version` 的四处全是
     `prompt_registry` 那个同名而无关的类）。留着的唯一理由是它与另外四格资产同构
     （五份 JSON 都有这一格），而"顺手统一五格"不属本刀射程。它不是闸门、不是判据，
     改它不改变任何行为 —— 所以把它当"形状版本"来读的人会被误导，这句话得写在这儿。
     """
-    version: str = Field(default="2.0.0", description="形状记号（无人读，理由见类注释）")
+    version: str = Field(default="3.0.0", description="形状记号（无人读，理由见类注释）")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     updated_by: DataSource = Field(default=DataSource.USER, description="更新者")
 
     events: List[OutlineEvent] = Field(
-        default_factory=list, description="事件队列（**列表顺序就是叙事顺序**）")
-    volumes: List[VolumePlan] = Field(
-        default_factory=list, description="卷的平表（切点式，不装着事件）")
+        default_factory=list, description="事件节点（一场戏；叙事顺序由 edges 的主线边决定，不再是列表顺序）")
+    edges: List[Edge] = Field(
+        default_factory=list, description="因果边（from_id 引出 to_id；main 边构成主线单一路径）")
+    groups: List[Group] = Field(
+        default_factory=list, description="分组（阶段/卷；作者自定义命名 + 目标）")
+    threads: List[Thread] = Field(
+        default_factory=list, description="线（人物弧/矛盾/伏笔等跨节点的轨迹）")
 
 
 # ==================== Character 角色 ====================

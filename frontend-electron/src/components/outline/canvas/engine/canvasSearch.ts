@@ -29,8 +29,9 @@ export interface SearchHit {
 }
 
 export interface SearchInput {
-  sequence: CanvasNodeData[]
-  lane: CanvasNodeData[]
+  events: CanvasNodeData[]
+  groups: CanvasNodeData[]
+  threads: CanvasNodeData[]
   schema: CanvasSchema
   query: string
 }
@@ -50,16 +51,21 @@ export function searchNodes(input: SearchInput): SearchHit[] {
   if (!needle) return []
 
   const out: SearchHit[] = []
-  const sequenceKeys = input.schema.sequence.cells.map((cell) => cell.key)
-  const laneKeys = input.schema.lane.cells.map((cell) => cell.key)
+  const eventKeys = input.schema.event.cells.map((cell) => cell.key)
+  const groupKeys = input.schema.group.cells.map((cell) => cell.key)
+  const threadKeys = input.schema.thread.cells.map((cell) => cell.key)
 
-  for (const row of input.sequence) {
-    const key = firstHit(row, sequenceKeys, input.schema.sequence.headline, needle)
-    if (key) out.push({ id: row.id, column: 'sequence', cellKey: key })
+  for (const row of input.events) {
+    const key = firstHit(row, eventKeys, input.schema.event.headline, needle)
+    if (key) out.push({ id: row.id, column: 'event', cellKey: key })
   }
-  for (const lane of input.lane) {
-    const key = firstHit(lane, laneKeys, input.schema.lane.headline, needle)
-    if (key) out.push({ id: lane.id, column: 'lane', cellKey: key })
+  for (const group of input.groups) {
+    const key = firstHit(group, groupKeys, input.schema.group.headline, needle)
+    if (key) out.push({ id: group.id, column: 'group', cellKey: key })
+  }
+  for (const thread of input.threads) {
+    const key = firstHit(thread, threadKeys, input.schema.thread.headline, needle)
+    if (key) out.push({ id: thread.id, column: 'thread', cellKey: key })
   }
   return out
 }

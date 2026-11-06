@@ -51,12 +51,15 @@ const EMPTY: OutlineView = {
   parse_error: '',
   missing_cells: [],
   events: [],
-  volumes: [],
+  edges: [],
+  groups: [],
+  threads: [],
   unknown_keys: [],
   event_count: 0,
-  volume_count: 0,
+  group_count: 0,
+  thread_count: 0,
   pending_count: 0,
-  cell_labels: { events: [], volumes: [] },
+  cell_labels: { events: [], groups: [], threads: [] },
 }
 
 export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
@@ -88,7 +91,11 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
     load()
   }, [load])
 
-  const nothing = view.event_count === 0 && view.volume_count === 0
+  const nothing =
+    view.event_count === 0 &&
+    view.group_count === 0 &&
+    view.thread_count === 0 &&
+    view.edges.length === 0
 
   return (
     <PanelShell
@@ -101,7 +108,7 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
             variant="ghost"
             onClick={onOpenCanvas}
             className="h-7 px-1.5 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
-            title="在画布上逐条改（横道是一卷，从左到右是叙事顺序；这里仍然只能看）"
+            title="在画布上逐条改（事件 + 因果边 + 分组 + 线；这里仍然只能看）"
           >
             <Waypoints className="w-3.5 h-3.5" />
             画布
@@ -157,18 +164,27 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
         </Line>
       )}
 
-      {!loading && view.parsable && view.volumes.length > 0 && (
-        <Section title={`卷的平表（${view.volume_count} 卷）`}>
-          {view.volumes.map((row) => (
-            <Event key={`v-${row.id}`} row={row} heading={row.label} />
+      {!loading && view.parsable && view.groups.length > 0 && (
+        <Section title={`分组（${view.group_count} 组）`}>
+          {view.groups.map((row) => (
+            <Event key={`g-${row.id}`} row={row} heading={row.label} />
+          ))}
+        </Section>
+      )}
+
+      {!loading && view.parsable && view.threads.length > 0 && (
+        <Section title={`线（${view.thread_count} 条）`}>
+          {view.threads.map((row) => (
+            <Event key={`t-${row.id}`} row={row} heading={row.label} />
           ))}
         </Section>
       )}
 
       {!loading && view.parsable && view.events.length > 0 && (
-        <Section title={`事件队列（${view.event_count} 条 · 列表顺序就是叙事顺序）`}>
+        <Section title={`事件（${view.event_count} 场）`}>
           {view.events.map((row) => (
-            <Event key={`e-${row.id}`} row={row} heading={row.id} />
+            // 标题用投影交的 `label`（作者起的卡片名；空着时后端已回落成 id）
+            <Event key={`e-${row.id}`} row={row} heading={row.label} />
           ))}
         </Section>
       )}
@@ -229,16 +245,21 @@ function Event({ row, heading }: { row: OutlineRowView; heading: string }) {
         {isPendingAdoption(row.adoption) && (
           <span className="sr-only">这一条还没被作者采纳，agent 读不到它</span>
         )}
-        {row.in_volumes.length > 0 && (
+        {row.groups.length > 0 && (
           <span className="text-[11px] text-ink-tertiary shrink-0">
-            落在 {row.in_volumes.join('、')}
+            分组 {row.groups.join('、')}
+          </span>
+        )}
+        {row.threads.length > 0 && (
+          <span className="text-[11px] text-ink-tertiary shrink-0">
+            线 {row.threads.join('、')}
           </span>
         )}
       </p>
-      {row.cells.map((cell) => (
-        // 卷名那一格（`name`）就是这一行的标题 —— 上面已经念过一次，正文里不再重复
-        cell.key === 'name' ? null : <Cell key={cell.key} cell={cell} />
-      ))}
+      {row.cells.map((cell, index) =>
+        // 第一格是**身份格**（事件 = 卡片名、分组 = 分组名），上面已经念过一次，正文里不再重复
+        index === 0 ? null : <Cell key={cell.key} cell={cell} />
+      )}
     </div>
   )
 }
@@ -256,10 +277,14 @@ function Cell({ cell }: { cell: OutlineCell }) {
 function Legend({ labels }: { labels: OutlineView['cell_labels'] }) {
   return (
     <div className="space-y-0.5">
-      {(['volumes', 'events'] as const).map((kind) =>
+      {(['groups', 'threads', 'events'] as const).map((kind) =>
         labels[kind].length ? (
           <p key={kind} className="text-[11px] text-ink-tertiary leading-relaxed">
-            {kind === 'volumes' ? '一卷要定的是：' : '一条事件要定的是：'}
+            {kind === 'groups'
+              ? '一个分组要定的是：'
+              : kind === 'threads'
+                ? '一条线要定的是：'
+                : '一条事件要定的是：'}
             {labels[kind].map((l) => l.label).join(' ／ ')}
           </p>
         ) : null

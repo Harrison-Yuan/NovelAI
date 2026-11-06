@@ -182,7 +182,8 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
         title={barTitle}
         hintTitle={projectPath}
         hint={
-          '横着读是叙事顺序，一横道是一卷；改动逐条落盘，坐标与视角只留在这台机器上。' +
+          '主线从左到右是叙事顺序；事件能分叉、合入，分组与线是标签，不占排布。' +
+          '改动逐条落盘，坐标与视角只留在这台机器上。' +
           '关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。'
         }
         actions={
@@ -235,7 +236,8 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
             defaultViewState={defaultViewState}
             onViewStateChange={sink}
             onRequestClose={() => closeCanvasWindow()}
-            newLaneFields={{ name: '新的一卷' }}
+            newGroupFields={{ name: '新的一组' }}
+            newThreadFields={{ name: '新的一条线' }}
             messages={OUTLINE_CANVAS_MESSAGES}
             renderNodeBadge={(node) => <CanvasNodeBadge node={node} />}
             renderNodeActions={(node, ctx) => <CanvasNodeActions node={node} ctx={ctx} />}

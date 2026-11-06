@@ -9,7 +9,9 @@
  * · `Delete` / `Backspace` = 删掉选中那条
  * · `⌘Z` / `⌘⇧Z`（或 `⌘Y`）= 撤销 / 重做
  * · `⌘F` = 按名字找一条（**打字中也拦得下来**，它不往文本里塞字符）
+ * · `⌘C` / `⌘V` = 复制 / 粘贴选中的那几条（**只有没在打字时**；打字中的复制粘贴归输入框）
  * · `←`/`→`/`↑`/`↓` = 走到相邻那一条（**只有没在打字时**；打字中方向键归那段文字）
+ * · `⌥` + 方向键 = 把选中的那几张**挪一点**（`⇧` 再乘十）—— 吸附对齐之后常要补那几像素
  * · `Esc` = **正在打字**时只退出编辑；**没在打字**时收起这一屏
  * · `⌘0` / `⌘1` / `⌘2` = 回到 100% / 一键整理排版 / 适应视图
  *
@@ -40,8 +42,14 @@ export type CanvasIntent =
    * 走到哪一条由 `engine/canvasFocus.ts` 从布局算，这一层只把键翻成意图。
    */
   | { type: 'focus-step'; direction: 'left' | 'right' | 'up' | 'down' }
+  /** `⌥` + 方向键：把选中的那几张挪一点（世界坐标的像素）。 */
+  | { type: 'nudge'; dx: number; dy: number }
   /** `⌘F` 打开搜索（读数与跳转都在视图层，这里只说"作者想按名字找一条"）。 */
   | { type: 'search' }
+  /** `⌘C` 复制选中的那几条（剪贴板住在视图层；这里只翻意图）。 */
+  | { type: 'copy' }
+  /** `⌘V` 粘贴（同上）。 */
+  | { type: 'paste' }
   /**
    * 收起这一屏。它**不**叫"关闭某个模块"：这一层只说"这屏别占着了"，
    * 收掉之后露出什么、那个开关态住在哪，全在调用方 —— 画布不知道自己被装在哪儿。
@@ -55,6 +63,7 @@ interface KeyEventLike {
   metaKey?: boolean
   ctrlKey?: boolean
   shiftKey?: boolean
+  altKey?: boolean
   /** 焦点在输入框 / contenteditable 里。这一档必须传准，否则整套键位会跟打字抢焦点。 */
   editing?: boolean
 }
@@ -94,10 +103,28 @@ export function intentOf(event: KeyEventLike, ctx: IntentContext): CanvasIntent 
     return null
   }
 
+  // 复制/粘贴放在"打字中"那道闸之后：输入框里的 ⌘C/⌘V 属于那段文字
+  if (mod && event.key.toLowerCase() === 'c') return ctx.selection ? { type: 'copy' } : null
+  if (mod && event.key.toLowerCase() === 'v') return { type: 'paste' }
+
   if (mod && event.key === '0') return { type: 'reset-zoom' }
   if (mod && event.key === '1') return { type: 'auto-layout' }
   if (mod && event.key === '2') return { type: 'fit-view' }
   if (mod && event.key === 'Enter') return { type: 'new-lane' }
+
+  // ⌥ + 方向键 = 微调（⇧ 让一步大十倍）。没选中东西时不翻出意图，那几键留给别人。
+  if (event.altKey && !mod) {
+    const step = event.shiftKey ? 10 : 1
+    const delta: Record<string, { dx: number; dy: number }> = {
+      ArrowLeft: { dx: -step, dy: 0 },
+      ArrowRight: { dx: step, dy: 0 },
+      ArrowUp: { dx: 0, dy: -step },
+      ArrowDown: { dx: 0, dy: step },
+    }
+    const byKey = delta[event.key]
+    // 按着 ⌥ 的方向键**不再**当成"走到相邻那一条"：那是另一个动作，混着用同一组键会互相抢
+    if (byKey) return ctx.selection ? { type: 'nudge', ...byKey } : null
+  }
 
   switch (event.key) {
     case 'Tab':

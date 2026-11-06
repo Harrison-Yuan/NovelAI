@@ -19,11 +19,11 @@
  *   全部留在项目侧，画布不知道也不需要知道。
  */
 
-/** 两列之一的**角色名**（组件内部的稳定叫法，与调用方那两列叫什么无关）。 */
-export type CanvasColumn = 'sequence' | 'lane'
+/** 三类实体的**角色名**（组件内部的稳定叫法，与调用方那三类叫什么无关）。 */
+export type CanvasColumn = 'event' | 'group' | 'thread'
 
-/** 一次可发给调用方的动作。**四个名字是画布的能力清单**，调用方认不认由它自己判。 */
-export type CanvasPatchAction = 'create' | 'update' | 'delete' | 'move'
+/** 一次可发给调用方的动作。**三个名字是画布的能力清单**，调用方认不认由它自己判。 */
+export type CanvasPatchAction = 'create' | 'update' | 'delete'
 
 /** 一格里对作者说话的名字。 */
 export interface CanvasCellSpec {
@@ -41,37 +41,55 @@ export interface CanvasColumnSpec {
   unit: string
   /** 收起时画哪一格。**由调用方点名**：组件不许知道"哪一格是必填的那一格"。 */
   headline: string
+  /**
+   * 哪一格是**卡片名**（画在头部，替代 id 显示）。不声明 = 头部就显示 id。
+   * ⚠️ 它是**显示名**而不是身份：改它不动 `id`，空着就回落到 id。
+   */
+  nameKey?: string
   /** 这一列的格子与中文名；顺序就是画出来的顺序。 */
   cells: CanvasCellSpec[]
-  /** 队列那一条挂在横道上时，那一格在补丁里叫什么（本项目 `in_volumes`）。不声明就**不发**。 */
-  tagField?: string
 }
 
-/** 画布那**两条平列**的形状。只有这两列 —— 组件里没有父子、没有第三种。 */
+/** 画布那**三类实体**的形状：事件卡 + 分组 + 线。组件里没有父子，边是独立的 `edges`。 */
 export interface CanvasSchema {
-  sequence: CanvasColumnSpec
-  lane: CanvasColumnSpec
+  event: CanvasColumnSpec
+  group: CanvasColumnSpec
+  thread: CanvasColumnSpec
 }
 
-/** 画布上的一行 = 盘上的那一条。 */
+/** 一条因果边：`from` 这场戏引出 / 导致了 `to` 那场戏；`main` = 主线（读者读的顺序）。 */
+export interface CanvasEdge {
+  id: string
+  from: string
+  to: string
+  main: boolean
+}
+
+/** 画布上的一行 = 盘上的那一条（事件 / 分组 / 线三用）。 */
 export interface CanvasNodeData {
   /** 条目身份。**编号的家在调用方**：新建时组件不许自己排。 */
   id: string
   /** 键 = `schema` 里声明过的那几个 `key`；值 = 那一份文本（空串就是"还没填"）。 */
   cells: Record<string, string>
-  /** 只有 `sequence` 那列用：它挂在哪些 `lane` 的 id 上 —— 标签式，0 / 1 / N 都行。 */
-  laneIds: string[]
+  /** 只有 `event` 用：属于哪几个分组 —— 标签式，0 / 1 / N 都行。 */
+  groupIds?: string[]
+  /** 只有 `event` 用：落在哪几条线上 —— 标签式，0 / 1 / N 都行。 */
+  threadIds?: string[]
   /** 调用方的私有读数（本项目放 `adoption` / `source`）。组件**不读**，只整片交给插槽。 */
   payload?: Record<string, unknown>
 }
 
-/** 一次读数：两条平列 + 那份形状。 */
+/** 一次读数：一张因果图（事件 + 边）+ 分组 + 线。 */
 export interface CanvasData {
   schema: CanvasSchema
-  /** 队列 —— **数组位置就是顺序**，这里没有一个 `order` 字段。 */
-  sequence: CanvasNodeData[]
-  /** 横道那张平表（本项目 = 卷）。 */
-  lane: CanvasNodeData[]
+  /** 事件节点（一场戏）。叙事顺序由 `edges` 里 `main` 边决定，不是数组顺序。 */
+  events: CanvasNodeData[]
+  /** 因果边（分叉 / 合入 / 主线）。 */
+  edges: CanvasEdge[]
+  /** 分组（阶段/卷；name + goal）。 */
+  groups: CanvasNodeData[]
+  /** 线（人物弧/矛盾/伏笔；name）。 */
+  threads: CanvasNodeData[]
 }
 
 /**
@@ -168,8 +186,10 @@ export interface CanvasCommand {
 
 /** 内容那一半（Store 与命令共用）。 */
 export interface CanvasContentState {
-  sequence: CanvasNodeData[]
-  lane: CanvasNodeData[]
+  events: CanvasNodeData[]
+  edges: CanvasEdge[]
+  groups: CanvasNodeData[]
+  threads: CanvasNodeData[]
 }
 
 /** Store 的全部状态：内容 + 展示层投影 + 选区。 */

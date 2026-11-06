@@ -24,7 +24,6 @@ export type CanvasSlot =
   | 'root'
   | 'viewport'
   | 'world'
-  | 'lane'
   | 'edge'
   | 'node'
   | 'hint'
@@ -61,12 +60,11 @@ export interface OutlineCanvasProps {
    */
   readOnly?: boolean
   /**
-   * 新建一条横道时**预填**的那几格（本项目 = 横道那个占位名字）。
-   *
-   * ⚠️ 组件自己**不编内容**：没有这一格就留空。预填上一条的几格那种"贴心"是在用户的数据里
-   * 造他没说过的一句话，而抄错了没人会发现。
+   * 新建一个分组 / 一条线时**预填**的那几格（本项目 = 分组 / 线的占位名字）。
+   * ⚠️ 组件自己**不编内容**：没有这一格就留空。
    */
-  newLaneFields?: Record<string, string>
+  newGroupFields?: Record<string, string>
+  newThreadFields?: Record<string, string>
   /** 那块可聚焦画布的无障碍名字（默认取 `messages['canvas.aria']`）。 */
   ariaLabel?: string
 
@@ -84,7 +82,7 @@ export interface OutlineCanvasProps {
   /** 节点卡底部那一行状态话。 */
   renderNodeStatus?: (node: CanvasNodeData) => ReactNode
   /** 工具条右侧的额外读数：本项目在这里放「N 条待批」。 */
-  renderToolbarExtra?: (rows: { sequence: CanvasNodeData[]; lane: CanvasNodeData[] }) => ReactNode
+  renderToolbarExtra?: (rows: { events: CanvasNodeData[]; groups: CanvasNodeData[]; threads: CanvasNodeData[] }) => ReactNode
   /** 内容区上方那块调用方的说明：本项目在这里说那三句真话（没这份文件 / 读不出来 / 没格子放）。 */
   renderHeader?: () => ReactNode
 }

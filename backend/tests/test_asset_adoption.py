@@ -58,7 +58,8 @@ from app.services.world_bible.models import (
     Outline,
     OutlineEvent,
     PowerSystem,
-    VolumePlan,
+    Group,
+    Thread,
     find_adoption_entry,
     is_adopted,
     iter_adoption_entries,
@@ -70,14 +71,13 @@ APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 SESSION = "sess_adoption"
 
-#: 九个带采纳态的条目类（`models.py` 里点名要圈住的那些）。
-#: ⚠️ 2026-11-03 第 2 刀换本体：这里原来是十类，其中 `Arc` / `PlotPoint`（三层树的下两层）
-#: 随那三层一起撤了，换上来 `OutlineEvent` / `VolumePlan`（事件队列与卷的平表）。
-#: 数目从十变成九是**巧合**，不是守恒 —— 真正守恒的是这条判据的下半截：
+#: 十个带采纳态的条目类（`models.py` 里点名要圈住的那些）。
+#: ⚠️ 2026-11-04 第 3 刀换本体：`VolumePlan` 换成 `Group`，并新增 `Thread`
+#: （`Edge` 不带这一格）。真正守恒的是这条判据的下半截：
 #: "模型里声明这一格的地方有几处，这张表就得列几类"（多一类少一类都当场红）。
 ENTRY_CLASSES = (
     Character, Concept, Conflict, Foreshadowing, Location,
-    Organization, OutlineEvent, PowerSystem, VolumePlan,
+    Organization, OutlineEvent, PowerSystem, Group, Thread,
 )
 
 #: 常驻段里那句申报的样子（产地是 `_pending_note`，这里只核对它念出来是什么）
@@ -201,17 +201,18 @@ def test_the_containers_are_not_entries():
     """容器模型（`Characters` 那一层）没有这一格 —— 遍历不许把外壳算成一条。
 
     算进去的话，"另有 N 条待打标"会把五份文件本身数成五条建议。
-    反过来，**列表里那一条条必须被挖出来**：大纲现在是两条平列（事件队列 + 卷的平表），
-    第 2 刀之前它是三层树，遍历靠的是递归下钻；换成平列之后这一条仍然必须成立，
-    否则"两条列表"里少认一条，面板与防线就各算各的数。
+    反过来，**列表里那一条条必须被挖出来**：大纲现在是三张带采纳态的平列
+    （事件 + 分组 + 线），第 2 刀之前它是三层树，遍历靠的是递归下钻；换成平列之后
+    这一条仍然必须成立，否则"三张列表"里少认一条，面板与防线就各算各的数。
     """
     for cls in (Characters, Outline):
         assert ADOPTION_FIELD not in cls.model_fields, cls.__name__
     flat = Outline(events=[OutlineEvent(id="ev_1", happen="一点"),
                            OutlineEvent(id="ev_2", happen="二点")],
-                   volumes=[VolumePlan(id="v1", name="一卷")])
+                   groups=[Group(id="g1", name="一组")],
+                   threads=[Thread(id="t1", name="一线")])
     ids = [getattr(node, "id", None) for node in iter_adoption_entries(flat)]
-    assert ids == ["ev_1", "ev_2", "v1"], f"两条列表没都被挖出来（或外壳混进来了）：{ids}"
+    assert ids == ["ev_1", "ev_2", "g1", "t1"], f"带采纳态的列表没都被挖出来（或外壳混进来了）：{ids}"
 
 
 def test_a_field_we_never_recorded_is_not_a_refusal():
@@ -428,12 +429,12 @@ def test_a_brand_new_outline_volume_must_declare_itself_pending():
     这条同时是 `test_asset_baseline.py::AGENT_DOC` 为什么长那样（带 pending）的凭据：
     那族测的是基线可复原，payload 合规之后测的仍然是那件事。
     """
-    author = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}
-    reset_silent = {"volumes": [{"id": "v1", "name": "AI 重设的一卷"},
-                                {"id": "v2", "name": "AI 重设的二卷"}]}
-    reset_declared = {"volumes": [{"id": "v1", "name": "AI 重设的一卷"},
-                                  {"id": "v2", "name": "AI 重设的二卷",
-                                   ADOPTION_FIELD: "pending"}]}
+    author = {"groups": [{"id": "v1", "name": "作者攒了三年的卷"}]}
+    reset_silent = {"groups": [{"id": "v1", "name": "AI 重设的一卷"},
+                               {"id": "v2", "name": "AI 重设的二卷"}]}
+    reset_declared = {"groups": [{"id": "v1", "name": "AI 重设的一卷"},
+                                 {"id": "v2", "name": "AI 重设的二卷",
+                                  ADOPTION_FIELD: "pending"}]}
     target = Path("/book") / f"{WB}/outline.json"
     for doc in (author, reset_silent, reset_declared):
         _buckets(Outline, _dump(doc))          # 三份都读得出来，放行与拦下才各有所指
@@ -447,7 +448,7 @@ def test_a_new_event_row_is_an_entry_not_a_shell():
     """平表换掉三层树之后，**新增的那一条是事件行**：它带这一格 ⇒ 必须进堆。
 
     这一条是上一条的另一半，也是本刀新立的：`iter_adoption_entries` 走的是模型字段，
-    而大纲的两个列表新换了名字（`events` / `volumes`）。名字换了而这里没跟着换的话，
+    而大纲的三个列表新换了名字（`events` / `groups` / `threads`）。名字换了而这里没跟着换的话，
     表现是"agent 新建一条事件、防线看不见它"—— 一句假绿，没有任何别处会红。
     """
     author = {"events": [{"id": "ev_1", "happen": "作者写的那一步"}]}
@@ -486,14 +487,14 @@ def test_sub_objects_with_an_id_are_not_entries(work):
     assert adoption_flip_reason(work, work / f"{WB}/characters.json",
                                 _dump(old), _dump(new)) is None
 
-    with_volume = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"},
-                               {"id": "v9", "name": "AI 新加的一卷"}]}
-    _, _, untracked_added = _buckets(Outline, _dump(with_volume))
+    with_group = {"groups": [{"id": "v1", "name": "作者攒了三年的卷"},
+                             {"id": "v9", "name": "AI 新加的一卷"}]}
+    _, _, untracked_added = _buckets(Outline, _dump(with_group))
     assert untracked_added == {"v1", "v9"}, (
         f"真条目没进堆，上面那条放行也是假的：{untracked_added}")
     assert adoption_flip_reason(work, work / f"{WB}/outline.json",
-                                _dump({"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}),
-                                _dump(with_volume)) is not None
+                                _dump({"groups": [{"id": "v1", "name": "作者攒了三年的卷"}]}),
+                                _dump(with_group)) is not None
 
 
 def test_write_file_cannot_promote_its_own_suggestion(work):

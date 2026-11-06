@@ -51,8 +51,8 @@ from app.tools.atomic.json_edit_tool import _json_edit_fn
 APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
-#: 作者原本那一版大纲（`VolumePlan` 只要 id + name 就能解析）
-AUTHOR_DOC = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}
+#: 作者原本那一版大纲（`Group` 只要 id + name 就能解析）
+AUTHOR_DOC = {"groups": [{"id": "v1", "name": "作者攒了三年的卷"}]}
 #: AI 重设的那一版 —— 故意与上一份长度不同，指纹（size + mtime_ns）必然变
 #: ⚠️ 新长出来的那一卷带 `"adoption": "pending"`（2026-10-30 刀 2）：agent 经通用写盘口
 #: **新建**的条目如果不自带待批标记，就当场变成"它自己读得到、看起来却像作者已定"的东西，
@@ -61,7 +61,7 @@ AUTHOR_DOC = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}
 #: （2026-11-03 第 2 刀：卷那一格的身份字段从 `title` 换成 `name`，两份夹具跟着换名，
 #: 判据量的那件事一个字没改。）
 AGENT_DOC = {
-    "volumes": [
+    "groups": [
         {"id": "v1", "name": "AI 重设的一卷"},
         {"id": "v2", "name": "AI 重设的二卷", "adoption": "pending"},
     ]
@@ -73,7 +73,7 @@ def _dump(doc):
 
 
 def _titles(text):
-    return [v["name"] for v in json.loads(text).get("volumes", [])]
+    return [v["name"] for v in json.loads(text).get("groups", [])]
 
 
 # ═══════════════════════ J：判据（射程） ═══════════════════════
@@ -197,8 +197,8 @@ def test_json_edit_leaves_the_author_version_behind(work):
         _json_edit_fn(
             operation="set",
             file_path=f"{WB}/outline.json",
-            json_path="$.volumes",
-            value=json.dumps(AGENT_DOC["volumes"], ensure_ascii=False),
+            json_path="$.groups",
+            value=json.dumps(AGENT_DOC["groups"], ensure_ascii=False),
         )
     )
     assert result.success, result.error
@@ -256,7 +256,7 @@ def test_retention_keeps_the_newest_even_when_its_content_is_old(tmp_path):
     source = storage.wb_dir / "outline.json"
     names = []
     for i in range(11):
-        source.write_text(_dump({"volumes": [{"id": "v1", "name": f"第{i}卷"}]}), "utf-8")
+        source.write_text(_dump({"groups": [{"id": "v1", "name": f"第{i}卷"}]}), "utf-8")
         names.append(storage.baseline_before_overwrite("outline", origin=ORIGIN_AGENT_WRITE))
     long_ago = 1_000_000_000
     os.utime(source, (long_ago, long_ago))
@@ -350,7 +350,7 @@ def test_json_edit_aborts_too(work, no_room):
         _json_edit_fn(
             operation="set",
             file_path=f"{WB}/outline.json",
-            json_path="$.volumes[0].name",
+            json_path="$.groups[0].name",
             value='"被盖掉的卷"',
         )
     )
@@ -447,10 +447,10 @@ def test_a_direct_write_by_the_agent_is_visible_on_next_read(work):
     _author_outline(work)
     bible = WorldBibleManager.get_instance(work)
     assert isinstance(bible.outline, Outline)
-    assert [v.name for v in bible.outline.volumes] == ["作者攒了三年的卷"]
+    assert [v.name for v in bible.outline.groups] == ["作者攒了三年的卷"]
 
     asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC)))
-    assert [v.name for v in bible.outline.volumes] == ["AI 重设的一卷", "AI 重设的二卷"], \
+    assert [v.name for v in bible.outline.groups] == ["AI 重设的一卷", "AI 重设的二卷"], \
         "缓存把 agent 的成果挡住了"
 
 
@@ -483,14 +483,14 @@ def test_a_normal_save_is_never_flagged_as_stale(work):
     一次成功的保存必须把它刚写出去的那一版登记成来源 —— 否则紧接着的第二次保存
     会拿着旧指纹与自己刚写的新内容相比，自己跟自己冲突。
     """
-    from app.services.world_bible.models import VolumePlan
+    from app.services.world_bible.models import Group
 
     _author_outline(work)
     bible = WorldBibleManager.get_instance(work)
-    bible.outline.volumes.append(VolumePlan(id="v9", name="作者新加的一卷"))
+    bible.outline.groups.append(Group(id="v9", name="作者新加的一卷"))
     bible.save_module("outline")               # 作者版 → 作者版 + 一卷
     bible.save_module("outline")               # 紧接第二次：不许自冲突
-    titles = [v.name for v in WorldBibleManager.get_instance(work).outline.volumes]
+    titles = [v.name for v in WorldBibleManager.get_instance(work).outline.groups]
     assert titles == ["作者攒了三年的卷", "作者新加的一卷"], titles
 
 
@@ -851,7 +851,7 @@ def test_a_manuscript_and_a_json_never_share_a_baseline_name(work):
     assert [p.name for p in md_ones] == [p.name for p in md_ones if p.name.startswith("story_outline_")]
     assert len(json_ones) == 1 and len(md_ones) == 1, (json_ones, md_ones)
     # 各自的来源文件对得上：读错一份就等于替作者把另一份当成改前版本
-    assert json.loads(json_ones[0].read_text("utf-8"))["volumes"][0]["name"] == "作者攒了三年的卷"
+    assert json.loads(json_ones[0].read_text("utf-8"))["groups"][0]["name"] == "作者攒了三年的卷"
     assert md_ones[0].read_text("utf-8") == AUTHOR_MD
 
 

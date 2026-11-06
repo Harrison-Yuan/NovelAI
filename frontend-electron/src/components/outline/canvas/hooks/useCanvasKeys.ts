@@ -42,11 +42,16 @@ interface CanvasKeysArgs {
   editingRef: { current: boolean }
   /** 方向键逐条走 + 到位之后滚到可见。 */
   navigate: CanvasNavigate
-  /** 那三枚鼠标入口与键盘共用的**同一只**新建/删除回调。 */
-  onCreateSequence: (afterId: string | null) => void
-  onCreateLane: () => void
+  /** 那几枚鼠标入口与键盘共用的**同一只**新建回调。 */
+  onAddEvent: () => void
+  onAddGroup: () => void
   /** 删**当前选区**（一条或一批）：键盘不该自己再判"选中了几条"（那会多出第二份规矩）。 */
   onDelete: () => void
+  /** 复制 / 粘贴：剪贴板住在视图层，这里只调回调。没接 ⇒ 不吞那个键。 */
+  onCopy?: () => void
+  onPaste?: () => void
+  /** `⌥` + 方向键：把选中的那几张挪一点。没接 ⇒ 不吞那几键。 */
+  onNudge?: (dx: number, dy: number) => void
   /** 没接 ⇒ `⌘F` 不吞事件（与 `onRequestClose` 同一个理由）。 */
   onOpenSearch?: () => void
   /** 没接 ⇒ `⌘2` 不吞事件（同上：不接管一个做不到的动作）。 */
@@ -55,8 +60,10 @@ interface CanvasKeysArgs {
 }
 
 export function useCanvasKeys(args: CanvasKeysArgs) {
-  const { store, actions, write, editingRef, navigate, onCreateSequence, onCreateLane, onDelete, onOpenSearch, onFitView, onRequestClose } =
-    args
+  const {
+    store, actions, write, editingRef, navigate, onAddEvent, onAddGroup, onDelete, onCopy, onPaste,
+    onNudge, onOpenSearch, onFitView, onRequestClose,
+  } = args
 
   return useCallback(
     (event: React.KeyboardEvent) => {
@@ -70,6 +77,7 @@ export function useCanvasKeys(args: CanvasKeysArgs) {
           metaKey: event.metaKey,
           ctrlKey: event.ctrlKey,
           shiftKey: event.shiftKey,
+          altKey: event.altKey,
           editing: editingRef.current || isTypingTarget(target),
         },
         { selection: primary }
@@ -79,23 +87,35 @@ export function useCanvasKeys(args: CanvasKeysArgs) {
       if (intent.type === 'close' && !onRequestClose) return
       if (intent.type === 'search' && !onOpenSearch) return
       if (intent.type === 'fit-view' && !onFitView) return
+      if (intent.type === 'copy' && !onCopy) return
+      if (intent.type === 'paste' && !onPaste) return
+      if (intent.type === 'nudge' && !onNudge) return
       // 翻得出意图才吞事件；翻不出（打字中的那一大片）一律留给浏览器 —— 输入法与 Tab 的命门
       event.preventDefault()
       switch (intent.type) {
         case 'append-after':
-          onCreateSequence(primary)
+          onAddEvent()
           break
         case 'append-end':
-          onCreateSequence(null)
+          onAddEvent()
           break
         case 'new-lane':
-          onCreateLane()
+          onAddGroup()
           break
         case 'delete':
           onDelete()
           break
+        case 'copy':
+          onCopy?.()
+          break
+        case 'paste':
+          onPaste?.()
+          break
         case 'focus-step':
           navigate.focusStep(intent.direction)
+          break
+        case 'nudge':
+          onNudge?.(intent.dx, intent.dy)
           break
         case 'undo':
           void store.undo(write)
@@ -122,6 +142,9 @@ export function useCanvasKeys(args: CanvasKeysArgs) {
           break
       }
     },
-    [store, actions, write, editingRef, navigate, onCreateSequence, onCreateLane, onDelete, onOpenSearch, onFitView, onRequestClose]
+    [
+      store, actions, write, editingRef, navigate, onAddEvent, onAddGroup, onDelete, onCopy, onPaste,
+      onNudge, onOpenSearch, onFitView, onRequestClose,
+    ]
   )
 }

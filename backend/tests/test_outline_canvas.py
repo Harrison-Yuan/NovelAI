@@ -40,7 +40,7 @@ ONTOLOGY = [
     "happen", "conflict_shape", "choice_cost", "info_gap", "hook_in", "hook_out",
     "emotion_beat", "setting_check", "foreshadow",
     "goal", "core_conflict", "emotion_arc", "character_arc", "in_volumes",
-    "adoption", "pending", "approved", "events", "volumes",
+    "adoption", "pending", "approved", "volumes",
 ]
 
 # 再窄一档：这些词**裸着出现**也算认识本体（`node.adoption` 这种属性读法不带引号，
@@ -96,10 +96,10 @@ def test_the_canvas_dispatches_exactly_the_actions_the_backend_recognises():
     """画布发出去的动作名必须**逐个**在后端 `ENTRY_ACTIONS` 里，且一个不多一个不少。
 
     这张表两边各抄一遍的坏形状很具体：前端多一个 `'rename'`，后端 400，
-    而作者看到的是一句"操作失败"；前端少一个 `'move'`，盘上顺序与画布顺序从此两个答案。
+    而作者看到的是一句"操作失败"；前端少一个 `'delete'`，画布上删掉的那一条就再也落不了盘。
 
-    ⚠️ 组件化之后这条边**换了产地**：那四个动作名仍住在组件里（那是它的能力清单），
-    而"哪两列"的名字搬到了胶水 `outlineCanvasBridge.ts` —— 所以列名在这里核对的是**那一头**。
+    ⚠️ 组件化之后这条边**换了产地**：那三个动作名仍住在组件里（那是它的能力清单），
+    而"哪几列"的名字搬到了胶水 `outlineCanvasBridge.ts` —— 所以列名在这里核对的是**那一头**。
     """
     sent = set(re.findall(r"action:\s*'(\w+)'", _canvas_code("store/canvasCommands.ts")))
     assert sent == set(ENTRY_ACTIONS), (
@@ -107,12 +107,14 @@ def test_the_canvas_dispatches_exactly_the_actions_the_backend_recognises():
     )
 
     bridge = _read(OUTLINE / "outlineCanvasBridge.ts")
-    named = set(re.findall(r"'(events|volumes|arcs|plot_points|parts|top_rows)'", bridge))
-    assert named >= {"events", "volumes"}, f"两列里有一列没人点名了：{sorted(named)}"
-    # 第三列（`arcs`/`plot_points` 那种层级残留）一出现就该红 —— 它不是"多了一个可选值"，
-    # 是那个已经撤掉的第三层又从前端长回来。
-    extra = named - {"events", "volumes"}
-    assert not extra, f"胶水点出了第三列的名字：{sorted(extra)}"
+    named = set(re.findall(r"'(events|edges|groups|threads|volumes|arcs|plot_points|parts|top_rows)'", bridge))
+    assert named >= {"events", "edges", "groups", "threads"}, (
+        f"四格里有一格没人点名了：{sorted(named)}"
+    )
+    # 旧形状的残留（`volumes`/`arcs`/`plot_points` 那种）一出现就该红 —— 它不是"多了一个可选值"，
+    # 是那个已经撤掉的形状又从前端长回来。
+    extra = named - {"events", "edges", "groups", "threads"}
+    assert not extra, f"胶水点出了大纲没有的格：{sorted(extra)}"
 
 
 # ═════════════ ② 组件不认识本体：双向钉 ═════════════
@@ -121,7 +123,7 @@ def test_the_canvas_dispatches_exactly_the_actions_the_backend_recognises():
 def test_the_canvas_directory_does_not_know_the_ontology():
     """`canvas/` 里（含它的化身测试）一个本体字面量都不许有。
 
-    组件只认两个角色名（`sequence` / `lane`）、一份 `CanvasSchema`、一条 `WritePatch`。
+    组件只认三个角色名（`event` / `group` / `thread`）、一份 `CanvasSchema`、一条 `WritePatch`。
     `happen` 是哪一格、归属那一格在补丁里叫什么、采纳态有几种 —— 那些全是胶水的事。
     这不是"整洁"问题：那些词一进来，这块画布就只能给这个工程用，
     而作者要的开源与"功能要和项目解耦"当场落空。
@@ -149,7 +151,7 @@ def test_the_glue_layer_is_where_the_ontology_lives():
     **逐只文件**点名它必须说出哪几个词，说少一个就是那条边没人接了。
     """
     must_name = {
-        "outlineCanvasBridge.ts": ["happen", "name", "in_volumes", "events", "volumes", "adoption", "source"],
+        "outlineCanvasBridge.ts": ["happen", "name", "groups", "threads", "edges", "events", "adoption", "source"],
         "OutlineCanvasAdoption.tsx": ["adoption", "outline"],
         "canvasViewStorage.ts": ["outline-canvas"],
     }
@@ -164,14 +166,14 @@ def test_the_glue_layer_is_where_the_ontology_lives():
 def test_the_canvas_cell_names_come_from_the_backend_projection():
     """画布**不许自带一份九格名单**，收起时画哪一格也不许它自己挑。
 
-    格名与中文名的唯一产地是后端 `outline_view.EVENT_CELLS` / `VOLUME_CELLS`，
+    格名与中文名的唯一产地是后端 `outline_view.EVENT_CELLS` / `GROUP_CELLS` / `THREAD_NAME_CELL`，
     经投影的 `cell_labels` 交给胶水、再由 `CanvasSchema` 注进组件。
     ⚠️ `headline` 那一处是**版面选择**而不是内容判断（事件收起时画唯一必填那格、
-    卷画它的名字），版面选择也是判断，所以点名钉住：只许这一处、各一次。
+    分组/线画它们的名字），版面选择也是判断，所以点名钉住：只许这一处、各一次。
     """
     bridge = _read(OUTLINE / "outlineCanvasBridge.ts")
-    assert re.findall(r"headline:\s*'(\w+)'", bridge) == ["happen", "name"], (
-        "收起时画哪一格必须恰好是那两格，且只在胶水里点名一次"
+    assert re.findall(r"headline:\s*'(\w+)'", bridge) == ["happen", "name", "name"], (
+        "收起时画哪一格必须恰好是那三格，且只在胶水里点名一次"
     )
     for key in ("conflict_shape", "choice_cost", "info_gap", "hook_in", "hook_out",
                 "emotion_beat", "setting_check", "foreshadow",
@@ -598,39 +600,54 @@ def test_every_editing_action_has_a_mouse_entry_and_exactly_one_home():
     而他只会怀疑画布坏了。所以这里同时钉"入口齐了"与"通路只有一条"。
     """
     toolbar = _canvas_code("chrome/Toolbar.tsx")
-    assert re.search(r"onClick=\{props\.onAddSequence\}", toolbar), "工具条那枚『新建一条』没接线"
+    assert re.search(r"onClick=\{props\.onAddEvent\}", toolbar), "工具条那枚『新建事件』没接线"
+    assert re.search(r"onClick=\{props\.onAddGroup\}", toolbar), "工具条那枚『新建分组』没接线"
+    assert re.search(r"onClick=\{props\.onAddThread\}", toolbar), "工具条那枚『新建线』没接线"
     assert re.search(r"onClick=\{props\.onOpenSearch\}", toolbar), "工具条那枚『按内容找』没接线"
 
     canvas = _canvas_code("OutlineCanvas.tsx")
-    # 四处起因（工具条、卡片上的 ＋、空画布起点、双击空白）都汇到 `createSequence`
-    assert canvas.count("createSequence(") >= 4, f"鼠标入口少了：现在只有 {canvas.count('createSequence(')} 处调它"
-    # 而它里面**只许**调一次那只 action —— 第二处就是第二个家
-    assert canvas.count("actions.appendSequence(") == 1, "新建队列那一条有了第二处实现：滚与不滚会分成两种结果"
-    assert canvas.count("actions.addLane(") == 1, "新建横道同上"
+    # 新建事件有**三只**回调（工具条/键盘/空态一处、右键一处、连线松在空白一处），
+    # 但"滚过去 + 直接进那一格"这一对动作每处都必须有 —— 最坏的形状是其中一处只 `select()` 不滚。
+    # 其余三类新建各只有一只实现。
+    assert canvas.count("actions.appendEvent(") == 3, "新建事件的入口数变了：请同步下面那两条『滚 + 进编辑』的判据"
+    assert canvas.count("actions.addGroup(") == 1, "新建分组同上"
+    assert canvas.count("actions.addThread(") == 1, "新建线同上"
     assert canvas.count("actions.removeOne(") == 1, "删某一条同上"
+    # 连线：端口接线 + 两种落地（连到卡上 / 空白新建后再连）
+    assert canvas.count("actions.addEdge(") == 2, "连线落地的那两处变了（连到卡上、空白新建后连）"
+    assert "connect.start(node.id" in canvas, "卡片端口没接到连线的会话上"
+    assert re.search(r"onSelectEdge=\{selectEdge\}", canvas), "边没接『可选中』：点不着就删不掉"
+    for header, next_header in (
+        ("const createEvent = useCallback(", "const createEventAt"),
+        ("const createEventAt = useCallback(", "const createGroup"),
+    ):
+        chunk = canvas.split(header)[1].split(next_header)[0]
+        assert "navigate.goTo(id, data.schema.event.headline)" in chunk, (
+            f"{header.split(' = ')[0]} 建完那条没交回作者眼前（滚 + 进『写』那一格）"
+        )
     # 只许**这一只**文件造节点（`canvasCommands` 里那只 `createNode` 由 action 用，视图层不许直接碰）
     for forbidden in ("createNode(", "deleteNode("):
         assert forbidden not in canvas, f"根组件绕过 action 直接造命令：{forbidden}"
 
     # 建完那一条必须**交回作者眼前**：滚过去 + 直接进调用方点名那一格。
     # 这一处最阴的形状是"三处入口只有一处记得滚"—— 于是作者按工具条有效、按卡片没反应。
-    assert canvas.count("navigate.goTo(") == 3, (
-        f"跳某一条这件事的落点数变了（现在 {canvas.count('navigate.goTo(')} 处）：三处起因（新建两条 + 查找跳转）各一处"
+    assert canvas.count("navigate.goTo(") == 6, (
+        f"跳某一条这件事的落点数变了（现在 {canvas.count('navigate.goTo(')} 处）："
+        "五只新建回调 + 查找跳转各一处"
     )
-    for column in ("sequence", "lane"):
+    for column in ("event", "group", "thread"):
         assert re.search(rf"navigate\.goTo\(id, data\.schema\.{column}\.headline\)", canvas), (
             f"新建 {column} 那一条建完就丢在原地：作者还得自己滚过去、自己点进那一格"
         )
 
     # 只读那一档不给"按不动的按钮"：入口在**传不传**那一层就断掉（不是 disabled 摆在那儿）
     # ⚠️ 取的是那个属性那一整段（格式化会把三元表达式拆成几行）：只认这一处赋值，不认全文出现过 undefined
-    for prop in ("onInsertAfter", "onDelete"):
-        site = re.search(rf"{prop}=\{{(.*?)\}}\n", canvas, flags=re.S)
-        assert site, f"卡片上那枚按钮的接线不见了：{prop}"
-        body = site.group(1)
-        assert "readOnly" in body and "undefined" in body, (
-            f"{prop} 在只读时仍被整枚递出去了：作者会看见一枚按不动的按钮"
-        )
+    site = re.search(r"onDelete=\{(.*?)\}\n", canvas, flags=re.S)
+    assert site, "卡片上那枚删除按钮的接线不见了：onDelete"
+    body = site.group(1)
+    assert "readOnly" in body and "undefined" in body, (
+        "onDelete 在只读时仍被整枚递出去了：作者会看见一枚按不动的按钮"
+    )
     # 藏起来只用透明度：`display:none` 会把那两枚**移出焦点序列** —— 键盘 Tab 到不了它们，
     # 于是"看不见时点不到"对了，"看得见靠鼠标才够"也一起错了（看不见 ≠ 按得到 那一族）
     css = _canvas_code("styles/outline-canvas.css")
@@ -707,8 +724,8 @@ def test_the_search_and_the_walk_are_fed_by_the_same_math_as_the_viewport():
 
     # 工具条那两枚新建在只读时按不动（早看见），而查找那枚照常给：两件事分别钉
     toolbar = _canvas_code("chrome/Toolbar.tsx")
-    assert toolbar.count("disabled={readOnly}") == 2, (
-        f"工具条上按只读挡住的应当是那两枚新建（现在 {toolbar.count('disabled={readOnly}')} 处）"
+    assert toolbar.count("disabled={readOnly}") == 3, (
+        f"工具条上按只读挡住的应当是那三枚新建（现在 {toolbar.count('disabled={readOnly}')} 处）"
     )
     assert re.search(r"onClick=\{props\.onOpenSearch\}\n", toolbar), "查找那枚不该被只读挡掉"
 
@@ -719,29 +736,21 @@ def test_the_search_and_the_walk_are_fed_by_the_same_math_as_the_viewport():
 
 
 def test_a_lane_card_has_no_lane_of_its_own():
-    """横道卡**没有归属**：拖它一下不许发"给某条事件改归属"。
+    """分组的标签**不产生归属动作**：改归属只作用于事件，拖分组卡不许发"给事件改归属"。
 
-    作者真撞上过一次 400：拖一张卷卡，画布发出
-    `{"collection":"events","entry_id":"vol_001","fields":{"in_volumes":[...]}}`，后端回
-    「events 里没有 id 为「vol_001」的那一条（先刷新画布）」—— 而画布上刚被拖的是**卷**。
-    那句指路把人指到了错的方向，比"什么都没发生"更难查。
-
-    三处各有一道闸（只钉一处等于另外两处随便谁改回来就复发）：
-    · 视图层那次手势（只有队列那一列才谈归属）；
-    · 动作层那只回调（横道卡进来直接返回）；
-    · 命令层（`id` 不在队列里 ⇒ `apply` 什么都不改、`patchFor` 空、`store` 连"已写入"都不许报）。
+    v3 里归属（分组 / 线）不再靠"拖进哪一道"改 —— 那是标签操作（`setTags`），
+    只作用于**事件**。两处各有一道闸（只钉一处等于另外一处随便谁改回来就复发）：
+    · 动作层那只回调（非事件卡进来直接返回）；
+    · 命令层（`id` 不在事件表里 ⇒ `apply` 什么都不改、`patchFor` 空、`store` 连"已写入"都不许报）。
     """
-    drag = _canvas_code("hooks/useDragSession.ts")
-    assert re.search(r"store\.columnOf\(id\) === 'sequence' \? store\.nodeById\(id\) : undefined", drag), (
-        "拖拽那一段不再区分这一列有没有归属：拖一张横道卡会发出「改事件归属」，而那边没有这一条"
-    )
     actions = _canvas_code("hooks/useCanvasActions.ts")
-    attach = actions.split("const attachLane = useCallback(")[1].split("}, [")
-    assert "columnOf(id) !== 'sequence'" in attach[0], "动作层那只 attachLane 没有这道闸（第二道）"
+    for fn in ("setGroups", "setThreads"):
+        body = actions.split(f"const {fn} = useCallback(")[1].split("}, [")[0]
+        assert "columnOf(id) !== 'event'" in body, f"动作层那只 {fn} 没有这道闸（第一道）"
 
     cmds = _canvas_code("store/canvasCommands.ts")
-    body = cmds.split("export function setLanes(")[1].split("\n}\n")[0]
-    assert "if (!found) return []" in body, "命令层不再判「这一条在不在队列里」（第三道）"
+    body = cmds.split("export function setTags(")[1].split("\nexport function ")[0]
+    assert "if (!found) return []" in body, "命令层不再判「这一条在不在事件表里」（第二道）"
     assert re.search(r"if \(!row\) return", body), "`apply` 在找不到那一条时仍会往下改本地"
     # 兜底：一个补丁都发不出去的内容命令，不许报「已写入」（否则作者以为盘上也变了）
     store = _canvas_code("store/canvasStore.ts")
@@ -758,12 +767,19 @@ def test_the_blank_canvas_and_the_blank_spot_are_both_actionable():
     """
     canvas = _canvas_code("OutlineCanvas.tsx")
     assert re.search(r"\{isEmpty && \(", canvas), "空态那个起点不见了（`isEmpty` 还活着但没人画它）"
-    assert re.search(r"onClick=\{\(\) => createSequence\(null\)\}", canvas), "空态那只按钮没接到新建那条的通路"
-    # 双击空白 = 末尾加一条（与 `Enter` 同一只通路）。认的是**那一路的判据**：
-    # 只钉 `onDoubleClick=` 存在的话，接线换成一句空话也不会红。
-    dbl = canvas.split("onDoubleClick={")[1].split("}}")[0]
-    assert "isBlankSpot(" in dbl and "createSequence(null)" in dbl, "双击空白那一路不再走新建那条了"
-    assert "readOnly" in dbl, "只读那一档还能双击空白建一条：内容命令会被拦下，但那是一次按了没反应的动作"
+    assert re.search(r"onClick=\{createEvent\}", canvas), "空态那只按钮没接到新建事件那条通路"
+    # 右键 = 弹"新建"菜单（事件 / 分组 / 线），而**双击创建已删**。认的是那一路的动作：
+    # 只钉 `onContextMenu=` 存在的话，接线换成一句空话也不会红。
+    assert "onDoubleClick" not in canvas, "双击创建又回来了：右键菜单是它的替代，两处都留就是两个入口"
+    assert "onContextMenu={" in canvas, "右键入口不见了"
+    ctx = canvas.split("onContextMenu={")[1].split("}}")[0]
+    assert "preventDefault()" in ctx, "右键没拦掉浏览器默认菜单：那一层会把我们这层盖掉"
+    assert "if (readOnly) return" in ctx, "只读那一档还能右键建一条"
+    # 菜单里那三枚调的是**同一组**回调（createEventAt / createGroup / createThread），不是新造的第二处
+    assert "oc-context-menu" in canvas, "右键菜单那块 UI 不见了"
+    assert "createEventAt(" in canvas, "菜单那枚『新建事件』没接到新建事件那条通路（且要落在鼠标点的那一处）"
+    assert "createGroup()" in canvas, "菜单那枚『新建分组』没接到 createGroup 那条通路"
+    assert "createThread()" in canvas, "菜单那枚『新建线』没接到 createThread 那条通路"
 
     # 卡片上那两枚的渲染条件是"有没有传"，不是"是不是只读"：闸只留一处（在传不传那一层）
     card = _canvas_code("nodes/NodeCard.tsx")
@@ -786,8 +802,16 @@ def test_the_blank_canvas_and_the_blank_spot_are_both_actionable():
     assert drag.count("CLICK_SLOP") == 3, (
         f"那几步阈值该被用两次（取消选区与不造挪位命令各一处），现在出现 {drag.count('CLICK_SLOP')} 次"
     )
-    assert "if (!dragged) return" in drag, (
+    assert re.search(r"if \(!dragged\) \{", drag), (
         "点与拖之间没了那几步阈值：手抖一次就多一条『挪位置』的撤销，而 ⌘Z 得先撤掉它"
+    )
+    # 没拖过的那一支必须**直接收手**：它只许打开编辑抽屉，不许走到 `onCommit`（那会造出一条挪位命令）。
+    click_branch = drag.split("if (!dragged) {")[1].split("}")[0]
+    assert "return" in click_branch and "onCommit" not in click_branch, (
+        f"一次点击走进了落盘那一支（会多一条『挪位置』的撤销）：{click_branch}"
+    )
+    assert "onCardClick" in click_branch, (
+        "点一下卡不再打开编辑抽屉：卡上没有可编辑的格子了，作者就没有地方写这一场戏"
     )
 
 

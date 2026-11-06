@@ -3,7 +3,7 @@
  *
  * 为什么单独立一只文件而不是就地写中文字面量：
  * · 开源出去之后，第二语言的用户只需要传一份 `messages`，不需要 fork 组件；
- * · 本项目要说的那些带本体味的话（「挪叙事顺序」「新的一卷」「落在 卷一」）
+ * · 本项目要说的那些带本体味的话（「新的事件」「新建一条线」「已写进大纲」）
  *   本来就不该长在组件里 —— 它们是**措辞**，措辞归调用方。
  * · 更要紧的一条：数据层（`store/`）里那些"撤不回来"的句子也走这张表。
  *   句子有第二个产地，加一档说法时迟早有一处漏（本仓批过好几轮的那类错）。
@@ -17,6 +17,8 @@ export type CanvasMessageKey =
   | 'cmd.updateCell'
   | 'cmd.setLanes'
   | 'cmd.create'
+  | 'cmd.insertBetween'
+  | 'cmd.paste'
   | 'cmd.delete'
   | 'cmd.move'
   | 'cmd.setPosition'
@@ -55,6 +57,8 @@ export type CanvasMessageKey =
   | 'toolbar.collapseAll'
   | 'toolbar.expandAll'
   | 'toolbar.collapseAllTitle'
+  // ── 右键菜单（一次右键弹"新建"两个入口） ──
+  | 'context.newSequenceAfter'
   // ── 选区那一排 ──
   | 'selection.delete'
   | 'selection.deleteSequenceTitle'
@@ -65,6 +69,17 @@ export type CanvasMessageKey =
   | 'selection.clear'
   | 'selection.deleteMany'
   | 'selection.deleteManyTitle'
+  | 'selection.arrange'
+  | 'arrange.alignLeft'
+  | 'arrange.alignCenterX'
+  | 'arrange.alignRight'
+  | 'arrange.alignTop'
+  | 'arrange.alignMiddleY'
+  | 'arrange.alignBottom'
+  | 'arrange.distributeX'
+  | 'arrange.distributeY'
+  // ── 小地图（全图缩略 + 我在看哪一块） ──
+  | 'minimap.aria'
   // ── 查找（只读也照常可用：它不改一个字节） ──
   | 'search.placeholder'
   | 'search.close'
@@ -86,6 +101,22 @@ export type CanvasMessageKey =
   | 'node.insertAfterTitle'
   | 'node.deleteTitle'
   | 'node.detachLaneTitle'
+  | 'node.openHint'
+  | 'drawer.close'
+  | 'drawer.aria'
+  // ── 连线（从卡片端口拖出） ──
+  | 'connect.dragHint'
+  | 'connect.branchHint'
+  | 'connect.invalidSelf'
+  | 'connect.invalidDuplicate'
+  | 'connect.invalidCycle'
+  | 'connect.invalidMainOut'
+  | 'connect.invalidMainIn'
+  | 'connect.delete'
+  | 'connect.deleteTitle'
+  | 'edge.insertTitle'
+  | 'port.inTitle'
+  | 'port.outTitle'
   | 'lane.unplaced'
   | 'lane.collapsedCount'
   // ── 空画布那个起点（只有能改的时候才给两枚按钮） ──
@@ -106,6 +137,8 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'cmd.updateCell': '改一格内容',
   'cmd.setLanes': '改归属',
   'cmd.create': '新建{noun}',
+  'cmd.insertBetween': '在中间插入{noun}',
+  'cmd.paste': '粘贴 {n} 条',
   'cmd.delete': '删掉{noun}',
   'cmd.move': '调整顺序',
   'cmd.setPosition': '挪画布上的位置',
@@ -144,6 +177,7 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'toolbar.collapseAll': '全部收起',
   'toolbar.expandAll': '全部展开',
   'toolbar.collapseAllTitle': '把每一条横道都收起 / 展开：只省纵向空间，内容一个字节不动',
+  'context.newSequenceAfter': '在这条之后新建{noun}',
 
   'selection.delete': '删掉这一条',
   'selection.deleteSequenceTitle': '删掉队列里这一条（撤销会建回来：内容一样，编号会变）',
@@ -154,6 +188,16 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'selection.clear': '取消选择',
   'selection.deleteMany': '删掉这 {n} 条',
   'selection.deleteManyTitle': '删掉选中的 {n} 条（撤销会建回来：内容一样，编号会变）',
+  'selection.arrange': '排整齐',
+  'arrange.alignLeft': '左对齐',
+  'arrange.alignCenterX': '水平居中',
+  'arrange.alignRight': '右对齐',
+  'arrange.alignTop': '顶对齐',
+  'arrange.alignMiddleY': '垂直居中',
+  'arrange.alignBottom': '底对齐',
+  'arrange.distributeX': '水平等距',
+  'arrange.distributeY': '垂直等距',
+  'minimap.aria': '整张图的全景：点一下或拖动，就把那块摆到屏幕正中',
 
   'search.placeholder': '输入要找的文字',
   'search.close': '收起查找（Esc）',
@@ -175,6 +219,22 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'node.insertAfterTitle': '在这条之后新建{noun}',
   'node.deleteTitle': '删掉{noun}（可撤销：撤销会建一条新号的回来，内容一样）',
   'node.detachLaneTitle': '从「{lane}」里摘掉这一条（它在画布上的位置不动）',
+  'node.openHint': '点开在右侧面板里改',
+  'drawer.close': '收起编辑面板',
+  'drawer.aria': '编辑这一张',
+
+  'connect.dragHint': '拖到另一张卡上连线；松手在空白处会新建一张接上',
+  'connect.branchHint': '按住 ⌥ 拖出的是支线（虚线）',
+  'connect.invalidSelf': '同一张卡不能连到自己',
+  'connect.invalidDuplicate': '这两张之间已经有一条线了',
+  'connect.invalidCycle': '这样连会成环：因果不能绕回自己',
+  'connect.invalidMainOut': '起点已经有一条主线后继了；换主线先断开原来那条，或按住 ⌥ 建成支线',
+  'connect.invalidMainIn': '终点已经有一条主线前驱了；换主线先断开原来那条，或按住 ⌥ 建成支线',
+  'connect.delete': '删掉这条线',
+  'connect.deleteTitle': '删掉这条线（可撤销：撤销会建一条新号的回来）',
+  'edge.insertTitle': '在中间插入{noun}（原来那条因果改成经过它）',
+  'port.inTitle': '把另一张接到这一张',
+  'port.outTitle': '从这一张拖出一条线',
   'lane.unplaced': '还没归到任何一条横道',
   'lane.collapsedCount': '{n} {unit}（已收起）',
 
@@ -183,7 +243,7 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'empty.readOnly': '这份数据里还没有任何一条',
 
   'hint.shortcuts':
-    '滚轮平移 · ⌘滚轮缩放 · Shift 拖空白框选 · 拖到另一张卡上换顺序 · 拖进另一道改归属（拖进「没归属」道摘掉） · 卷卡上下拖换卷序 · Tab 在这条之后加一条 · Enter 末尾加一条 · 双击空白也是末尾加一条 · ⌘Enter 新建横道 · ←→↑↓ 逐条走 · ⌘F 查找 · Delete 删选中 · ⌘Z 撤销 · ⌘1 整理排版 · ⌘2 适应视图',
+    '滚轮平移 · ⌘滚轮缩放 · Shift 拖空白框选 · 拖卡片挪位置（会自动吸附对齐） · 从卡片左右圆点拖出因果线（⌥ 是支线） · 悬停线上那枚＋在中间插一条 · Tab 在这条之后加一场戏 · Enter 末尾加一场戏 · ⌘Enter 新建分组 · ←→↑↓ 逐条走 · ⌥←→↑↓ 微调（⇧ 十像素） · ⌘F 找 · Delete 删选中 · ⌘C/⌘V 复制粘贴 · ⌘Z 撤销 · ⌘1 整理排版 · ⌘2 适应视图',
   'hint.culled': '画了 {shown}/{total} 个节点 · 可视区 {width}×{height}',
   'canvas.aria': '画布'
 }

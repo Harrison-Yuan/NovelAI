@@ -28,7 +28,7 @@ import pytest
 
 from app.core.exceptions import AuthorAssetOutOfDate
 from app.services.world_bible.fill import (
-    SYSTEM_FIELDS, EntryEditError, apply_entry_edit, entry_collections,
+    SYSTEM_FIELDS, EntryEditError, apply_entry_edit, entry_collections, identity_field,
 )
 from app.services.world_bible.manager import WorldBibleManager
 from app.services.world_bible.models import (
@@ -44,24 +44,27 @@ WB = ".novelai/world_bible"
 
 #: 作者亲手写的第一条：`hook_in`（进钩）他填过，agent 不许覆盖它、作者可以
 AUTHOR_EVENT = {
-    "id": "ev_001", "in_volumes": ["vol_001"],
+    "id": "ev_001", "groups": ["g_001"],
     "happen": "他在签字台上签了「待核」",
     "conflict_shape": "期限到了",
     "hook_in": "他从档案室拿出来的一张牌",
     "hook_out": "他手上还留着什么底牌",
     "emotion_beat": "他从核证的人变成要被核证的人",
 }
-AUTHOR_VOLUME = {
-    "id": "vol_001", "name": "卷一 签字台",
+AUTHOR_GROUP = {
+    "id": "g_001", "name": "卷一 签字台",
     "goal": "他得亲手毁掉自己的清白证明",
-    "core_conflict": "只要程序走完就没人能定他的错",
 }
 
 
-def _wb(events=(AUTHOR_EVENT,), volumes=(AUTHOR_VOLUME,)):
+def _wb(events=(AUTHOR_EVENT,), groups=(AUTHOR_GROUP,), threads=()):
     """一份只在内存里的圣经（落盘那一档在 E 组用真 tmp 目录单独验）。"""
     return SimpleNamespace(
-        outline=Outline(events=[dict(e) for e in events], volumes=[dict(v) for v in volumes]),
+        outline=Outline(
+            events=[dict(e) for e in events],
+            groups=[dict(g) for g in groups],
+            threads=[dict(t) for t in threads],
+        ),
     )
 
 
@@ -71,7 +74,7 @@ def _agent_wb(events=(AUTHOR_EVENT,)):
         characters=SimpleNamespace(characters=[]),
         conflicts=SimpleNamespace(conflicts=[]),
         foreshadowing=SimpleNamespace(foreshadowing=[]),
-        outline=Outline(events=[dict(e) for e in events], volumes=[]),
+        outline=Outline(events=[dict(e) for e in events], groups=[]),
     )
 
 
@@ -98,7 +101,7 @@ def test_the_author_may_overwrite_what_the_agent_may_not():
     assert wb.outline.events[0].hook_in == "他改成另一句话"
     # 其余各格一个字不许跟着动（画布发的是"改这一格"，不是整份替换）
     assert wb.outline.events[0].happen == AUTHOR_EVENT["happen"]
-    assert wb.outline.events[0].in_volumes == ["vol_001"]
+    assert wb.outline.events[0].groups == ["g_001"]
 
 
 def test_the_author_creates_a_row_that_needs_no_approval_from_himself():
@@ -125,6 +128,24 @@ def test_the_author_creates_a_row_that_needs_no_approval_from_himself():
     assert not is_adopted(pending), "agent 新建的绕过待批进了作者已定范围 —— 那是自批后门"
 
 
+def test_a_pasted_entry_carries_its_group_and_thread_labels_in_one_create():
+    """粘贴一条 = **一次 create**：九格与归属标签一起交（画布不先建再改两次归属）。
+
+    标签引的是已有的分组 / 线 id —— 粘贴不复制分组与线本身。
+    分成两步的话，第二步失败就会留下一条"内容进来了、归属丢了"的残卡。
+    """
+    wb = _wb(threads=({"id": "t_001", "name": "主线"},))
+    report = apply_outline_edit(wb, "events", "create", fields={
+        "happen": "粘出来的一场",
+        "groups": ["g_001"],
+        "threads": ["t_001"],
+    })
+    created = wb.outline.events[-1]
+    assert report.applied, report.summary()
+    assert created.groups == ["g_001"]
+    assert created.threads == ["t_001"]
+
+
 def test_the_author_can_delete_any_row_agent_built_or_his_own():
     """删除这一面**两边不对称**：agent 只能删自己建的，作者什么都可以删。"""
     wb = _wb(events=(AUTHOR_EVENT, {**AUTHOR_EVENT, "id": "ev_002", "happen": "别的一天",
@@ -135,24 +156,24 @@ def test_the_author_can_delete_any_row_agent_built_or_his_own():
     assert theirs.applied and wb.outline.events == []
 
 
-def test_a_deleted_volume_takes_its_label_off_every_event():
-    """删一卷 ⇒ 事件身上那条 `in_volumes` 标签必须一起摘。
+def test_a_deleted_group_takes_its_label_off_every_event():
+    """删一个分组 ⇒ 事件身上那条 `groups` 标签必须一起摘。
 
-    留着不叫"归属为空"，叫一条指向不存在的东西的引用；而画布上那就是一朵没人认领的卷标签。
+    留着不叫"归属为空"，叫一条指向不存在的东西的引用；而画布上那就是一朵没人认领的标签。
     """
-    wb = _wb(events=({**AUTHOR_EVENT, "id": "ev_002", "in_volumes": ["vol_001", "vol_002"]},),
-             volumes=(AUTHOR_VOLUME,
-                      {"id": "vol_002", "name": "卷二 档案室"}))
-    report = apply_outline_edit(wb, "volumes", "delete", entry_id="vol_002")
+    wb = _wb(events=({**AUTHOR_EVENT, "id": "ev_002", "groups": ["g_001", "g_002"]},),
+             groups=(AUTHOR_GROUP,
+                     {"id": "g_002", "name": "卷二 档案室"}))
+    report = apply_outline_edit(wb, "groups", "delete", entry_id="g_002")
     assert report.unlinked == ["ev_002"], report.summary()
-    assert wb.outline.events[0].in_volumes == ["vol_001"]
-    assert [v.id for v in wb.outline.volumes] == ["vol_001"]
+    assert wb.outline.events[0].groups == ["g_001"]
+    assert [g.id for g in wb.outline.groups] == ["g_001"]
 
 
 # ═════════════ B：展示层的东西进不来（「别把投影当事实存」的写侧闸门）═════════════
 
 
-@pytest.mark.parametrize("collection", ["events", "volumes"])
+@pytest.mark.parametrize("collection", ["events", "groups"])
 def test_a_canvas_coordinate_is_refused_where_a_cell_is_accepted(collection):
     """`{"x": 12}` 当场拒，而合法的格收 —— 同一条动作、两种下落。
 
@@ -163,7 +184,7 @@ def test_a_canvas_coordinate_is_refused_where_a_cell_is_accepted(collection):
     wb = _wb()
     fields = {"x": 12} if collection == "events" else {"collapsed": True}
     with pytest.raises(OutlineEditError) as refused:
-        apply_outline_edit(wb, collection, "update", entry_id="ev_001" if collection == "events" else "vol_001",
+        apply_outline_edit(wb, collection, "update", entry_id="ev_001" if collection == "events" else "g_001",
                            fields=fields)
     assert refused.value.fields == list(fields), "拒了却没说是哪个键 —— 作者看不到该改哪儿"
     assert "展示层" in str(refused.value), refused.value
@@ -174,7 +195,7 @@ def test_a_canvas_coordinate_is_refused_where_a_cell_is_accepted(collection):
     good = "happen" if collection == "events" else "goal"
     wb2 = _wb()
     ok = apply_outline_edit(wb2, collection, "update",
-                           entry_id="ev_001" if collection == "events" else "vol_001",
+                           entry_id="ev_001" if collection == "events" else "g_001",
                            fields={good: "作者刚写的那一句"})
     assert ok.applied and ok.written == [good]
 
@@ -219,72 +240,63 @@ def test_adoption_is_not_writable_here_and_points_at_the_door():
 def test_the_identity_is_not_a_writable_cell():
     """`id` 不在 `editable_fields` 里：改身份会把别人身上的标签与画布选区一起错位。"""
     assert "id" not in editable_fields("events")
-    assert "id" not in editable_fields("volumes")
+    assert "id" not in editable_fields("groups")
     with pytest.raises(OutlineEditError):
         apply_outline_edit(_wb(), "events", "update", entry_id="ev_001",
                            fields={"id": "ev_099"})
 
 
-def test_renaming_a_volume_does_not_move_any_label():
-    """卷名可以改，而**归属标签引的是 id** ⇒ 一条事件的 `in_volumes` 一个字都不动。
+def test_the_author_can_rename_an_event_card_without_touching_its_id():
+    """卡片名（`label`）是**普通内容格**：改得动，而且不动 id、不牵动标签与边。
 
-    这条判据防的是"以为标签认名字"那种改法：若哪天有人把标签改成按 name 匹配，
-    作者改一次卷名就会让所有事件掉出他的卷。
+    作者 2026-11-06：「事件卡片名称要提供更改能力」。名字单独一格（不叫 `title`）的理由是
+    `fill.identity_field` 的顺位 name→title→id —— 叫 name/title 就把身份改成了标题，
+    同一本书里两条同名事件会让 agent 的 fill 串条；`label` 不在顺位里，身份仍是 id。
     """
     wb = _wb()
-    apply_outline_edit(wb, "volumes", "update", entry_id="vol_001",
+    report = apply_outline_edit(wb, "events", "update", entry_id="ev_001",
+                                fields={"label": "签字台那一夜"})
+    assert report.applied and report.written == ["label"], report.summary()
+    assert wb.outline.events[0].id == "ev_001", "改名把身份也改了"
+    assert wb.outline.events[0].label == "签字台那一夜"
+    assert wb.outline.events[0].groups == ["g_001"], "改名牵动了归属标签"
+    assert identity_field(type(wb.outline.events[0])) == "id", (
+        "卡片名进了身份顺位：agent 的 fill 会按名字找条，两条同名就串了"
+    )
+
+
+def test_renaming_a_group_does_not_move_any_label():
+    """分组名可以改，而**归属标签引的是 id** ⇒ 一条事件的 `groups` 一个字都不动。
+
+    这条判据防的是"以为标签认名字"那种改法：若哪天有人把标签改成按 name 匹配，
+    作者改一次分组名就会让所有事件掉出他的分组。
+    """
+    wb = _wb()
+    apply_outline_edit(wb, "groups", "update", entry_id="g_001",
                        fields={"name": "卷一 签字台（改）"})
-    assert wb.outline.volumes[0].name == "卷一 签字台（改）"
-    assert wb.outline.events[0].in_volumes == ["vol_001"], "标签跟着卷名跑了：它认的该是 id"
+    assert wb.outline.groups[0].name == "卷一 签字台（改）"
+    assert wb.outline.events[0].groups == ["g_001"], "标签跟着分组名跑了：它认的该是 id"
 
 
 # ═════════════ D：编号的家与顺序的形状 ═════════════
 
 
 def test_the_backend_names_new_entries_and_the_canvas_cannot():
-    """编号由 `next_entry_id` 起（`ev_` / `vol_`），前端传 id 一律算发明的键。
+    """编号由 `next_entry_id` 起（`ev_` / `e_` / `g_` / `t_`），前端传 id 一律算发明的键。
 
     两处排号迟早排出两个 `ev_004` —— 那正是 N34 那本坏文件的形状（各写各的键）。
     """
     assert next_entry_id("events", ["ev_001", "ev_002", "ev_003"]) == "ev_004"
-    assert next_entry_id("volumes", ["vol_001"]) == "vol_002"
+    assert next_entry_id("groups", ["g_001"]) == "g_002"
+    assert next_entry_id("edges", ["e_001"]) == "e_002"
+    assert next_entry_id("threads", ["t_001"]) == "t_002"
     assert next_entry_id("events", []) == "ev_001"
     with pytest.raises(OutlineEditError):
         apply_outline_edit(_wb(), "events", "create", fields={"id": "ev_777", "happen": "x"})
 
 
-def test_moving_an_event_changes_the_list_order_and_grows_no_order_field():
-    """`move` 改**列表位置**（那本身就是叙事顺序），绝不多存一个 `order`。
-
-    ⚠️ 这是 N46 同族封条：把投影当事实存，就会有一天"字段说 3、位置在 5"两个答案同时在场。
-    """
-    three = (_event("ev_001", "第一条"), _event("ev_002", "第二条"), _event("ev_003", "第三条"))
-    wb = _wb(events=three)
-    report = apply_outline_edit(wb, "events", "move", entry_id="ev_003", to_index=0)
-    assert [e.id for e in wb.outline.events] == ["ev_003", "ev_001", "ev_002"]
-    assert report.index == 0
-    shape = set(_entry("events").model_fields)
-    for event in wb.outline.events:
-        dumped = event.model_dump()
-        assert "order" not in dumped, f"顺序被存成了字段：{sorted(dumped)}"
-        assert set(dumped) == shape, f"条目形状被这次挪动改过了：{sorted(dumped)}"
-
-
-def test_the_move_receipt_hands_out_every_position_that_shifted():
-    """挪一条会让中间那几条各挪一格：回执要端出**每一条的新位置**。
-
-    前端若自己按 pop 之前那份顺序算，会画出一个 off-by-one（顺序看着没变，而盘上已经变了）。
-    """
-    wb = _wb(events=(_event("ev_001", "第一条"), _event("ev_002", "第二条"),
-                     _event("ev_003", "第三条")))
-    report = apply_outline_edit(wb, "events", "move", entry_id="ev_003", to_index=0)
-    live = {e.id: position for position, e in enumerate(wb.outline.events)}
-    assert report.shifted == live, f"回执说 {report.shifted}，盘上其实是 {live}"
-    assert report.shifted["ev_001"] == 1, "中间那条被挪了一格而回执没提它"
-
-
 def test_create_at_a_position_inserts_it_rather_than_appending_it():
-    """画布上「在这条之后插一条」= `to_index`，不是只能接到队尾。"""
+    """画布上「插到第几位」= `to_index`，不是只能接到队尾。"""
     wb = _wb(events=(_event("ev_001", "第一条"), _event("ev_002", "第二条")))
     report = apply_outline_edit(wb, "events", "create",
                                 fields={"happen": "插进来的那条"}, to_index=1)
@@ -309,15 +321,17 @@ def test_nothing_downstream_uses_the_event_id_as_a_coordinate():
     与章侧那条（台账第 8 行）同律。差别从来不在"要不要复用"，在**有没有人拿它当坐标**。
     """
     holders = []
-    for cls in (_entry("events"), _entry("volumes"), Outline):
+    for cls in (_entry("events"), _entry("edges"), _entry("groups"), _entry("threads"), Outline):
         for name, field in cls.model_fields.items():
             # 只拦"一串 id"那种字段：`Outline.events` 装的是条目对象，那是容器本身、不是外键
             if "event" in name.lower() and _is_id_list(field.annotation):
                 holders.append(f"{cls.__name__}.{name}")
     assert holders == [], f"有格子开始按事件 id 记外键了：{holders}"
-    # 卷身上唯一指向事件的途径就是事件自己那条标签（反向确认，免得这条只在空集合上成立）
-    assert "in_volumes" in _entry("events").model_fields
-    assert "in_volumes" not in _entry("volumes").model_fields
+    # 分组/线身上唯一指向事件的途径就是事件自己那条标签（反向确认，免得这条只在空集合上成立）
+    assert "groups" in _entry("events").model_fields
+    assert "threads" in _entry("events").model_fields
+    assert "groups" not in _entry("groups").model_fields
+    assert "threads" not in _entry("threads").model_fields
 
 
 def _is_id_list(annotation: object) -> bool:
@@ -347,8 +361,8 @@ def test_an_entry_edit_lands_on_disk_and_reads_back_one_cell_changed(tmp_path):
     ⚠️ 这里读回来用的是 `read_outline_view`（面板与注入段共用的那个产地），不是我自己解析 json ——
     写通路只证"我调了 save_module"没意义，要证的是**作者看得见的那一屏拿到了什么**（复现第 28 条）。
     """
-    root = _project(tmp_path, {"version": "2.0.0", "events": [dict(AUTHOR_EVENT)],
-                               "volumes": [dict(AUTHOR_VOLUME)]})
+    root = _project(tmp_path, {"version": "3.0.0", "events": [dict(AUTHOR_EVENT)],
+                               "groups": [dict(AUTHOR_GROUP)]})
     wb = WorldBibleManager.get_instance(root)
     report = apply_outline_edit(wb, "events", "update", entry_id="ev_001",
                                 fields={"conflict_shape": "档案被调走的第二天"})
@@ -363,7 +377,7 @@ def test_an_entry_edit_lands_on_disk_and_reads_back_one_cell_changed(tmp_path):
     assert not view.unknown_keys, f"落盘长出模型外的键了：{view.unknown_keys}"
 
     raw = json.loads((root / WB / "outline.json").read_text(encoding="utf-8"))
-    assert raw["volumes"][0]["name"] == AUTHOR_VOLUME["name"]
+    assert raw["groups"][0]["name"] == AUTHOR_GROUP["name"]
 
 
 def test_a_stale_copy_still_refuses_this_write_path(tmp_path):
@@ -372,7 +386,7 @@ def test_a_stale_copy_still_refuses_this_write_path(tmp_path):
     形状是这一口最容易漏的：新写通路各自决定"要不要过防线"，只要有一条没过，
     作者就能用画布把 agent 刚写的那一版盖掉而界面报"保存成功"（`save_module` 那段记的正是这句）。
     """
-    root = _project(tmp_path, {"version": "2.0.0", "events": [dict(AUTHOR_EVENT)], "volumes": []})
+    root = _project(tmp_path, {"version": "3.0.0", "events": [dict(AUTHOR_EVENT)], "groups": []})
     wb = WorldBibleManager.get_instance(root)
     apply_outline_edit(wb, "events", "update", entry_id="ev_001", fields={"conflict_shape": "我要写的"})
 
@@ -409,18 +423,115 @@ def test_the_endpoint_route_saves_through_save_module_and_writes_no_disk_itself(
     assert not (calls & {"write_text", "dump", "open"}), f"端点自己写盘了：{calls}"
 
 
-def test_the_entry_actions_are_exactly_the_four_the_canvas_dispatches():
-    """动作名单只有一个产地，且四种都在（画布键盘映射的封条走 `ENTRY_ACTIONS`，不另抄一份）。"""
-    assert ENTRY_ACTIONS == ("create", "update", "delete", "move")
+def test_the_entry_actions_are_exactly_the_three_the_canvas_dispatches():
+    """动作名单只有一个产地，且三种都在（画布键盘映射的封条走 `ENTRY_ACTIONS`，不另抄一份）。"""
+    assert ENTRY_ACTIONS == ("create", "update", "delete")
 
 
 def test_the_two_faces_share_one_collection_table():
-    """`events` / `volumes` 这张表**不写第二份**：作者面问的就是 agent 面那个产地。
+    """`events` / `edges` / `groups` / `threads` 这张表**不写第二份**：作者面问的就是 agent 面那个产地。
 
-    手抄一张的后果那天已经付过一次（本体换成两条平列时，凡手抄处皆漏改）。
+    手抄一张的后果那天已经付过一次（本体换成四条平列时，凡手抄处皆漏改）。
     """
     from app.services.world_bible.outline_edit import collections as author_collections
 
     assert author_collections() is entry_collections("outline") or \
         set(author_collections()) == set(entry_collections("outline"))
-    assert set(author_collections()) == {"events", "volumes"}
+    assert set(author_collections()) == {"events", "edges", "groups", "threads"}
+
+
+# ═════════════ G：图的不变量（无环 / 主线单一路径）═════════════
+#
+# 这两条写在 `Edge` 的文档里已经很久，但写侧一直没人判 —— 于是画布能连出一条成环的因果，
+# 或者让两个事件各自有一条主线前驱（"读者下一步读哪一场"没有唯一答案）。
+# 判据本体在 `graph_rules.edge_problem`，作者面与 agent 面**共用同一份**。
+
+
+def _graph(edges=(), events=("ev_001", "ev_002", "ev_003")):
+    return SimpleNamespace(outline=Outline(
+        events=[{"id": e, "happen": f"第 {e} 场"} for e in events],
+        edges=[dict(x) for x in edges],
+    ))
+
+
+def test_an_edge_must_point_at_existing_events():
+    """from_id / to_id 必须指向已存在的事件 —— 否则画出来是一条指向空气的因果。"""
+    with pytest.raises(OutlineEditError) as bad:
+        apply_outline_edit(_graph(), "edges", "create",
+                           fields={"from_id": "ev_001", "to_id": "ev_999"})
+    assert "ev_999" in str(bad.value), bad.value
+
+
+def test_the_agent_face_obeys_the_same_graph_rules():
+    """agent 面与作者面共用 `graph_rules` 那一份判断：两条写通路各判一遍就会漂。"""
+    agent = _agent_wb(events=(
+        {"id": "ev_001", "happen": "一"},
+        {"id": "ev_002", "happen": "二"},
+        {"id": "ev_003", "happen": "三"},
+    ))
+    apply_entry_edit(agent, "outline", "edges", "create",
+                     [{"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": True}])
+    apply_entry_edit(agent, "outline", "edges", "create",
+                     [{"id": "e_002", "from_id": "ev_002", "to_id": "ev_003", "main": True}])
+    with pytest.raises(EntryEditError) as bad:
+        apply_entry_edit(agent, "outline", "edges", "create",
+                         [{"id": "e_003", "from_id": "ev_003", "to_id": "ev_001", "main": False}])
+    assert "成环" in str(bad.value), bad.value
+
+
+def test_a_self_loop_is_refused():
+    with pytest.raises(OutlineEditError) as bad:
+        apply_outline_edit(_graph(), "edges", "create",
+                           fields={"from_id": "ev_001", "to_id": "ev_001"})
+    assert "自己" in str(bad.value), bad.value
+
+
+def test_a_duplicate_edge_is_refused():
+    wb = _graph(edges=[{"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": True}])
+    with pytest.raises(OutlineEditError) as bad:
+        apply_outline_edit(wb, "edges", "create",
+                           fields={"from_id": "ev_001", "to_id": "ev_002", "main": False})
+    assert "已经有一条边" in str(bad.value), bad.value
+
+
+def test_a_cycle_is_refused_even_for_a_branch():
+    wb = _graph(edges=[
+        {"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": True},
+        {"id": "e_002", "from_id": "ev_002", "to_id": "ev_003", "main": True},
+    ])
+    with pytest.raises(OutlineEditError) as bad:
+        apply_outline_edit(wb, "edges", "create",
+                           fields={"from_id": "ev_003", "to_id": "ev_001", "main": False})
+    assert "成环" in str(bad.value), bad.value
+
+
+def test_a_main_edge_must_be_a_single_path():
+    """主线是读者读的顺序：一个事件至多一个主线后继、至多一个主线前驱。
+
+    分叉 / 合入仍然允许 —— 但那些边是**支线**（`main: false`），不是主线。
+    """
+    wb = _graph(edges=[{"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": True}])
+    with pytest.raises(OutlineEditError) as out:
+        apply_outline_edit(wb, "edges", "create",
+                           fields={"from_id": "ev_001", "to_id": "ev_003", "main": True})
+    assert "主线后继" in str(out.value), out.value
+    with pytest.raises(OutlineEditError) as into:
+        apply_outline_edit(wb, "edges", "create",
+                           fields={"from_id": "ev_003", "to_id": "ev_002", "main": True})
+    assert "主线前驱" in str(into.value), into.value
+
+    ok = apply_outline_edit(wb, "edges", "create",
+                            fields={"from_id": "ev_001", "to_id": "ev_003", "main": False})
+    assert ok.applied, ok.summary()
+    assert any(edge.to_id == "ev_003" and edge.main is False for edge in wb.outline.edges)
+
+
+def test_updating_an_edge_re_validates_the_whole_graph():
+    """改一条边（把它升成主线）也要重新过闸 —— 只判 create 等于留了后门。"""
+    wb = _graph(edges=[
+        {"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": False},
+        {"id": "e_002", "from_id": "ev_001", "to_id": "ev_003", "main": True},
+    ])
+    with pytest.raises(OutlineEditError) as bad:
+        apply_outline_edit(wb, "edges", "update", entry_id="e_001", fields={"main": True})
+    assert "主线后继" in str(bad.value), bad.value

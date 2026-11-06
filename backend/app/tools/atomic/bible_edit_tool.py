@@ -91,7 +91,7 @@ async def _edit_world_bible_fn(
 
     Args:
         module: `WRITABLE_MODULES` 里的一格（2026-11-03 起含 outline，五格）
-            （大纲那一格 2026-11-03 也进来了：两类条目 `events` / `volumes`，
+            （大纲那一格 2026-11-03 也进来了：四类条目 `events` / `edges` / `groups` / `threads`，
               必须点名 collection，判据与其余四格同一套，没有另开一条口）
         action: create 新建条目 / fill 只补这一条里空的字段 / delete 删 agent 自己建过的条目
         entries: 对象数组。create 给完整条目；fill 给身份字段（name 或 title）加要补的字段；
@@ -177,17 +177,17 @@ edit_world_bible_tool = Tool(
         "铁律：作者填过的字段**一个字都不能改**，这个工具会整次拒绝并告诉你是哪几个字段；"
         "你只能新建条目、只能往**空着的位置**补内容。想改作者写的东西，把要改什么告诉作者，"
         "由他在面板上动手。改名与删作者建的条目这条路不存在。\n"
-        "大纲那一格有**两类**条目，必须点名 collection：往 `events`（事件队列）还是 "
-        "`volumes`（卷的平表）放。一条事件 = 「写」加七样，各说一件事、不许合并："
+        "大纲那一格有**四类**条目，必须点名 collection：`events`（一场戏）、`edges`（因果边）、"
+        "`groups`（分组/卷）、`threads`（线）。一条事件 = 「写」加七样，各说一件事、不许合并："
         "`happen` 写（这一场戏实际发生什么，**必填**）/ `conflict_shape` 冲突形态 / "
         "`choice_cost` 选择代价 / `info_gap` 信息差 / `hook_in` 进钩（读者凭什么被勾进来）/ "
         "`hook_out` 出钩（读者凭什么往下翻）/ `emotion_beat` 情绪落点 / "
-        "`setting_check` 设定校验 / `foreshadow` 伏笔标记。⚠️ 进钩要接的是上一场的出钩"
-        "留下的钩子，不是接着写「然后」。"
-        "事件的身份是 `id`（如 ev_003，没有标题字段）；`in_volumes` 填卷 id，"
-        "**可以横跨多卷、也可以留空**，没有数量限制。卷那一格用 `name` 认身份，"
-        "另外四格是 `goal`（目标）/ `core_conflict`（核心矛盾）/ `emotion_arc`（情绪弧线）/"
-        "`character_arc`（人物弧线）。\n"
+        "`setting_check` 设定校验 / `foreshadow` 伏笔标记。"
+        "另有一格 `label` = 卡片名（作者自己起的短标题，可给可不给；空着时画布上就显示 id）。"
+        "事件的归属是标签：`groups` 填分组 id、`threads` 填线 id，**都可以多个或留空**。"
+        "边那一格是 `from_id`→`to_id` 的因果（`main: true` = 主线边，读者读的顺序），"
+        "分组用 `name` 认身份（`goal` 是这一卷/阶段要达成的目标），"
+        "线也用 `name` 认身份（人物弧线/核心矛盾/伏笔，作者自己起名）。\n"
         "作者问「你刚才改了什么」用 read_asset_version_diff 取真答案，别凭记忆复述。"
     ),
     category=ToolCategory.MUTATE,
@@ -213,7 +213,7 @@ edit_world_bible_tool = Tool(
         ToolParameter(
             name="collection", type=ParameterType.STRING,
             description="条目落在哪一类；worldbuilding（concepts / power_systems / locations / "
-                        "organizations）与 outline（events / volumes）有两类以上、必填，"
+                        "organizations）与 outline（events / edges / groups / threads）有两类以上、必填，"
                         "其余三区只有一类、可留空",
             required=False,
         ),

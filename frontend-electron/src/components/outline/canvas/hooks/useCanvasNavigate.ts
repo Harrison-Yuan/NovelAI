@@ -79,26 +79,29 @@ export function useCanvasNavigate(args: NavigateArgs): CanvasNavigate {
 
   useEffect(() => {
     if (!job) return
+    // 新建那一刻记的是**临时号**；回执回来之后 Store 已经把它换成真号。
+    // 不在这里过一遍别名表的话，这一趟就永远追不到那张卡（最多追 4 帧然后放弃）——
+    // 现象是"新建了一条，画布没滚过去、也没进那一格"。
+    const id = store.resolveId(job.id)
     if (job.phase === 'reveal') {
       // 滚到位之后：要编辑就把这件事换成"下一阶段"（下一次提交再跑一遍，那时 DOM 已经有了）
-      if (revealNow(store, layout, size, job.id)) {
-        setJob(job.cellKey ? { ...job, phase: 'focus', frames: 0 } : null)
+      if (revealNow(store, layout, size, id)) {
+        setJob(job.cellKey ? { ...job, id, phase: 'focus', frames: 0 } : null)
       } else {
-        setJob(job.frames + 1 >= MAX_FRAMES ? null : { ...job, frames: job.frames + 1 })
+        setJob(job.frames + 1 >= MAX_FRAMES ? null : { ...job, id, frames: job.frames + 1 })
       }
       return
     }
-    if (focusCellNow(boxRef, job.id, job.cellKey ?? '')) setJob(null)
-    else setJob(job.frames + 1 >= MAX_FRAMES ? null : { ...job, frames: job.frames + 1 })
+    if (focusCellNow(boxRef, id, job.cellKey ?? '')) setJob(null)
+    else setJob(job.frames + 1 >= MAX_FRAMES ? null : { ...job, id, frames: job.frames + 1 })
   }, [job, store, layout, size, boxRef])
 
   const goTo = useCallback(
     (id: string, editCellKey?: string) => {
-      // ⚠️ **收起着的横道**里那一条，先把它那道展开：不展开就等于"搜到了、跳不过去"
-      // （布局里根本不画它，追 `MAX_FRAMES` 帧也追不到，而作者只看到"按了没反应"）。
+      // ⚠️ **收起着的分组**里那一条，先把它那个分组展开：不展开就等于"搜到了、跳不过去"。
       // 展开**不进撤销栈**（那是"看得见"的前提，不是他对内容做的一次动作）。
-      const lane = store.nodeById(id)?.laneIds.find((lid) => store.columnOf(lid) === 'lane')
-      if (lane && store.isCollapsed(lane)) store.expandCollapsed(lane)
+      const group = store.nodeById(id)?.groupIds?.find((gid) => store.columnOf(gid) === 'group')
+      if (group && store.isCollapsed(group)) store.expandCollapsed(group)
       store.select(id)
       setJob({ id, cellKey: editCellKey, phase: 'reveal', frames: 0 })
     },

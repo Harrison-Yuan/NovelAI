@@ -45,6 +45,7 @@ from .models import (
     Worldbuilding,
     is_adopted,
 )
+from .graph_rules import edge_problem
 
 #: **能写的格**。`meta` 不在这里（那是系统自己的账，不是作者的素材）。
 #: ⚠️ `outline` 2026-11-03 进来了。原先这一行缺它是作者 2026-10-29 的定形
@@ -387,6 +388,15 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
                 item = entry_cls(**row, source=DataSource.AGENT, adoption=AdoptionState.PENDING)
             except ValidationError as e:
                 raise EntryEditError(schema_text(e, entry_cls)) from e
+            if module == "outline" and collection == "edges":
+                # 与作者面共用同一份图不变量（成环 / 主线单一路径）：两条写通路各判一遍就会漂。
+                reason = edge_problem(
+                    [getattr(e, "id", "") for e in (getattr(container, "events", []) or [])],
+                    [*(getattr(container, "edges", []) or []), *payload],
+                    item.from_id, item.to_id, item.main,
+                )
+                if reason:
+                    raise EntryEditError(reason)
             payload.append(item)
             known.add(normalize_name(getattr(item, id_field)))
             report.created.append(str(getattr(item, id_field)))

@@ -16,6 +16,8 @@ import type { CanvasMessages } from '../messages.ts'
 
 interface NodeHeaderProps {
   id: string
+  /** 卡片名（调用方点名的 `nameKey` 那一格；空 = 头部显示 id）。 */
+  title?: string
   collapsed: boolean
   provisional: boolean
   messages?: CanvasMessages
@@ -27,7 +29,7 @@ interface NodeHeaderProps {
 }
 
 export function NodeHeader(props: NodeHeaderProps) {
-  const { id, collapsed, provisional, messages, badge, actions, onToggleCollapse } = props
+  const { id, title, collapsed, provisional, messages, badge, actions, onToggleCollapse } = props
   return (
     <div className="oc-node-head">
       <button
@@ -38,7 +40,11 @@ export function NodeHeader(props: NodeHeaderProps) {
       >
         {collapsed ? <ChevronRight className="oc-ic" /> : <ChevronDown className="oc-ic" />}
       </button>
-      <span className="oc-node-id">{id}</span>
+      {title ? (
+        <span className="oc-node-title" title={id}>{title}</span>
+      ) : (
+        <span className="oc-node-id">{id}</span>
+      )}
       {badge}
       {provisional && (
         <span className="oc-node-provisional-note">

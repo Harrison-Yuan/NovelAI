@@ -37,10 +37,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
 
-from .models import AdoptionState, Outline, is_adopted
+from .models import AdoptionState, Edge, Outline, is_adopted
 
 # ═══════════════════════════════════════════════════════════
-# 九格与四格：显示名的唯一产地
+# 九格 + 分组一格 + 线：显示名的唯一产地
 # ═══════════════════════════════════════════════════════════
 #
 # ⚠️ 中文名住在这儿、由后端随读数一起交出（每一格带 `label`），**前端不许再拼一份**——
@@ -61,22 +61,29 @@ EVENT_CELLS: Tuple[Tuple[str, str], ...] = (
     ("foreshadow", "伏笔标记"),
 )
 
-#: 卷平表的四格（作者 2026-11-04 从「卷表先做两格」扩成四格：方向 + 拐点）。
-VOLUME_CELLS: Tuple[Tuple[str, str], ...] = (
+#: 一条事件的**身份格**：卡片名。作者可以改，空着就回落到 `id`。
+#: ⚠️ 它**不进** `EVENT_CELLS` —— 那份名单是「九格内容」，名字是身份，不是内容。
+#: 与分组的 `GROUP_NAME_CELL` 同一个道理（名字要能显示、也能改，所以也得占一格）。
+EVENT_NAME_CELL: Tuple[str, str] = ("label", "卡片名")
+
+#: 投影交给前端的那一行事件：**身份格在前，九格内容在后**。
+EVENT_ROW_CELLS: Tuple[Tuple[str, str], ...] = (EVENT_NAME_CELL,) + EVENT_CELLS
+
+#: 分组的**内容格**：只有「目标」这一格（方向）。核心矛盾 / 情绪弧线 / 人物弧线
+#: 都搬去 `Thread`（线）了 —— 它们是跨节点的轨迹，不再是分组的格子。
+GROUP_CELLS: Tuple[Tuple[str, str], ...] = (
     ("goal", "目标"),
-    ("core_conflict", "核心矛盾"),
-    ("emotion_arc", "情绪弧线"),
-    ("character_arc", "人物弧线"),
 )
 
-#: 卷的**身份格**：名字既要在画布上显示、又要能改，所以投影里也得占一格。
-#: ⚠️ 它**不进** `VOLUME_CELLS` —— 那份名单是「内容四格」（作者定形），而 `name` 是身份；
-#: 上面那条判据量的是**模型字段**，把身份混进内容名单会让"卷表先做四格"这句话当场失真。
-VOLUME_NAME_CELL: Tuple[str, str] = ("name", "卷名")
+#: 分组的**身份格**：名字既要显示、又要能改，所以投影里也得占一格。
+#: ⚠️ 它**不进** `GROUP_CELLS` —— `name` 是身份，`goal` 才是内容。
+GROUP_NAME_CELL: Tuple[str, str] = ("name", "分组名")
 
-#: 投影交给前端的那一行：**身份格在前，内容四格在后**。
-#: 画布按 `cell_labels` 渲染、按格名回报补丁 ⇒ 卷名从此可显示、可改、可被找到。
-VOLUME_ROW_CELLS: Tuple[Tuple[str, str], ...] = (VOLUME_NAME_CELL,) + VOLUME_CELLS
+#: 投影交给前端的那一行：**身份格在前，内容格在后**。
+GROUP_ROW_CELLS: Tuple[Tuple[str, str], ...] = (GROUP_NAME_CELL,) + GROUP_CELLS
+
+#: 线的**身份格**（线只有名字 + 颜色，没有内容格）。
+THREAD_NAME_CELL: Tuple[str, str] = ("name", "线名")
 
 
 def _text(value: Any) -> str:
@@ -111,10 +118,11 @@ class OutlineRow:
     """
 
     id: str
-    label: str                                     # 事件用 id 当显示名；卷用 name
+    label: str                                     # 事件用 id 当显示名；分组/线用 name
     cells: Tuple[Tuple[str, str, str], ...]
     adoption: Optional[AdoptionState] = None       # None=没记过（视作已采纳）
-    in_volumes: Tuple[str, ...] = ()               # 只有事件带这个：标签式归属，不设上限
+    groups: Tuple[str, ...] = ()                   # 只有事件带：属于哪几个分组（标签式）
+    threads: Tuple[str, ...] = ()                  # 只有事件带：落在哪几条线上（标签式）
 
     @property
     def visible_to_agent(self) -> bool:
@@ -136,7 +144,9 @@ class OutlineView:
     #: 读不懂时的逐条下落：("events 第 2 条", "缺这一格：happen")。面板与注入段都念它。
     missing_cells: List[Tuple[str, str]] = field(default_factory=list)
     events: List[OutlineRow] = field(default_factory=list)
-    volumes: List[OutlineRow] = field(default_factory=list)
+    edges: List[Edge] = field(default_factory=list)          # 因果边（from_id → to_id，main 主线）
+    groups: List[OutlineRow] = field(default_factory=list)   # 分组（name + goal）
+    threads: List[OutlineRow] = field(default_factory=list)  # 线（name + color）
     #: 盘上有、模型里没有的键 ⇒ **必须被消费者念出来**，不许静默。
     unknown_keys: List[Tuple[str, str]] = field(default_factory=list)
 
@@ -145,22 +155,26 @@ class OutlineView:
         return len(self.events)
 
     @property
-    def volume_count(self) -> int:
-        return len(self.volumes)
+    def group_count(self) -> int:
+        return len(self.groups)
+
+    @property
+    def thread_count(self) -> int:
+        return len(self.threads)
 
     @property
     def pending_rows(self) -> List[OutlineRow]:
-        return [r for r in (*self.events, *self.volumes) if not r.visible_to_agent]
+        return [r for r in (*self.events, *self.groups, *self.threads) if not r.visible_to_agent]
 
     @property
     def has_content(self) -> bool:
         """读得出**任何一条大纲内容**才算有。外壳（version 那几格）不算。"""
-        return bool(self.events or self.volumes)
+        return bool(self.events or self.edges or self.groups or self.threads)
 
     @property
     def has_anything(self) -> bool:
         """盘上这一格有没有字。含"有字但系统没格子放"那一档 ⇒ 不演空。"""
-        return bool(self.events or self.volumes or self.unknown_keys)
+        return bool(self.events or self.edges or self.groups or self.threads or self.unknown_keys)
 
     def to_api(self) -> Dict[str, Any]:
         """**作者面**：全部条目都交，带采纳态（他要照着这一份决定批哪一条）。"""
@@ -170,14 +184,19 @@ class OutlineView:
             "parse_error": self.parse_error,
             "missing_cells": [{"where": w, "what": c} for w, c in self.missing_cells],
             "events": [_row_to_dict(r) for r in self.events],
-            "volumes": [_row_to_dict(r) for r in self.volumes],
+            "edges": [{"id": e.id, "from_id": e.from_id, "to_id": e.to_id, "main": e.main}
+                      for e in self.edges],
+            "groups": [_row_to_dict(r) for r in self.groups],
+            "threads": [_row_to_dict(r) for r in self.threads],
             "unknown_keys": [{"key": k, "shape": s} for k, s in self.unknown_keys],
             "event_count": self.event_count,
-            "volume_count": self.volume_count,
+            "group_count": self.group_count,
+            "thread_count": self.thread_count,
             "pending_count": len(self.pending_rows),
             "cell_labels": {
-                "events": [{"key": k, "label": n} for k, n in EVENT_CELLS],
-                "volumes": [{"key": k, "label": n} for k, n in VOLUME_ROW_CELLS],
+                "events": [{"key": k, "label": n} for k, n in EVENT_ROW_CELLS],
+                "groups": [{"key": k, "label": n} for k, n in GROUP_ROW_CELLS],
+                "threads": [{"key": k, "label": n} for k, n in (THREAD_NAME_CELL,)],
             },
         }
 
@@ -188,7 +207,8 @@ def _row_to_dict(r: OutlineRow) -> Dict[str, Any]:
         "label": r.label,
         "cells": [{"key": k, "label": n, "text": t, "blank": not t} for k, n, t in r.cells],
         "adoption": r.adoption.value if r.adoption else None,
-        "in_volumes": list(r.in_volumes),
+        "groups": list(r.groups),
+        "threads": list(r.threads),
     }
 
 
@@ -252,29 +272,43 @@ def project_outline(raw: Any) -> OutlineView:
 
     events = [
         OutlineRow(
-            id=_text(ev.id), label=_text(ev.id),
-            cells=_cells_of(ev, EVENT_CELLS),
+            id=_text(ev.id),
+            # 卡片名空着就回落到 id：「没有名字」不等于「这一条没有身份」。
+            label=_text(ev.label) or _text(ev.id),
+            cells=_cells_of(ev, EVENT_ROW_CELLS),
             adoption=ev.adoption,
-            in_volumes=tuple(_text(v) for v in ev.in_volumes if _text(v)),
+            groups=tuple(_text(v) for v in ev.groups if _text(v)),
+            threads=tuple(_text(v) for v in ev.threads if _text(v)),
         )
         for ev in outline.events
     ]
-    volumes = [
+    groups = [
         OutlineRow(
-            id=_text(v.id), label=_text(v.name),
-            cells=_cells_of(v, VOLUME_ROW_CELLS),
-            adoption=v.adoption,
+            id=_text(g.id), label=_text(g.name),
+            cells=_cells_of(g, GROUP_ROW_CELLS),
+            adoption=g.adoption,
         )
-        for v in outline.volumes
+        for g in outline.groups
+    ]
+    threads = [
+        OutlineRow(
+            id=_text(t.id), label=_text(t.name),
+            cells=_cells_of(t, (THREAD_NAME_CELL,)),
+            adoption=t.adoption,
+        )
+        for t in outline.threads
     ]
 
     # 行内的模型外键也要指名（顶层指名过一遍不代表行内那格有人看见）。
     for index, ev in enumerate(outline.events):
         _collect_unknown(dict(ev.model_extra or {}), f"events 第 {index + 1} 条", unknown)
-    for index, v in enumerate(outline.volumes):
-        _collect_unknown(dict(v.model_extra or {}), f"volumes 第 {index + 1} 条", unknown)
+    for index, g in enumerate(outline.groups):
+        _collect_unknown(dict(g.model_extra or {}), f"groups 第 {index + 1} 条", unknown)
+    for index, t in enumerate(outline.threads):
+        _collect_unknown(dict(t.model_extra or {}), f"threads 第 {index + 1} 条", unknown)
 
-    return OutlineView(exists=True, parsable=True, events=events, volumes=volumes,
+    return OutlineView(exists=True, parsable=True, events=events,
+                       edges=list(outline.edges), groups=groups, threads=threads,
                        unknown_keys=unknown)
 
 
@@ -338,20 +372,28 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
         return ""
 
     def event_block(row: OutlineRow) -> List[str]:
-        parts = [f"{name}：{text}" for _, name, text in row.cells if text]
-        blanks = row.blanks
-        line = f"· [{row.id}] " + (" ／ ".join(parts) if parts else "（这些格子都还空着）")
-        if row.in_volumes:
-            line += f"（落在 {'、'.join(row.in_volumes)}）"
+        # 卡片名已经念在 `《》` 里了 —— 同一句话在一段里念两遍是纯噪音（与分组名同一条规矩）
+        parts = [f"{name}：{text}" for key, name, text in row.cells
+                 if text and key != EVENT_NAME_CELL[0]]
+        blanks = [name for key, name, text in row.cells
+                  if not text and key != EVENT_NAME_CELL[0]]
+        head = f"· [{row.id}]"
+        if row.label and row.label != row.id:
+            head += f"《{row.label}》"
+        line = head + " " + (" ／ ".join(parts) if parts else "（这些格子都还空着）")
+        if row.groups:
+            line += f"（分组：{'、'.join(row.groups)}）"
+        if row.threads:
+            line += f"（线：{'、'.join(row.threads)}）"
         if blanks:
             line += f"（还缺：{'、'.join(blanks)}）"
         return [line]
 
-    def volume_block(row: OutlineRow, first: bool) -> List[str]:
-        out = ["【卷的平表】", f"· 《{row.label}》｜{row.id}"] if first \
+    def group_block(row: OutlineRow, first: bool) -> List[str]:
+        out = ["【分组】", f"· 《{row.label}》｜{row.id}"] if first \
             else [f"· 《{row.label}》｜{row.id}"]
         for key, name, text in row.cells:
-            if key == VOLUME_NAME_CELL[0]:
+            if key == GROUP_NAME_CELL[0]:
                 # 名字已经念在上一行的《》里了 —— 同一句话在一段里念两遍是纯噪音
                 continue
             out.append(f"  {name}：{text or '（还没填）'}")
@@ -371,22 +413,37 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
         used += cost
         return True
 
-    # 卷表先念：它说"这一趟要兑现什么"，事件队列说"怎么走"，倒过来读起来像流水账。
+    # 分组先念（它说"这一趟要兑现什么"），线次之，事件图最后说"怎么走"。
     listed = 0
     readable = [r for r in view.events if r.visible_to_agent]
-    total = len(view.volumes) + len(readable)
-    skipped = 0                       # 因为这一块放不下而没念到的条数
+    readable_groups = [r for r in view.groups if r.visible_to_agent]
+    readable_threads = [r for r in view.threads if r.visible_to_agent]
+    total = len(readable_groups) + len(readable_threads) + len(readable)
+    skipped = 0
 
-    for index, row in enumerate(view.volumes):
-        block = volume_block(row, first=index == 0)
+    for index, row in enumerate(readable_groups):
+        block = group_block(row, first=index == 0)
         if not emit(block):
             skipped = total - listed
             stopped = True
             break
         listed += 1
 
+    if not stopped and readable_threads:
+        if emit(["【线】"]):
+            for row in readable_threads:
+                block = [f"· 《{row.label}》｜{row.id}"]
+                if not emit(block):
+                    skipped = total - listed
+                    stopped = True
+                    break
+                listed += 1
+        else:
+            skipped = total - listed
+            stopped = True
+
     if not stopped and readable:
-        if emit(["【事件队列（列表顺序就是叙事顺序）】"]):
+        if emit(["【事件（主线顺序）】"]):
             for row in readable:
                 block = event_block(row)
                 if not emit(block):

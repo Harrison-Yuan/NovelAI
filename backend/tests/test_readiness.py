@@ -47,14 +47,14 @@ APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
 #: 实测形状（作者真实作品 `372bf698` 的 outline.json 缩到 6 卷，同一份证物）
-#: ⚠️ 第 2 刀换本体之后，这份证物每卷只缺**一格**（`id`）：新本体的卷叫 `VolumePlan`，
+#: ⚠️ 第 3 刀换本体之后，这份证物每个分组只缺**一格**（`id`）：新本体的分组叫 `Group`，
 #: 身份字段是 `id` + `name`，而这份自创形状本来就有 `name`（那两格 `he_believes`/`end_bet`
 #: 正是从这份文件抄来的）。旧三层每卷缺 `id` + `title` ⇒ 12 处；现在是 6 处。
 #: 判据因此**不再写死那个数**，改成从证物自己算（写死的数字只会让人以为防线松了）。
 UNREADABLE_OUTLINE = {
     "version": "4.0",
     "logline": "少年在宇宙中向上",
-    "volumes": [
+    "groups": [
         {"no": i, "name": f"第{i}卷", "what_happens": "事件"} for i in range(1, 7)
     ],
 }
@@ -85,7 +85,7 @@ def test_unreadable_outranks_missing_because_the_count_is_unknown_not_zero():
     假警报的代价本仓量过两次：`detect_gaps` 每轮教模型怀疑一本有大纲的书，删了。
     """
     assert partition_state("outline", None, "结构对不上（12 处）") == STATE_UNREADABLE
-    assert partition_state("outline", {"volumes": 6}) == STATE_FILLED
+    assert partition_state("outline", {"groups": 6}) == STATE_FILLED
     assert partition_state("outline", None) == STATE_ABSENT
     # 空 dict 与 None 也不许并格：读出来是个空对象，与"盘上没这份文件"是两种事实
     assert partition_state("outline", {}) == STATE_EMPTY
@@ -104,19 +104,19 @@ def test_an_empty_shell_is_not_content():
 
 
 def test_the_outline_counts_both_of_its_two_tables():
-    """大纲这一格今天有**两条平列**（事件队列 + 卷的平表），两样都算内容。
+    """大纲这一格今天有**四张平列**（事件、边、分组、线），四样都算内容。
 
-    ⚠️ 2026-11-03 换本体的那半天里补的这条。判据原来只认 `("volumes",)`（三层树唯一
-    一条列表就是卷），照抄过来会把这一格最常见的那个起手形状判错：
-    **作者先写下 12 步事件、还没决定分几卷** ⇒ 报成 `empty` ⇒ 模型对他说"你还没写大纲"，
+    ⚠️ 2026-11-04 换本体后补的这条。判据原来只认 `("events", "volumes")`（v2.5 的两张平表），
+    照抄过来会把这一格最常见的那个起手形状判错：
+    **作者先写下 12 步事件、还没决定分组** ⇒ 报成 `empty` ⇒ 模型对他说"你还没写大纲"，
     而他的面板上正挂着那 12 行。这与设定那一格"只建了组织却被说成没设定"是同一条谎
     （上一条 `test_the_multi_subject_partition_counts_every_subject_field` 管四格，
-    这一条管大纲换形之后的两格 —— 两张点名单不许互相顶）。
+    这一条管大纲换形之后的四张表 —— 两张点名单不许互相顶）。
     """
-    assert partition_state("outline", {"events": 12, "volumes": 0}) == STATE_FILLED
-    assert partition_state("outline", {"events": 0, "volumes": 3}) == STATE_FILLED
-    assert content_count_of("outline", {"events": 12, "volumes": 3}) == 15
-    assert partition_state("outline", {"events": 0, "volumes": 0}) == STATE_EMPTY
+    assert partition_state("outline", {"events": 12, "groups": 0}) == STATE_FILLED
+    assert partition_state("outline", {"events": 0, "groups": 3}) == STATE_FILLED
+    assert content_count_of("outline", {"events": 12, "groups": 3}) == 15
+    assert partition_state("outline", {"events": 0, "groups": 0}) == STATE_EMPTY
     # 外壳那三格不许进内容账（与 `characters` 的 `categories` 同一件事）
     assert content_count_of("outline", {"version": 1, "updated_by": 1}) == 0
 
@@ -209,7 +209,7 @@ def test_the_unreadable_outline_is_never_reported_as_absent(work):
 
     outline = foundations.of("outline")
     assert outline.state == STATE_UNREADABLE
-    assert f"（{len(UNREADABLE_OUTLINE['volumes'])} 处" in outline.reason, outline.reason
+    assert f"（{len(UNREADABLE_OUTLINE['groups'])} 处" in outline.reason, outline.reason
     assert outline.path.endswith("outline.json")
     assert outline in foundations.blocked, "读不懂的那格该出现在 blocked 里"
     assert outline not in foundations.missing, "它不是缺口，是障碍 —— 两种动作不同"
@@ -544,11 +544,11 @@ def test_a_truncated_partition_says_what_it_left_out(work, monkeypatch):
 
 def test_the_outline_content_belongs_to_the_other_section(work, monkeypatch):
     """两个家不许抢同一件事：大纲内容归 `outline_context_section`，地基段只报有几条并指路。"""
-    from app.services.world_bible.models import VolumePlan
+    from app.services.world_bible.models import Group
     from app.prompt_registry.providers.builtin import foundation_section
 
     body = WorldBibleManager.get_instance(work)
-    body.outline.volumes.append(VolumePlan(id="v1", name="第一卷·崛起"))
+    body.outline.groups.append(Group(id="v1", name="第一卷·崛起"))
     body.save_module("outline")
     monkeypatch.setattr(
         "app.langgraph_agent.run_context.current_project_path", lambda: work
@@ -763,7 +763,7 @@ def test_the_resident_section_says_json_is_the_outline_authority(work, monkeypat
 
     # 夹具照着**作者此刻的盘**搭：json 是被清空的（新形状、零内容），md 留着有字的伴生草稿。
     # 只有这一格这一种组配才会触发那个错读 —— 拿"文件不存在"那份跑，这条判据就只是在演空。
-    _write(work, "outline", {"version": "2.0.0", "events": [], "volumes": []})
+    _write(work, "outline", {"version": "3.0.0", "events": [], "edges": [], "groups": [], "threads": []})
     (work / WB / "story_outline.md").write_text("# 大纲\n那份是给人读的\n", encoding="utf-8")
     monkeypatch.setattr(
         "app.langgraph_agent.run_context.current_project_path", lambda: work

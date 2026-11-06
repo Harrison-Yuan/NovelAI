@@ -33,7 +33,7 @@ import type { CanvasMessages } from './canvas/messages.ts'
  * 这一份是"发出去之前核对一遍"的门：对不上就当场抛，而不是让一个没人认的动作
  * 换来一句作者看不懂的 400。两边相等由 `backend/tests/test_outline_canvas.py` 钉。
  */
-const ENTRY_ACTIONS: readonly string[] = ['create', 'update', 'delete', 'move']
+const ENTRY_ACTIONS: readonly string[] = ['create', 'update', 'delete']
 
 /** 缺省那份读数（还没读到任何东西时也要能画一只空画布，而不是炸）。 */
 export const EMPTY_OUTLINE_VIEW: OutlineView = {
@@ -42,37 +42,50 @@ export const EMPTY_OUTLINE_VIEW: OutlineView = {
   parse_error: '',
   missing_cells: [],
   events: [],
-  volumes: [],
+  edges: [],
+  groups: [],
+  threads: [],
   unknown_keys: [],
   event_count: 0,
-  volume_count: 0,
+  group_count: 0,
+  thread_count: 0,
   pending_count: 0,
-  cell_labels: { events: [], volumes: [] },
+  cell_labels: { events: [], groups: [], threads: [] },
 }
 
 /**
- * 那两条平列叫什么、收起时画哪一格、归属那一格在补丁里叫什么。
+ * 那三类实体叫什么、收起时画哪一格。
  *
  * ⚠️ `headline` 是**版面选择**而不是内容判断：事件收起来只画 `happen`（唯一必填的那一格），
- * 卷只画 `name`。组件不许自己知道"哪一格是必填的"，所以这里点名。
+ * 分组/线只画 `name`。组件不许自己知道"哪一格是必填的"，所以这里点名。
  * 这一处由 `backend/tests/test_outline_canvas.py` 钉着（只许这一处）。
  */
 export function outlineCanvasSchema(cellLabels: OutlineView['cell_labels']): CanvasSchema {
   return {
-    sequence: {
+    event: {
       collection: 'events',
-      noun: '一条事件',
-      unit: '条',
+      noun: '一场戏',
+      unit: '场',
       headline: 'happen',
+      // 卡片名：作者起的短标题，画在卡头；空着画 id。
+      nameKey: 'label',
       cells: cellLabels.events as CanvasCellSpec[],
-      tagField: 'in_volumes',
     },
-    lane: {
-      collection: 'volumes',
-      noun: '一卷',
-      unit: '卷',
+    group: {
+      collection: 'groups',
+      noun: '一个分组',
+      unit: '组',
       headline: 'name',
-      cells: cellLabels.volumes as CanvasCellSpec[],
+      nameKey: 'name',
+      cells: cellLabels.groups as CanvasCellSpec[],
+    },
+    thread: {
+      collection: 'threads',
+      noun: '一条线',
+      unit: '条',
+      headline: 'name',
+      nameKey: 'name',
+      cells: cellLabels.threads as CanvasCellSpec[],
     },
   }
 }
@@ -91,7 +104,8 @@ function toNode(row: OutlineRowView): CanvasNodeData {
   return {
     id: row.id,
     cells,
-    laneIds: [...(row.in_volumes ?? [])],
+    groupIds: [...(row.groups ?? [])],
+    threadIds: [...(row.threads ?? [])],
     payload: {
       adoption: 'adoption' in row ? row.adoption : undefined,
       source: null,
@@ -103,15 +117,19 @@ function toNode(row: OutlineRowView): CanvasNodeData {
 export function toCanvasData(view: OutlineView): CanvasData {
   return {
     schema: outlineCanvasSchema(view.cell_labels ?? EMPTY_OUTLINE_VIEW.cell_labels),
-    sequence: (view.events ?? []).map(toNode),
-    lane: (view.volumes ?? []).map(toNode),
+    events: (view.events ?? []).map(toNode),
+    edges: (view.edges ?? []).map((e) => ({ id: e.id, from: e.from_id, to: e.to_id, main: e.main })),
+    groups: (view.groups ?? []).map(toNode),
+    threads: (view.threads ?? []).map(toNode),
   }
 }
 
 /** 组件交来的那一次写 → 后端那一个请求体。列名与动作名都要对上那张表。 */
 export function toEntryPatch(patch: CanvasPatch): OutlineEntryPatch {
   const collection: OutlineCollection | undefined =
-    patch.collection === 'events' || patch.collection === 'volumes' ? patch.collection : undefined
+    patch.collection === 'events' || patch.collection === 'edges' ||
+    patch.collection === 'groups' || patch.collection === 'threads'
+      ? patch.collection : undefined
   if (!collection) {
     throw new Error(`画布交来了大纲没有的一列：${patch.collection}`)
   }
@@ -145,35 +163,46 @@ export function toCanvasReceipt(receipt: OutlineEntryReceipt): CanvasReceipt {
  * 这个项目里对作者说的那些话（措辞的**产地**，不在组件里）。
  *
  * 组件那份缺省话是通用形状（「新建{noun}」「已写入」），而"大纲"这一格有它自己的说法：
- * 「挪叙事顺序」「新的一卷」「已写进大纲」。这些字一律不许长在 `canvas/` 目录里。
+ * 「新的事件」「新建一条线」「已写进大纲」。这些字一律不许长在 `canvas/` 目录里。
  */
 export const OUTLINE_CANVAS_MESSAGES: CanvasMessages = {
   'cmd.setLanes': '改落在哪几卷',
   'cmd.move': '挪叙事顺序',
   'cmd.create': '新建{noun}',
+  'cmd.insertBetween': '在中间插入一场戏',
+  'cmd.paste': '粘贴 {n} 场戏',
   'notice.saved': '{label}：已写进大纲',
   'notice.noReply': '这一次没写进去：后端没答上来。画布上看到的还不算数。',
-  'toolbar.newLane': '新的一卷',
-  'toolbar.newLaneTitle': '新建一卷（⌘Enter）：卷是平表的一行，不在叙事链上',
+  'toolbar.newLane': '新建{noun}',
+  'toolbar.newLaneTitle': '新建{noun}：分组与线都是贴在事件上的标签，不占排布',
   'toolbar.newSequence': '新的事件',
-  'toolbar.newSequenceTitle': '新建一条事件（Tab）：选中了哪一条就插在那条之后 —— 它就是叙事的下一步',
+  'toolbar.newSequenceTitle': '新建一场戏（Tab）：选中了哪一张就落在它右边，否则接到最右那一张之后',
+  'context.newSequenceAfter': '在这条之后新建事件',
   'toolbar.search': '在大纲里找（⌘F）',
   'toolbar.counts': '{sequence} 条 · {lane} 卷',
   'toolbar.saving': '正在写盘…',
   'toolbar.fitView': '适应视图',
   'toolbar.fitViewTitle': '把整张大纲装进这一屏（⌘2；只缩小、不放大）',
-  'toolbar.collapseAll': '收起所有卷',
-  'toolbar.expandAll': '展开所有卷',
-  'toolbar.collapseAllTitle': '把每一卷都收起 / 展开：只省纵向空间，大纲内容一个字节不动',
+  'toolbar.collapseAll': '收起所有分组',
+  'toolbar.expandAll': '展开所有分组',
+  'toolbar.collapseAllTitle': '把每个分组都收起 / 展开：只省纵向空间，大纲内容一个字节不动',
   'selection.many': '已选 {n} 条',
   'selection.clear': '取消选择',
   'node.detachLaneTitle': '把这条事件从「{lane}」里摘掉（它在画布上的位置不动）',
+  'node.openHint': '点一下这张卡，在右侧改这一场戏的九格',
+  'drawer.close': '收起编辑面板',
+  'connect.dragHint': '拖到另一场戏上连一条因果（默认主线，按住 ⌥ 拖出的是支线）；松手在空白处会新建一场接上',
+  'connect.delete': '删掉这条因果',
+  'connect.deleteTitle': '删掉这条因果（撤销会建回来：内容一样，编号会变）',
+  'edge.insertTitle': '在中间插一场戏（原来那条因果改成经过它）',
+  'port.inTitle': '把另一场戏接到这一场',
+  'port.outTitle': '从这一场拖出一条因果',
   'lane.collapsedCount': '{n} {unit}（已收起）',
-  'selection.deleteSequenceTitle': '删掉这条事件（撤销会建回来：内容一样，编号会变）',
-  'selection.deleteLaneTitle': '删掉一卷会同时摘掉别处事件身上这个标签；撤销会重建一卷（新号）并把这些标签补回去',
+  'selection.deleteSequenceTitle': '删掉这场戏（撤销会建回来：内容一样，编号会变）',
+  'selection.deleteLaneTitle': '删掉这一条（分组或线）会同时摘掉别处事件身上的这个标签；撤销会重建一条（新号）并把这些标签补回去',
   'selection.deleteMany': '删掉这 {n} 条',
-  'selection.deleteManyTitle': '删掉选中的 {n} 条事件（撤销会建回来：内容一样，编号会变）',
-  'selection.moveBack': '往前挪一拍（改列表位置 = 改叙事顺序；盘上没有 order 那一格）',
+  'selection.deleteManyTitle': '删掉选中的 {n} 场戏（撤销会建回来：内容一样，编号会变）',
+  'selection.moveBack': '往前挪一拍（v3 的叙事顺序由因果边决定，不再改列表位置）',
   'node.insertAfterTitle': '在这条之后插一条事件',
   'node.deleteTitle': '删掉{noun}（可撤销：撤销会建一条新号的回来，内容一样）',
   'search.placeholder': '输入要找的那几个字',
@@ -182,11 +211,11 @@ export const OUTLINE_CANVAS_MESSAGES: CanvasMessages = {
   'search.wrappedForward': '后面没有了，回到第 1 处',
   'search.wrappedBackward': '前面没有了，回到最后一处',
   'empty.title': '这份大纲还是空的',
-  'empty.hint': '先立一条事件，再决定它落在哪一卷',
-  'empty.readOnly': '这份大纲里还没有任何一条事件',
-  'node.laneTag': '落在 {lanes}',
-  'lane.unplaced': '还没归到任何一卷',
+  'empty.hint': '先立一场戏，再把分组与线贴上去',
+  'empty.readOnly': '这份大纲里还没有任何一场戏',
+  'node.laneTag': '分组 {lanes}',
+  'lane.unplaced': '还没贴任何分组',
   'hint.shortcuts':
-    '滚轮平移 · ⌘滚轮缩放 · Shift 拖空白框选 · 拖到另一条事件上换叙事顺序 · 拖进另一卷改归属（拖进「还没归卷」那道摘掉） · 拖卷卡上下换卷序 · Tab 在这条之后加一条 · Enter 末尾加一条 · 双击空白也是末尾加一条 · ⌘Enter 新的一卷 · ←→↑↓ 逐条走 · ⌘F 找 · Delete 删选中 · ⌘Z 撤销 · ⌘1 整理排版 · ⌘2 适应视图',
+    '滚轮平移 · ⌘滚轮缩放 · Shift 拖空白框选 · 拖卡片挪位置（会自动吸附对齐） · 从卡片左右圆点拖出因果线（⌥ 是支线；松手在空白处新建一场接上） · 悬停线上那枚＋在中间插一场戏 · Tab 在这条之后加一场戏 · Enter 末尾加一场戏 · ⌘Enter 新建分组 · ←→↑↓ 逐条走 · ⌥←→↑↓ 微调选中（⇧ 十像素） · ⌘F 找 · Delete 删选中 · ⌘C/⌘V 复制粘贴（边不跟着复制） · ⌘Z 撤销 · ⌘1 整理排版 · ⌘2 适应视图',
   'canvas.aria': '大纲画布',
 }

@@ -185,6 +185,39 @@
   z-index: 6;
 }
 
+/* 右键菜单：一次右键弹两个"新建"入口（屏幕坐标、不套矩阵，与框选同一层） */
+.oc-context-menu {
+  position: absolute;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--oc-line);
+  border-radius: 8px;
+  background: var(--oc-surface);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.oc-context-item {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--oc-ink-1);
+  font-size: 11px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.oc-context-item:hover {
+  background: var(--oc-surface-2);
+}
+
 .oc-lane {
   position: absolute;
   border: 1px dashed var(--oc-line-strong);
@@ -234,6 +267,60 @@
   fill: var(--oc-line-strong);
 }
 
+/* 命中路径：可见那条线只有 1.4px，点不中；这一条透明加粗路径只负责"能点着" */
+.oc-edge-hit {
+  stroke: transparent;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.oc-edge-selected {
+  stroke: var(--oc-accent);
+}
+
+/* 边中点那枚「＋」：指针扫过线时浮出来，点一下在两场戏之间插一场（与 Dify 线上那一手同形） */
+.oc-edge-add {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.oc-edge-add-hit {
+  fill: var(--oc-surface);
+  stroke: var(--oc-accent);
+  stroke-width: 1.5;
+}
+
+.oc-edge-add-plus {
+  stroke: var(--oc-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.oc-edge-preview {
+  stroke: var(--oc-accent);
+  opacity: 0.85;
+}
+
+.oc-edge-preview-bad {
+  stroke: var(--oc-warning);
+}
+
+/* 对齐参考线：1px、虚线、随容器缩放但线宽不变（non-scaling-stroke） */
+.oc-guides {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.oc-guide {
+  stroke: var(--oc-accent);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.9;
+}
+
 .oc-slot {
   position: absolute;
 }
@@ -242,6 +329,12 @@
 
 .oc-node {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  /* 高度由布局给定（`NODE_MAX_H` 封顶）：卡上是预览，装不下的内容在右侧抽屉里改。
+     这里必须 overflow: hidden —— 否则长文会把卡片撑出自己那一格，压到下一层去。 */
+  height: 100%;
+  overflow: hidden;
   border: 1px solid var(--oc-line);
   border-radius: var(--oc-radius);
   background: var(--oc-surface);
@@ -281,6 +374,44 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--oc-accent) 30%, transparent);
 }
 
+/* ── 连线端口 ──
+   藏在卡的内边缘（卡是 `overflow: hidden`，伸到外面会被裁掉）。
+   平时淡出，悬浮 / 选中 / 键盘聚焦时现身；指针是 crosshair ——
+   这一枚不是"按一下"，是"拖出去"。 */
+.oc-port {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  padding: 0;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: 50%;
+  background: var(--oc-surface);
+  cursor: crosshair;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.oc-port-in {
+  left: 4px;
+}
+
+.oc-port-out {
+  right: 4px;
+}
+
+.oc-node:hover .oc-port,
+.oc-node-selected .oc-port,
+.oc-node:focus-within .oc-port {
+  opacity: 1;
+}
+
+.oc-port:hover {
+  border-color: var(--oc-accent);
+  background: var(--oc-accent);
+}
+
 /* 拖到它身上 = 松手就换到这个位置：虚线框比选中那圈更"临时"，两种状态不会看混 */
 .oc-node-drop-target {
   outline: 2px dashed var(--oc-accent);
@@ -317,6 +448,18 @@
   font-size: 11px;
   font-weight: 500;
   color: var(--oc-ink-3);
+}
+
+/* 卡片名（作者起的那一格）：比 id 显眼，长了就省略号 —— 头部一行不许换行撑高卡片。 */
+.oc-node-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--oc-ink-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .oc-node-provisional-note {
@@ -382,9 +525,36 @@
 
 .oc-node-body {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 4px;
+  min-height: 0;
   padding: 4px 8px 8px;
+  overflow: hidden;
+}
+
+/* 卡上的预览：不可编辑（编辑在抽屉里），所以不放 `user-select: text` —— 拖动时不许顺手拉选区 */
+.oc-cell-preview {
+  color: var(--oc-ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.oc-cell-lead .oc-cell-preview {
+  color: var(--oc-ink-1);
+  font-size: 12px;
+}
+
+.oc-cell-preview.oc-cell-blank {
+  color: var(--oc-ink-3);
+}
+
+.oc-node-open-hint {
+  margin: 0;
+  padding-top: 2px;
+  font-size: 10px;
+  color: var(--oc-ink-3);
+  opacity: 0.75;
 }
 
 .oc-node-rest {
@@ -396,6 +566,112 @@
 .oc-node-foot {
   padding: 0 8px 6px;
   font-size: 10px;
+}
+
+/* ── 右侧编辑抽屉 ──
+   卡上只预览（500×260），九格在这儿逐条改。它挂在 `.oc-viewport` 上、**不套矩阵**：
+   缩放画布时抽屉不该跟着变小（那样字就看不清了）。 */
+.oc-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  width: 420px;
+  max-width: 60%;
+  border-left: 1px solid var(--oc-line);
+  background: var(--oc-surface);
+  box-shadow: -6px 0 24px rgba(0, 0, 0, 0.08);
+}
+
+.oc-drawer-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--oc-line);
+}
+
+.oc-drawer-id {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--oc-ink-1);
+}
+
+.oc-drawer-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.oc-drawer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 10px 12px 14px;
+  overflow-y: auto;
+}
+
+.oc-drawer-body .oc-cell {
+  font-size: 12px;
+}
+
+.oc-drawer-foot {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-top: 1px solid var(--oc-line);
+  font-size: 10px;
+}
+
+/* ── 连线时那两句话 ──
+   底那句：正在拖的时候说"拖到哪儿 / 为什么这条不行"；
+   顶那句：松手被拒之后再说一遍理由（不然它随指针消失就没人看见了）。 */
+.oc-connect-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 7;
+  max-width: 80%;
+  padding: 4px 10px;
+  overflow: hidden;
+  border: 1px solid var(--oc-line);
+  border-radius: 6px;
+  background: var(--oc-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  color: var(--oc-ink-2);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.oc-connect-hint-bad {
+  border-color: color-mix(in srgb, var(--oc-warning) 45%, transparent);
+  color: var(--oc-warning);
+}
+
+.oc-connect-notice {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  z-index: 7;
+  max-width: 80%;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--oc-warning) 12%, var(--oc-surface));
+  color: var(--oc-warning);
+  font-size: 11px;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 .oc-cell {
@@ -468,6 +744,22 @@
   padding: 0 4px;
   font-size: 11px;
   color: var(--oc-ink-2);
+}
+
+/* 「排整齐」那一组：六枚对齐 + 两枚等距。比普通图标按钮再窄一点，
+   否则多选那一排会横着吃掉小半屏（而那排说的其实只有"摆成一条线"一件事）。 */
+.oc-selection-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 3px;
+  border-right: 1px solid var(--oc-line);
+  border-left: 1px solid var(--oc-line);
+}
+
+.oc-selection-group .oc-btn-icon {
+  width: 24px;
+  height: 24px;
 }
 
 /* ── 查找那一层（钉在画布左上角，与右上角那排选区动作各占一边） ── */
@@ -555,6 +847,40 @@
 }
 
 /* ── 底那两条说明 ── */
+
+/* ── 小地图：钉在右下角、提示行之上（它是路标，不该压住那一行键位说明） ── */
+
+.oc-minimap {
+  position: absolute;
+  right: 12px;
+  bottom: 26px;
+  z-index: 2;
+  border: 1px solid var(--oc-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--oc-surface) 92%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  cursor: grab;
+  touch-action: none;
+}
+
+.oc-minimap:active {
+  cursor: grabbing;
+}
+
+.oc-mini-node {
+  fill: var(--oc-line-strong);
+}
+
+/* 主线那几张深一档：缩到这么小，靠颜色还分得出读者读的顺序 */
+.oc-mini-main {
+  fill: var(--oc-ink-3);
+}
+
+.oc-mini-window {
+  fill: color-mix(in srgb, var(--oc-accent) 12%, transparent);
+  stroke: var(--oc-accent);
+  stroke-width: 1;
+}
 
 .oc-hint {
   position: absolute;

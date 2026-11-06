@@ -81,16 +81,21 @@ export function CanvasNodeStatus({ node }: { node: CanvasNodeData }) {
  * 那条封条在 `lib/entryAdoption.test.ts` 里钉着）。它只被下面那枚组件用，不外泄
  * —— 一个文件同时导出组件与工具会让 React Fast Refresh 整只文件重载。
  */
-function pendingCount(rows: { sequence: CanvasNodeData[]; lane: CanvasNodeData[] }): number {
-  return [...rows.sequence, ...rows.lane].filter((node) => isPendingAdoption(adoptionOf(node)))
-    .length
+function pendingCount(rows: {
+  events: CanvasNodeData[]
+  groups: CanvasNodeData[]
+  threads: CanvasNodeData[]
+}): number {
+  return [...rows.events, ...rows.groups, ...rows.threads].filter((node) =>
+    isPendingAdoption(adoptionOf(node))
+  ).length
 }
 
 /** 工具条右侧那句「N 条待批」。 */
 export function CanvasPendingCount({
   rows,
 }: {
-  rows: { sequence: CanvasNodeData[]; lane: CanvasNodeData[] }
+  rows: { events: CanvasNodeData[]; groups: CanvasNodeData[]; threads: CanvasNodeData[] }
 }) {
   const pending = pendingCount(rows)
   if (!pending) return null

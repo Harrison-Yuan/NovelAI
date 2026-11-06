@@ -26,17 +26,27 @@ export interface OutlineCell {
   blank: boolean
 }
 
-/** 队列里的一行，或卷表里的一行。 */
+/** 队列里的一行（事件），或分组/线表里的一行。 */
 export interface OutlineRowView {
-  /** 事件的身份（`ev_003` 这种短名）；卷也是 id。 */
+  /** 事件的身份（`ev_003` 这种短名）；分组/线也是 id。 */
   id: string
-  /** 事件用 id 当显示名，卷用 `name`。 */
+  /** 事件用 id 当显示名，分组/线用 `name`。 */
   label: string
   cells: OutlineCell[]
   /** `pending` = agent 建的建议、作者还没打标；`null` = 没记过（视作已采纳）。 */
   adoption: 'pending' | 'approved' | null
-  /** 只有事件带这个：它落在哪几卷（标签式，不设上限）。 */
-  in_volumes: string[]
+  /** 只有事件带：属于哪几个分组（标签式，不设上限）。 */
+  groups: string[]
+  /** 只有事件带：落在哪几条线上（标签式，不设上限）。 */
+  threads: string[]
+}
+
+/** 一条因果边（后端 `Edge` 的投影）。 */
+export interface OutlineEdge {
+  id: string
+  from_id: string
+  to_id: string
+  main: boolean
 }
 
 export interface OutlineMissing {
@@ -57,15 +67,19 @@ export interface OutlineView {
   parse_error: string
   missing_cells: OutlineMissing[]
   events: OutlineRowView[]
-  volumes: OutlineRowView[]
+  edges: OutlineEdge[]
+  groups: OutlineRowView[]
+  threads: OutlineRowView[]
   unknown_keys: OutlineUnknown[]
   event_count: number
-  volume_count: number
+  group_count: number
+  thread_count: number
   pending_count: number
   /** 格子名的产地：后端随读数一起交，界面照着念。 */
   cell_labels: {
     events: { key: string; label: string }[]
-    volumes: { key: string; label: string }[]
+    groups: { key: string; label: string }[]
+    threads: { key: string; label: string }[]
   }
 }
 
@@ -123,13 +137,13 @@ export interface OutlineCategory {
 // 那是给"大纲的形状"另立一个家。
 // ═══════════════════════════════════════════════════════════
 
-/** 大纲里的两格条目列表名（`outline` 这一格只有这两列，没有第三层）。 */
-export type OutlineCollection = 'events' | 'volumes'
+/** 大纲里的四格条目列表名（`outline` 这一格有这四类：事件 / 边 / 分组 / 线）。 */
+export type OutlineCollection = 'events' | 'edges' | 'groups' | 'threads'
 
-/** 后端 `OutlineEntryRequest`。`action` 的四种与 `outline_edit.ENTRY_ACTIONS` 一一对应。 */
+/** 后端 `OutlineEntryRequest`。`action` 的三种与 `outline_edit.ENTRY_ACTIONS` 一一对应。 */
 export interface OutlineEntryPatch {
   collection: OutlineCollection
-  action: 'create' | 'update' | 'delete' | 'move'
+  action: 'create' | 'update' | 'delete'
   /** create 不给（**编号的家在后端**：`outline_edit.next_entry_id`）；其余三种点名哪一条。 */
   entry_id?: string
   /** 只收模型里声明过的格；模型外的格后端当场拒（展示层坐标因此进不来）。 */

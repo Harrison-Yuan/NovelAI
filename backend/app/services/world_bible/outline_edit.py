@@ -41,6 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple, Type
 from pydantic import BaseModel, ValidationError
 
 from .fill import SYSTEM_FIELDS, entry_collections, schema_text
+from .graph_rules import edge_problem
 from .models import DataSource
 
 #: 这一层只服务大纲那一格。其余四格的作者面写路各有自己的家（`characters_new` /
@@ -48,15 +49,16 @@ from .models import DataSource
 #: 写入口等于给那四格造出第二个家 —— 那是本仓反复批过的"一句话几个家"。
 OUTLINE_MODULE = "outline"
 
-#: 作者能做的四种动作。**只有这四种**：没有"整份替换一条事件"，也没有改名之外的形状。
-ENTRY_ACTIONS: Tuple[str, ...] = ("create", "update", "delete", "move")
+#: 作者能做的三种动作。**顺序不是一种动作**：v3 的叙事顺序由边（`edges` 的 `main` 标记）决定，
+#: 换主线顺序 = 删旧 `main` 边 + 加新 `main` 边（两条边动作），不是"挪事件列表位置"。
+ENTRY_ACTIONS: Tuple[str, ...] = ("create", "update", "delete")
 
 #: 条目身份字段。`name`（卷）既是内容也参与防撞名，但**归属标签引的是 id**，
 #: 所以改卷名不会牵动任何一条事件的 `in_volumes`（判据钉这一条，免得日后有人以为标签认名字）。
 _ID_FIELD = "id"
 
 #: 每格的前缀短名。**编号的家在这一层**（前端不许自己排 —— 两处排号迟早排出两个 `ev_004`）。
-_ID_PREFIX = {"events": "ev_", "volumes": "vol_"}
+_ID_PREFIX = {"events": "ev_", "edges": "e_", "groups": "g_", "threads": "t_"}
 
 #: 补零的位数（盘上现存的 `ev_001` 就是三位）。比它长的现存号会把宽度带大，绝不往回缩 ——
 #: 缩了就会出现 `ev_999` 之后接着排 `ev_1000` 与 `ev_999` 两种宽度混在一份文件里。
@@ -104,7 +106,9 @@ class OutlineEditReport:
         return "；".join(bits) if bits else "一个字都没动"
 
     def _noun(self) -> str:
-        return "事件" if self.collection == "events" else "卷"
+        return {"events": "事件", "edges": "边", "groups": "分组", "threads": "线"}.get(
+            self.collection, self.collection
+        )
 
 
 def collections() -> Dict[str, Type[BaseModel]]:
@@ -185,6 +189,8 @@ def apply_outline_edit(
             item = entry_cls(**payload, id=new_id, source=DataSource.USER)
         except ValidationError as e:
             raise OutlineEditError(schema_text(e, entry_cls)) from e
+        if collection == "edges":
+            _guard_edge(container, item)
         at = len(items) if to_index is None else _clamp(to_index, len(items))
         items.insert(at, item)
         _store(container, collection, items)
@@ -200,38 +206,38 @@ def apply_outline_edit(
 
     if action == "delete":
         items.pop(index)
-        if collection == "volumes":
-            # 卷没了，事件身上那条标签必须一起摘 —— 留着就是一条指向不存在的东西的引用，
-            # 而"标签式归属"最坏的形状正是界面上一朵没人认领的卷标签。
-            # ⚠️ 被扫的是 `container.events`，**不是刚 pop 完那份 volumes 列表**：
-            # 标签长在事件身上，卷身上没有这一格（第一版就犯过这个错，是判据抓住的）。
+        if collection == "groups":
+            # 分组没了，事件身上那条 groups 标签必须一起摘 —— 留着就是指向不存在分组的引用。
             events: List[BaseModel] = list(getattr(container, "events"))
             report.unlinked = [
                 str(getattr(event, _ID_FIELD))
                 for event in events
-                if str(entry_id) in (getattr(event, "in_volumes", None) or [])
+                if str(entry_id) in (getattr(event, "groups", None) or [])
             ]
-            events = [_drop_label(event, str(entry_id)) for event in events]
-            _store(container, "events", events)
+            _store(container, "events",
+                   [_drop_ref(event, str(entry_id), "groups") for event in events])
+        elif collection == "threads":
+            # 线没了，事件身上那条 threads 标签必须一起摘。
+            events: List[BaseModel] = list(getattr(container, "events"))
+            report.unlinked = [
+                str(getattr(event, _ID_FIELD))
+                for event in events
+                if str(entry_id) in (getattr(event, "threads", None) or [])
+            ]
+            _store(container, "events",
+                   [_drop_ref(event, str(entry_id), "threads") for event in events])
+        elif collection == "events":
+            # 事件没了，引用它的边必须一起删 —— 否则就是一条指向不存在节点的边。
+            edges: List[BaseModel] = list(getattr(container, "edges"))
+            edges = [e for e in edges
+                     if str(getattr(e, "from_id", "")) != str(entry_id)
+                     and str(getattr(e, "to_id", "")) != str(entry_id)]
+            _store(container, "edges", edges)
         _store(container, collection, items)
         report.applied = True
         return report
 
-    if action == "move":
-        if to_index is None:
-            raise OutlineEditError("move 要给出挪到第几位（to_index）")
-        target = _clamp(to_index, len(items) - 1)
-        row = items.pop(index)
-        items.insert(target, row)
-        _store(container, collection, items)
-        report.index = target
-        # 挪动会让中间那几条各挪一格；回执必须把**每一条的新位置**都端出来，
-        # 因为前端如果自己算，算的仍是 pop 之前那份顺序 —— 一个 off-by-one 就把顺序画错。
-        lo, hi = sorted((index, target))
-        for position in range(lo, hi + 1):
-            report.shifted[str(getattr(items[position], _ID_FIELD))] = position
-        report.applied = True
-        return report
+    # （move 已从 v3 移除：叙事顺序由边决定，换主线顺序 = 删旧 main 边 + 加新 main 边。）
 
     # update：作者可以覆盖任何**内容格**（这正是他与 agent 的分界），但格名仍只能在模型里
     _reject_system_fields(payload)
@@ -241,13 +247,36 @@ def apply_outline_edit(
     merged = dict(items[index].model_dump())
     merged.update(payload)
     try:
-        items[index] = entry_cls(**merged)
+        candidate = entry_cls(**merged)
     except ValidationError as e:
         raise OutlineEditError(schema_text(e, entry_cls)) from e
+    if collection == "edges":
+        _guard_edge(container, candidate, skip_id=str(entry_id))
+    items[index] = candidate
     _store(container, collection, items)
     report.written = sorted(payload)
     report.applied = True
     return report
+
+
+def _guard_edge(container: Any, edge: BaseModel, *, skip_id: Optional[str] = None) -> None:
+    """加 / 改一条边之前过一遍图的不变量（成环、主线单一路径）。
+
+    ⚠️ 与 agent 面共用 `graph_rules.edge_problem` 那一份判断：两条写通路各写一遍，
+    迟早出现"作者连得上、agent 连不上"或反过来。
+    """
+    events = getattr(container, "events", []) or []
+    edges = getattr(container, "edges", []) or []
+    reason = edge_problem(
+        [getattr(event, "id", "") for event in events],
+        edges,
+        str(getattr(edge, "from_id", "")),
+        str(getattr(edge, "to_id", "")),
+        bool(getattr(edge, "main", False)),
+        skip_id=skip_id,
+    )
+    if reason:
+        raise OutlineEditError(reason)
 
 
 def _entry_cls(collection: str) -> Type[BaseModel]:
@@ -303,13 +332,13 @@ def _reject_system_fields(fields: Dict[str, Any]) -> None:
     raise OutlineEditError(f"这几个字段由系统登记、不能由界面写：{'、'.join(hit)}", fields=hit)
 
 
-def _drop_label(item: BaseModel, volume_id: str) -> BaseModel:
-    """从一条事件的归属标签里摘掉某一卷；没这条标签的原样返回（不重新构造，不动时间戳）。"""
-    labels = [str(x) for x in (getattr(item, "in_volumes", None) or [])]
-    if volume_id not in labels:
+def _drop_ref(item: BaseModel, ref_id: str, attr: str) -> BaseModel:
+    """从一条事件的某个标签集（`groups` / `threads`）里摘掉某一个 id；没这条标签的原样返回。"""
+    labels = [str(x) for x in (getattr(item, attr, None) or [])]
+    if ref_id not in labels:
         return item
     merged = item.model_dump()
-    merged["in_volumes"] = [x for x in labels if x != volume_id]
+    merged[attr] = [x for x in labels if x != ref_id]
     return type(item)(**merged)
 
 

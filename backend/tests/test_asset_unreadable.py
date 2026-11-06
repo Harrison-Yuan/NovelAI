@@ -32,19 +32,17 @@ from app.core.exceptions import (
 )
 from app.services.world_bible.assets import ASSET_MODULES
 from app.services.world_bible.manager import WorldBibleManager
-from app.services.world_bible.models import Outline, VolumePlan
+from app.services.world_bible.models import Group, Outline
 from app.services.world_bible.storage import WorldBibleStorage
 
 APP = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
-#: 实测形状（那部真作品的 outline.json 缩到 6 卷）。**这份数据一个字节也不许被写侧改动**，
+#: 实测形状（那部真作品的 outline.json 缩到 6 条分组）。**这份数据一个字节也不许被写侧改动**，
 #: 它是证物：AI 按自己发明的一套结构写的盘，谁也没认领。
 #:
-#: ⚠️ 2026-11-03 第 2 刀换本体之后，这里"对不上"的格子从两格变成一格（缘由记在下面），
-#: 而证物本身**一个键都没改** —— 改的只是被量的那个模型。新本体只要求每卷 `id` + `name`，
-#: 这份自创形状本来就叫 `name`（第 2 刀那两格 `he_believes`/`end_bet` 正是**从这份文件里
-#: 抄来的名字**，作者的词汇比系统的词汇早），于是它现在缺的只有 `id` ⇒ 6 处而不是 12 处。
+#: ⚠️ 2026-11-04 第 3 刀换本体（v3）之后，这里"对不上"的格子仍是每一行一处：新本体的分组
+#: 要求 `id` + `name`，这份自创形状本来就叫 `name`，缺的只有 `id` ⇒ 6 处而不是旧三层树那会的 12 处。
 #: 数量由 `MISSING_PER_ROW` 显形，不许它哪天又变成一句谁也没核对的"12"。
 MISSING_PER_ROW = 1
 AGENT_INVENTED_OUTLINE = {
@@ -53,14 +51,14 @@ AGENT_INVENTED_OUTLINE = {
     "logline": "少年在宇宙中向上",
     "theme": "成长",
     "protagonist_arc": {"he_wants": "活下去", "he_believes": "努力就有回报", "he_loses": "家乡"},
-    "volumes": [
+    "groups": [
         {"no": i, "name": f"第{i}卷", "what_happens": "事件", "end_bet": "赌注",
          "cost": "代价", "opponent": "对手", "chapters": [1, 2, 3]}
         for i in range(1, 7)
     ],
 }
 #: 能读出来的最小大纲（用来验「好的书绝不能被误报」）
-HEALTHY_OUTLINE = {"volumes": [{"id": "v1", "name": "作者攒了三年的卷"}]}
+HEALTHY_OUTLINE = {"groups": [{"id": "v1", "name": "作者攒了三年的卷"}]}
 
 
 def _dump(doc):
@@ -104,7 +102,7 @@ def test_a_missing_partition_is_genuinely_empty(tmp_path):
     作者以后看见真的读不懂也会当成又一个 bug。
     """
     storage = WorldBibleStorage(tmp_path / "nothing")
-    assert storage.load_outline().volumes == []
+    assert storage.load_outline().groups == []
     assert storage.read_error("outline") is None
     assert not (tmp_path / ".novelai").exists(), "问一句读不读得出来，不许把目录建出来"
 
@@ -140,7 +138,7 @@ def test_a_structure_mismatch_counts_instead_of_calling_the_file_empty(work):
     —— 写死的数字只会让人以为防线松了，而它其实是模型换了必填格。
     """
     _write_outline(work, AGENT_INVENTED_OUTLINE)
-    expected = len(AGENT_INVENTED_OUTLINE["volumes"]) * MISSING_PER_ROW
+    expected = len(AGENT_INVENTED_OUTLINE["groups"]) * MISSING_PER_ROW
     with pytest.raises(AuthorAssetUnreadable) as caught:
         WorldBibleStorage(work).load_outline()
     assert "结构对不上" in caught.value.reason
@@ -158,7 +156,7 @@ def test_an_unexpected_error_is_not_reported_as_unreadable(work, monkeypatch):
     real_loads = json.loads
 
     def boom(text):
-        if "volumes" in text:
+        if "groups" in text:
             raise RuntimeError("没见过这种错")
         return real_loads(text)
 
@@ -196,7 +194,7 @@ def test_the_degradation_stops_inside_the_manager(work):
 
     _write_outline(work, AGENT_INVENTED_OUTLINE)
     body = WorldBibleManager.get_instance(work)
-    assert body.outline.volumes == []
+    assert body.outline.groups == []
     assert "outline" not in body._loaded_from, "空态不是盘上内容的投影，不许登记来源"
 
     served = asyncio.run(get_outline(project_path=str(work), current_user=None, _=None))
@@ -218,10 +216,10 @@ def test_a_fixed_file_is_read_again_without_a_restart(work):
     """
     _write_outline(work, AGENT_INVENTED_OUTLINE)
     body = WorldBibleManager.get_instance(work)
-    assert body.outline.volumes == []
+    assert body.outline.groups == []
 
     _write_outline(work, HEALTHY_OUTLINE)
-    assert [v.name for v in body.outline.volumes] == ["作者攒了三年的卷"], "没自愈"
+    assert [v.name for v in body.outline.groups] == ["作者攒了三年的卷"], "没自愈"
     assert "outline" in body._loaded_from
 
 
@@ -238,7 +236,7 @@ def test_saving_over_an_unreadable_partition_is_refused(work):
     target = _write_outline(work, AGENT_INVENTED_OUTLINE)
     before = target.read_bytes()
     body = WorldBibleManager.get_instance(work)
-    assert body.outline.volumes == []          # 作者看到的那个空态
+    assert body.outline.groups == []          # 作者看到的那个空态
 
     body._outline = body.outline               # 面板整体 PUT 的正是这份空投影
     with pytest.raises(HTTPException) as caught:
@@ -301,15 +299,15 @@ def test_a_healthy_book_is_never_refused(work):
     是「作者写下这份作品的第一个设定」，而「文件不存在」恰恰是它最合法的状态。
     """
     body = WorldBibleManager.get_instance(work)
-    body.outline.volumes.append(VolumePlan(id="v1", name="新书的第一卷"))
+    body.outline.groups.append(Group(id="v1", name="新书的第一卷"))
     body.save_module("outline")
-    assert json.loads((work / WB / "outline.json").read_text("utf-8"))["volumes"][0]["name"] \
+    assert json.loads((work / WB / "outline.json").read_text("utf-8"))["groups"][0]["name"] \
         == "新书的第一卷", "第一次落盘被自己的防线拒了"
 
-    body.outline.volumes.append(VolumePlan(id="v9", name="作者新加的一卷"))
+    body.outline.groups.append(Group(id="v9", name="作者新加的一卷"))
     body.save_module("outline")
     body.save_module("outline")
-    assert [v.name for v in body.outline.volumes] == ["新书的第一卷", "作者新加的一卷"]
+    assert [v.name for v in body.outline.groups] == ["新书的第一卷", "作者新加的一卷"]
 
 
 def test_unknown_keys_are_not_this_judgements_business(work):
@@ -342,7 +340,7 @@ def test_the_refusal_reaches_the_author_as_one_human_sentence(work):
     _write_outline(work, AGENT_INVENTED_OUTLINE)
     with pytest.raises(HTTPException) as caught:
         asyncio.run(update_outline(
-            project_path=str(work), outline_data={"volumes": []},
+            project_path=str(work), outline_data={"groups": []},
             current_user=None, _=None,
         ))
     refusal = caught.value
@@ -521,7 +519,7 @@ def test_allow_does_not_rescue_a_missing_required_field(work):
     """
     _write_outline(work, AGENT_INVENTED_OUTLINE)
     err = WorldBibleStorage(work).read_error("outline")
-    expected = len(AGENT_INVENTED_OUTLINE["volumes"]) * MISSING_PER_ROW
+    expected = len(AGENT_INVENTED_OUTLINE["groups"]) * MISSING_PER_ROW
     assert err is not None, "必填缺失被 extra 的宽松配置放过了：证物那一格已经不再报错"
     assert f"（{expected} 处" in err.reason, f"下落还在，但话术漂了：{err.reason}"
 

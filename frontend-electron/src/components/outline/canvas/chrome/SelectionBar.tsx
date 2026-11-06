@@ -1,39 +1,91 @@
 /**
  * 视图层 · 选中之后那一排小动作
  *
- * 单条：删、往前挪一拍、往后挪一拍（挪位置只给队列那一列 —— 横道那张平表的顺序由拖拽换位）。
- * 多条：只报数 + 删 + 取消选择。**多选时不给挪位置**：一拍一拍地挪一批是替作者瞎猜。
+ * 单条：删。多条：报数 + 排整齐（对齐 / 等距）+ 删 + 取消选择。
+ * ⚠️ v3 没有"挪位置"了：叙事顺序由因果边决定，换序是边操作（不在这一排）。
  *
- * ⚠️ 删**不再要两下**（那一版是因为"撤销回不来"）：现在撤销真的成立（重建成新号 + 标签补回），
- * 所以一次点击就是最终结果，误删按 ⌘Z 退回来。
+ * 「排整齐」只影响**画布上的坐标**（展示层投影），不改内容 —— 它就是"把这几张摆成一条线"，
+ * 一批位置 = 一条撤销（与拖一张卡同一件事）。
  */
-import { Trash2 } from 'lucide-react'
+import {
+  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical,
+  AlignHorizontalSpaceAround, AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceAround, Trash2,
+} from 'lucide-react'
 
+import type { AlignMode, DistributeAxis } from '../engine/arrangeNodes.ts'
 import { t } from '../messages.ts'
 import type { CanvasMessages } from '../messages.ts'
+import type { CanvasColumn } from '../types.ts'
 
 interface SelectionBarProps {
-  /** 选中的那一列是哪个角色：`lane` 那一条不给挪位置。 */
-  column: 'sequence' | 'lane'
-  /** 选中了几条（>1 时这一排只说"选了几条"+ 删除 + 取消选择）。 */
+  column: CanvasColumn
   count: number
-  /** 多选里**全是队列那一列**才给批量删（横道没有批量删这条通路）。 */
+  /** 多选里**全是事件**才给批量删。 */
   canDeleteMany: boolean
-  /** 删不还得由调用方判：撤不回来的那一类要先确认（那一道闸在根组件，不在这里）。 */
   onDelete: () => void
-  onMove: (step: number) => void
   onClear: () => void
+  /** 多选时「排整齐」那六枚（不传 = 那一组不画，只读与单条都属于这一档）。 */
+  onAlign?: (mode: AlignMode) => void
+  /** 等距那两枚（少于三张时没有"中间"可谈，调用方不传）。 */
+  onDistribute?: (axis: DistributeAxis) => void
   readOnly: boolean
   messages?: CanvasMessages
 }
 
+const ALIGN_BUTTONS: Array<{ mode: AlignMode; key: Parameters<typeof t>[0]; Icon: typeof AlignStartVertical }> = [
+  { mode: 'left', key: 'arrange.alignLeft', Icon: AlignStartVertical },
+  { mode: 'centerX', key: 'arrange.alignCenterX', Icon: AlignCenterVertical },
+  { mode: 'right', key: 'arrange.alignRight', Icon: AlignEndVertical },
+  { mode: 'top', key: 'arrange.alignTop', Icon: AlignStartHorizontal },
+  { mode: 'middleY', key: 'arrange.alignMiddleY', Icon: AlignCenterHorizontal },
+  { mode: 'bottom', key: 'arrange.alignBottom', Icon: AlignEndHorizontal },
+]
+
 export function SelectionBar(props: SelectionBarProps) {
-  const { column, count, canDeleteMany, onDelete, onMove, onClear, readOnly, messages } = props
+  const { column, count, canDeleteMany, onDelete, onClear, onAlign, onDistribute, readOnly, messages } = props
   if (readOnly) return null
   if (count > 1) {
     return (
       <div className="oc-selection">
         <span className="oc-selection-count">{t('selection.many', { n: count }, messages)}</span>
+        {onAlign && (
+          <div className="oc-selection-group" role="group" aria-label={t('selection.arrange', undefined, messages)}>
+            {ALIGN_BUTTONS.map(({ mode, key, Icon }) => (
+              <button
+                key={mode}
+                type="button"
+                className="oc-btn oc-btn-icon"
+                title={t(key, undefined, messages)}
+                aria-label={t(key, undefined, messages)}
+                onClick={() => onAlign(mode)}
+              >
+                <Icon className="oc-ic-sm" />
+              </button>
+            ))}
+            {onDistribute && (
+              <>
+                <button
+                  type="button"
+                  className="oc-btn oc-btn-icon"
+                  title={t('arrange.distributeX', undefined, messages)}
+                  aria-label={t('arrange.distributeX', undefined, messages)}
+                  onClick={() => onDistribute('x')}
+                >
+                  <AlignHorizontalSpaceAround className="oc-ic-sm" />
+                </button>
+                <button
+                  type="button"
+                  className="oc-btn oc-btn-icon"
+                  title={t('arrange.distributeY', undefined, messages)}
+                  aria-label={t('arrange.distributeY', undefined, messages)}
+                  onClick={() => onDistribute('y')}
+                >
+                  <AlignVerticalSpaceAround className="oc-ic-sm" />
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {canDeleteMany && (
           <button
             type="button"
@@ -51,9 +103,8 @@ export function SelectionBar(props: SelectionBarProps) {
       </div>
     )
   }
-  // 删两列的后果不一样（摘标签 vs 断链），所以两句话；措辞的产地在 `messages`
   const deleteTitle = t(
-    column === 'sequence' ? 'selection.deleteSequenceTitle' : 'selection.deleteLaneTitle',
+    column === 'event' ? 'selection.deleteSequenceTitle' : 'selection.deleteLaneTitle',
     undefined,
     messages
   )
@@ -63,26 +114,6 @@ export function SelectionBar(props: SelectionBarProps) {
         <Trash2 className="oc-ic-sm" />
         {t('selection.delete', undefined, messages)}
       </button>
-      {column === 'sequence' && (
-        <>
-          <button
-            type="button"
-            className="oc-btn oc-btn-icon"
-            onClick={() => onMove(-1)}
-            title={t('selection.moveBack', undefined, messages)}
-          >
-            ←
-          </button>
-          <button
-            type="button"
-            className="oc-btn oc-btn-icon"
-            onClick={() => onMove(1)}
-            title={t('selection.moveForward', undefined, messages)}
-          >
-            →
-          </button>
-        </>
-      )}
     </div>
   )
 }

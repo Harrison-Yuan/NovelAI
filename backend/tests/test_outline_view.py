@@ -36,18 +36,22 @@ from app.services.world_bible.fill import entry_collections, identity_field
 from app.services.world_bible.manager import WorldBibleManager
 from app.services.world_bible.models import (
     AdoptionState,
+    Group,
     Outline,
     OutlineEvent,
-    VolumePlan,
+    Thread,
     is_adopted,
 )
 from app.services.world_bible.outline_view import (
     EVENT_CELLS,
+    EVENT_NAME_CELL,
+    EVENT_ROW_CELLS,
+    GROUP_CELLS,
+    GROUP_NAME_CELL,
+    GROUP_ROW_CELLS,
     OutlineRow,
     OutlineView,
-    VOLUME_CELLS,
-    VOLUME_NAME_CELL,
-    VOLUME_ROW_CELLS,
+    THREAD_NAME_CELL,
     project_outline,
     read_outline_view,
     render_for_prompt,
@@ -58,18 +62,18 @@ APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 WB = ".novelai/world_bible"
 
 #: 一份空大纲（新本体那份的骨架，一格内容都没有）
-EMPTY_OUTLINE = {"version": "2.0.0", "updated_at": "2026-01-01T00:00:00",
-                 "updated_by": "user", "events": [], "volumes": []}
+EMPTY_OUTLINE = {"version": "3.0.0", "updated_at": "2026-01-01T00:00:00",
+                 "updated_by": "user", "events": [], "edges": [], "groups": [], "threads": []}
 
-#: **新本体那一份**：一条事件队列（三条）+ 一张卷的平表（两卷）。
-#: 三件事各占一种下落：`ev_002` 有几格还空着（作者没填）、`ev_003` 是 agent 建的建议
-#: （待打标 ⇒ 只许出现在作者面）、`v2` 带一个模型外的键（不静默丢）。
+#: **新本体（v3）那一份**：一张因果图（三条事件 + 一条边）+ 两个分组 + 一条线。
+#: 三种下落各占一种：`ev_002` 有几格还空着（作者没填）、`ev_003` 是 agent 建的建议
+#: （待打标 ⇒ 只许出现在作者面）、`g_002` 带一个模型外的键（不静默丢）。
 MODEL_SHAPED = {
-    "version": "2.0.0",
+    "version": "3.0.0",
     "updated_at": "2026-11-03T10:00:00",
     "updated_by": "user",
     "events": [
-        {"id": "ev_001", "in_volumes": ["v1"],
+        {"id": "ev_001", "label": "采季站的冬天", "groups": ["g_001"],
          "happen": "他一个人在采季站守完了整个冬天",
          "conflict_shape": "补给船提前离开，他只能一个人守",
          "choice_cost": "他放弃了跟船回去的机会",
@@ -80,23 +84,25 @@ MODEL_SHAPED = {
          "setting_check": "采季站的补给周期被打断",
          "foreshadow": "被划掉的名字",
          "source": "user"},
-        {"id": "ev_002", "in_volumes": ["v1", "v2"],
+        {"id": "ev_002", "label": "不该靠港的货船", "groups": ["g_001", "g_002"], "threads": ["t_001"],
          "happen": "他登上一艘不该靠港的货船",
          "conflict_shape": "货船不该靠港却靠了港",
          "hook_in": "名单被划掉这件事",
          "source": "user"},
-        {"id": "ev_003", "in_volumes": [],
+        {"id": "ev_003", "label": "清场夜", "groups": [],
          "happen": "建议在坠舰之后加一场清场夜",
          "adoption": "pending"},
     ],
-    "volumes": [
-        {"id": "v1", "name": "长夜", "goal": "活着离开采季站",
-         "core_conflict": "他以为只要不出错就没人记得他",
-         "emotion_arc": "从孤绝到被划掉名字的恐惧",
-         "character_arc": "从守规矩的人变成被追查的人"},
-        {"id": "v2", "name": "坠舰", "goal": "三条人命换一次回执",
-         "core_conflict": "", "emotion_arc": "", "character_arc": "",
+    "edges": [
+        {"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": True},
+    ],
+    "groups": [
+        {"id": "g_001", "name": "长夜", "goal": "活着离开采季站"},
+        {"id": "g_002", "name": "坠舰", "goal": "三条人命换一次回执",
          "cost": "作者后来自己加的一格，模型里没有"},
+    ],
+    "threads": [
+        {"id": "t_001", "name": "主角弧线"},
     ],
 }
 
@@ -104,31 +110,32 @@ MODEL_SHAPED = {
 #: 读进 `meta`）；今天这些键一个都不在模型里，于是同一件事换了个形状：
 #: **系统没有格子放它们** ≠ **这本书没有大纲**。两半都得说，且都不许演空。
 ONLY_SELFDESC_OUTLINE = {
-    "version": "2.0.0",
+    "version": "3.0.0",
     "updated_at": "2026-11-03T00:00:00",
     "title": "长夜无疆",
     "logline": "一个在名单上被划掉的人",
     "theme": "谁有资格决定谁算存在",
     "target_feel": "冷、硬、具体",
     "events": [],
-    "volumes": [],
+    "edges": [],
+    "groups": [],
+    "threads": [],
 }
 
 #: 一份**故意超出预算**的大纲。预算那两条必须拿它跑：别的那几份都只有两三行，
 #: 紧版与整版一样长，判据就在空转（这一族今天真的空转过一次，是它自己告出来的）。
-#: ⚠️ 卷要够多：卷那一块是**五行**（标题 + 四格），事件是**一行**——
+#: ⚠️ 分组要够多：分组那一块是**多行**（标题 + 目标行），事件是**一行**——
 #: 只有多行块才量得出"截断只许发生在块边界"，纯一行时半块与整块没有区别。
 BIG_OUTLINE = {
-    "version": "2.0.0",
+    "version": "3.0.0",
     "updated_at": "2026-11-03T00:00:00",
-    "volumes": [
-        {"id": f"v{i}", "name": f"第{i}卷",
-         "goal": f"这一卷要达成的事{i}",
-         "core_conflict": f"这一卷绕着的矛盾{i}"}
+    "groups": [
+        {"id": f"g_{i:03d}", "name": f"第{i}卷",
+         "goal": f"这一卷要达成的事{i}"}
         for i in range(1, 9)
     ],
     "events": [
-        {"id": f"ev_{i:03d}", "in_volumes": [f"v{(i % 8) + 1}"],
+        {"id": f"ev_{i:03d}", "groups": [f"g_{(i % 8) + 1:03d}"],
          "happen": f"这一场实际发生的事占了若干个字{i}",
          "conflict_shape": f"冲突的形态{i}",
          "hook_in": f"接住上一步留下的那笔账{i}",
@@ -186,7 +193,7 @@ def test_an_unreadable_outline_still_reaches_the_panel(work):
 def test_the_unreadable_names_the_row_not_just_the_file(work):
     """"读不懂"必须落到**哪一条、哪一格**。
 
-    一句「结构对不上（6 处）」作者无从动手；`volumes 第 1 条 › id` 他才改得动。
+    一句「结构对不上（6 处）」作者无从动手；`groups 第 1 条 › id` 他才改得动。
     这也是撤掉兼容层之后**替代**"尽力读出能读的"的那个东西：不猜内容，但说清下落。
     """
     view = project_outline({"events": [
@@ -209,7 +216,7 @@ def test_the_endpoint_stops_serving_the_degraded_empty_model(work):
     """
     _write(work, AGENT_INVENTED_OUTLINE)
     body = WorldBibleManager.get_instance(work)
-    assert body.outline.volumes == [], "manager 那一侧的降级不许动（写侧防线要它）"
+    assert body.outline.groups == [], "manager 那一侧的降级不许动（写侧防线要它）"
 
     served = asyncio.run(get_outline(project_path=str(work), current_user=None, _=None))
     assert served.data["exists"] and not served.data["parsable"]
@@ -253,7 +260,7 @@ SHELL_KEYS_WE_ALLOW = {"version", "updated_at", "updated_by", "created_at", "sou
 
 def test_what_counts_as_shell_is_declared_here_too():
     """产地认作顶层字段、却既不念也不指名的那些键，必须是判据认下的外壳。"""
-    structural = {"events", "volumes"}
+    structural = {"events", "edges", "groups", "threads"}
     treated_as_shell = set(Outline.model_fields) - structural
     assert treated_as_shell <= SHELL_KEYS_WE_ALLOW, (
         f"产地把 {sorted(treated_as_shell - SHELL_KEYS_WE_ALLOW)} 当外壳跳过了——"
@@ -266,8 +273,12 @@ def _keys_the_view_touched(view: OutlineView) -> set:
     touched = set()
     if view.events:
         touched.add("events")
-    if view.volumes:
-        touched.add("volumes")
+    if view.edges:
+        touched.add("edges")
+    if view.groups:
+        touched.add("groups")
+    if view.threads:
+        touched.add("threads")
     for key, _shape in view.unknown_keys:
         head, _, tail = key.partition(" › ")
         touched.add(tail.split(" 第 ")[0] if head == "顶层" else head)
@@ -342,10 +353,11 @@ def _made_of_disk_phrases(text: str, phrases: set) -> bool:
 def _all_texts(view: OutlineView) -> List[str]:
     """投影交出的**全部可读文本**，给"不许丢、不许造"两条判据用。"""
     out = []
-    for row in (*view.events, *view.volumes):
+    for row in (*view.events, *view.groups, *view.threads):
         out.append(row.id)
         out.append(row.label)
-        out.extend(row.in_volumes)
+        out.extend(row.groups)
+        out.extend(row.threads)
         out.extend(text for _k, _n, text in row.cells if text)
     return [t for t in out if t]
 
@@ -385,15 +397,16 @@ def test_a_cell_that_does_not_fit_a_row_is_named(work):
 
 
 def test_a_plain_list_cell_is_read_not_dropped(work):
-    """正例（上一条的另一半）：`in_volumes: ["v1","v2"]` 这种**真字段**不许误报成"放不下"。
+    """正例（上一条的另一半）：`groups: ["g_001","g_002"]` 这种**真字段**不许误报成"放不下"。
 
     没这条的话，上一条会被实现成"凡是列表一律丢"，那是把作者的归属标签整格抹掉，
     而报错那句还说得很像真话。
     """
     view = project_outline(MODEL_SHAPED)
     row = next(r for r in view.events if r.id == "ev_002")
-    assert row.in_volumes == ("v1", "v2"), row.in_volumes
-    assert "in_volumes" not in [k for k, _ in view.unknown_keys]
+    assert row.groups == ("g_001", "g_002"), row.groups
+    assert row.threads == ("t_001",), row.threads
+    assert "groups" not in [k for k, _ in view.unknown_keys]
 
 
 # ═════════════════ ③ 本体自己那几条定形（换本体那天立的，得有家）═════════════════
@@ -403,117 +416,147 @@ def test_a_plain_list_cell_is_read_not_dropped(work):
 METADATA_CELLS = {"source", "adoption", "created_at", "updated_at"}
 
 
-def test_the_two_tables_are_what_the_author_settled():
-    """作者定形「卷表先做四格」：`goal` + `core_conflict` + `emotion_arc` + `character_arc`，**不多做**。
+def test_the_four_tables_are_what_the_author_settled():
+    """作者定形 v3：事件九格不变；分组内容格只有「目标」；线只有名字；边只有 from/to/main。
 
     这一条是那句决定的落点。软上限"不要"也在这里 —— 表里不许长出 `max_events` 之类
     由系统替作者判断"这一卷拖不拖"的格子。
 
     ⚠️ 这里刻意量**两次**：先量产地那两份名单常量，再量**模型自己**的字段集。
-    只量常量的话，有人往 `VolumePlan` 里加第五格而**不**把它挂进
-    `VOLUME_CELLS`，判据照样绿 —— 而那正是"卷表先做四格"被悄悄扩成一格的最常见走法：
-    新字段在界面上看不见、在 `edit_world_bible` 里却是合法字段，两边各说一套。
-    这一半是变异 N05 自己告出来的（第一版它落在名单之外，全绿）。
+    只量常量的话，有人往 `Group` 里加第二格而**不**把它挂进
+    `GROUP_CELLS`，判据照样绿 —— 新字段在界面上看不见、在 `edit_world_bible` 里却是合法字段，
+    两边各说一套。
     """
-    assert VOLUME_CELLS == (("goal", "目标"), ("core_conflict", "核心矛盾"),
-                            ("emotion_arc", "情绪弧线"), ("character_arc", "人物弧线"))
+    assert GROUP_CELLS == (("goal", "目标"),)
+    assert THREAD_NAME_CELL == ("name", "线名")
     assert EVENT_CELLS == (("happen", "写"), ("conflict_shape", "冲突形态"),
                           ("choice_cost", "选择代价"), ("info_gap", "信息差"),
                           ("hook_in", "进钩"), ("hook_out", "出钩"),
                           ("emotion_beat", "情绪落点"), ("setting_check", "设定校验"),
                           ("foreshadow", "伏笔标记"))
 
-    volume_fields = set(VolumePlan.model_fields) - {"id", "name"} - METADATA_CELLS
-    assert volume_fields == {k for k, _ in VOLUME_CELLS}, (
-        f"卷那一格的内容字段是 {sorted(volume_fields)}，名单里却是 {sorted(dict(VOLUME_CELLS))}"
-        " —— 有一边说了谎：作者定的是四格"
+    group_fields = set(Group.model_fields) - {"id", "name", "color"} - METADATA_CELLS
+    assert group_fields == {k for k, _ in GROUP_CELLS}, (
+        f"分组那一格的内容字段是 {sorted(group_fields)}，名单里却是 {sorted(dict(GROUP_CELLS))}"
+        " —— 有一边说了谎：作者定的只有「目标」这一格"
     )
-    event_fields = set(OutlineEvent.model_fields) - {"id", "in_volumes"} - METADATA_CELLS
-    assert event_fields == {k for k, _ in EVENT_CELLS}, (
-        f"事件那一格的内容字段是 {sorted(event_fields)}，名单里却是 {sorted(dict(EVENT_CELLS))}"
+    thread_fields = set(Thread.model_fields) - {"id", "name", "color"} - METADATA_CELLS
+    assert thread_fields == set(), "线不该有内容格：名字在身份格里，颜色是展示属性"
+    event_fields = set(OutlineEvent.model_fields) - {"id", "groups", "threads"} - METADATA_CELLS
+    assert event_fields == {k for k, _ in EVENT_ROW_CELLS}, (
+        f"事件那一格的字段是 {sorted(event_fields)}，名单里却是 {sorted(dict(EVENT_ROW_CELLS))}"
     )
+    # 身份格（卡片名）在前、九格内容在后 —— 与分组同一条规矩
+    assert EVENT_ROW_CELLS[0] == EVENT_NAME_CELL == ("label", "卡片名")
+    assert EVENT_ROW_CELLS[1:] == EVENT_CELLS, "身份格把「九格内容」挤掉了"
 
     for _key, label in EVENT_CELLS:
         assert label in render_for_prompt(project_outline(MODEL_SHAPED))
 
 
-def test_the_volume_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
-    """卷名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容四格」。
+def test_the_event_card_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
+    """事件卡片名**能显示、也能改** —— 它进 `cells`，但**不进**「九格内容」。
 
-    作者 2026-11-04 那句「画布能不能完全支持大纲的创作编辑」逐条核下来，这一格是唯一
-    一个**真的缺功能**的地方：后端早把名字放在 `label` 里，而画布只认 `cells`
-    ⇒ 带子上显示的是 `vol_001`，新建一卷之后连"改个名字"都无处下手，搜索也搜不到它。
+    作者 2026-11-06 要的是「事件卡片名称要提供更改能力」：卡头画 `label`（空着回落成 id），
+    抽屉里第一格就是它，改它走条目级写通路（`label` 是普通模型字段，不是身份）。
+    """
+    view = project_outline(MODEL_SHAPED)
+    by_id = {row.id: row for row in view.events}
+    assert by_id["ev_001"].label == "采季站的冬天"
+    assert [key for key, _n, _t in by_id["ev_001"].cells][0] == "label", "投影第一格不是卡片名"
+    assert by_id["ev_001"].cells[0][2] == by_id["ev_001"].label, "身份格与 label 说的不是同一个字"
+
+    # 没起名字的那一条回落到 id（"没有名字" ≠ "这一条不存在"）
+    unnamed = project_outline({"events": [{"id": "ev_9", "happen": "还没起名的一场戏"}]})
+    assert unnamed.events[0].label == "ev_9", unnamed.events[0]
+
+    labels = view.to_api()["cell_labels"]["events"]
+    assert [c["key"] for c in labels][0] == "label"
+    # agent 面把名字念在《》里，不再重复念「卡片名：」（与分组名同一条规矩）
+    text = render_for_prompt(view)
+    assert "《采季站的冬天》" in text, text
+    assert "卡片名：" not in text, "agent 面把卡片名念了两遍"
+
+
+def test_the_group_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
+    """分组名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容格」（只有 goal）。
+
+    后端把名字放在 `label` 里，而画布只认 `cells` ⇒ 名字要进投影的 cells 才改得动。
 
     三条一起钉（少一条都会退回去）：
     · 投影那一行的**第一格**是 `name`，值是 `label` 同一个字；
-    · `cell_labels["volumes"]` **也**以它开头（格名只有一个产地，画布照它渲染）；
-    · 它**不在** `VOLUME_CELLS` 里 —— 那份名单仍然是作者的「内容四格」，
+    · `cell_labels["groups"]` **也**以它开头（格名只有一个产地，画布照它渲染）；
+    · 它**不在** `GROUP_CELLS` 里 —— 那份名单仍然是作者的「内容格」（只有目标），
       而 agent 面不重复念它（名字已经念在 `《》` 里）。
     """
     view = project_outline(MODEL_SHAPED)
-    assert VOLUME_NAME_CELL == ("name", "卷名")
-    assert VOLUME_ROW_CELLS[0] == VOLUME_NAME_CELL
-    assert VOLUME_ROW_CELLS[1:] == VOLUME_CELLS, "身份格把「内容四格」挤掉了"
+    assert GROUP_NAME_CELL == ("name", "分组名")
+    assert GROUP_ROW_CELLS[0] == GROUP_NAME_CELL
+    assert GROUP_ROW_CELLS[1:] == GROUP_CELLS, "身份格把「内容格」挤掉了"
 
-    for row in view.volumes:
+    for row in view.groups:
         assert [key for key, _n, _t in row.cells][0] == "name", row.id
         assert row.cells[0][2] == row.label, "身份格与 label 说的不是同一个字"
 
-    labels = view.to_api()["cell_labels"]["volumes"]
-    # 正例锚：内容四格还在（否则"第一格是 name"可以靠"只剩一格"通过）
-    assert [c["key"] for c in labels] == ["name", "goal", "core_conflict", "emotion_arc", "character_arc"]
-    assert "卷名：" not in render_for_prompt(view), "agent 面把卷名念了两遍"
+    labels = view.to_api()["cell_labels"]["groups"]
+    # 正例锚：内容格还在（否则"第一格是 name"可以靠"只剩一格"通过）
+    assert [c["key"] for c in labels] == ["name", "goal"]
+    assert "分组名：" not in render_for_prompt(view), "agent 面把分组名念了两遍"
 
 
 def test_the_three_things_we_deliberately_do_not_store():
     """三样**刻意不存**的东西，每样都付过账 —— 谁想加回来，先在这儿把账翻出来。
 
-    · `order`：列表顺序就是叙事顺序。存了就有"字段说 3、位置在 5"那一天（N46 同一个形状）。
+    · `order`：叙事顺序由 `edges` 的 `main` 边决定。存了就有"字段说 3、位置在 5"那一天。
     · 事件的 `title`：条目身份顺位是 name→title→id，多一个 `title` 就等于把身份改成标题，
       而作者书里「清场夜」「坠舰」真被用过两次 ⇒ fill 会串条。
-    · 章号/章节区间：章号是**显示顺序的投影**，绑在大纲条目上就是第二个家（"绑章身份"另案）。
-    卷表也不装着事件（不存切点 ⇒ 该卷最后一条事件就是切点，由 `in_volumes` 现算）。
+    · 章号/章节区间：章号是**显示顺序的投影**，绑在大纲条目上就是第二个家。
+    分组/线也不装着事件（不存切点 ⇒ 归属是事件身上的 groups/threads 标签，现算）。
     """
     banned_common = {"order", "chapter", "chapters", "chapter_range",
                      "start_chapter", "end_chapter", "title"}
     assert not banned_common & set(OutlineEvent.model_fields), \
         f"事件行加回了不该有的格子：{sorted(banned_common & set(OutlineEvent.model_fields))}"
-    assert "title" not in set(VolumePlan.model_fields) - {"name"}, \
-        "卷的身份认的是 name；再开一格 title 就有两个名字"
-    assert not {"events", "event_ids", "cut_point", "max_events"} & set(VolumePlan.model_fields), \
-        "卷表是平表，不装着事件、不存切点、不替作者管软上限"
+    for cls in (Group, Thread):
+        assert "title" not in set(cls.model_fields) - {"name"}, \
+            "分组/线的身份认的是 name；再开一格 title 就有两个名字"
+        assert not {"events", "event_ids", "cut_point", "max_events"} & set(cls.model_fields), \
+            "分组/线是平表，不装着事件、不存切点、不替作者管软上限"
+    assert "in_volumes" not in set(OutlineEvent.model_fields), \
+        "归属标签已经换成 groups/threads，旧键 in_volumes 不许回来"
 
 
 def test_the_door_and_the_identity_field_agree_with_the_shape():
-    """条目身份：事件认 `id`、卷认 `name` —— 两种落法必须是**现推**出来的，不是手抄的。"""
+    """条目身份：事件/边认 `id`、分组/线认 `name` —— 四种落法必须是**现推**出来的，不是手抄的。"""
     entries = entry_collections("outline")
-    assert set(entries) == {"events", "volumes"}, entries
+    assert set(entries) == {"events", "edges", "groups", "threads"}, entries
     assert identity_field(entries["events"]) == "id"
-    assert identity_field(entries["volumes"]) == "name"
+    assert identity_field(entries["edges"]) == "id"
+    assert identity_field(entries["groups"]) == "name"
+    assert identity_field(entries["threads"]) == "name"
 
 
 def test_membership_is_a_label_with_no_cap_and_no_check(work):
     """作者定形「不限制可能更好」：归属是**标签式**——0 个、1 个或多个都行。
 
-    反面是把它实现成"每条事件必须恰好属于一卷"：那会把作者真正会写的东西
-    （一条事件跨两卷、一条还没定卷）当场判成读不懂。
+    反面是把它实现成"每条事件必须恰好属于一个分组/一条线"：那会把作者真正会写的东西
+    （一条事件跨两个分组、一条还没定分组）当场判成读不懂。
 
-    ⚠️ "没定卷"这一档要量**两种**写法，这是变异 N04 告出来的洞：第一版这里只跑
-    `MODEL_SHAPED`，而那份夹具三条事件**每条都写了 `in_volumes`**（`ev_003` 写的是空列表）
-    ⇒ 把这一格改成必填（`Field(...)`）之后这条判据照样绿，因为没有一个样本是"整格不写"。
-    作者手填、以及 `edit_world_bible` 之外的一切写法，都可能就是整格不写。
+    ⚠️ "没定"这一档要量**两种**写法：写空列表与**整格不写**都要是合法下落。
     """
     view = project_outline(MODEL_SHAPED)
     by_id = {r.id: r for r in view.events}
-    assert by_id["ev_001"].in_volumes == ("v1",)
-    assert by_id["ev_002"].in_volumes == ("v1", "v2"), "跨卷的标签被截断成一卷了"
-    assert by_id["ev_003"].in_volumes == (), "写了空列表的事件被演成了缺失"
+    assert by_id["ev_001"].groups == ("g_001",)
+    assert by_id["ev_002"].groups == ("g_001", "g_002"), "跨分组的标签被截断成一个了"
+    assert by_id["ev_002"].threads == ("t_001",), "线的标签没读出来"
+    assert by_id["ev_003"].groups == (), "写了空列表的事件被演成了缺失"
     assert view.parsable, "标签式归属不该产生任何 ValidationError"
 
     # 同一件事的另一半：**这一格根本没写**（不是写了空列表）
-    omitted = project_outline({"events": [{"id": "ev_9", "happen": "还没定卷的一步"}]})
+    omitted = project_outline({"events": [{"id": "ev_9", "happen": "还没定分组的一步"}]})
     assert omitted.parsable, f"整格不写就被判成读不懂：{omitted.missing_cells}"
-    assert omitted.events[0].in_volumes == (), omitted.events[0]
+    assert omitted.events[0].groups == (), omitted.events[0]
+    assert omitted.events[0].threads == (), omitted.events[0]
 
 
 def test_only_happen_is_required(work):
@@ -565,7 +608,7 @@ def test_visibility_has_exactly_one_criterion(work):
     """
     _write(work, MODEL_SHAPED)
     view = read_outline_view(work)
-    for row in (*view.events, *view.volumes):
+    for row in (*view.events, *view.groups, *view.threads):
         assert row.visible_to_agent == is_adopted(row), row.id
         assert row.adoption is None or isinstance(row.adoption, AdoptionState), (
             f"{row.id} 的采纳态是 {type(row.adoption).__name__}，不是枚举"
@@ -582,7 +625,7 @@ def test_blanks_stay_visible(work):
     """空着的格子留在 `cells` 里而不是滤掉：作者要的正是"这一行有九个格子、还缺哪几个"。"""
     view = project_outline(MODEL_SHAPED)
     row = next(r for r in view.events if r.id == "ev_002")
-    assert len(row.cells) == len(EVENT_CELLS), "格子被滤掉了"
+    assert len(row.cells) == len(EVENT_ROW_CELLS), "格子被滤掉了"
     assert row.blanks == ["选择代价", "信息差", "出钩", "情绪落点", "设定校验", "伏笔标记"], row.blanks
 
 
@@ -673,7 +716,8 @@ def test_the_clipped_count_is_not_hand_written(work, budget):
 
     rows = [ln for ln in _rows_only(tight) if ln.lstrip().startswith("·")]
     assert listed == len(rows), f"报 {listed} 条，段落里实际出现 {len(rows)} 行"
-    known = {r.id for r in (*view.events, *view.volumes)} | {r.label for r in view.volumes}
+    known = {r.id for r in (*view.events, *view.groups, *view.threads)} \
+        | {r.label for r in (*view.groups, *view.threads)}
     assert all(any(k and k in ln for k in known) for ln in rows), "段落里出现了投影没有的行"
 
 
@@ -759,10 +803,11 @@ def test_the_panel_reads_the_projection_keys_not_the_old_shape():
     src = _code_only(PANEL.read_text(encoding="utf-8"))
 
     forbidden = (r"\.arcs\b", r"\.plot_points\b", r"\.parts\b", r"\.top_rows\b",
-                 r"\.dropped_keys\b", r"\.row_count\b", r"\.meta\b", r"\.slots\b")
+                 r"\.dropped_keys\b", r"\.row_count\b", r"\.meta\b", r"\.slots\b",
+                 r"\.volumes\b", r"\.in_volumes\b")
     for pat in forbidden:
         assert re.search(pat, src) is None, f"面板还在读旧形状 {pat}：那一格已经没有了"
-    for must in ("events", "volumes", "missing_cells", "unknown_keys",
+    for must in ("events", "edges", "groups", "threads", "missing_cells", "unknown_keys",
                  "parsable", "exists", "cell_labels"):
         assert must in src, f"投影交出 `{must}` 而面板没接：这一格的内容会在界面上凭空消失"
 
@@ -775,7 +820,7 @@ def test_the_cell_labels_are_not_copied_into_the_frontend():
     if not PANEL.exists():
         pytest.skip("读不到面板——这条 skip 不是通过")
     src = _code_only(PANEL.read_text(encoding="utf-8"))
-    for label in ("他以为", "卷末赌注"):
+    for label in ("冲突形态", "目标"):
         assert f'"{label}"' not in src and f"'{label}'" not in src, \
             f"面板里硬写了格子名 {label}：产地在后端"
 
@@ -799,9 +844,9 @@ def test_the_types_declare_the_new_shape():
     if not TYPES_FILE.exists():
         pytest.skip(f"读不到类型文件（{TYPES_FILE}）——这条 skip 不是通过")
     src = _code_only(TYPES_FILE.read_text(encoding="utf-8"))
-    for must in ("events", "volumes", "missing_cells", "unknown_keys", "cell_labels"):
+    for must in ("events", "edges", "groups", "threads", "missing_cells", "unknown_keys", "cell_labels"):
         assert must in src, f"类型里没有 {must}：面板读它等于读一个口头约定"
-    for gone in ("plot_points", "dropped_keys", "top_rows"):
+    for gone in ("plot_points", "dropped_keys", "top_rows", "volumes", "in_volumes"):
         assert gone not in src, f"类型还留着旧形状的 {gone}：TS 会让面板继续读一个恒空的键"
 
 
@@ -855,7 +900,7 @@ def test_the_endpoint_serves_exactly_the_projections_face(work):
         f"多的那部分是端点自己造的：少={face - set(served.data)} 多={set(served.data) - face}"
     )
     for must in ("exists", "parsable", "missing_cells", "unknown_keys",
-                 "events", "volumes", "cell_labels"):
+                 "events", "edges", "groups", "threads", "cell_labels"):
         assert must in served.data, f"真话那一格被丢了：{must}"
 
 

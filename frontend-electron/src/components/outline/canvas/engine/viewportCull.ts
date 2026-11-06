@@ -55,20 +55,4 @@ export function visibleNodeIds(
   return out
 }
 
-/**
- * 横道要不要画。返回**下标**而不是横道 id：
- * 「没归属」那一道没有 id，而它必须能被裁出来 —— 那道承载的是"这些行还没挂上去"这句话，
- * 它空着也得画（`看不见 ≠ 不存在` 那一族）。
- */
-export function visibleLanes(
-  lanes: Array<{ laneId: string | null; x: number; y: number; width: number; height: number }>,
-  viewport: ViewportLike,
-  size: Size
-): Set<number> {
-  const world = expand(worldWindow(viewport, size), OVERSCAN)
-  const out = new Set<number>()
-  lanes.forEach((lane, index) => {
-    if (intersects({ x: lane.x, y: lane.y, width: lane.width, height: lane.height }, world)) out.add(index)
-  })
-  return out
-}
+

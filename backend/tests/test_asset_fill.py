@@ -259,21 +259,21 @@ def test_the_container_table_agrees_with_the_savers():
     assert keys >= set(WRITABLE_MODULES), keys
     # ⚠️ 2026-11-03 改判：这里原来还有一句 `"outline" not in WRITABLE_MODULES`（作者那天
     # 定的是"先不开大纲那一格"）。同一位作者把那条禁令撤了，于是那句话失去对象 ——
-    # 大纲**进射程**由 `test_the_outline_door_is_open_and_hands_out_two_grids` 正面钉，
+    # 大纲**进射程**由 `test_the_outline_door_is_open_and_hands_out_four_collections` 正面钉，
     # 这里只留仍然成立的那一半：`meta` 是系统自己的账，永远不是作者的素材。
     assert "meta" not in WRITABLE_MODULES
 
 
-def test_the_outline_door_is_open_and_hands_out_two_grids():
-    """作者撤禁令之后：大纲这一格有**两格条目**，且 agent 必须点名往哪一格放。
+def test_the_outline_door_is_open_and_hands_out_four_collections():
+    """作者撤禁令之后：大纲这一格有**四类条目**，且 agent 必须点名往哪一格放。
 
-    这不是"多了一条口"：`events` / `volumes` 由 `entry_collections` 从容器模型的类型标注
-    **现推**出来，与 `worldbuilding` 那四类列表是同一套机制。所以以后给大纲加一类条目，
-    这里不需要回来改名单 —— 而**忘了**给某个新类声明 `source: DataSource`，
+    这不是"多了一条口"：`events` / `edges` / `groups` / `threads` 由 `entry_collections`
+    从容器模型的类型标注**现推**出来，与 `worldbuilding` 那几类列表是同一套机制。所以以后
+    给大纲加一类条目，这里不需要回来改名单 —— 而**忘了**给某个新类声明 `source: DataSource`，
     它会当场不在射程里（那条筛法的理由写在 `fill.py` 里，不是这里的判据）。
     """
     assert "outline" in WRITABLE_MODULES
-    assert set(entry_collections("outline")) == {"events", "volumes"}
+    assert set(entry_collections("outline")) == {"events", "edges", "groups", "threads"}
 
     wb = _wb(outline=Outline())
     created = apply_entry_edit(wb, "outline", "events", "create",
@@ -283,7 +283,7 @@ def test_the_outline_door_is_open_and_hands_out_two_grids():
     assert wb.outline.events[0].adoption is AdoptionState.PENDING, \
         "agent 建的一条事件如果不自带待打标，它当场就是「作者已定」的东西"
 
-    # 没点 collection 就是没点：这一格有两类条目，猜哪一类等于替作者决定形状
+    # 没点 collection 就是没点：这一格有四类条目，猜哪一类等于替作者决定形状
     with pytest.raises(EntryEditError):
         apply_entry_edit(wb, "outline", "", "create", [{"id": "ev_002", "happen": "x"}])
 
@@ -499,15 +499,15 @@ def test_the_outline_door_now_refuses_invented_keys_and_names_the_required_cells
     正是 agent 在没有闸的地方自己编形状编出来的。禁令挡住的是"进门"，
     这三道闸挡住的是"进来以后把房间改成没人认得的样子"，后者才是那本坏书的成因。
 
-    三道闸：① 必须点名 `collection`（这一格有两类条目，猜等于替作者定形状）；
+    三道闸：① 必须点名 `collection`（这一格有四类条目，猜等于替作者定形状）；
     ② 模型外的键当场拒，且把合法字段与必填字段一起端回去（只说"不认"，模型下一轮换名再猜）；
     ③ 新建那条一律带 `pending` —— 作者没打标之前，agent 自己也不该读得到它。
     """
     named = _tool(module="outline", action="create",
                   entries=[{"id": "ev_001", "happen": "他一个人守完了整个冬天"}])
     assert not named.success and "collection" in named.error, named.error
-    assert "events" in named.error and "volumes" in named.error, \
-        f"报错没把这一格的两类条目端给模型：{named.error}"
+    assert "events" in named.error and "groups" in named.error and "threads" in named.error, \
+        f"报错没把这一格的四类条目端给模型：{named.error}"
 
     invented = _tool(module="outline", collection="events", action="create",
                      entries=[{"id": "ev_002", "he_wants": "作者那一套键",

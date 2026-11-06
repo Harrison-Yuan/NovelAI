@@ -25,13 +25,11 @@ import type { Layout } from './canvasLayout.ts'
 
 export interface FocusNode {
   id: string
-  /** 这一张卡是哪一列（角色名，不是调用方那两列叫什么）。 */
-  kind: 'sequence' | 'lane'
   x: number
   y: number
   width: number
   height: number
-  /** 队列的列表位置 / 横道的平表位置。 */
+  /** 拓扑顺序里的位置（`Layout.order`）。 */
   order: number
 }
 
@@ -39,18 +37,13 @@ export type FocusDirection = 'left' | 'right' | 'up' | 'down'
 
 export interface FocusInput {
   nodes: FocusNode[]
-  /** 队列按列表位置的 id 串（就是 `Layout.order`）。 */
+  /** 拓扑顺序的 id 串（就是 `Layout.order`）。 */
   chain: string[]
   current: string | null
   direction: FocusDirection
 }
 
 const centerX = (node: FocusNode): number => node.x + node.width / 2
-
-/** 同一张平面上按 `order` 排好同类卡（横道卡之间才比横道顺序）。 */
-function siblingsOf(nodes: FocusNode[], node: FocusNode): FocusNode[] {
-  return nodes.filter((other) => other.kind === node.kind).sort((a, b) => a.order - b.order)
-}
 
 export function stepFocus(input: FocusInput): string | null {
   const { nodes, chain, current, direction } = input
@@ -71,16 +64,10 @@ export function stepFocus(input: FocusInput): string | null {
 
   if (direction === 'left' || direction === 'right') {
     const forward = direction === 'right'
-    if (node.kind === 'sequence') {
-      const at = chain.indexOf(node.id)
-      if (at < 0) return null
-      const next = at + (forward ? 1 : -1)
-      return next >= 0 && next < chain.length ? chain[next] : node.id
-    }
-    const rows = siblingsOf(nodes, node)
-    const at = rows.findIndex((row) => row.id === node.id)
+    const at = chain.indexOf(node.id)
+    if (at < 0) return null
     const next = at + (forward ? 1 : -1)
-    return next >= 0 && next < rows.length ? rows[next].id : node.id
+    return next >= 0 && next < chain.length ? chain[next] : node.id
   }
 
   // ↑ / ↓：竖直方向上严格分离的那些卡里，取**先按垂直距离、再按水平距离**最近的一张
@@ -109,11 +96,10 @@ export function stepFocus(input: FocusInput): string | null {
 export function focusNodes(layout: Layout): FocusNode[] {
   return layout.nodes.map((node) => ({
     id: node.id,
-    kind: node.kind,
     x: node.x,
     y: node.y,
     width: node.width,
     height: node.height,
-    order: node.kind === 'sequence' ? layout.order.indexOf(node.id) : node.laneOrder,
+    order: layout.order.indexOf(node.id),
   }))
 }
