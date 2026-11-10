@@ -534,44 +534,62 @@ def test_rollback_without_turns_is_refused(book):
         change_task.rollback_task(book, SESS, turns=[])
 
 
-# ==================== 待审提案 ====================
+# ==================== 未处置账目（原"待审提案"） ====================
 
 
-def seed_proposal(project, chapter_no, new_body, turn, base_body=None):
+def seed_account(project, chapter_no, landed_body, turn, source_tool="edit_file"):
+    """AI 把这一章**落盘成了** `landed_body`，并留下一条未处置账目。
+
+    2026-11-10 语义翻面：旧的夹具叫 `seed_proposal`，只登记提案、磁盘一字不动 ——
+    那今天造出来的是一条描述"盘上不存在的状态"的假账，用例会被它骗（`action` 会是
+    `pending_only`，撤回只剩销账、退不动正文）。新语义是**落盘与记账同时发生**，
+    所以这里两半都做：先按 AI 那一次写入落盘并留归属快照，再让记账入口记这条账
+    （`record_landed_change` 的参数顺序是"改前 → 改后"，与旧的 `create` 相反）。
+    """
     store = ChapterProposalStore(project)
-    proposal = store.create(
-        chapter_no,
-        base_body if base_body is not None else text_of(project, chapter_no),
-        new_body,
-        source_tool="edit_file",
-        session_id=turn[0],
-        turn_seq=turn[1],
+    session_id, turn_seq = turn
+    prev_body = text_of(project, chapter_no)
+    if landed_body != prev_body:
+        ChapterStore(project).save_content(
+            chapter_no, landed_body, force_version=True,
+            version_source="pre_accept", version_attribution=(session_id, turn_seq),
+        )
+    proposal = store.record_landed_change(
+        chapter_no, prev_body=prev_body, landed_body=landed_body,
+        source_tool=source_tool, session_id=session_id, turn_seq=turn_seq,
     )
-    assert proposal is not None, "夹具没能产出提案"
+    assert proposal is not None, "夹具没能产出账目（改前与改后一模一样？）"
     return proposal.id
 
 
-def test_pending_only_chapter_loses_its_proposals_but_not_its_text(book):
-    """AI 改了但作者从没点保留 ⇒ 磁盘不动，只把这次任务的待审项清掉"""
-    pid = seed_proposal(book, 1, "AI 想改成的样子。\n\n这一段谁也没动过。", (SESS, 1))
+def test_landed_change_rolls_back_the_text_and_drops_its_accounts(book):
+    """🔴 新语义的常态：这一章**既已落盘又有未处置账** ⇒ 一次撤回做两件事。
+
+    旧用例叫 `test_pending_only_chapter_loses_its_proposals_but_not_its_text`，
+    断的是"磁盘不动、只清待审项"——那是翻面前的形状。今天账目本身就代表改动已经生效，
+    所以撤回必须把正文退回本轮动手之前，并把这些账记成已拒（不再需要作者逐处处置）。
+    """
+    pid = seed_account(book, 1, "AI 想改成的样子。\n\n这一段谁也没动过。", (SESS, 1))
 
     impact = impact_of(describe_task(book, session_id=SESS, turn=1), 1)
-    assert impact.action == "pending_only"
+    assert impact.action == "restore", "已经落盘的改动才有落点可退"
     assert impact.pending_proposals == (pid,)
-    assert impact.will_change_disk is False
+    assert impact.will_change_disk is True
+    assert text_of(book, 1) != body_of(BEFORE), "改动此刻就在盘上"
 
     result = change_task.rollback_task(book, SESS, turn=1)
 
     assert result.dropped_proposals == [pid]
     assert text_of(book, 1) == body_of(BEFORE)
     assert ChapterProposalStore(book).list_pending(1) == []
+    assert len(ChapterProposalStore(book).list_rejected(1)) == 1, "处置过要留痕，否则下一轮重提"
 
 
-def test_discard_task_only_touches_its_own_proposals(book):
-    """别的轮次的、以及打标之前那几份无主的待审项一处都不能少"""
-    mine = seed_proposal(book, 1, "本次任务的改动。\n\n这一段谁也没动过。", (SESS, 1))
-    rival = seed_proposal(book, 1, "别的轮次的改动。\n\n这一段谁也没动过。", (SESS, 9))
-    legacy = seed_proposal(book, 2, "老改动。\n\n这一段谁也没动过。", (None, None))
+def test_discard_task_only_touches_its_own_accounts(book):
+    """别的轮次的、以及打标之前那几份无主的账目一处都不能少（这个入口只动账，不动正文）"""
+    mine = seed_account(book, 1, "本次任务的改动。\n\n这一段谁也没动过。", (SESS, 1))
+    rival = seed_account(book, 1, "本次任务的改动。\n\n别的轮次改的那一段。", (SESS, 9))
+    legacy = seed_account(book, 2, "老改动。\n\n这一段谁也没动过。", (None, None))
 
     result = change_task.discard_task_proposals(book, SESS, turn=1)
 
@@ -579,17 +597,20 @@ def test_discard_task_only_touches_its_own_proposals(book):
     assert result["kept"] == 1
     assert [p.id for p in ChapterProposalStore(book).list_pending(1)] == [rival]
     assert [p.id for p in ChapterProposalStore(book).list_pending(2)] == [legacy]
+    assert text_of(book, 1) == body_of("本次任务的改动。\n\n别的轮次改的那一段。"), \
+        "只丢账不退稿：正文一个字都不该动"
 
 
-def test_unconfirmed_chapter_keeps_its_pending_proposals(book):
-    """🔴 作者还没决定要不要退这一章时，不许先销毁他手上的待审内容
+def test_unconfirmed_chapter_keeps_its_accounts(book):
+    """🔴 作者还没决定要不要退这一章时，不许先把他手上的账销掉
 
-    提案是还没落盘的 AI 稿子，删了就再也读不回来。
+    新语义下这些账目描述的是**已经在盘上生效**的改动。先销账就等于把那几处从
+    "看得见、能逐处退回"变成"已经生效但账上查无此事"—— 撤回不该造出一次静默生效。
     """
     ai_rewrite(book, 1, AI_DRAFT, (SESS, 1))
     author_saves(book, 1, AUTHOR_FIX)
     ai_rewrite(book, 1, AI_DRAFT_2, (SESS, 1))
-    pid = seed_proposal(book, 1, "还悬着的第三处改动。\n\n这一段谁也没动过。", (SESS, 1))
+    pid = seed_account(book, 1, "还悬着的第三处改动。\n\n这一段谁也没动过。", (SESS, 1))
 
     result = change_task.rollback_task(book, SESS, turn=1)
 
@@ -598,10 +619,10 @@ def test_unconfirmed_chapter_keeps_its_pending_proposals(book):
     assert [p.id for p in ChapterProposalStore(book).list_pending(1)] == [pid]
 
 
-def test_deleting_a_created_chapter_also_drops_its_proposals(book):
-    """本轮建的章又提了待审改动 ⇒ 删章时那份提案要一起走，别留幽灵角标"""
+def test_deleting_a_created_chapter_also_drops_its_accounts(book):
+    """本轮建的章又被改了一次 ⇒ 删章时那份账要一起走，别留幽灵角标"""
     created = ai_create(book, "AI 的章", AI_DRAFT, (SESS, 1))
-    pid = seed_proposal(book, created.chapter_no, "想再改一处。\n\n再补一段。", (SESS, 1))
+    pid = seed_account(book, created.chapter_no, "想再改一处。\n\n再补一段。", (SESS, 1))
 
     result = change_task.rollback_task(book, SESS, turn=1)
 
@@ -611,29 +632,29 @@ def test_deleting_a_created_chapter_also_drops_its_proposals(book):
 
 
 def test_attribution_survives_hunk_pruning(book):
-    """回收落不了地的改动时会改写提案，归属必须跟着走
+    """回收退不回去的改动时会改写账目，归属必须跟着走
 
     漏传一次 = 每回收一次就悄悄洗掉一次任务的痕迹，那处改动从此无法整体撤回。
     """
     three = "第一段原话。\n\n第二段原话。\n\n第三段原话。"
     ChapterStore(book).save_content(1, three)
-    seed_proposal(
-        book, 1, "AI 改了第一段。\n\n第二段原话。\n\nAI 改了第三段。", (SESS, 1),
-        base_body=three,
+    # 第 1 轮一次落盘两处改动（一份账、两处各自可退的那个形状）
+    seed_account(book, 1, "AI 改了第一段。\n\nAI 改了第二段。\n\n第三段原话。", (SESS, 1))
+    # 作者把 AI 改过的第一段整段重写了：那一处再也退不回去（AI 那版字已经不在了），
+    # 而第二段仍是盘上的文字，必须还挂着等作者处置
+    ChapterStore(book).save_content(
+        1, "作者重写的第一段。\n\nAI 改了第二段。\n\n第三段原话。", force_version=True
     )
-    # 作者把第一段整段重写了：那一处落不了地，另两处必须留着且仍然归属第 1 轮
-    ChapterStore(book).save_content(1, "作者重写的第一段。\n\n第二段原话。\n\n第三段原话。")
-
-    ChapterProposalStore(book).create(
-        1, "作者重写的第一段。\n\n第二段原话。\n\n第三段原话。",
-        "作者重写的第一段。\n\n第二段原话。\n\n第三段又变了。",
-        source_tool="edit_file", session_id=SESS, turn_seq=2,
+    # 第 2 轮改的是第三段 —— 记账入口顺手回收上一份账里落不了地的那一处
+    seed_account(
+        book, 1, "作者重写的第一段。\n\nAI 改了第二段。\n\n第三段又变了。", (SESS, 2)
     )
 
     survivors = [p for p in ChapterProposalStore(book).list_all_pending() if p.turn_seq == 1]
     assert len(survivors) == 1, f"该被摘掉一处的提案不见了：{[(p.id, p.turn_seq) for p in ChapterProposalStore(book).list_all_pending()]}"
     assert survivors[0].session_id == SESS
     assert len(survivors[0].hunks) == 1
+    assert survivors[0].hunks[0].old == ("AI 改了第二段。",), "留下的必须是还没被作者动过的那一处"
 
 
 # ==================== 已知边界与故障 ====================

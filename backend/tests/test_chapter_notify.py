@@ -7,12 +7,15 @@
 锁两件事：
 1. **契约**：每一个写章工具都必须在 data 里声明 chapter_no。这是整套机制的地基，
    哪个工具哪天不回传了，通知与审计会静默消失（和用户看不见新章是同一个症状）。
-2. **判据**：_chapter_write_effect 只认真正改了正文的那一次调用 ——
-   审阅提案没改盘，读类工具没改盘，两者都不该触发。
+2. **判据**：2026-11-10 语义翻面之后，这一条只剩一句话 —— 三个写章工具里**任何一次成功的
+   调用都真的改了正文**（旧的"带着 chapter_no 却没写盘"那一档随审阅闸门一起没了，
+   `data` 里也不再产 `proposal_id` 那一族键）。判据不许再为那种下落留择外分支。
 """
 
+import ast
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -22,19 +25,22 @@ from app.langgraph_agent.nodes.agent_node import (
     _h1_missing_for,
 )
 from app.services.chapter.chapter_text import render
+from app.services.chapter.chapter_proposal import ChapterProposalStore
 from app.services.summary.storage_config import StorageConfig
 from app.tools.atomic import file_tools
 from app.tools.atomic.file_tools import _create_chapter_fn, _edit_file_fn, _write_file_fn
+
+APP = Path(__file__).resolve().parents[1] / "app"
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     """一本已有两章正文的作品（1 章供 write_file 覆盖，2 章供 edit_file 改）
 
-    这里验的是**写盘契约**（工具真的改了盘并声明了 chapter_no）。审阅闸门没有开关，
-    而它只管"已有章节的正文改动"，所以想让 write_file 真的落盘，唯一正当的形态是
-    ghost 重建（清单认得这一章、正文文件没了）—— 下面就是这么做的。
-    edit_file 改已有章节必然转成提案，那条契约写在 test_edit_file_declares_chapter_no。
+    验的是**写盘契约**（工具真的改了盘并声明了 chapter_no）。翻面之后这条契约没有例外：
+    覆盖已有章节、局部编辑、ghost 重建都真写盘，都留下账，也都必须回传 chapter_no。
+    第 1 章走的是 ghost 重建（清单认得它、正文文件不在）——那一路另有身份闸门的规矩要护，
+    所以这里把它单独留一条，而不是顺手改成"直接覆盖已有正文"。
     """
     (tmp_path / "chapters").mkdir(parents=True)
     (tmp_path / "chapters" / "chapter_00001_开局.md").write_text(
@@ -67,7 +73,7 @@ def test_create_chapter_declares_chapter_no(project):
 
 
 def test_write_file_declares_chapter_no(project):
-    """ghost 重建：清单认得第 1 章、正文文件不见了 —— 这条路径审阅闸门不管，真写盘。"""
+    """ghost 重建：清单认得第 1 章、正文文件不见了 —— 这一路照样得声明并真写盘。"""
     (project / "chapters" / "chapter_00001_开局.md").unlink()
 
     r = run(_write_file_fn(
@@ -77,17 +83,20 @@ def test_write_file_declares_chapter_no(project):
 
     assert r.success
     assert r.data["chapter_no"] == 1
-    assert not r.data.get("proposal_id")
+    assert "proposal_id" not in (r.data or {}), "旧语义那个「这次没落盘」的键"
+    assert _chapter_write_effect("write_file", dict(r.data)) == 1
     assert "他推开门" in (project / "chapters" / "chapter_00001_开局.md").read_text(
         encoding="utf-8"
     ), "声明了却没写盘，同样是假通知"
 
 
 def test_edit_file_declares_chapter_no(project):
-    """改已有章节的正文一律先停在提案里（审阅闸门没有开关），但出参照样声明 chapter_no。
+    """改已有章节的正文：**当场落盘**，出参照样声明 chapter_no，而且留下一条未处置账。
 
-    正因为提案也带 chapter_no，`_chapter_write_effect` 不能拿它当写盘判据 ——
-    那是这次通知丢失的根因，判据本身见 test_proposal_is_not_a_write。
+    前身这一条钉的是反面（"改已有章节必然停在提案里，所以 `_chapter_write_effect`
+    必须把它择出去"）。翻面之后那次编辑真的写了盘，于是通知与审计**每次都要跑** ——
+    这里断 effect 给得出章号（跑得了），同时断账本里多了一条（作者看得见）。
+    两半缺一半就是一种错位：只落盘不记账 = 静默改稿；只记账不落盘 = AI 对自己刚改的字失忆。
     """
     r = run(_edit_file_fn(
         file_path="chapters/chapter_00002_信标.md",
@@ -97,11 +106,12 @@ def test_edit_file_declares_chapter_no(project):
 
     assert r.success
     assert r.data["chapter_no"] == 2
-    assert r.data["proposal_id"]
-    assert _chapter_write_effect("edit_file", dict(r.data)) is None
-    assert "回了两次" not in (project / "chapters" / "chapter_00002_信标.md").read_text(
+    assert "proposal_id" not in (r.data or {}), f"data 里又出现旧语义的键：{sorted(r.data)}"
+    assert _chapter_write_effect("edit_file", dict(r.data)) == 2
+    assert "回了两次" in (project / "chapters" / "chapter_00002_信标.md").read_text(
         encoding="utf-8"
-    )
+    ), "回执说落盘而盘上没变 = 翻面没做成"
+    assert ChapterProposalStore(project).list_pending(2), "落盘了却没留账 = 作者查不到这一处"
 
 
 def test_every_write_tool_declares_it():
@@ -116,16 +126,46 @@ def test_plain_chapter_write_returns_its_number():
     assert _chapter_write_effect("write_file", {"chapter_no": 7}) == 7
 
 
-def test_proposal_is_not_a_write():
-    """审阅提案带着同一个 chapter_no，但它一个字都没写盘。
+def test_there_is_no_longer_a_proposal_shaped_result_to_carve_out():
+    """旧那条"带着 chapter_no 却没写盘"的回执形态**已经不产了**，判据也不许留它的择外。
 
-    把它当成写盘的话：前端会去重读一份没变的正文、质量审计会去评**原文**并据此
-    警告模型"你写的内容有 AI 味"（它写的内容还没落地）、追踪账本记一次没发生的改动。
+    前身钉的是：审阅提案带着同一个 chapter_no，但它一个字都没写盘，
+    `_chapter_write_effect` 必须把它择出去 —— 否则前端去重读一份没变的正文、
+    质量审计去评**原文**并据此警告模型"你写的内容有 AI 味"、追踪账本记一次没发生的改动。
+
+    2026-11-10 翻面之后每一次成功的写章都真的落了盘，那个择外没有东西可择。
+    留着它比删掉更危险：它给"某次写章不算写盘"留了一个正当场景，而今天那种下落
+    只可能是 bug。所以这里钉两面：
+    ① 判据对**只有 chapter_no 的成功回执**一律给出章号；
+    ② 工具层再不许往 `ToolResult.data` 里塞 `proposal_id` / `hunk_count` / `pending`
+      那一族键（认 AST 上 dict 字面量的键，注释里提这些名字不算产地）。
     """
-    data = {"chapter_no": 7, "chapter_id": "chapter_00007", "proposal_id": "prop_x"}
+    data = {"chapter_no": 7, "chapter_id": "chapter_00007"}
 
-    assert _chapter_write_effect("edit_file", data) is None
-    assert _chapter_write_effect("write_file", data) is None
+    assert _chapter_write_effect("edit_file", data) == 7
+    assert _chapter_write_effect("write_file", dict(data)) == 7
+    assert _chapter_write_effect("create_chapter", dict(data)) == 7
+
+    stale = ("proposal_id", "hunk_count", "pending")
+    # 范围贴着命题：三个写章工具都在 `file_tools.py` 里，要封的是**它们的**回执。
+    # 扫全 `tools/` 会误伤同名键（`job_tools.py` 那个 `pending` 是任务状态，与写章无关）——
+    # 判据宽一寸就多一处假阳，而假阳的结局从来不是修判据，是删判据。
+    receipt_source = APP / "tools" / "atomic" / "file_tools.py"
+    hits = []
+    unparseable = []
+    for module in [receipt_source]:
+        try:
+            tree = ast.parse(module.read_text(encoding="utf-8"))
+        except SyntaxError as e:
+            unparseable.append(f"{module.relative_to(APP)}: {e}")
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                for key in node.keys:
+                    if isinstance(key, ast.Constant) and key.value in stale:
+                        hits.append(f"{module.relative_to(APP).as_posix()}:{node.lineno}")
+    assert not unparseable, f"这些文件解析不了，封条量不到它们：{unparseable}"
+    assert not hits, f"写章工具回执的 data 里又长出旧语义的键：{hits}"
 
 
 def test_read_tools_never_count_as_writes():

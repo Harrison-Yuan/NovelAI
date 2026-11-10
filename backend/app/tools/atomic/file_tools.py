@@ -236,12 +236,15 @@ def _note_nonchapter_change(
 ) -> None:
     """**落盘成功之后**记一笔「AI 改了非章节的记账文件」（护栏的前置数据，§6.6 R5）。
 
-    判据与审阅闸门同源，所以两条都写在这里而不是散在两个写盘流程里：
-    - 章节正文不记 —— 它走闸门，那是"作品"不是"账本"；
+    与 `_note_chapter_change` 是一对按对象分叉的账：作品正文进改动账本（作者逐处可退回），
+    Agent 自己的记账文件进事件流（没有"退回"这一说，只有基线可复原）。两条都写在这里
+    而不是散在两个写盘流程里，判据同源。
+
+    - 章节正文不记 —— 它走另一本账；
     - 已有文件却一字未改的重写不记 —— 那不是"AI 动了设定"，是空转，会把统计灌满。
 
-    为什么不在闸门里记：闸门只在写盘**之前**跑一次，而落没落盘要到 `os.replace` 成功
-    才知道。一次失败的写入留下一条"AI 改过设定"，比什么都不记更糟 —— 护栏将来会依据
+    为什么不在写盘之前记：埋点跑一次管不了"落没落盘"，那要到 `os.replace` 成功才知道。
+    一次失败的写入留下一条"AI 改过设定"，比什么都不记更糟 —— 护栏将来会依据
     一条根本没发生的变化去拦人（`json_edit` 的 `_save_json` 同理，埋点也在写盘之后）。
     """
     if chapter_no is not None:
@@ -253,139 +256,101 @@ def _note_nonchapter_change(
     note_nonchapter_write(project_path, target, source_tool, baseline=baseline)
 
 
-# ==================== 审阅闸门 ====================
+def _backup_before_landing(
+    project_path: Path, chapter_no: int, old_content: str, source: str
+) -> None:
+    """AI 落盘前保下"它要盖掉的那一版"——**同一轮同一章只保第一次**。
+
+    为什么要这一层：agent 的自检循环会在一轮里把同一章重写几次到十几次（实测 108 秒
+    落 12 版），每次都先存一份"被盖掉的旧稿"，而那些中间版**没有读者** ——
+    整任务撤回的落点取本轮最早那一版，逐处退回读改动账本里的 hunk，两条路都不碰它们。
+    可它们每版都占一个里程碑名额（那一档不做时间衰减），挤掉的恰恰是
+    "作者某次处置之前的保护版"。
+
+    为什么判据不住在这里而在版本管理器：归属那对字段是它写的
+    （`has_pre_landing_backup_for_turn`），而"哪一版属于哪一轮"全仓只许有一个解释者
+    （`tests/test_module_imports.py::test_attribution_has_exactly_one_reader`）。
+    这里只决定**什么时候不去打扰它**，不自己读那两个键。
+
+    为什么两个写盘点共用这一个函数：`write_file`（整章覆盖）与 `edit_file`（局部替换）
+    存的是同一种东西。各自写一遍"先查再存"就会漂开，漏掉一种的表现是
+    "那一族的去重悄悄不生效" —— 没有报错，只是名额继续被灌。
+    """
+    from app.novel_services.data.chapter_version_manager import ChapterVersionManager
+    from app.services.chapter.chapter_identity import format_id
+
+    session_id, turn_seq = _current_attribution()
+    chapter_id = format_id(chapter_no)
+    manager = ChapterVersionManager(project_path)
+    if manager.has_pre_landing_backup_for_turn(chapter_id, session_id, turn_seq):
+        logger.debug(f"♻️ {chapter_id} 本轮已保过动手前那一版，跳过这次重复快照")
+        return
+    manager.save_version(
+        chapter_id=chapter_id,
+        content=old_content,
+        source=source,
+        session_id=session_id,
+        turn_seq=turn_seq,
+    )
 
 
-def _review_gate(
+# ==================== 已落盘改动的记账（原审阅闸门） ====================
+
+
+def _note_chapter_change(
     project_path: Path,
     chapter_no: Optional[int],
     existed: bool,
     old_content: str,
     new_content: str,
     source_tool: str,
-) -> Optional[ToolResult]:
-    """改动只登记成待审提案、没有落盘时返回 ToolResult；不该拦或无改动可拦时返回 None。
+) -> None:
+    """**落盘成功之后**记一笔「AI 把这一章的正文改成了现在这样」——改动账本唯一的数据源。
 
-    只管三种情况同时成立的那一类：**已有章节**的**正文**改动。
-    - 新建章节不拦 —— 它没有基线，diff 会整篇是绿的，拦下来只会让写作流程卡死。
-    - 非章节文件（state / outline / 索引等记账）不拦 —— 那是 Agent 的账本，不是作品。
-    - 正文一字不差时放行落盘。此时差异只可能是 H1 标题行或空行，属于结构而非内容：
-      扣着不写反而会让"write_file 漏了 # 标题 → 用 edit_file 补"这条护栏原地打转，
-      而补标题根本不可能丢正文。标题本身要改走 PUT /chapters/rename。
+    这里原先是一道**拦截**的闸门：改动登记成提案、磁盘一字不动，返回 ToolResult 让调用方
+    原地退出。2026-11-10 翻面 —— 改动照常落盘，本函数只记账。翻的理由，以及"账上的 hunk
+    方向为什么现在是反的（`old` 装 AI 改成的、`new` 装退回目标）"，都写在
+    `chapter_proposal.py` 模块头，那里才是判据的产地；本函数不重复解释，只负责时机与射程。
 
-    这一道闸**没有开关**。原先作品配置里有个"审阅模式"可以关掉它，代价是"AI 静默改掉
-    作者写好的正文"这条路重新开放，而那个勾选框既看不懂也摸不到（只在有待审项时才出现）。
-    批量放行本来就有「全保留」一个按钮解决，不需要拿安全性去换点击数。
+    三种情形不记：
+      - 不是章节文件（`chapter_no is None`）—— 那是 Agent 的账本，走 `_note_nonchapter_change`；
+      - 新建的一章 —— 没有"改前的那一版"，记一条"从无到有"是假账。新章的存在由章节列表、
+        版本快照的 `created` 与任务改动卡（`kind = new_chapter`）说话，作者看得见，不需要账。
+      - 剥掉 H1 之后正文一字未变 —— 动的只是标题行或空行，那是结构不是内容。
+        旧语义在这里必须拦，否则"write_file 漏了 # 标题 → 用 edit_file 补"这条护栏会原地
+        打转；新语义不拦了，但也**不该记账** —— 作者会看到一处"AI 改了正文"而正文一个字
+        没变。标题本身要改走 PUT /chapters/rename，永远不进这本账（两侧都过 `body_of`）。
 
-    返回的 message 必须把"没有生效"说清楚：模型若以为改动已落盘，会基于不存在的
-    结果继续往下走（读回原文、重复提交同一处改动），那比拦下来更糟。
+    归属必须在调用处（工具调用内、还在轮次之中）现取，不能等作者点"退回"时现读：
+    处置是一次独立的 HTTP 请求，那一刻不在任何轮次里，现读要么空、要么撞上另一个正在跑的
+    Agent 的轮次 —— 把作者的点击记到别人那轮头上。这份归属随后由处置端点透传给版本快照。
 
-    ⚠️ 而且必须把"那一次同意发生在**哪条通道**上"一起说出来（`docs/harness-alignment.md`
-    §E5 契约；纪律见 `docs/backend-guardrails.md` 五条纪律第 5 条）。原先这里只写
-    "作者逐处同意后才会写入" —— 句子本身是真的，但**没说出地点**，模型于是把作者
-    对话里的「确认」当成那次同意，然后去核盘、把"我让你改的东西没落盘"这件
-    系统自己造成的矛盾当成发现汇报给作者。实测：闸门射程内 90 次成功写入有 81 次
-    停在待审，而 29 个工具里零采纳入口 —— 那句许诺的兑现方从头到尾不在模型手上。
+    ⚠️ 记账失败**绝不许影响这次写入**。改动已经在盘上了，那是既成事实；一次写账的异常
+    （目录权限、磁盘满）若把工具结果翻成"写入失败"，模型会去重试一次根本没必要的整章覆盖。
+    少一条账的代价只是"作者少看一处可退回的提示"，多一次覆盖写的代价是盖掉作者刚敲的字。
     """
-    if chapter_no is None:
-        # 非章节的记账文件：不拦（那是 Agent 的账本，不是作品）。
-        # **不在这里记账** —— 闸门只在写盘之前跑一次，而"落没落盘"要到写完之后才知道。
-        # 埋点与判据都在 `_note_nonchapter_change`（写盘成功之后调用，见 §6.13）。
-        return None
-    if not existed:
-        return None
+    if chapter_no is None or not existed:
+        return
 
-    from app.services.chapter.chapter_proposal import (
-        PROPOSAL_MARKER,
-        ChapterProposalStore,
-    )
-    from app.services.chapter.chapter_identity import format_id
+    from app.services.chapter.chapter_proposal import ChapterProposalStore
     from app.services.chapter.chapter_text import body_of
-
-    # 归属必须在这里（工具调用内、还在轮次之中）盖掉，而不是等作者点"保留"时现读：
-    # 采纳是一次独立的 HTTP 请求，那一刻不在任何轮次里，现读要么空、要么撞上
-    # 另一个正在跑的 Agent 的轮次 —— 把作者的点击记到别人那轮头上。
-    # 这份归属随后由采纳端点从提案透传给版本快照（见 project.py 的 apply）。
-    session_id, turn_seq = _current_attribution()
 
     old_body, new_body = body_of(old_content), body_of(new_content)
     if old_body == new_body:
-        return None
+        return
 
-    # 第 6 步·按归属分级的自动落盘：这一章是 AI 建的、作者从没碰过 ⇒ 直落，不进审阅。
-    # 放行判据只有一处（`change_task.auto_landing_eligible`，"作者碰过"的证据就是
-    # 无归属的写正文快照——P0a 的归属层在这里第一次反过来当放行条件用）。
-    # 这里取消的是"逐次点头"这一次确认，不是改动本身的可见性：
-    # 落盘的每一版都带本轮归属，任务改动卡与变更流视图（§6.8）照常摊开改动与撤回。
-    from app.services.chapter.change_task import auto_landing_eligible
-
-    if auto_landing_eligible(project_path, chapter_no):
-        logger.debug(f"⚡ 自动落盘放行（AI 建、作者未碰）: {format_id(chapter_no)}")
-        return None
-
-    chapter_id = format_id(chapter_no)
-    store = ChapterProposalStore(project_path)
+    session_id, turn_seq = _current_attribution()
     try:
-        proposal = store.create(
+        ChapterProposalStore(project_path).record_landed_change(
             chapter_no,
-            old_body,
-            new_body,
+            prev_body=old_body,
+            landed_body=new_body,
             source_tool=source_tool,
             session_id=session_id,
             turn_seq=turn_seq,
         )
-    except RuntimeError as e:
-        return ToolResult(success=False, error=str(e))
-
-    if proposal is None:
-        return None
-
-    n = len(proposal.hunks)
-    logger.info(f"🔍 审阅模式：{chapter_id} 的 {n} 处改动已转为待审提案，未写盘")
-
-    # 这一处作者刚拒过，就得**趁他还在写这一轮**告诉他，而不是等下一轮读回来才想起来。
-    # 读侧那句注解是兜底，这一句才是正面打断那个循环：拒→提→拒 的代价是作者的点击，
-    # 而模型只有在"提交成功的这一刻"看得见自己被拒的记录，才会当场换方向。
-    # 判据用 hunk.id（内容派生），所以指的是**逐字相同**的那一处，不会把"换个改法重写
-    # 同一段"误伤成重提。仍然照单登记：作者随时可以改主意，替他挡掉是夺他的反悔权。
-    rejected_at = store.rejected_hunk_ids(chapter_no)
-    again = sum(1 for h in proposal.hunks if h.id in rejected_at)
-    nag = ""
-    if again:
-        nag = (
-            f"\n   ⛔ 其中 {again} 处**作者此前已经拒绝过**（正文没变，所以还是同一处改动）。"
-            f"再挂一次只会让他再点一次拒绝：除非他本轮亲口改口要这个改动，"
-            f"否则别等他点头，直接在回答里说明理由问他要不要。"
-        )
-
-    return ToolResult(
-        success=True,
-        data={
-            "proposal_id": proposal.id,
-            "hunk_count": n,
-            "pending": len(store.list_pending(chapter_no)),
-            **_chapter_identity_fields(chapter_no),
-        },
-        message=(
-            f"{PROPOSAL_MARKER}（**尚未生效**）：{chapter_id}，{n} 处改动。\n"
-            f"   磁盘上仍是原文。要落地，得由作者翻到**{chapter_id} 那一章的编辑器顶部**，"
-            f"点「全保留」（整批），或逐处点那处改动旁的 ✓ 图标（界面上没有别的字）——"
-            f"或者他在**发消息时勾上**那枚「同时保留本章 …… 处待审改动」（默认关闭，只算那一次）。"
-            f"两个入口点的都是他的手：他回你一句「确认/我批了」是授权你继续改，"
-            f"不等于那次点击。\n"
-            f"   因此别去核盘验证落没落盘（那只会让你把系统自己造的矛盾汇报给作者），"
-            f"把上面那句指路原样说给他就够了。"
-            f"不要重复提交同一处改动，也不要当作已改好继续往下走；"
-            f"接着改别处可以正常调用工具，系统会把它们并列成同一批待审项。"
-            f"{nag}"
-            # ⚠️ 只许**尾部**追加：`agent_node.py` 用 `result_text.startswith(PROPOSAL_MARKER)`
-            # 判这条回执是不是闸门，前插一句就把那判据改写了（data.proposal_id 那条支路还兜得住，
-            # 但那是巧合不是设计）。这一处也不能漏 —— 实测闸门射程内 90% 的章节写入走的正是
-            # 这条 pending 路，提醒只挂成功回执等于在最常动笔的那条路上不说话。
-            + _craft_loading_reminder(chapter_no, writing_chapter=True)
-        ),
-    )
-
+    except Exception as e:  # noqa: BLE001 — 既成事实不许被一次记账失败推翻
+        logger.warning(f"⚠️ 章节改动记账失败（正文已落盘，不受影响）: {chapter_no} ({e})")
 
 def _get_project_path() -> Optional[Path]:
     """本次工具调用所属作品的路径（运行中取 RunContext，否则取当前打开的项目）"""
@@ -539,20 +504,93 @@ def _derived_write_guard(resolved: Path, project_path: Path) -> Optional[str]:
     return None
 
 
+#: 作者地基里那**五份结构化 JSON**：工具不许整份覆盖，也不许当纯文本替换。
+#: 这条判据不是新规矩 —— `edit_world_bible` 的自述里早就写着"这是改这几格的唯一正道：
+#: 不要再用 write_file / json_edit 直接改那几个 JSON"，只是**一句话没人执行**（§E6 契约 35
+#: 反复处理的那类病）。今天把它变成拦得住的判据，依据是真实流量：这台机器上
+#: `nonchapter/write` 落在 world_bible 的 21 次里，**12 次走的是 `write_file`/`edit_file`
+#: 整份覆盖**（57%），比两条条目级通路加起来（`edit_world_bible` 8 + `json_edit` 1）还多。
+#:
+#: 为什么要收：整份覆盖把「哪几条是这次动的」这件事**从数据上抹掉**了。
+#: 条目上没有轮次坐标、基线只有整份文件副本、事件里只有落点名 —— 于是作者那条规则
+#: 「AI 可以改设定，但要我采纳了才算生效」根本无从执行：一次覆盖同时卷走作者已采纳的
+#: 条目与 AI 自建的条目，面板上没有一个对象可以点"采纳"。
+#: 而 `edit_world_bible` 那条路认识 schema、会盖 `source=agent` + `adoption=pending`
+#: （作者采纳之前 agent 读不到这一条）、会在编造不存在的键时整次拒掉。
+#: **粒度收到条目级之后，"撤回这次任务的设定改动"才退化成一个平凡动作**
+#: （删掉/停用本轮 AI 建的那几条），不需要整份还原、也不受基线名额赛跑的影响。
+#:
+#: ⚠️ `.md` 手稿**不在这一刀里**：它没有条目级通路（`json_edit` 只收 `.json`，
+#: `edit_world_bible` 只写那五个模块），禁掉等于禁绝 AI 写手稿 —— 那是个未定形的产品决定
+#: （手稿压根没有"采纳"这一格，实测被写了 5 次）。登记为缺口，不动判据。
+#: ⚠️ `json_edit` 这一刀**也没动它**：它是那条自述里同样被点名不要用的工具，但它今天仍是
+#: 某些非条目字段（比如画布的色签）唯一的通路。收它之前要先确认收完不留死路。
+ASSET_JSON_ENTRY_LEVEL_ONLY_REASON = (
+    "world_bible 那五份 JSON（outline / characters / conflicts / foreshadowing / worldbuilding）"
+    "是**作者的地基**，工具不许整份覆盖，也不许当纯文本替换。\n"
+    "   改它们请走条目级通路 `edit_world_bible`："
+    "`module` 点分区、`action` ∈ create（新建条目）/ fill（只往空着的位置补内容）/ "
+    "propose（对作者已经填过的格子提一条**待采纳的改法**）/ "
+    "delete（删掉 agent 自己建过的条目）、`entries` 带条目数组；"
+    "worldbuilding 与 outline 有两类以上条目，必须点名 `collection`"
+    "（outline 是 events / edges / groups / threads）。\n"
+    "   为什么只许这条路：它才认识 schema（你编的键系统读不回来时它会整次拒掉），"
+    "也才给新建的条目盖 `source=agent` + `adoption=pending` —— 那一条**在作者采纳之前"
+    "agent 读不到**，这正是「作者不采纳就是无效设定」的兑现方式。\n"
+    "   要改作者填过的内容：用 `action=propose`。它**当场不改条目的字** —— 改法寄存在那条上"
+    "等作者定夺，他采纳才替换，他不采纳就等于你没提过（你下一次读到的仍是作者那一版）。"
+    "别为了绕开这条判据去用 `json_edit` 改原文：那一格的内容作者一眼就看到，"
+    "而它套不进身份字段与系统登记的字段。"
+)
+
+
+def _asset_json_write_guard(project_path: Path, resolved: Path) -> Optional[str]:
+    """落点是作者地基那五份结构化 JSON 吗？是 ⇒ 返回拒写理由（指路条目级通路）。
+
+    判据不自己拼路径、不比对文件名字符串 —— 用 `assets.asset_module_for`，那是**写侧防线
+    本来就在用的那个绝对路径入口**（与留底、采纳态、读回口问的是同一条问题），
+    它往下走射程的唯一判据本体。在这里另起一条 `module_from_relative_path` 会当场撞上
+    `test_asset_changes` 那条"射程只有一个判据"的封条，而那不是封条的问题。
+    判在 `exists()` 之前，理由与 `_derived_write_guard` 同一句：
+    对受保护的路径回一句"文件不存在"，模型会当成"那我先建一个"再试一次。
+
+    ⚠️ 认的是**模块**而不是"world_bible 目录下的一切"：`.md` 手稿与 `meta.json`
+    都不在这条判据里（前者无条目级通路、后者不是 agent 的素材），
+    误收的代价是把 AI 逼进一条无路可走的死角，而那比不拦更糟。
+    """
+    from app.services.world_bible.assets import asset_module_for
+
+    if asset_module_for(project_path, resolved) is None:
+        return None
+    return ASSET_JSON_ENTRY_LEVEL_ONLY_REASON
+
+
 def _write_boundary_guard(project_path: Path, file_path: str, resolved: Path) -> Optional[str]:
     """每个写盘动作都要问一次的那道边界：这个路径工具写得吗？写不得 ⇒ 返回理由。
 
-    分成两支是两件不同的事，共用同一个入口才只有一个产地：
+    分成三支是三件不同的事，共用同一个入口才只有一个产地：
     · `refs/`·`rules/` 是**所有作品共享的安装目录**（判前缀，判在 mkdir 之前）；
     · `.novelai/indexes/**` 与 `chapters.json` 是**这一本书的派生层与身份表**
       （判目录归属，必须判在 exists() 之前 —— 对受保护的路径回一句"文件不存在"，
        模型会当成"那我先建一个"或换个名字再试，而"只能由正文重算"这句话才终结这个问题）。
+    · `world_bible/` 那五份结构化 JSON 是**作者的地基**，只许条目级改法
+      （判模块归属，见 `_asset_json_write_guard`；那条自述早就存在，这一支把它变成判据）。
 
-    ⚠️ 三个写盘点（`write_file`、`edit_file`、`json_edit`）**各调一次、只调这一处**。
+    ⚠️ 一句话只有一个产地：`write_file` / `edit_file` 直接调这一处，`json_edit` 经
+    `_protected_write_reason` 复用前两支的理由（同一批函数，不是抄一份话术）。
     上一口刚立的那条律在这里同样成立：一句话分给两个人说，就会有第三个人忘了说
     —— 实测改造前 `json_edit` 拦得住而另两个直接改得动，且改了之后账本当真。
+
+    ⚠️ **第三支刻意只圈住两个点**：`json_edit` 今天仍是"往画布色签那一类非条目字段写一笔"
+    的唯一通路（真实流量里它对 world_bible 只出现过 1 次，而整份覆盖那 7 次全在
+    `write_file`/`edit_file` 手上）。把它一起关掉等于封掉那条唯一的活路，
+    而这一刀的射程是**整份覆盖**，不是"通用 JSON 编辑"。
     """
-    return _refs_write_guard(file_path) or _derived_write_guard(resolved, project_path)
+    return (
+        _refs_write_guard(file_path)
+        or _derived_write_guard(resolved, project_path)
+        or _asset_json_write_guard(project_path, resolved)
+    )
 
 
 def _craft_loading_reminder(chapter_no: Optional[int], *, writing_chapter: bool) -> str:
@@ -820,12 +858,9 @@ async def _grep_fn(
                 )
             else:
                 detail = f"已完整搜索 {scanned} 个文件。"
-                # 真读完了还没找到，才需要补一句"另一种找不到的原因"。搜 refs/ 知识库
-                # 时不补：那里头本来就没有待审提案，说了只会把模型往错方向引。
-                if base == project_path:
-                    from app.services.chapter.chapter_proposal import unmerged_review_note
-
-                    detail += unmerged_review_note(project_path)
+                # 这里曾经补过一句「另有 N 份待审提案尚未写入正文，搜不到不等于书里没有」。
+                # 改动现在当场落盘、正文即全部真相，那句话只剩误导：它会让模型对一次
+                # 干净的"全书都没有"再多绕一圈。
             return ToolResult(
                 success=True,
                 data={"matches": [], "count": 0},
@@ -943,10 +978,11 @@ async def _read_file_fn(
             extra["line_count"] = total_lines
             extra["is_chapter"] = True
 
-            # 这一章压着未生效的提案时必须说一句：模型读回来看到原文，默认结论就是
-            # "刚才那次没写进去"，于是原样重提一遍，提案库里多出近似重复的一份。
-            # 只说状态、不把待审内容混进 content：那条数一旦落成"合并稿"，模型会以为
-            # 改动已生效并接着往下写，而作者随时可能点"放弃"（见 pending_review_note）。
+            # 这一章还压着**未处置**的 AI 改动时要说一句：改动此刻已经在正文里，
+            # 但作者随时可能逐处退回原文。不说明这一点，模型会把自己刚写进去的文字
+            # 当成定稿接着往上盖，而作者一退就把它这一轮的依据抽掉了。
+            # 只报状态、不把账目内容混进 content：那条数一旦落成"合并稿"，模型就会
+            # 把还没被作者收下的文字当作已经谈定的事实（见 pending_review_note）。
             review_note = pending_review_note(project_path, chapter_no, content)
             # 对称的另一半：**已被作者拒过**的那些处也得说一句，否则"拒过"和"没提过"
             # 在磁盘上完全同形，模型只会原地重提、作者原地再拒（R3）。
@@ -1098,26 +1134,14 @@ async def _write_file_fn(
 
         old_content = resolved.read_text(encoding="utf-8") if existed else ""
 
-        # 🔥 审阅闸门：整章重写比局部替换更需要人看 —— 一次 write_file 就能盖掉全章。
-        # 必须在备份之前：被拒绝的重写不该吃掉一个版本名额。
-        gated = _review_gate(
-            project_path, chapter_no, existed, old_content, content, "write_file"
-        )
-        if gated is not None:
-            return gated
+        # 审阅闸门在这里取消了：整章重写照常落盘，改动由下面的 `_note_chapter_change`
+        # 记进账本（作者逐处「收下」或「退回原文」）。翻面的理由见 chapter_proposal 模块头。
+        # 顺序规矩不变：**改前的那一版必须先落成快照**，账本才能只存差异、不存第二份真相。
 
         # 🔥 自动备份（章节文件）—— 版本目录按 chapter_id 命名，与文件名里的标题投影无关
         if existed and chapter_no is not None:
-            from app.novel_services.data.chapter_version_manager import ChapterVersionManager
-            from app.services.chapter.chapter_identity import format_id
-
-            session_id, turn_seq = _current_attribution()
-            ChapterVersionManager(project_path).save_version(
-                chapter_id=format_id(chapter_no),
-                content=old_content,
-                source="pre_write_backup",
-                session_id=session_id,
-                turn_seq=turn_seq,
+            _backup_before_landing(
+                project_path, chapter_no, old_content, "pre_write_backup"
             )
 
         # 🔥 采纳态防线：agent 不能经这个口子把自己提的建议改成"作者已采纳"。
@@ -1146,7 +1170,11 @@ async def _write_file_fn(
                 os.unlink(tmp_path)
             raise
 
-        # 落盘成功之后才记账（判据与审阅闸门同源，收在 `_note_nonchapter_change`）
+        # 落盘成功之后才记账。两本账按对象分叉，判据同源，都收在这对函数里：
+        # 章节正文进改动账本（作者逐处可退回），非章节的记账文件进事件流。
+        _note_chapter_change(
+            project_path, chapter_no, existed, old_content, content, "write_file"
+        )
         _note_nonchapter_change(
             project_path, resolved, chapter_no, existed, old_content, content,
             "write_file", baseline=baseline,
@@ -1467,28 +1495,13 @@ async def _apply_edit(
     # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
     new_content = _strip_paragraph_markers(new_content)
 
-    # 🔥 审阅闸门：已有章节的改动在这里止步 —— 不备份、不落盘。
-    # 顺序很要紧：备份必须发生在闸门之后，否则一个被拒绝的提案会白占掉
-    # 每章只有 10 个的版本名额，把真正的手动保存历史挤出窗口。
-    gated = _review_gate(
-        project_path, chapter_no, True, original_content, new_content, "edit_file"
-    )
-    if gated is not None:
-        return gated
+    # 审阅闸门在这里取消了：局部编辑照常落盘，改动由下面的 `_note_chapter_change`
+    # 记进账本。改前的那一版仍必须先落成快照 —— 顺序规矩与 `write_file` 一致。
 
     # 自动备份（章节文件）—— 版本目录按 chapter_id 命名，不受文件名标题投影影响
     if chapter_no is not None:
-        from app.novel_services.data.chapter_version_manager import ChapterVersionManager
-        from app.services.chapter.chapter_identity import format_id
-
-        version_mgr = ChapterVersionManager(project_path)
-        session_id, turn_seq = _current_attribution()
-        version_mgr.save_version(
-            chapter_id=format_id(chapter_no),
-            content=original_content,
-            source="pre_edit_backup",
-            session_id=session_id,
-            turn_seq=turn_seq,
+        _backup_before_landing(
+            project_path, chapter_no, original_content, "pre_edit_backup"
         )
 
     # 🔥 采纳态防线：局部编辑同样能改到那一格（往回收 `approved` → `pending` 不算越权，
@@ -1516,7 +1529,11 @@ async def _apply_edit(
             os.unlink(tmp_path)
         raise
 
-    # 落盘成功之后才记账（这里改的都是已存在的文件，内容没变就不算一次改动）
+    # 落盘成功之后才记账（这里改的都是已存在的文件，内容没变就不算一次改动）。
+    # 两本账的分叉与 `write_file` 完全一致：正文进账本，其余进事件流。
+    _note_chapter_change(
+        project_path, chapter_no, True, original_content, new_content, "edit_file"
+    )
     _note_nonchapter_change(
         project_path, resolved, chapter_no, True, original_content, new_content,
         "edit_file", baseline=baseline,

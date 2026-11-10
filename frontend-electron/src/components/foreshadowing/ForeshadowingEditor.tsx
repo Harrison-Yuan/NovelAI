@@ -15,7 +15,11 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { ChevronLeft, Plus, Trash2, Lightbulb } from 'lucide-react'
 import type { Foreshadowing } from './ForeshadowingPanel'
-import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
+import {
+  AdoptionFlipButton,
+  AdoptionStateLine,
+  ProposalDecision,
+} from '@/components/bible/AdoptionMark'
 import type { EntryAdoption } from '@/lib/entryAdoption'
 
 interface ForeshadowingEditorProps {
@@ -24,6 +28,12 @@ interface ForeshadowingEditorProps {
   onFieldChange?: (foreshadowingId: string, updates: Partial<Foreshadowing>) => void
   /** 打完标回写这一条那一个字段（走 `POST /bible/entry/adoption`，与上面那条内容保存无关） */
   onAdoptionFlipped: (next: EntryAdoption) => void
+  /**
+   * 处置完一条改法之后**重读这一条**（走 `POST /bible/entry/proposal`）。
+   * 这里不许由详情自己把 `proposed_edit` 本地置空：采纳换掉的是内容那几格，
+   * 而这块编辑器带自动保存 —— 屏幕不跟着磁盘走，下一次保存就把旧稿写回盘上。
+   */
+  onProposalResolved: () => void
 }
 
 export function ForeshadowingEditor({
@@ -31,6 +41,7 @@ export function ForeshadowingEditor({
   onClose,
   onFieldChange,
   onAdoptionFlipped,
+  onProposalResolved,
 }: ForeshadowingEditorProps) {
   const [editedForeshadowing, setEditedForeshadowing] = useState<Foreshadowing>(foreshadowing)
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
@@ -121,7 +132,7 @@ export function ForeshadowingEditor({
   }
 
   return (
-    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-paper-card flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none border-b border-line-1">
         <div className="h-12 px-4 flex items-center justify-between gap-2">
@@ -204,6 +215,15 @@ export function ForeshadowingEditor({
               <p className="text-[11px] mt-1.5">
                 <AdoptionStateLine adoption={foreshadowing.adoption} />
               </p>
+              {/* 这一条上挂着的改法：先说改哪几格、改成什么、为什么，然后才是那两枚按钮 */}
+              <div className="mt-1.5">
+                <ProposalDecision
+                  grid="foreshadowing"
+                  entryId={foreshadowing.id}
+                  proposal={foreshadowing.proposed_edit}
+                  onResolved={onProposalResolved}
+                />
+              </div>
             </div>
 
             {/* 描述 */}
@@ -292,9 +312,10 @@ export function ForeshadowingEditor({
               ) : (
                 <div className="space-y-2">
                   {editedForeshadowing.hints.map((hint, index) => (
+                    // 浮在面板上的子块走 raised 那一档：与面板同档（card）就糊成一片，层次读不出来
                     <div
                       key={index}
-                      className="p-3 border border-line-1 rounded-lg bg-white dark:bg-[#1c1c1e]"
+                      className="p-3 border border-line-1 rounded-lg bg-paper-raised"
                     >
                       <div className="flex items-start justify-between mb-2">
                         <div className="flex-1">

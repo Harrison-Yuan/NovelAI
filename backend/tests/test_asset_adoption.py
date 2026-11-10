@@ -342,18 +342,32 @@ def test_the_note_has_exactly_one_home_in_the_presentation():
 
     它长过两个家 —— 一处说"（另有 N 条…）"、另一处自己再拼一遍数字与"没列进来"，
     于是改一句话要改两处，而漏掉的那一处会念出另一个数。
+
+    ⚠️ v1.28 起这里有**两句**陈述要各查一遍：`还没打标的建议`（整条没被批）与
+    `待采纳的改法`（条目批了、他填的某几格有人想改）。并成一句、或让第二句长出第二个家，
+    模型就会把两种完全不同的等待读成同一件事 —— 前者它读不到，后者它读到的是作者那一版。
     """
     from app.prompt_registry.providers import builtin
 
     text = (APP / "prompt_registry/providers/builtin.py").read_text("utf-8")
     assert len(re.findall(r"还没打标的建议", text)) == 1, "这句陈述长第二个家了"
+    assert len(re.findall(r"待采纳的改法", text)) == 1, "第二句陈述长第二个家了"
     # 三处出口 + 产地那一处定义（`def _pending_note(partition)` 里含同样的字面）
     assert len(re.findall(r"(?<!def )_pending_note\(partition\)", text)) == 3, "三处出口少接了一处"
 
     class Only:
         pending_content = 0
+        proposal_content = 0
 
-    assert builtin._pending_note(Only()) == "", "没有待批条目时段里也要一字不多"
+    assert builtin._pending_note(Only()) == "", "两种等待都没有时段里也要一字不多"
+
+    class OnlyProposal:
+        pending_content = 0
+        proposal_content = 2
+
+    note = builtin._pending_note(OnlyProposal())
+    assert "待采纳的改法" in note and "还没打标" not in note, (
+        f"条目都批了、只有改法在等人点头时，那句「还没打标的建议」不该被念出来：{note}")
 
 
 # ═══════════════════════ D：后门（三个通用写盘点不许翻这一格）═══════════════════════
@@ -498,10 +512,12 @@ def test_sub_objects_with_an_id_are_not_entries(work):
 
 
 def test_write_file_cannot_promote_its_own_suggestion(work):
-    """真攻击：模型 `read_file` 看到那条 pending，再 `write_file` 整份盖成 approved。
+    """模型想走的这条越权路线，今天在半路上就被拦掉了。
 
-    三件事一起断：这次落盘没发生（盘上字节一模一样）、`.history` 没多出基线、
-    事件流没记下一次"AI 改了设定"。少了后两条，被拒的写入仍会在改动卡上
+    拦它的人换过一代：v1.27 之前是采纳态防线（"不许把 pending 写成 approved"），
+    现在是粒度闸门 —— 通用写盘口**根本写不了**这五份 JSON。两道叠着，这条断的是
+    "这条路走不通"这件事本身，并钉住拒绝的形状：盘上字节一模一样、`.history` 没多出
+    基线、事件流没记下一次"AI 改了设定"。少了后两条，被拒的写入仍会在改动卡上
     长成一次没做过的事 —— 那比不拦更糟。
     """
     from app.langgraph_agent.event_log import (
@@ -524,7 +540,9 @@ def test_write_file_cannot_promote_its_own_suggestion(work):
         set_current_event_log(None)
 
     assert not result.success, "自批成功了 —— 这条防线是摆设"
-    assert "打标" in result.error, result.error
+    # ⚠️ 这句"请走条目级通路"钉的是**当前那一代**拦截者。若哪天粒度闸门被摘掉，
+    # 这次写入会退回采纳态防线（那句里有「打标」），拦仍然拦得住 —— 届时要改的是这一句。
+    assert "条目级" in result.error, result.error
     assert target.read_bytes() == before, "拒了却落了盘"
     assert not list((work / f"{WB}/.history").glob("characters_*")), "被拒的写入留下了基线"
     events = [e for e in read_session_events(work, SESSION)
@@ -533,7 +551,11 @@ def test_write_file_cannot_promote_its_own_suggestion(work):
 
 
 def test_edit_file_cannot_strip_the_field(work):
-    """`edit_file` 抹掉那一格 = 同一件越权，换个入口也不行（这条最容易只做前半截）。"""
+    """`edit_file` 抹掉那一格 = 同一件越权，换个入口也不行（这条最容易只做前半截）。
+
+    今天它连"那一格"都摸不到：粒度闸门先把整份文件圈在条目级通路里，
+    于是这条越权路线与上一条一样在半路上就断了 —— 断言仍按结果写，不绑是哪一句理由。
+    """
     target = _put(work, "characters", BASE_DOC)
     before = target.read_bytes()
     result = asyncio.run(_edit_file_fn(
@@ -563,20 +585,25 @@ def test_the_guard_does_not_stop_the_work_it_is_not_for(work):
 
     三种合法写入必须照样落盘 —— 否则第一次真自批会藏在一堆误报里，
     而作者与模型都会开始无视这个拒绝。
+
+    ⚠️ 入口是 `json_edit`：v1.27 之后 `write_file` / `edit_file` 打那五份 JSON 会被
+    粒度闸门拒在采纳态防线**之前**，用它们做正例量的就不再是这一条尺子了
+    （条目级通路 `edit_world_bible` 的正例在 `test_outline_entry_edit.py` / `test_asset_fill.py`）。
     """
     legal = {
-        "补内容（待批继续待批）": _characters_doc(
-            [dict(BASE_ROWS[0], description="更丰满一点"), BASE_ROWS[1]]),
-        "整条建议被删掉": _characters_doc([BASE_ROWS[1]]),
-        "作者批过的那条原样重写": BASE_DOC,
+        "补内容（待批继续待批）": [dict(BASE_ROWS[0], description="更丰满一点"), BASE_ROWS[1]],
+        "整条建议被删掉": [BASE_ROWS[1]],
+        "作者批过的那条原样重写": list(BASE_ROWS),
     }
-    for name, doc in legal.items():
+    for name, rows in legal.items():
         target = _put(work, "characters", BASE_DOC)
         WorldBibleManager.clear_cache()
-        result = asyncio.run(_write_file_fn(
-            file_path=f"{WB}/characters.json", content=_dump(doc)))
+        result = asyncio.run(_json_edit_fn(
+            operation="set", file_path=f"{WB}/characters.json", json_path="$.characters",
+            value=json.dumps(rows, ensure_ascii=False),
+        ))
         assert result.success, f"{name} 被误伤了：{result.error}"
-        assert json.loads(target.read_text("utf-8")) == doc, name
+        assert json.loads(target.read_text("utf-8")) == _characters_doc(rows), name
 
 
 def test_the_three_write_points_call_the_guard_before_any_side_effect():

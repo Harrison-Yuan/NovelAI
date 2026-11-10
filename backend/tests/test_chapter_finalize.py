@@ -322,10 +322,12 @@ class TestPinnedViaAnnotate:
 
 
 class TestSourceSplit:
-    """改名与采纳 AI 之前的那版，不该混在"手动保存"那一堆里。
+    """改名与**退回 AI 改动**之前的那版，不该混在"手动保存"那一堆里。
 
     它们既更值钱（是唯一能撤销那次动作的东西）又更稀疏，所以要走里程碑档；
     而且作者翻历史时要能认出"这是改名前那一版"。
+    ⚠️ 后者的含义在 2026-11-10 跟着语义翻面换过一次：`pre_accept` 今天标的是
+    "**退回之前**那一版"（装的是 AI 改成的那一版），名字沿用、含义读反。
     """
 
     def test_rename_snapshot_says_rename(self, book):
@@ -348,10 +350,22 @@ class TestSourceSplit:
 
         assert m.get_version_content(CID, renamed["version"]) is not None
 
-    def test_accepting_a_proposal_marks_the_original_draft(self, book):
-        store = ChapterProposalStore(book)
-        proposal = store.create(1, body(book).split("\n\n", 1)[-1], "第三稿，改好了", "test")
-        assert proposal is not None
+    def test_reverting_a_change_marks_the_version_it_replaces(self, book):
+        """作者点「退回」之前那一版必须标 `pre_accept`：它是唯一能撤销这次退回的东西。
+
+        ⚠️ 2026-11-10 语义翻面之后这个动作叫**退回**，不再叫"采纳提案"：改动本来就落了盘，
+        `POST /chapter/proposals/apply` 写回的是原文。来源名沿用 `pre_accept` 是登记过的债务
+        （见 `proposal_landing.py` 里那段注释），今天读作"退回之前那一版"。
+        判据本身一个字没变：那一版凭什么值得单独一档、凭什么不能混进 ⌘S 那一堆。
+        """
+        landed = "第三稿，改好了"
+        call(api.save_chapter_content(api.SaveChapterRequest(
+            chapter_id=CID, content=landed, force_version=True
+        )))
+        proposal = ChapterProposalStore(book).record_landed_change(
+            1, prev_body="第三稿", landed_body=landed, source_tool="test"
+        )
+        assert proposal is not None, "夹具坏了：这笔落盘没记下账"
 
         call(api.post_chapter_proposal_apply(api.ProposalApplyRequest(
             chapter_id=CID, proposal_id=proposal.id, hunk_ids=None
@@ -359,12 +373,26 @@ class TestSourceSplit:
 
         sources = [v["source"] for v in versions(book).values()]
         assert "pre_accept" in sources, \
-            "采纳前那一版是「AI 要改掉的原稿」，标成 manual_save 就找不回来了"
+            "退回前那一版是「作者刚抽走的那一版」，标成 manual_save 就找不回来了"
 
-    def test_pre_accept_snapshot_holds_the_pre_accept_text(self, book):
-        store = ChapterProposalStore(book)
+    def test_pre_accept_snapshot_holds_the_text_the_revert_replaced(self, book):
+        """那一版装的正是**退回之前盘上那一份** —— 也就是 AI 改成的那一版。
+
+        前身这条断的是"快照 == 采纳之前的原文"。方向反了：新语义里"改前的原文"在 AI
+        落盘那一刻就已经进了 `pre_write_backup` / `pre_edit_backup`，处置（退回）时存的
+        这一版是**被抽走的那一版**。读反它的代价不是报错，是作者以为"退错了还能再退回去"
+        而那份稿子其实躺在另一档里 —— 版本历史里两个说法各指一版。
+        """
         original = body(book)
-        proposal = store.create(1, "第三稿", "第三稿，改好了", "test")
+        landed = "第三稿，改好了"
+        call(api.save_chapter_content(api.SaveChapterRequest(
+            chapter_id=CID, content=landed, force_version=True
+        )))
+        on_disk = body(book)
+        assert on_disk != original, "夹具坏了：这次落盘没改掉正文"
+        proposal = ChapterProposalStore(book).record_landed_change(
+            1, prev_body="第三稿", landed_body=landed, source_tool="test"
+        )
 
         call(api.post_chapter_proposal_apply(api.ProposalApplyRequest(
             chapter_id=CID, proposal_id=proposal.id, hunk_ids=None
@@ -372,4 +400,5 @@ class TestSourceSplit:
 
         protected = [v for v in versions(book).values() if v["source"] == "pre_accept"]
         assert len(protected) == 1
-        assert mgr(book).get_version_content(CID, protected[0]["version"]) == original
+        assert mgr(book).get_version_content(CID, protected[0]["version"]) == on_disk
+        assert body(book) == original, "退回之后盘上该是原文（账也已消费，见上一组判据）"

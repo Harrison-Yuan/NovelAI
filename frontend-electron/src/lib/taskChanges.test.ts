@@ -171,7 +171,10 @@ describe('每章那一行怎么说', () => {
     )
   })
 
-  test('只有待审提案的章声明"磁盘未动"', () => {
+  // ⚠️ 这一条钉的是 `lib/taskChanges.ts` **今天**的措辞（任务级撤回那一格）。
+  // 章侧账本的语义已经翻面（改动当场落盘），而那一格的「磁盘未动 / N 处待审改动」
+  // 要连着任务级撤回的形状一起翻，登记在该模块的缺口里，不在这一轮动它。
+  test('只留下未处置账目、读不出落点的章仍声明"磁盘未动"', () => {
     const line = chapterActionLine(
       impact({ action: 'pending_only', landing_version: null, pending_proposals: ['p1', 'p2'] })
     )

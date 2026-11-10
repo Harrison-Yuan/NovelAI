@@ -455,42 +455,16 @@ def _get_written_chapter_files(tool_calls_log: list) -> list:
     return files
 
 
-def summarize_turn_writes(tool_calls_log: list) -> dict:
-    """这一轮 AI 说的话里，有几处真的落到了盘上、有几处只停在待审。
-
-    为什么单独一个判据：`task_done` 的产物校验只看"章节文件存在且非空"，而**提案根本不
-    写盘** —— 文件当然存在且非空。于是"整轮改动全被闸门扣住"照样能通过校验，模型可以
-    理直气壮地宣布任务完成，而作者的稿子一个字没变。这不是模型在撒谎，是校验放它过了。
-
-    判据取工具自己申报的 `gated` 旗标（结构化），不去解析回执文案 —— 让结论依赖
-    读一句人话，等于把结论重新变成散文解析。
-    """
-    gated = written = 0
-    for tc in tool_calls_log:
-        if tc.get("name") not in ("write_file", "edit_file", "create_chapter"):
-            continue
-        if not tc.get("success", True):
-            continue  # 失败的那一次既没写盘也没提提案，两种下落都不算
-        if tc.get("gated"):
-            gated += 1
-        else:
-            written += 1
-    return {"gated": gated, "written": written}
-
-
-# 一句系统补记，而不是替模型重写它的话：作者看见的仍是模型自己的结论，
-# 只是底下多了一行署着名的实话。措辞刻意硬 —— 这一行存在的唯一理由就是
-# 阻止"完成"这两个字在稿子没变的情况下被单独读到的那一次。
-# ⚠️ 这一行还必须**说出地点**（§E5 第一半）：它是作者唯一保证看得见的那句"本轮实际
-# 发生了什么"，而落地的那次点击长在编辑器那根操作条上 —— 只在打开那一章、且该章有
-# 待审项时才渲染。原先这里只写"请逐处确认或放弃"，作者照着在对话框里回一句「确认」，
-# 于是那一轮读起来就像"他批了而系统没执行"。指路不说地点，等于没指。
-_PENDING_ONLY_NOTE = (
-    "（系统补记：本轮 {gated} 次写入**全部停在待审**，磁盘上的正文一个字都没有改变。"
-    "要生效请翻到**那一章的编辑器顶部**点「全保留」，或逐处点那处改动旁的 ✓ 图标；"
-    "那根操作条只在你打开这一章时才出现。不想翻编辑器，可以在发消息时勾上"
-    "「同时保留本章 …… 处待审改动」那一格（只算那一次发送）。在这里回一句「确认」不会替你做那次点击。）"
-)
+# 这里曾经是「假完成」的堵截点：一轮里 AI 的写入若全部停在待审（磁盘一个字没动），
+# `task_done` 的产物校验照样放它过 —— 文件确实存在且非空，因为它压根没被写过。
+# 2026-11-10 审阅语义翻面（`chapter_proposal.py` 模块头）之后，那个形态**不再存在**：
+# 每一次成功的 `write_file` / `edit_file` 都真的落了盘，所以既没有"扣着不写"的完成，
+# 也不需要一句"本轮改动其实没生效"的系统补记。
+# 删掉的是那条判据与它的文案，**不是**它守的那件事——"AI 说完成了得有人核对"这条责任
+# 现在由两处承接：① 上面紧邻的产物校验（文件存在且非空）照旧；② 作者那一侧每一笔
+# 落盘都留下一条未处置账目，改动不再可能"完成得无声无息"。
+# ⚠️ 别再把它加回来：一旦有人为 `tool_calls_log` 重新写一个"没落盘"的旗标，
+# `tests/test_pending_channel_disclosure.py` 的可达性封条会当场判红。
 
 
 def _verify_chapter_files(files: list) -> list:
@@ -564,12 +538,10 @@ def _chapter_write_effect(tool_name: str, data: dict) -> Optional[int]:
     现在读工具回传的 data：三个写章工具都带 chapter_no，将来新增的写章工具
     只需在名单里署个名，效果不必再被猜第二遍。
 
-    审阅模式下的提案**不算写盘**：它一个字都没写，出参却同样带着 chapter_no，
-    必须用 proposal_id 把它择出去 —— 否则前端会在改动尚未生效时就去重读正文。
+    （旧语义在这里还有一句"用 proposal_id 把提案择出去，别在前端于改动尚未生效时重读正文"。
+    闸门已删：每一次写章都真的落了盘，前端每一次都该重读，那一支择外不再有东西可择。）
     """
     if tool_name not in CHAPTER_WRITE_TOOLS:
-        return None
-    if data.get("proposal_id"):
         return None
     no = data.get("chapter_no")
     return no if isinstance(no, int) else None
@@ -618,19 +590,23 @@ async def _on_chapter_written(chapter_no: int) -> None:
     )
 
 
-async def _on_chapter_proposed(file_path: str) -> None:
-    """改动进了待审队列之后通知前端：这一章有待审项。
+async def _on_chapter_proposed(chapter_no: int) -> None:
+    """这一章新增了一处**未处置的 AI 改动**之后通知前端：刷新账本与角标。
 
-    与 _on_chapter_written 的根本区别是**这里什么都不更新**：追踪账本、时间线、
-    字数摘要写的都是"已发生的改动"，而提案尚未生效。记进去就等于往账本里写假账，
-    下一轮上下文恢复时模型会以为自己已经改过这一章。
+    ⚠️ 事件名 `proposal_pending` 与它的键是前端契约，本轮不改；含义已经从旧语义的
+    "这一章有改动扣在门外等你点头"换成新语义的"这一章刚多了一处已经生效、你还没处置的
+    改动"。正文本身由 `_on_chapter_written` 那条 `chapter_saved` 通知刷新，
+    这里只管账本 —— 两条各说各的，合在一起推就多出一种"前端只接其中一半"的坏状态。
+
+    参数从 file_path 改成 chapter_no：`create_chapter` 没有 file_path 入参（路径是它自己
+    发号之后回给它的），按入参取必然拿到 None，那一章的角标就永远不刷新 ——
+    与 `_chapter_write_effect` 记过的那条"从入参反推"教训同一个形状。
     """
-    from app.services.chapter.chapter_identity import chapter_no_from_path, format_id
+    from app.services.chapter.chapter_identity import format_id
     from app.services.chapter.chapter_proposal import ChapterProposalStore
 
-    chapter_no = chapter_no_from_path(file_path)
     pp = current_project_path()
-    if chapter_no is None or not pp:
+    if not pp:
         return
 
     chapter_id = format_id(chapter_no)
@@ -641,7 +617,7 @@ async def _on_chapter_proposed(file_path: str) -> None:
         "chapter_no": str(chapter_no),
         "pending": str(pending),
     }])
-    logger.info(f"📡 SSE 推送待审提案: {chapter_id}（累计 {pending} 份）")
+    logger.info(f"📡 SSE 推送未处置改动: {chapter_id}（该章累计 {pending} 份）")
 
 
 def _build_tool_reflection(tool_name: str, error_text: str) -> str:
@@ -1154,17 +1130,9 @@ async def agent_node(state: AgentState, runtime,
                         })
                         continue  # 不 break，继续工具循环修正
 
-                # 🔥 审阅闸门下的"完成"是假完成：改动全停在待审，磁盘一个字没动。
-                # 上面的产物校验放过了它（文件确实存在且非空 —— 因为压根没被写过）。
-                # 这里不替模型重写它的话，只在底下补一行署着名的实话。
-                turns_writes = summarize_turn_writes(tool_calls_log)
-                if turns_writes["gated"] and not turns_writes["written"]:
-                    note = _PENDING_ONLY_NOTE.format(gated=turns_writes["gated"])
-                    clean_text = (clean_text + "\n\n" + note).strip() if clean_text else note
-                    logger.warning(
-                        f"⚠️ task_done 时 {turns_writes['gated']} 次写入全部待审，已补记"
-                    )
-
+                # 这里原来还有一段"本轮改动全部停在待审 ⇒ 补一句系统实话"的分支，
+                # 随 `summarize_turn_writes` 一起删了：改动既然当场落盘，就没有
+                # "完成了却没生效"这一型可堵（理由见上面那段留档）。
                 if clean_text:
                     final_output = (final_output + "\n\n" + clean_text).strip() if final_output else clean_text
                     store.append({"role": "assistant", "content": clean_text})
@@ -1302,87 +1270,79 @@ async def agent_node(state: AgentState, runtime,
                     # 判据是**工具自己声明**的 chapter_no，不再从入参反推文件路径 ——
                     # 见 _chapter_write_effect，create_chapter 正是栽在那种反推上。
                     effect = tool_effects.get(tc_id) or {}
-                    from app.services.chapter.chapter_proposal import PROPOSAL_MARKER
 
-                    # 闸门命中 = 这一刀没落到盘上，只进了待审提案。
-                    # 这里判**一次**，下面的分流与 tool_calls_log 里的旗标消费同一个值；
-                    # 各判各的迟早出现"日志说没扣、行为说扣了"的分歧。
-                    gated = bool(
-                        not isinstance(result, Exception)
-                        and (effect.get("proposal_id")
-                             or result_text.startswith(PROPOSAL_MARKER))
-                    )
+                    # ⚠️ 这里过去还判过一次"闸门命中"（回执以 `PROPOSAL_MARKER` 起头，或
+                    # data 里带 proposal_id），命中就整块跳过"已写入"那一套后续动作。
+                    # 闸门已随语义翻转删掉：每一次成功的写章都真的落了盘，也确实多挂了
+                    # 一处未处置的账 —— 正文刷新、账本刷新、标题护栏、质量护栏**每次都要跑**。
+                    # 补一个"跳过分支"没有正当场景，只会让前端漏重读、追踪账本记一次
+                    # 根本没有发生的改动（旧语义里那两条理由今天都不成立了）。
                     if not isinstance(result, Exception):
-                        if gated:
-                            # 审阅模式：磁盘一个字都没动。"已写入"那一整套后续动作必须整块跳过 ——
-                            # 推 chapter_saved 会让前端去重读一份没变的正文；质量审计会去评**原文**
-                            # 并据此警告模型"你写的内容有 AI 味"（它写的内容还没落地）；
-                            # 追踪账本则会记下一次根本没有发生的改动。
-                            await _on_chapter_proposed(tool_args.get("file_path", ""))
-                        else:
-                            chapter_no = _chapter_write_effect(tool_name, effect)
-                            if chapter_no is not None:
-                                await _on_chapter_written(chapter_no)
+                        chapter_no = _chapter_write_effect(tool_name, effect)
+                        if chapter_no is not None:
+                            await _on_chapter_written(chapter_no)
+                            await _on_chapter_proposed(chapter_no)
 
-                                written = _read_written_body(tool_args)
+                            written = _read_written_body(tool_args)
 
-                                # 🔥 H1 护栏：判据自己会按工具甄别（见 _h1_missing_for）
-                                if _h1_missing_for(tool_name, written):
-                                    round_injections.append({
-                                        "role": "user",
-                                        "content": (
-                                            f"⚠️ 你写入的 {tool_args.get('file_path', '')} "
-                                            "缺少 # 标题。请立即用 edit_file 修正。"
-                                        ),
-                                    })
+                            # 🔥 H1 护栏：判据自己会按工具甄别（见 _h1_missing_for）
+                            if _h1_missing_for(tool_name, written):
+                                round_injections.append({
+                                    "role": "user",
+                                    "content": (
+                                        f"⚠️ 你写入的 {tool_args.get('file_path', '')} "
+                                        "缺少 # 标题。请立即用 edit_file 修正。"
+                                    ),
+                                })
 
-                                # 🔥 质量：写完一章就地把可机械检出的那几件事播一句。
-                                # 三处刻意的取舍，都是这一轮改出来的：
-                                # · 读**盘上那一章**而不是工具入参 —— 被闸门的稿子还没落地，
-                                #   评入参等于警告模型"你写的内容有 AI 味"（它写的内容没进去）；
-                                # · 不调模型 —— 轮内那次"逻辑一致性评估"判据是把模型的沉默
-                                #   当罪证，一次空返回就产出一条假问题，而它每章都在付钱；
-                                # · 不记账 —— 债是按现稿重算的投影，下一轮的 quality_debt 段
-                                #   自然带着它，这里再抄一份进内存字典就是第二处事实。
-                                try:
-                                    from app.services.quality import debt_for_chapter
+                            # 🔥 质量：写完一章就地把可机械检出的那几件事播一句。
+                            # 三处刻意的取舍：
+                            # · 读**盘上那一章**而不是工具入参 —— 要说给作者的是他稿子上
+                            #   真的有什么，那一份在盘上；入参只是这次动作的输入，
+                            #   它未必等于落盘结果（H1、段落间空行都由写盘那一侧规范过）；
+                            # · 不调模型 —— 轮内那次"逻辑一致性评估"判据是把模型的沉默
+                            #   当罪证，一次空返回就产出一条假问题，而它每章都在付钱；
+                            # · 不记账 —— 债是按现稿重算的投影，下一轮的 quality_debt 段
+                            #   自然带着它，这里再抄一份进内存字典就是第二处事实。
+                            try:
+                                from app.services.quality import debt_for_chapter
 
-                                    debts = debt_for_chapter(
-                                        current_project_path(), chapter_no
+                                debts = debt_for_chapter(
+                                    current_project_path(), chapter_no
+                                )
+                                if debts:
+                                    await push_notice(
+                                        f"🔍 本章质量：{debts[0].summary}"
+                                        + (f"（另有 {len(debts) - 1} 处）" if len(debts) > 1 else ""),
+                                        kind="quality",
                                     )
-                                    if debts:
-                                        await push_notice(
-                                            f"🔍 本章质量：{debts[0].summary}"
-                                            + (f"（另有 {len(debts) - 1} 处）" if len(debts) > 1 else ""),
-                                            kind="quality",
-                                        )
-                                except Exception as e:
-                                    logger.debug(f"质量扫描失败: {e}")
+                            except Exception as e:
+                                logger.debug(f"质量扫描失败: {e}")
 
-                                # 🔥 文风：基线是"最近几章 vs 前面二十章的量出来的带"，
-                                # 判据要求连续三章同侧越界才成立，所以这条天然低频 ——
-                                # 单章起伏（打戏、回忆章、视角切换）不来说话。
-                                # 只说、不改（§6.12）：品味判断今天没有误报率数据，
-                                # 而一次不该发生的改写比一次没发生的检查贵得多。
-                                try:
-                                    from app.services.style import (
-                                        drift_phrase,
-                                        drifts_for_chapter,
-                                        style_snapshot,
-                                    )
+                            # 🔥 文风：基线是"最近几章 vs 前面二十章的量出来的带"，
+                            # 判据要求连续三章同侧越界才成立，所以这条天然低频 ——
+                            # 单章起伏（打戏、回忆章、视角切换）不来说话。
+                            # 只说、不改（§6.12）：品味判断今天没有误报率数据，
+                            # 而一次不该发生的改写比一次没发生的检查贵得多。
+                            try:
+                                from app.services.style import (
+                                    drift_phrase,
+                                    drifts_for_chapter,
+                                    style_snapshot,
+                                )
 
-                                    hits = drifts_for_chapter(
-                                        style_snapshot(current_project_path()), chapter_no
+                                hits = drifts_for_chapter(
+                                    style_snapshot(current_project_path()), chapter_no
+                                )
+                                if hits:
+                                    await push_notice(
+                                        f"🎨 文风：{drift_phrase(hits[0])}"
+                                        + (f"（另有 {len(hits) - 1} 项）" if len(hits) > 1 else "")
+                                        + "——若是有意换调子，忽略这条。",
+                                        kind="style",
                                     )
-                                    if hits:
-                                        await push_notice(
-                                            f"🎨 文风：{drift_phrase(hits[0])}"
-                                            + (f"（另有 {len(hits) - 1} 项）" if len(hits) > 1 else "")
-                                            + "——若是有意换调子，忽略这条。",
-                                            kind="style",
-                                        )
-                                except Exception as e:
-                                    logger.debug(f"文风基线扫描失败: {e}")
+                            except Exception as e:
+                                logger.debug(f"文风基线扫描失败: {e}")
 
                     # 🔥 记录工具调用日志（用于 conversation_history 摘要）
                     # 这份是**给模型看的**摘要：入参只留 4 个键、结果只留一行 ——
@@ -1398,10 +1358,11 @@ async def agent_node(state: AgentState, runtime,
                         "args": {k: v for k, v in tool_args.items()
                                  if k in ("file_path", "question", "query", "chapter_id")},
                         "success": not isinstance(result, Exception),
-                        # 结构化旗标，不是给模型读的一句话：`summarize_turn_writes` 靠它
-                        # 判断"这一轮到底有没有东西真的落盘"。摘要文案里那句"已提交待审"
-                        # 是给人看的，拿它当判据等于重新做散文解析。
-                        "gated": gated,
+                        # 旧语义在这里还有一面 `gated` 旗标（"这一次写入被闸门扣住了"），
+                        # 判据是 data 里的 proposal_id 或回执前缀。闸门已删：成功的写入就是
+                        # 落盘的写入，再写一面恒为 False 的旗标等于给下一个人留一个假分支，
+                        # 所以这里不写这个键。它唯一的读者（那句"本轮全部停在待审"的系统补记）
+                        # 也已整块删除 —— 别只把旗标加回来，它没有读者就会自己长出读者。
                         "summary": _format_result_summary(result_text),
                         "content_preview": content_preview,
                     })

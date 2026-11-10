@@ -42,7 +42,7 @@ from pydantic import BaseModel, ValidationError
 
 from .fill import SYSTEM_FIELDS, entry_collections, schema_text
 from .graph_rules import edge_problem
-from .models import DataSource
+from .models import PROPOSED_EDIT_FIELD, DataSource
 
 #: 这一层只服务大纲那一格。其余四格的作者面写路各有自己的家（`characters_new` /
 #: `conflicts_new` / `foreshadowing` / `worldbuilding` 那几个端点），在这里再开一条跨格通用
@@ -327,6 +327,13 @@ def _reject_system_fields(fields: Dict[str, Any]) -> None:
             "`adoption`（作者采纳态）不归这条通路改：那条「待批」只能由作者点"
             "`POST /api/bible/entry/adoption` 那枚按钮翻。两处都能改，"
             "面板上的徽标与盘上的态就各说一套。",
+            fields=hit,
+        )
+    if PROPOSED_EDIT_FIELD in hit:
+        raise OutlineEditError(
+            f"`{PROPOSED_EDIT_FIELD}`（待采纳的改法）不归这条通路改：它由作者点"
+            "`POST /api/bible/entry/proposal` 那两枚按钮定夺（采纳 = 套用改法，"
+            "丢弃 = 原文留着）。界面这一侧写它，等于替 agent 点了一次采纳。",
             fields=hit,
         )
     raise OutlineEditError(f"这几个字段由系统登记、不能由界面写：{'、'.join(hit)}", fields=hit)

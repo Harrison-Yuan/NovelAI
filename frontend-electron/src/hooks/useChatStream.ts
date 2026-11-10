@@ -192,21 +192,39 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const runActions = useCallback((actions: ContentEvent['actions']) => {
     for (const action of actions || []) {
       if (action.type === 'chapter_saved' && action.chapter_id) {
-        console.log('[SSE] 📡 章节保存，刷新列表:', action.chapter_id)
+        // 这一章的正文**已经被 AI 写进磁盘了**。过去这里只刷章节列表，而列表那一路
+        // 明写"正文一律保留本地那一份" —— 两句合起来的净效果就是屏幕永远落后于磁盘：
+        // AI 一轮里改写同一章 12 次，作者看到的还是第 0 版，他一按保存就把 AI 那一版
+        // 整章盖回去，全过程零提示。现在正文这一面交给 noteExternalChapterSave：
+        // 干净就直接重读追平，脏就绝不覆盖屏幕、改为在编辑器顶部拦一条横幅问作者。
+        console.log('[SSE] 📡 章节已落盘，追平或拦下:', action.chapter_id)
         import('@/stores/novel.store').then(({ useNovelStore }) => {
-          useNovelStore.getState().refreshChapterList()
+          const store = useNovelStore.getState()
+          store.refreshChapterList()
+          return store.noteExternalChapterSave(action.chapter_id)
         }).catch((err) => {
-          console.error('[SSE] ❌ 刷新章节列表失败:', err)
+          console.error('[SSE] ❌ 追平磁盘上的章节失败:', err)
         })
-      } else if (action.type === 'proposal_pending' && action.chapter_id) {
-        // AI 交来的不是"已改好的正文"而是"等你点同意的提案"：磁盘没动，
-        // 所以这里绝不刷章节列表（那只会重读一份没变的正文），只刷审阅状态 ——
-        // 正文里长出那几块红绿，就是这套流程唯一的"改完了"信号。
-        console.log('[SSE] 📝 待审提案:', action.chapter_id)
+        // 同一笔改动还登记了一条未处置账目（AI 是当场落盘、同时记账），
+        // 所以正文与账本这两面都得刷 —— 少刷一面，就会出现"正文已经变了而顶栏
+        // 还摆着上一轮那 N 处"这种对不上号的计数器。
         import('@/stores/proposal.store').then(({ useProposalStore }) => {
           void useProposalStore.getState().refresh()
         }).catch((err) => {
-          console.error('[SSE] ❌ 刷新待审提案失败:', err)
+          console.error('[SSE] ❌ 刷新未处置改动失败:', err)
+        })
+      } else if (action.type === 'proposal_pending' && action.chapter_id) {
+        // 这一章**新增了一条未处置的改动**。⚠️ 事件名沿用旧语义的 `proposal_pending`，
+        // 含义已经不是"改动扣在门外等你点头"，而是"改动已经生效、你还没逐处收下或退回"。
+        // 过去这条分支明确不刷章节列表，理由写的是"磁盘没动" —— 那句话现在不成立：
+        // AI 是当场落盘之后再记账的。不刷仍然是对的，但理由换了一个：正文那一面归上面
+        // 那条 `chapter_saved` 管。两条各说各的，合在一起推就多出一种
+        // "前端只接其中一半"的坏状态。这里只刷账本与正文里的那些高亮。
+        console.log('[SSE] 📝 新增未处置改动:', action.chapter_id)
+        import('@/stores/proposal.store').then(({ useProposalStore }) => {
+          void useProposalStore.getState().refresh()
+        }).catch((err) => {
+          console.error('[SSE] ❌ 刷新未处置改动失败:', err)
         })
       }
     }
@@ -243,7 +261,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         // ⛔ 收尾之后不再收预览：尾巴上的帧不该把已经定稿的那格改活
         if (completedRef.current) return
         const ev = event as ContentEvent | ThoughtEvent
-        // 副作用先看：章节列表与待审面板是**磁盘**的派生视图，跟"屏幕上在看哪条会话"无关
+        // 副作用先看：章节列表与未处置账本是**磁盘**的派生视图，跟"屏幕上在看哪条会话"无关
         if (ev.type === EventType.CONTENT) runActions((ev as ContentEvent).actions)
         if (!ev.content) return
         if (ev.turn === null || ev.turn === undefined) {
@@ -284,17 +302,12 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   /**
    * 发出这一轮。
    *
-   * `approveLandPending` 是作者那枚「同时保留本章待审改动」勾选框**本轮**的值，
-   * 由调用方在按下发送那一刻读出来（一次一投，见 `lib/approveLandPending`）。
-   * 默认 false：不勾的那一句不附带任何整批放行 —— 后端也是这个缺省。
+   * 这里曾带第三个参数（对话框上那枚"顺带把本章改动一次放行"的勾选框）。那枚开关整个拆了：
+   * 后端 `sse_event_generator` 已经没有这个形参，请求体里带着它也会被丢掉 —— 继续留着这条
+   * 通路，就是让界面对作者承诺一个不存在的行为（勾一下并不能让改动落地，改动早就当场落了盘）。
    */
   const send = useCallback(
-    async (
-      message: string,
-      context?: Record<string, any>,
-      /** 默认 false：作者没勾这一句就不附带任何整批放行 */
-      approveLandPending: boolean = false
-    ) => {
+    async (message: string, context?: Record<string, any>) => {
       try {
         setError(null)
         completedRef.current = false
@@ -351,9 +364,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               }
               options.onError?.(err)
             },
-          },
-          // 授权位走请求体顶层那一个字段（构造点只有 `sse.client.ts` 里那一处）
-          approveLandPending
+          }
         )
 
         sseClientRef.current = client

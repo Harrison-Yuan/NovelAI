@@ -2,6 +2,8 @@
  * 大纲模板相关类型定义
  */
 
+import type { ProposalSlot } from '@/lib/entryAdoption'
+
 // ═══════════════════════════════════════════════════════════
 // 大纲**读侧投影**（后端 `app/services/world_bible/outline_view.py` 的 `to_api()`）
 //
@@ -35,6 +37,11 @@ export interface OutlineRowView {
   cells: OutlineCell[]
   /** `pending` = agent 建的建议、作者还没打标；`null` = 没记过（视作已采纳）。 */
   adoption: 'pending' | 'approved' | null
+  /**
+   * 待采纳的改法（v1.28）：后端 `outline_view._row_to_dict` 随每一行交出这一格。
+   * ⚠️ `null`（没人提过改法）与 `undefined`（这条读路没交这一格）**不是一回事**，不许折叠。
+   */
+  proposed_edit?: ProposalSlot
   /** 只有事件带：属于哪几个分组（标签式，不设上限）。 */
   groups: string[]
   /** 只有事件带：落在哪几条线上（标签式，不设上限）。 */
@@ -75,6 +82,8 @@ export interface OutlineView {
   group_count: number
   thread_count: number
   pending_count: number
+  /** 这一屏里挂着待采纳改法的条数（后端 `to_api()` 随读数交，界面上的数只照它念）。 */
+  proposal_count: number
   /** 格子名的产地：后端随读数一起交，界面照着念。 */
   cell_labels: {
     events: { key: string; label: string }[]
@@ -165,4 +174,10 @@ export interface OutlineEntryReceipt {
   shifted: Record<string, number>
   adoption: 'pending' | 'approved' | null
   source: string | null
+  /**
+   * 待采纳的改法（v1.28）。⚠️ 这条内容通路今天**不交**这一格：`outline_edit._reject_system_fields`
+   * 明写它不许由内容那条路写，定夺走 `POST /api/bible/entry/proposal`。所以它是**可选**的：
+   * `undefined` = 这份回执没交（不许折成 `null`，那会把画布上真实挂着的一条改法从屏幕上抹掉）。
+   */
+  proposed_edit?: ProposalSlot
 }

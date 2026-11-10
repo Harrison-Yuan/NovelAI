@@ -231,7 +231,8 @@ def _edit_world_bible(args, result):
 
     `KIND_EDIT` 那一句会对作者说"改动了作品"，而这一条有三条不回盘的路
     （撞见作者填过的字段整次拒绝 / 没找到那个条目 / 那一条没有空格可补）。
-    把它们也画成 edit，就是过程面板替 AI 作保 —— 与 `_land_pending` 立的是同一条规矩。
+    把它们也画成 edit，就是过程面板替 AI 作保 —— 判据与「这一行说了改动了作品，
+    就必须真的改动了才配叫 KIND_EDIT」是同一条规矩。
     """
     from app.services.world_bible.assets import ASSET_LABELS
 
@@ -261,28 +262,6 @@ def _create_chapter(args, result):
         )
         return Presentation(KIND_EDIT, f"{head}（这本书里{who}也叫这个名）")
     return Presentation(KIND_EDIT, head)
-
-
-def _land_pending(args, result):
-    """落地待审改动：这一行说了"改动了作品"，就必须真的改动了才配叫 KIND_EDIT。
-
-    三条分支各回一句话，措辞与事实一一对应（作者看过程时读到的是这一行，
-    把没落地的画成落地的，等于让整块过程面板失去可信度）：
-    · 真落了 N 处 → edit；
-    · 一份都没落（无授权 / 已不在待审 / 全部冲突）→ other，且明说"没落地"；
-    · 落了一部分又卡住几份 → edit，但把卡住的处数一起写出来，不报成整批成功。
-    """
-    data = _result_data(result)
-    applied = data.get("applied")
-    applied = applied if isinstance(applied, int) else 0
-    blocked = data.get("blocked")
-    blocked = blocked if isinstance(blocked, int) else 0
-
-    if applied and blocked:
-        return Presentation(KIND_EDIT, f"保留了 {applied} 处待审改动，另有 {blocked} 处落不了地")
-    if applied:
-        return Presentation(KIND_EDIT, f"保留了 {applied} 处待审改动")
-    return Presentation(KIND_OTHER, "试着保留待审改动，一处都没落地")
 
 
 def _deslop(args, result):
@@ -386,7 +365,6 @@ PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "json_edit": _json_edit,
     "edit_world_bible": _edit_world_bible,
     "create_chapter": _create_chapter,
-    "land_pending_proposals": _land_pending,
     "deslop_chapter": _deslop,
     "index_status": _index_status,
     "analyze_structure": _analyze_structure,

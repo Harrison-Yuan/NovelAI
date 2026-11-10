@@ -45,6 +45,7 @@ from app.tools.atomic.file_tools import (
     REFS_READONLY_REASON,
     CHAPTERS_MANIFEST_READONLY_REASON,
     INDEXES_READONLY_REASON,
+    ASSET_JSON_ENTRY_LEVEL_ONLY_REASON,
     _edit_file_fn,
     _write_file_fn,
 )
@@ -160,13 +161,22 @@ def test_silent_when_the_turn_cannot_be_bounded():
                          writing_chapter=True) == ""
 
 
-# ═══════════════════ T16｜四条出口都挂着，且只尾追不前插 ═══════════════════
+# ═══════════════════ T16｜写正文的出口都挂着提醒，且只尾追不前插 ═══════════════════
 
-EXITS = ["_review_gate", "_write_file_fn", "_apply_edit", "_create_chapter_fn"]
+#: 出口名单。**2026-11-10 语义翻面删掉了第四个出口 `_review_gate`**（改动照常落盘、
+#: 只在作者那一侧留一条未处置账目，闸门那条"整体 return gated"的路径连回执都不再造），
+#: 剩下的三条都是真写盘的成功回执。少一条不是把判据调窄去迁就删掉的代码：
+#: 那个出口本身没了，而"提醒只挂在写正文的回执上"这件事仍然必须由三条一起扛。
+EXITS = ["_write_file_fn", "_apply_edit", "_create_chapter_fn"]
 
-#: 闸门回执开头那个变量名（`chapter_proposal.PROPOSAL_MARKER`）。判"有没有被前插"用的
-#: 就是这个形状 —— 它比抄一遍「📝 提案待审」稳：文案改了判据不会跟着变绿成假阳。
+#: 旧闸门回执开头那个变量名（`chapter_proposal.PROPOSAL_MARKER`）。
+#: 它从前判的是"闸门那条回执必须以它起头"，现在判的是**反面**（见下面那条测试）。
+#: 认名字而不是抄「📝 提案待审」那句文案：措辞改了判据不会跟着变成假阳。
 PROPOSAL_HEAD = "PROPOSAL_MARKER"
+
+#: 那个常量的值本身。抄一遍字面量而不引用常量，同样是一条"闸门还活着"的证据，
+#: 所以这一半也要量到 —— 判据不能只防它最顺手的那种写法。
+PROPOSAL_HEAD_TEXT = "提案待审"
 
 
 def _fn(name: str) -> ast.AST:
@@ -181,11 +191,12 @@ def _fn(name: str) -> ast.AST:
 
 
 def test_every_prose_exit_carries_the_reminder():
-    """四个出口一个都不能漏。
+    """三条出口一个都不能漏。
 
-    尤其 `_review_gate`：实测闸门射程内 90 次章节写入有 81 次停在待审（§E5 的账），
-    而它命中时是整体 `return gated`、成功回执那句根本不构造 ⇒ 提醒只挂成功回执，
-    等于在**最常动笔的那条路上不说话**。
+    以前这里更要紧的是第四条 `_review_gate`：实测闸门射程内 90 次章节写入有 81 次停在
+    待审（§E5 的账），提醒只挂成功回执等于在**最常动笔的那条路上不说话**。闸门没了之后，
+    "不说话"那一档的成因消失了 —— 每一次写正文都真的落盘，也就每一次都构造成功回执，
+    所以三条出口挂上就等于全覆盖，没有第四条路可以漏。
     """
     for name in EXITS:
         callees = {
@@ -197,29 +208,101 @@ def test_every_prose_exit_carries_the_reminder():
         assert "_craft_loading_reminder" in callees, f"{name} 这条出口没挂提醒"
 
 
-def test_the_gate_message_still_starts_with_the_marker():
-    """`agent_node.py` 用 `startswith(PROPOSAL_MARKER)` 认闸门 ⇒ 只许尾部追加。
+def _parents(tree: ast.AST) -> dict:
+    out = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            out[child] = node
+    return out
 
-    认的是**表达式形状**而不是文案：`message = f"{PROPOSAL_MARKER}…" + 提醒()`。
-    抄一遍「📝 提案待审」会随措辞失效，而这个形状一变（前插、或折进列表）就必然改判据行为。
+
+def test_no_receipt_is_built_on_the_proposal_marker_anymore():
+    """这条的断言方向与它的前身**完全相反**，所以把理由写全。
+
+    前身钉的是「闸门回执必须以 `PROPOSAL_MARKER` 起头」：`agent_node.py` 拿
+    `startswith(PROPOSAL_MARKER)` 认"这一次写入被扣住了"，扣住就整块跳过"章节已写入"
+    那套后续动作（通知前端、追踪账本、质量护栏）。那句话是真的，但它有一个今天不复存在的
+    前提 —— **存在一种"写正文但没落盘"的下落**。
+
+    2026-11-10 翻面之后这个前提被抽掉了：每一次写正文都当场落盘，回执一律是
+    `✅ 已写入 / ✅ 已编辑 / ✅ 已创建`，作者的否决改由**账本**承载（逐处「收下 / 退回」）。
+    于是"必须以它起头"这条封条保护的东西一件都不剩，而它反过来变成一件必须防的事：
+    谁再构造一条以它起头的回执，`agent_node` 里那些"看到它就跳过写盘后续动作"的判据
+    （早已删净）不会复活，**跳过的那一半却会** —— 前端不重读正文、追踪账本记一次
+    其实发生了的改动、质量护栏评的根本不是这次写的字。所以该钉的是**根本不许再有产地**。
+
+    判据两半：① 生产代码里除了那个常量自己的定义，不许再有任何一处引用它的名字；
+    ② 也不许有人绕过常量、把「📝 提案待审」那几个字直接抄进一条回执。
+    （注释与 docstring 里提它不算产地 —— 那些字是这次翻面的现场证词，删掉它们等于销毁理由。）
     """
-    gate = _fn("_review_gate")
-    gated = [
-        next(kw.value for kw in node.keywords if kw.arg == "message")
-        for node in ast.walk(gate)
-        if isinstance(node, ast.Call)
-        and any(kw.arg == "message" for kw in node.keywords)
-        and PROPOSAL_HEAD in ast.dump(node)
-    ]
-    assert gated, "找不到以 PROPOSAL_MARKER 起头的那条闸门回执"
-    msg = gated[0]
-    assert isinstance(msg, ast.BinOp), "提醒没有以拼接挂在尾部（前插会改写 startswith 那条判据）"
-    assert isinstance(msg.left, ast.JoinedStr)
-    assert PROPOSAL_HEAD in ast.dump(msg.left.values[0]), "闸门回执的开头被换掉了"
-    tail = msg.right
-    assert isinstance(tail, ast.Call) and getattr(tail.func, "id", "") == (
-        "_craft_loading_reminder"
-    ), f"挂在尾部的那一句不是提醒：{ast.dump(tail)[:80]}"
+    unparseable = []
+    hits = []
+    for module in sorted(APP.rglob("*.py")):
+        try:
+            tree = ast.parse(module.read_text(encoding="utf-8"))
+        except SyntaxError as e:
+            unparseable.append(f"{module.relative_to(APP)}: {e}")
+            continue
+        parents = _parents(tree)
+        defined = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == PROPOSAL_HEAD for t in node.targets
+            ):
+                defined.update(id(x) for x in ast.walk(node))
+        for node in ast.walk(tree):
+            if id(node) in defined:
+                continue
+            rel = module.relative_to(APP).as_posix()
+            if isinstance(node, ast.Name) and node.id == PROPOSAL_HEAD:
+                hits.append(f"{rel}:{getattr(parents.get(node), 'lineno', '?')} 引用常量名")
+            elif (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                  and PROPOSAL_HEAD_TEXT in node.value):
+                hits.append(f"{rel}:{node.lineno} 抄了回执文案的字面量")
+    for path in sorted(APP.rglob("*.json")):
+        if PROPOSAL_HEAD_TEXT in path.read_text(encoding="utf-8", errors="ignore"):
+            hits.append(f"{path.relative_to(APP).as_posix()} 提示词里出现「提案待审」")
+
+    assert not unparseable, f"这些文件解析不了，封条量不到它们：{unparseable}"
+    assert not hits, f"以 PROPOSAL_MARKER 起头的闸门回执又长出了产地：{hits}"
+
+
+def test_the_reminder_is_still_only_ever_appended_to_the_tail():
+    """"装载提醒只许尾追、不许前插"这条规矩换了承载点，规矩本身没松。
+
+    前身在 `_review_gate` 里钉那个形状（`message = f"{PROPOSAL_MARKER}…" + 提醒()`），
+    因为 `agent_node` 用 `startswith` 认闸门，前插会改写那条判据。闸门没了之后，
+    这句规矩仍然不是洁癖，只是**判据挪到了唯一还活着的落点**上：三条成功回执。
+    前插的代价今天看得见摸得着 —— `craft/loading.py::already_reminded` 折的是
+    `tool/result` 里那句 `REMINDER_MARK`，而结果文本会被截断（事件流 4000 字、
+    投影 600 字，先裁的正是尾部之外的另一端）；把提醒顶到最前面，它挤掉的就是
+    回执自己那句"已写入第几章"，而那是模型判断这次动作下落的依据。
+    """
+    for name in EXITS:
+        fn = _fn(name)
+        parents = _parents(fn)
+        calls = [
+            n for n in ast.walk(fn)
+            if isinstance(n, ast.Call)
+            and (n.func.id if isinstance(n.func, ast.Name)
+                 else getattr(n.func, "attr", "")) == "_craft_loading_reminder"
+        ]
+        assert calls, f"{name} 里找不到提醒调用（出口被改写了，去看上一条）"
+        for call_node in calls:
+            holder = parents.get(call_node)
+            tail_appended = (
+                isinstance(holder, ast.BinOp)
+                and isinstance(holder.op, ast.Add)
+                and holder.right is call_node
+            ) or (
+                isinstance(holder, ast.AugAssign)
+                and isinstance(holder.op, ast.Add)
+                and holder.value is call_node
+            )
+            assert tail_appended, (
+                f"{name} 的装载提醒不是拼在回执尾部（挂在 {type(holder).__name__} 上）"
+                "—— 前插会把『已写入』那句顶掉"
+            )
 
 
 # ═══════════════════════ T17｜端到端真挂上 ═══════════════════════
@@ -258,8 +341,9 @@ def book(tmp_path, monkeypatch):
 def test_a_real_chapter_write_without_reading_rules_says_so(book):
     """真跑一次 `write_file` 改已有章 ⇒ 提醒挂在回执**尾部**。
 
-    这条不赌它走哪条出口（待审 or 直写，取决于这一章是不是 AI 建的、作者碰过没碰过）——
-    四条出口都挂是 T16 用 AST 钉的事，这里只验真挂上了、且是尾追不是前插。
+    2026-11-10 翻面之后这条路径没有分岔了（改已有章不再"停在待审"，一律落盘），
+    所以它验的就是唯一那条出口：三条出口都挂是 T16 用 AST 钉的事，这里只验真挂上了、
+    且是尾追不是前插。
     """
     root, _ = book
     res = call(_write_file_fn(REL1, render("开局", "他推开门，走进雨里。\n\n新加的段落。\n\n风很大。"), "replace"))
@@ -502,11 +586,104 @@ def test_the_author_own_files_are_still_writable(indexed_book):
     否则作品名/作者自己的文件名撞上这几个字就被误锁（`notes/` 那一条同理）。
     """
     assert call(_write_file_fn(".novelai/tracking/context.md", "写到第 1 章")).success
-    assert call(_write_file_fn(".novelai/world_bible/characters.json", "{}")).success
+    assert call(_write_file_fn(".novelai/world_bible/tech_base_v3.md", "练气期")).success
     assert call(_write_file_fn("notes/idea.md", "灵感")).success
     assert call(_write_file_fn(REL1, "# 开局\n\n换了正文")).success
     assert call(_write_file_fn(".novelai/indexes_backup/清单.md", "我自己记的索引清单")).success
     assert call(_write_file_fn("notes/indexes_复盘.md", "为什么这一章要建索引")).success
+
+
+# ==================== 作者地基那五份 JSON：只许条目级改法 ====================
+#
+# `edit_world_bible` 的自述早就写着"不要再用 write_file / json_edit 直接改那几个 JSON"，
+# 而那句话**没人执行** —— 这台机器上的真实读数：落在 world_bible 的 21 次写入里
+# 12 次走的是整份覆盖（`write_file` 6 + `edit_file` 6），比两条条目级通路加起来还多。
+# 收这一刀的收益不在"少改坏几次"，而在**保住一件可执行性**：整份覆盖把
+# "哪几条是这次动的"从数据上抹掉，于是作者那条规则
+# 「AI 可以改设定，但要我采纳了才算生效」连对象都没有（面板上无从逐条点采纳）。
+
+
+def _asset_json_rel(module: str) -> str:
+    return f".novelai/world_bible/{module}.json"
+
+
+def test_the_five_asset_jsons_reject_whole_file_writes(indexed_book):
+    """五份结构化 JSON：`write_file` 与 `edit_file` 两条整份覆盖路都拒，且**一字未改**。
+
+    两条都要试：它们是两处调用点（整章覆盖 / 文本替换），漏接一处不会报错，
+    只会让那一类改动照旧静默发生 —— 与 `_note_chapter_change` 那两个埋点同形的问题。
+    盘上原样是这条判据的落点：拒了却还是改了，比不拒更糟（模型以为没改成，作者书已被改）。
+    """
+    from app.services.world_bible.assets import ASSET_MODULES
+
+    shelf = indexed_book / ".novelai" / "world_bible"
+    shelf.mkdir(parents=True, exist_ok=True)
+    for module in ASSET_MODULES:
+        # 先造出五份**已存在**的文件：拒绝判在 exists() 之前，而"拒了却没改成"
+        # 这件事只有对着真实存在的文件才断得出来（文件本就不存在时它恒真）。
+        (shelf / f"{module}.json").write_text('{"sentinel": "作者填的"}', encoding="utf-8")
+
+    for module in ASSET_MODULES:
+        rel = _asset_json_rel(module)
+        before = (shelf / f"{module}.json").read_text(encoding="utf-8")
+
+        written = call(_write_file_fn(rel, '{"characters": []}'))
+        assert not written.success, f"{rel} 还能整份盖 —— §五 那条自述依旧没人执行"
+        assert written.error == ASSET_JSON_ENTRY_LEVEL_ONLY_REASON, written.error
+
+        edited = call(_edit_file_fn(rel, '"characters"', '"chars"'))
+        assert not edited.success, f"{rel} 还能当纯文本替换"
+        assert edited.error == ASSET_JSON_ENTRY_LEVEL_ONLY_REASON, edited.error
+
+        after = (indexed_book / ".novelai" / "world_bible" / f"{module}.json").read_text(
+            encoding="utf-8"
+        )
+        assert after == before, f"拒了却还是改了盘：{rel}"
+
+
+def test_the_refusal_is_pointed_at_a_tool_that_actually_exists(indexed_book):
+    """拒写必须**当场指路**，而路上那个工具与那几个参数名都得是真的。
+
+    只回一句"不许改"的闸门会把模型逼进死循环（换个名字再试、或干脆去改别的地方）。
+    这条判据把回执里的工具名与 `collection` 取值拿去和注册表、与模型字段对账 ——
+    指路不说地点等于没指（§E5 第一半），而指错了地点比不指更坏：模型会照着一个
+    不存在的参数名反复失败，作者看到的是一整轮"我改不了设定"。
+    """
+    from app.services.world_bible.fill import entry_collections
+    from app.tools.loader import auto_load_tools
+    from app.tools.registry import get_tool_registry
+
+    # 注册表要先把工具装进来（生产侧由启动流程做，测试进程里没人做这一步）
+    registry = get_tool_registry()
+    if not registry.list_tools():
+        auto_load_tools()
+    # 判据读的是**模型真看得见的那一份**（注册表即事实源，与 tool_schemas 同一入口），
+    # 不是"代码里有个叫这名字的工具"
+    registered = {t.name for t in registry.list_tools() if t.function}
+    assert "edit_world_bible" in registered, "拒写理由指向一个不暴露给模型的工具"
+
+    res = call(_write_file_fn(_asset_json_rel("outline"), "{}"))
+    assert not res.success
+    for token in ("edit_world_bible", "create", "fill", "delete", "entries", "collection"):
+        assert token in res.error, f"回执没提「{token}」：模型拿到拒写却不知道该怎么写"
+    # 大纲那四类是回执里点名列举的，必须与模型真有的格对得上（少一类模型就会撞"必须点名"）
+    for group in ("events", "edges", "groups", "threads"):
+        assert group in res.error, f"回执漏了 outline 的 collection `{group}`"
+    assert set(entry_collections("outline")) <= {"events", "edges", "groups", "threads"}, \
+        f"回执点名的 collection 与模型不一致：{entry_collections('outline')}"
+
+
+def test_this_blade_does_not_reach_the_manuscripts_or_meta(indexed_book):
+    """正例（尺子自己要有反方向）：这一刀**只**收那五份结构化 JSON。
+
+    `.md` 手稿照旧能整份写 —— 它没有条目级通路（`json_edit` 只收 .json、
+    `edit_world_bible` 只写那五个模块），禁掉等于禁绝 AI 写手稿，
+    而"手稿该不该有采纳这一格"是个未定形的产品决定（实测它被写了 5 次）。
+    `meta.json` 同理：它不在五个模块里，也不是 agent 的素材。
+    误收的代价不是"少改一次"，是把模型逼进一条无路可走的死角 —— 那比不拦更糟。
+    """
+    assert call(_write_file_fn(".novelai/world_bible/tech_base_v3.md", "练气期")).success
+    assert call(_write_file_fn(".novelai/world_bible/meta.json", "{}")).success
 
 
 def test_the_derived_layer_has_one_guard_shared_by_the_three_write_points():

@@ -280,9 +280,21 @@ def test_a_refused_rollback_endpoint_writes_nothing(book, monkeypatch):
     assert body(book) == NEW, "退回被拒 ⇒ 当前稿原样留着"
 
 
-def test_a_refused_accept_leaves_the_proposal_intact(book, monkeypatch):
-    """采纳被拒时提案**不能被消费**：否则作者修好磁盘后既没有改动也没有那份提案了。"""
-    proposal = ChapterProposalStore(book).create(1, OLD, NEW)
+def test_a_refused_revert_leaves_the_account_intact(book, monkeypatch):
+    """「退回」被拒时账目**不能被消费**：否则作者修好磁盘后既退不回改动，也查不到这笔账。
+
+    ⚠️ 这个动作在 2026-11-10 语义翻面之后叫**退回**（`/chapter/proposals/apply` 写回原文），
+    前身那句"采纳被拒时提案不能被消费"说的是同一支闸门、反过来的动作。
+    造账的方式也跟着翻：账目必须"先落盘、再登记"——前身那种 `store.create`
+    只挂账不动磁盘，在新语义下是一条指向盘上不存在内容的假账，
+    任何走 `prune_unapplicable` 的读路径都会当场把它摘掉（测试会表现为"账莫名消失"）。
+    """
+    ChapterStore(book).save_content(1, NEW, force_version=True)   # AI 那一版先落盘
+    proposal = ChapterProposalStore(book).record_landed_change(
+        1, prev_body=OLD, landed_body=NEW, source_tool="edit_file",
+    )
+    assert proposal is not None, "夹具坏了：这笔落盘没记下账"
+
     fail_version_writes(monkeypatch)
 
     with pytest.raises(HTTPException) as got:
@@ -294,7 +306,7 @@ def test_a_refused_accept_leaves_the_proposal_intact(book, monkeypatch):
 
     assert got.value.status_code == 409
     assert got.value.detail["reason"] == "version_backup_failed"
-    assert body(book) == OLD
+    assert body(book) == NEW, "退回被拒 ⇒ AI 那一版原样留着（旧语义这里断的是「磁盘仍是原文」）"
     left = ChapterProposalStore(book).list_pending(1)
     assert [p.id for p in left] == [proposal.id]
 
@@ -325,3 +337,106 @@ def test_the_gate_still_lets_a_healthy_save_through(book):
     assert body(book) == NEW
     assert entry.word_count == len(NEW)
     assert os.path.isdir(StorageConfig.get_chapter_versions_dir(book))
+
+
+# ==================== E. 基线闸门：屏幕那份已不是磁盘那份时，不许覆盖 ====================
+#
+# 这一族守的是 2026-11-10 实测到的那起事故的反面：AI 当场落盘，而编辑器停在旧稿，
+# 作者一按保存就把 AI 那一整版从正文里换掉，全过程零提示（一轮 108 秒改写同一章 12 次，
+# 屏幕一直是第 0 版）。上面的 D 族保的是"旧稿没保住不许写"，这里保的是
+# **"你要覆盖的那一份，不是你手上那份的来处，就不许写"** —— 两个方向的静默丢稿。
+# 判据只有一个产地：`project.py::_body_fingerprint`（交出去的和拿去比的是同一个函数，
+# 这正是下面那条同源判据存在的全部理由）。
+
+MINE = "作者手上那份还没保存的。"
+
+
+def fp(text: str) -> str:
+    return api._body_fingerprint(text)
+
+
+def test_a_save_not_based_on_the_disk_copy_is_refused(book):
+    ChapterStore(book).save_content(1, NEW, force_version=True)  # AI 先落盘
+
+    with pytest.raises(HTTPException) as got:
+        call(
+            api.save_chapter_content(
+                api.SaveChapterRequest(chapter_id=CID, content=MINE, base_hash=fp(OLD))
+            )
+        )
+
+    assert got.value.status_code == 409
+    assert got.value.detail["reason"] == "external_modification"
+    assert body(book) == NEW, "一个字都不许写：盘上 AI 那一版就是这次要保护的东西"
+    msg = got.value.detail["message"]
+    # 作者这一刻只关心两件事：我的字还在不在、下一步该做什么。两句都得在。
+    assert "还在编辑器里" in msg and "别继续按保存" in msg
+
+
+def test_a_refused_save_consumes_no_version_slot(book):
+    """被拒的发生在**备份之前**：一次没发生的覆盖不该吃掉一个版本名额。
+
+    每章只有 10 个滚动名额，白占的后果是真正的历史被挤出窗口，
+    而作者永远不会知道少了一版 —— 这条与 D 族"被拒绝的重写不该吃掉版本名额"同形。
+    """
+    ChapterStore(book).save_content(1, NEW, force_version=True)
+    before = len(ChapterVersionManager(book).list_versions(CID))
+
+    with pytest.raises(HTTPException):
+        call(
+            api.save_chapter_content(
+                api.SaveChapterRequest(chapter_id=CID, content=MINE, base_hash=fp(OLD))
+            )
+        )
+
+    assert len(ChapterVersionManager(book).list_versions(CID)) == before
+
+
+def test_a_save_with_the_current_fingerprint_goes_through(book):
+    """正向对照，缺了它上面几条全是假绿：基线对得上时必须**照样保存**。"""
+    res = call(
+        api.save_chapter_content(
+            api.SaveChapterRequest(
+                chapter_id=CID, content=MINE, force_version=True, base_hash=fp(OLD)
+            )
+        )
+    )
+
+    assert res["success"] is True
+    assert body(book) == MINE
+
+
+def test_a_save_without_a_baseline_is_not_blocked(book):
+    """省略 `base_hash` = 不做校验。非编辑器发起的写入（导入、批量修复）走这一路，
+    它们手上没有"屏幕那份"这个概念，硬要它们交基线只会把功能拦死。"""
+    ChapterStore(book).save_content(1, NEW, force_version=True)
+
+    res = call(
+        api.save_chapter_content(api.SaveChapterRequest(chapter_id=CID, content=MINE))
+    )
+
+    assert res["success"] is True
+    assert body(book) == MINE
+
+
+def test_the_baseline_handed_out_is_the_one_the_guard_checks(book):
+    """`GET /chapter` 交出的指纹，必须正好是保存时拿去比对的那个值。
+
+    两处各算一遍（一个算整份文件、一个算剥完 H1 的正文，或干脆换了哈希算法）的表现形式
+    不是"覆盖没拦住"，而是**作者什么也没做错、每次保存都被拒** —— 那比没有这道闸更糟：
+    它把正常保存一起拦掉，而屏幕上只有一句"磁盘已经被改过"，改过的恰恰是他自己。
+    """
+    handed = call(api.get_chapter(chapter_id=CID))["chapter"]["content_hash"]
+    assert handed == fp(body(book)), "交出去的基线必须来自磁盘那份正文（已剥 H1）"
+
+    after = call(
+        api.save_chapter_content(
+            api.SaveChapterRequest(
+                chapter_id=CID, content=MINE, force_version=True, base_hash=handed
+            )
+        )
+    )
+    # 保存回给客户端的新基线 == 此刻盘上那份。写成"按请求里的 content 算"就是拿推测当基线，
+    # 下一次保存会自己拦下自己（save_content 会重建 H1、规范化分隔）。
+    assert after["content_hash"] == fp(body(book))
+    assert call(api.get_chapter(chapter_id=CID))["chapter"]["content_hash"] == after["content_hash"]

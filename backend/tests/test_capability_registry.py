@@ -333,7 +333,7 @@ def test_agent_node_no_longer_hands_the_section_list():
     """
     src = (APP_ROOT / "langgraph_agent" / "nodes" / "agent_node.py").read_text(encoding="utf-8")
     start = src.index("async def _build_dynamic_context")
-    body = src[start:src.index("_PENDING_ONLY_NOTE", start)]
+    body = src[start:src.index("def _verify_chapter_files", start)]
 
     for sid in ("current_context", "story_so_far", "quality_debt", "style_baseline", "foundation"):
         assert f'"{sid}"' not in body, f"agent_node 里还手写着上下文段清单：{sid}"

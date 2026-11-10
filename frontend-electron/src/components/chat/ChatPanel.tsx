@@ -24,7 +24,6 @@ import { TaskChangeCard } from './TaskChangeCard'
 import { AssetChangeCard } from './AssetChangeCard'
 import { cn } from '@/lib/utils'
 import { planUnsentRestore, streamBreakNotice } from '@/lib/unsentInput'
-import { spendApproveLandPending } from '@/lib/approveLandPending'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
 
@@ -42,10 +41,6 @@ export function ChatPanel() {
   const selectedModel = useChatStore((s) => s.selectedModel)
   const setSelectedModel = useChatStore((s) => s.setSelectedModel)
   const setCurrentInput = useChatStore((s) => s.setCurrentInput)
-  // 「同时保留本章待审改动」的勾选：这里只订阅写它的函数，**不订阅它的值**。
-  // 值在按下发送那一刻用 `getState()` 现取 —— 挂成订阅会让作者每勾一次就把上面
-  // 那棵投影树重渲染一遍，而那棵树与这个勾选没有任何关系。
-  const setApproveLandPending = useChatStore((s) => s.setApproveLandPending)
   const startNewSession = useChatStore((s) => s.startNewSession)
   const adoptSession = useChatStore((s) => s.adoptSession)
   const setCurrentSession = useChatStore((s) => s.setCurrentSession)
@@ -249,24 +244,15 @@ export function ChatPanel() {
     // 用户那句话由传输层写进事件流，并由投影带回来（`turn.user_text`）——
     // 这里不再自己 push 一条气泡：那会长成"聊了什么"的第二份事实，实时与刷新各画各的。
     //
-    // 「同时保留本章待审改动」是**一次一投**：按下发送这一刻把勾选读出来（`sent`），
-    // 界面上立刻回到未勾选（`next` 恒为 false）。为什么清在这里而不是等流收尾：
-    // 凭据绑的是**这一轮**（后端在会话锁内按作者按下发送那一刻的待审快照铸凭据），
-    // 而这一轮可能成功、失败、被取消、甚至根本没送出去 —— 那三条路上作者都不该
-    // 再看见一个还勾着的授权框，残留的勾选等于把这次点头偷偷带进下一轮。
-    const { sent, next } = spendApproveLandPending(useChatStore.getState().approveLandPending)
-    setApproveLandPending(next)
-
-    void send(
-      text,
-      {
-        session_id: currentSessionId, // 传递当前会话ID
-        work_id: currentNovel.id,
-        current_chapter: currentChapter?.id,
-        model,
-      },
-      sent
-    )
+    // 这里曾在这一步读走那枚"顺带把本章改动一次放行"的勾选并一次一投。整个通路拆了：
+    // 后端已经不认那个字段，而改动是当场落盘的 —— 界面上没有任何一个勾选能替作者
+    // 处置它们，处置的把手只有正文里那对「收下 / 退回」和顶栏那两个批量按钮。
+    void send(text, {
+      session_id: currentSessionId, // 传递当前会话ID
+      work_id: currentNovel.id,
+      current_chapter: currentChapter?.id,
+      model,
+    })
     return true
   }
 
@@ -376,12 +362,12 @@ export function ChatPanel() {
   }
 
   return (
-    <div className="w-full bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col h-full">
+    <div className="w-full bg-paper-card border-l border-line-1 flex flex-col h-full">
       {/* 头部 - Cursor 风格 */}
       <div className="flex items-center justify-between px-4 h-12 shrink-0 border-b border-line-1">
         <div className="flex items-center gap-2">
-          <div className="flex items-center justify-center w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-purple-600">
-            <Sparkles className="h-4 w-4 text-white" />
+          <div className="flex items-center justify-center w-6 h-6 rounded bg-brand-gradient">
+            <Sparkles className="h-4 w-4 text-on-brand" />
           </div>
           <span className="text-[13px] font-semibold text-ink-primary">案头</span>
         </div>
@@ -423,8 +409,8 @@ export function ChatPanel() {
       >
         {turns.length === 0 && !isStreaming ? (
           <div className="flex flex-col items-center justify-center h-full text-center px-6 space-y-6">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center">
-              <Sparkles className="h-8 w-8 text-white" />
+            <div className="w-16 h-16 rounded-2xl bg-brand-gradient flex items-center justify-center">
+              <Sparkles className="h-8 w-8 text-on-brand" />
             </div>
             <div>
               <h3 className="text-lg font-semibold mb-2">AI 小说助手</h3>
@@ -480,7 +466,7 @@ export function ChatPanel() {
                     )}
                     <div
                       className={cn(
-                        'max-w-[85%] bg-brand text-white rounded-2xl px-4 py-2.5 shadow-sm message-animate-user',
+                        'max-w-[85%] bg-brand text-on-brand rounded-2xl px-4 py-2.5 shadow-sm message-animate-user',
                         // 划线只划作者那一问：Agent 的过程格里划线会盖掉工具结果，
                         // 而"这一轮被撤了"上面那行已经说过一次了，不必逐格重复
                         turn.voided && 'line-through decoration-2'
@@ -521,7 +507,7 @@ export function ChatPanel() {
             {/* 投影没折出这一轮、但流已经在跑（例如第一个补丁还没到）：
                 给一个占位，别让人以为点没反应。 */}
             {isStreaming && activeTurn === null && (
-              <div className="px-4 py-2 text-[12px] text-gray-400 flex items-center gap-2">
+              <div className="px-4 py-2 text-[12px] text-ink-secondary flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在开始…
               </div>
             )}
@@ -566,8 +552,8 @@ export function ChatPanel() {
             {/* 投影自己在喊"这里少了一点什么"：这是关于事件流的话，不属于任何一轮，
                 所以画在过程外面，而且绝不静默吞掉（规格 §7.4）。 */}
             {diagnostics.length > 0 && (
-              <div className="mx-4 rounded-lg border border-amber-300/60 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/25 px-3 py-2 space-y-1">
-                <div className="flex items-center gap-1.5 text-[12px] font-medium text-amber-700 dark:text-amber-400">
+              <div className="mx-4 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 space-y-1">
+                <div className="flex items-center gap-1.5 text-[12px] font-medium text-warning">
                   <AlertTriangle className="h-3.5 w-3.5" />
                   事件流有 {diagnostics.length} 处对不上（下面的过程可能有缺格，或某格配错了对象）
                   {diagnostics.length > 5 && (
@@ -575,10 +561,7 @@ export function ChatPanel() {
                   )}
                 </div>
                 {diagnostics.slice(-5).map((d, i) => (
-                  <div
-                    key={`${d.kind}_${i}`}
-                    className="text-[11px] text-amber-700/80 dark:text-amber-400/80"
-                  >
+                  <div key={`${d.kind}_${i}`} className="text-[11px] text-warning/80">
                     {d.kind}
                     {d.seq != null && ` #${d.seq}`}：{d.detail}
                   </div>

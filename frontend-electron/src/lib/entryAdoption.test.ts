@@ -13,7 +13,7 @@
  * 后端那条通路（五格各自的读路真交出这一格）不靠这里的文本封条证明，
  * 它住在 `backend/tests/test_frontend_bible_routes.py` —— 那边跑真路由，这边只管说人话。
  * 该仓没有 React 渲染夹具（只有 node --test），所以"按钮在不在、字段长在哪一行"
- * 用读源码的封条钉，与 `approveLandPending.test.ts` / `rightPanel.test.ts` 同一个理由。
+ * 用读源码的封条钉，与 `rightPanel.test.ts` / `unsentInput.test.ts` 同一个理由。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -307,5 +307,189 @@ describe('封条：写侧只有那一扇门', () => {
   test('这条线与候选那条线不共用代码', () => {
     assert.doesNotMatch(API, /bible-candidate/, '两条轴各走各的门：候选的 adopt 造条目，这里只翻状态')
     assert.doesNotMatch(CANDIDATE_API, /entry\/adoption/, '反过来也一样')
+  })
+})
+
+// ═══════════════ 待采纳的改法（v1.28）那一族 ═══════════════
+//
+// 这一族管的是第二扇门：作者定形「ai 可以改设定，前提是作者采纳了才真正可以生效」。
+// 上面那一族翻的是**采纳态**（这条算不算作者已定），这一族翻的是**条目内容那一格**。
+// 两条轴最容易长的两种病，都在这里各钉一遍：
+// · 两个动作共用一个词（「采纳」）—— 作者分不清自己批的是整条还是一格；
+// · 处置成功之后只在前端把那一格置空 —— 屏幕上留着旧字，磁盘已经是新格，
+//   正是刚在正文那一侧花一整轮拆掉的"屏幕与磁盘两份稿子"。
+import {
+  PROPOSAL_ACCEPT_LABEL,
+  PROPOSAL_DISCARD_LABEL,
+  pendingProposal,
+  proposalBadge,
+  proposalCellText,
+  proposalDoneMessage,
+  proposalNotice,
+  proposalReadable,
+  proposalSentence,
+  type EntryProposal,
+  type ProposalSlot,
+} from './entryAdoption.ts'
+
+const PROPOSAL: EntryProposal = {
+  cells: [{ key: 'description', label: '简介', value: 'AI 想改的那一版' }],
+  note: '和第一章对齐',
+  by: 'agent',
+  session_id: 'sess_a',
+  turn_seq: 3,
+  at: '2026-11-10T12:00:00',
+}
+const PROPOSAL_SURFACES: Array<[string, string, BibleGrid]> = [
+  ['角色列表', codeOnly(sourceOf('../components/character/CharacterPanel.tsx')), 'characters'],
+  ['角色详情', codeOnly(sourceOf('../components/character/CharacterEditPanel.tsx')), 'characters'],
+  ['矛盾列表', codeOnly(sourceOf('../components/conflict/ConflictPanel.tsx')), 'conflicts'],
+  ['矛盾详情', codeOnly(sourceOf('../components/conflict/ConflictDetail.tsx')), 'conflicts'],
+  ['伏笔列表', codeOnly(sourceOf('../components/foreshadowing/ForeshadowingPanel.tsx')), 'foreshadowing'],
+  ['伏笔详情', codeOnly(sourceOf('../components/foreshadowing/ForeshadowingEditor.tsx')), 'foreshadowing'],
+  ['设定列表', codeOnly(sourceOf('../components/setting/SettingPanel.tsx')), 'worldbuilding'],
+  ['设定详情', codeOnly(sourceOf('../components/setting/SettingEditPanel.tsx')), 'worldbuilding'],
+  ['大纲画布', codeOnly(sourceOf('../components/outline/OutlineCanvasAdoption.tsx')), 'outline'],
+]
+
+describe('改法：有没有、怎么称呼、点了会怎样', () => {
+  test('空的 `{cells: []}` 与 null / undefined 都不算"有一条在等"', () => {
+    assert.equal(pendingProposal(PROPOSAL)?.turn_seq, 3)
+    assert.equal(pendingProposal({ ...PROPOSAL, cells: [] }), null, '空改法不该摆一枚按钮')
+    assert.equal(pendingProposal(null), null)
+    assert.equal(pendingProposal(undefined), null)
+    assert.equal(proposalBadge(PROPOSAL), '待采纳改法')
+    for (const empty of [null, undefined, { ...PROPOSAL, cells: [] }] as ProposalSlot[]) {
+      assert.equal(proposalBadge(empty), null, '有标记就该是异常')
+    }
+  })
+
+  test('undefined 是"这条读路没交这一格"，不许被折成"没人提过"', () => {
+    assert.equal(proposalReadable(undefined), false)
+    assert.equal(proposalReadable(null), true)
+    assert.equal(proposalReadable(PROPOSAL), true)
+  })
+
+  test('那句话点名"改哪一格"用的是后端交出的中文名，不是 API 键名', () => {
+    const said = proposalSentence(PROPOSAL, 'characters')
+    assert.match(said, /简介/, '作者要看得见改的是哪一格')
+    assert.match(said, /1 格/)
+    assert.doesNotMatch(said, /\bdescription\b/, '把 schema 的英文键摆给作者读')
+    assert.equal(proposalSentence(null, 'characters'), '')
+  })
+
+  test('值的人话：null 说「清空」，对象交 JSON（不替作者猜语义）', () => {
+    assert.equal(proposalCellText({ key: 'k', label: '格', value: '一段字' }), '一段字')
+    assert.equal(proposalCellText({ key: 'k', label: '格', value: null }), '（清空）')
+    assert.equal(proposalCellText({ key: 'k', label: '格', value: 5 }), '5')
+    assert.match(proposalCellText({ key: 'k', label: '格', value: ['a', 'b'] }), /^\["a","b"\]$/)
+  })
+
+  test('那句说明必须先说"还没生效"，再给理由', () => {
+    const text = proposalNotice(PROPOSAL, 'characters')
+    assert.match(text, /还没生效/)
+    assert.match(text, /仍是你自己写的字|仍是你自己那一版/)
+    assert.match(text, /和第一章对齐/, 'AI 给的理由必须摆在这块里，不然作者无从判断')
+  })
+
+  test('两枚按钮与采纳态那枚不同名，且都带上「改法」两个字', () => {
+    assert.equal(PROPOSAL_ACCEPT_LABEL, '采纳这一改法')
+    assert.equal(PROPOSAL_DISCARD_LABEL, '丢弃这一改法')
+    assert.notEqual(adoptionActionLabel('pending'), PROPOSAL_ACCEPT_LABEL,
+      '两条轴共用「采纳」一词，作者就分不清批的是整条还是一格（作者定过：不要有歧义）')
+    const all = [proposalSentence(PROPOSAL, 'characters'), proposalNotice(PROPOSAL, 'outline'),
+      proposalDoneMessage(true, 'characters'), proposalDoneMessage(false, 'outline')].join('\n')
+    assert.doesNotMatch(all, /待批|已收录/, '这句说的是条目内容那一格，不是采纳态那条轴')
+  })
+
+  test('点完那两句：采纳说换成了 AI 那一版，丢弃说原文一个字没变', () => {
+    const accepted = proposalDoneMessage(true, 'characters')
+    const dropped = proposalDoneMessage(false, 'conflicts')
+    assert.match(accepted, /换成 AI 提的那一版/)
+    assert.match(dropped, /一个字没变/)
+    assert.match(accepted, new RegExp(GRID_LABEL.characters))
+    assert.match(dropped, new RegExp(GRID_LABEL.conflicts))
+  })
+})
+
+describe('封条：改法那一族真的接上了，而且只走一扇门', () => {
+  test('四张列表画徽标、四份详情给定夺块（大纲那一面两样都在插槽实现里）', () => {
+    for (const [name, src, grid] of PROPOSAL_SURFACES) {
+      const isList = name.includes('列表')
+      const wanted = isList ? '<ProposalRowBadge' : '<ProposalDecision'
+      assert.match(src, new RegExp(wanted), `${name} 里没有 ${wanted}：那一面没接上`)
+      if (grid === 'outline') {
+        assert.match(src, /<ProposalRowBadge/, '画布节点上少了那枚徽标')
+        assert.match(src, /<ProposalDecision/, '画布抽屉里少了定夺块')
+      }
+      // 零件必须被喂上后端那一格的读数。画布那一面经 `proposalOf(node)`（它读
+      // `node.payload?.proposed_edit`，与隔壁 `adoptionOf` 同一条纪律），所以这里判的是
+      // "这一面里有 `proposal={...}`，且这一格的名字在同一份源码里被取过"，
+      // 而不是要求它写成内联表达式 —— 认形状不认写法。
+      assert.match(src, /proposal=\{/, `${name} 没把读数传给零件`)
+      assert.match(src, /proposed_edit/, `${name} 取的不是后端那一格的名字`)
+    }
+  })
+
+  test('处置之后要重读，不许只在前端把那一格抹掉', () => {
+    // 采纳会把条目那几格真的换掉：本地只置空 ⇒ 屏幕上还是旧字，磁盘已经是新格。
+    // 这一条防的就是"屏幕与磁盘两份稿子"在设定层复发（正文那一侧刚为它花过一整轮）。
+    for (const [name, src] of PROPOSAL_SURFACES) {
+      if (name.includes('列表')) continue
+      assert.match(src, /onResolved=\{/, `${name} 的定夺块没接处置完的那一下`)
+      assert.doesNotMatch(src, /proposed_edit:\s*null/,
+        `${name} 在前端本地把那一格置空了：那之后屏幕上的内容是旧的`)
+    }
+  })
+
+  test('五格的读数类型都带上这一格（少一处就是那一面永远看不见徽标）', () => {
+    const carriers: Array<[string, string]> = [
+      ['角色 API', codeOnly(sourceOf('../api/character.api.ts'))],
+      ['设定 API', codeOnly(sourceOf('../api/setting.api.ts'))],
+      ['矛盾类型', codeOnly(sourceOf('../types/conflict.types.ts'))],
+      ['伏笔 API', codeOnly(sourceOf('../api/world-bible.api.ts'))],
+      ['大纲读数', codeOnly(sourceOf('../types/outline.types.ts'))],
+      ['画布桥', codeOnly(sourceOf('../components/outline/outlineCanvasBridge.ts'))],
+    ]
+    for (const [name, src] of carriers) {
+      assert.match(src, /proposed_edit/, `${name} 里没有 proposed_edit 这一格`)
+    }
+  })
+
+  test('判"有没有改法"只有一个家：组件里不许自己翻 cells / patch', () => {
+    const forbidden: Array<[string, string]> = [
+      ['AdoptionMark.tsx', MARK], ...PROPOSAL_SURFACES.map(
+        ([name, src]) => [name, src] as [string, string]),
+    ]
+    for (const [name, src] of forbidden) {
+      assert.doesNotMatch(src, /\.patch\b|cells\.length\s*[><=]/,
+        `${name} 里自己判了一遍有没有改法`)
+    }
+  })
+
+  test('写侧第二扇门：路径只有一个构造点，请求体逐字对后端 ProposalRequest', () => {
+    const hits = API.match(/['"`]\/api\/bible\/entry\/proposal['"`]/g) || []
+    assert.equal(hits.length, 1, `构造点有 ${hits.length} 个：早晚只在一处加上参数`)
+    const body = /apiClient\.post\(\s*['"`]\/api\/bible\/entry\/proposal['"`]\s*,\s*\{([\s\S]*?)\}/.exec(API)
+    assert.ok(body, '没读到请求体那一处 —— 选择器失效了，这条封条就是摆设')
+    for (const key of ['module', 'entry_id', 'accept']) {
+      assert.match(body[1], new RegExp(`\\b${key}\\b`), `请求体少了 ${key}`)
+    }
+    for (const [, src] of PROPOSAL_SURFACES) {
+      assert.doesNotMatch(src, /\/api\/bible\/entry/, '组件里不该自己拼这条 URL，要走 api 层')
+    }
+  })
+
+  test('回执对不上就不改界面；两枚按钮也要挡连点', () => {
+    assert.match(API, /data\.entry_id !== entryId/)
+    assert.match(API, /data\.accepted !== accept/)
+    assert.match(MARK, /if \(busy\) return/)
+    assert.match(MARK, /disabled=\{busy/)
+    assert.doesNotMatch(MARK, /toast\.error\('处置/, '失败由拦截器说后端原文，这里不再叠一句')
+  })
+
+  test('这条线与采纳态那条线不共用一个端点', () => {
+    assert.match(API, /\/api\/bible\/entry\/adoption['"`][\s\S]*\/api\/bible\/entry\/proposal['"`]|resolveProposal[\s\S]*set:/)
+    assert.doesNotMatch(codeOnly(sourceOf('../api/bible-candidate.api.ts')), /entry\/proposal/)
   })
 })

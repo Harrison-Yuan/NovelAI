@@ -27,8 +27,25 @@ function messageOf(err: unknown): unknown {
   return (err as { response?: { data?: { message?: unknown } } })?.response?.data?.message
 }
 
+/** 结构化附注（`reason` 这类代码名）在 `data.data`，与 `message` 分家，界面不许念它。 */
+function reasonOf(err: unknown): unknown {
+  return (err as { response?: { data?: { data?: { reason?: unknown } } } })?.response?.data?.data
+    ?.reason
+}
+
 function nonEmpty(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
+}
+
+/**
+ * 这次保存是被「磁盘已经不是你所依据的那一版」拦下来的吗？
+ *
+ * 必须与 `version_backup_failed` 分开放：那一种"再试一次"多半能成（腾出磁盘即可），
+ * 这一种**再试一万次也不会成** —— 它要的是作者做一次选择（追平磁盘 / 明说要用自己这份覆盖），
+ * 不是又一次点击保存。混为一谈的后果有具体形状：3 秒防抖会撞同一堵墙撞到你把提示关掉。
+ */
+export function isExternalModification(err: unknown): boolean {
+  return reasonOf(err) === 'external_modification'
 }
 
 /**

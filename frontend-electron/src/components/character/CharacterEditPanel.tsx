@@ -10,7 +10,11 @@ import { Network, Lightbulb, ChevronLeft } from 'lucide-react'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
 import { CharacterRelationshipDialog } from './CharacterRelationshipDialog'
-import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
+import {
+  AdoptionFlipButton,
+  AdoptionStateLine,
+  ProposalDecision,
+} from '@/components/bible/AdoptionMark'
 import type { EntryAdoption } from '@/lib/entryAdoption'
 
 interface CharacterEditPanelProps {
@@ -21,6 +25,12 @@ interface CharacterEditPanelProps {
   onFieldChange?: (characterId: string, field: string, value: string) => void
   /** 打完标回写这一条那一个字段（走 `POST /bible/entry/adoption`，与内容那条自动保存无关） */
   onAdoptionFlipped: (next: EntryAdoption) => void
+  /**
+   * 处置完一条改法之后**重读这一条**（走 `POST /bible/entry/proposal`）。
+   * 这里不许由详情自己把 `proposed_edit` 本地置空：采纳换掉的是内容那几格，
+   * 屏幕不跟着磁盘走，作者下一次自动保存就把旧版本写回盘上了。
+   */
+  onProposalResolved: () => void
 }
 
 export function CharacterEditPanel({
@@ -29,6 +39,7 @@ export function CharacterEditPanel({
   onClose,
   onFieldChange,
   onAdoptionFlipped,
+  onProposalResolved,
 }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
   const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
@@ -127,7 +138,7 @@ export function CharacterEditPanel({
   )
 
   return (
-    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] border-r border-line-1 flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-paper-card border-r border-line-1 flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none border-b border-line-1">
         <div className="h-12 px-4 flex items-center justify-between gap-2">
@@ -226,6 +237,15 @@ export function CharacterEditPanel({
               <p className="text-[11px] mt-1">
                 <AdoptionStateLine adoption={character.adoption} />
               </p>
+              {/* 这一条上挂着的改法：先说改哪几格、改成什么、为什么，然后才是那两枚按钮 */}
+              <div className="mt-1.5">
+                <ProposalDecision
+                  grid="characters"
+                  entryId={character.id}
+                  proposal={character.proposed_edit}
+                  onResolved={onProposalResolved}
+                />
+              </div>
             </div>
 
             {/* 与主角的关系 */}

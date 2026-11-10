@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from app.core.logging_config import get_logger
 from app.services.project.project_context import project_context
 from app.services.world_bible.manager import WorldBible
-from app.services.world_bible.models import Concept
+from app.services.world_bible.models import PROPOSED_EDIT_FIELD, Concept, proposal_to_api
 
 logger = get_logger(__name__)
 
@@ -80,6 +80,14 @@ def _adoption_of(c: Concept) -> Optional[str]:
     return c.adoption.value if c.adoption else None
 
 
+def _proposal_of(c: Concept) -> Optional[dict]:
+    """这一条上挂着的待采纳改法（v1.28）。与 `_adoption_of` 同一条理由：
+    列表与详情都是**手写键清单**，少写一行就是"设定面板说不出哪条挂着改法"，
+    而作者面那份形状只在 `models.proposal_to_api` 有一个家，这里不自己拼。
+    """
+    return proposal_to_api(c)
+
+
 def _concept_to_dict(c: Concept) -> dict:
     """Concept → dict（前端设定面板的字段）"""
     return {
@@ -90,6 +98,9 @@ def _concept_to_dict(c: Concept) -> dict:
         "importance": c.importance,
         "source_chapters": c.origin_chapters,
         "adoption": _adoption_of(c),
+        # 与上面那条同一个道理：这一格是手写的投影，不补就等于"设定面板说不出哪条
+        # 挂着待采纳的改法"，而序列化只有 `models.proposal_to_api` 一个家（v1.28）。
+        PROPOSED_EDIT_FIELD: proposal_to_api(c),
     }
 
 
@@ -185,6 +196,7 @@ async def get_settings():
                 "name": c.name,
                 "category_id": c.category,
                 "adoption": _adoption_of(c),
+                PROPOSED_EDIT_FIELD: _proposal_of(c),
             }
             for c in wb.worldbuilding.concepts
         ]
@@ -215,7 +227,8 @@ async def get_setting(setting_id: str):
                 "content": d["description"],
                 "source_chapters": d["source_chapters"],
                 "importance": d["importance"],
-                "adoption": d["adoption"]
+                "adoption": d["adoption"],
+                PROPOSED_EDIT_FIELD: d[PROPOSED_EDIT_FIELD],
             }
         }
     except HTTPException:

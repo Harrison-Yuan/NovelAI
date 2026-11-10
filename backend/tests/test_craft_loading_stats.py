@@ -44,7 +44,6 @@ from app.services.analytics.craft_loading import (
     totals,
     unclassified_tools,
 )
-from app.services.chapter.chapter_proposal import PROPOSAL_MARKER
 from app.services.craft.loading import REMINDER_MARK
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -55,7 +54,10 @@ RULES = "rules/rhythm_control.json"
 REFS = "refs/hooks-chapter.md"
 CHAPTER = "chapters/chapter_00001_开局.md"
 LANDED = "✅ 已编辑 chapters/chapter_00001_开局.md（3 处改动）"
-PENDING = f"{PROPOSAL_MARKER}：3 处改动已提交待审"
+#: 2026-11-10 语义翻面**之前**那条"被审阅闸门扣住"的回执长什么样。这里写死字面量而不是
+#: import `chapter_proposal.PROPOSAL_MARKER`：那个常量现在零生产者、只剩历史意义，
+#: 读数层的判据一旦从它取形状，常量被删那天这条判据就跟着一起消失。
+LEGACY_GATED_RECEIPT = "📝 提案待审：3 处改动已提交待审"
 
 
 def node(name, args=None, *, state="ok", result="", truncated=False, call_id="c", turn=1):
@@ -110,24 +112,40 @@ def test_create_chapter_counts_as_prose_even_though_it_takes_no_path():
     assert t.prose_events[0][0] == "create_chapter"
 
 
-# ═══════════════ T24｜下落按工具摊开：闸门射程内与射程外不许混算 ═══════════════
+# ═══════════ T24｜下落按工具摊开：改已有章与建新章不许混算（下落只剩落盘一档） ═══════════
 
 
-def test_the_gate_receipt_is_pending_and_a_new_chapter_never_is():
-    """待审的判据用运行层那个字符串契约（`PROPOSAL_MARKER`），不另发明一套说法。"""
-    gated = fold([node("edit_file", {"file_path": CHAPTER}, result=PENDING)])
+def test_a_successful_write_always_folds_to_landed_and_pending_is_a_dead_bucket():
+    """2026-11-10 语义翻面之后，`pending` 那一档**再没有生产者**：回执 `ok` 的写正文一律落盘。
+
+    前身这一条钉的是"闸门射程内（改已有章）与射程外（建新章）不许混算待审率"——
+    那个 90% 的读数正是混算出来的假账。翻面之后"停在待审"这一档没了，但**分档的理由一个字没变**：
+    `create_chapter` 建新章根本没有"改前的那一版"，它不进改动账本（见 `test_auto_landing.py`），
+    和"改已有章"混在一个分母里，那个百分比仍然没有一句真话可说。所以这里改钉两件事：
+
+    · 下落只剩 `landed` 一档（连**旧语义那条闸门回执的原文**今天也一律折成 landed ——
+      口径跨这条界不可比，模块头那条申报说的就是这件事，这里让它可复核）；
+    · `pending` 那一格**恒在但恒 0**：缺格与零在 JSON 里必须分得开（`OUTCOMES` 上那句）。
+    """
+    landed = fold([node("edit_file", {"file_path": CHAPTER}, result=LANDED)])
+    legacy = fold([node("edit_file", {"file_path": CHAPTER}, result=LEGACY_GATED_RECEIPT)])
     fresh = fold([node("create_chapter", {"title": "新章"}, result="✅ 已新建第 9 章")])
-    assert gated.prose_events == (("edit_file", "pending"),)
+    assert landed.prose_events == (("edit_file", "landed"),)
+    assert legacy.prose_events == (("edit_file", "landed"),), (
+        "旧那条「闸门扣住」的回执今天读作已落盘 —— 这是口径翻面的代价，必须如实折，"
+        "不许为它留一条只会数出 0 的死分支（留着的判据没人再喂，就成了假账的产地）"
+    )
     assert fresh.prose_events == (("create_chapter", "landed"),)
 
-    both = outcome_totals([gated, fresh])
-    assert both["pending"] == 1 and both["landed"] == 1
+    both = outcome_totals([landed, fresh])
+    assert both["pending"] == 0 and both["landed"] == 2
     assert set(both) == set(OUTCOMES), "四种下落必须恒在 —— 缺格与零会被读成同一件事"
 
-    per_tool = outcomes_by_tool([gated, fresh])
-    assert per_tool["create_chapter"].get("pending", 0) == 0, (
-        "建章和改章混在一个分母里算待审率，那个百分比没有一句真话可说"
+    per_tool = outcomes_by_tool([landed, fresh])
+    assert set(per_tool) == {"edit_file", "create_chapter"}, (
+        "建章和改章仍是两种射程不同的动笔，摊到工具上才谈得上对上账"
     )
+    assert per_tool["create_chapter"].get("pending", 0) == 0
 
 
 def test_a_call_with_no_receipt_is_not_silently_landed():
@@ -269,7 +287,7 @@ def test_the_projection_reads_a_real_work_and_dedups_by_lineage(tmp_path):
         _tool_event("tool/call", "read_file", {"file_path": RULES}, "", 2, call_id="r"),
         _tool_event("tool/result", "read_file", {}, "（规则正文）", 3, call_id="r"),
         _tool_event("tool/call", "edit_file", {"file_path": CHAPTER}, "", 4),
-        _tool_event("tool/result", "edit_file", {}, PENDING, 5),
+        _tool_event("tool/result", "edit_file", {}, LANDED, 5),
     ]
     _write_session(events_dir, "sess_p", parent)
     _write_session(events_dir, "sess_c", _seeded("sess_c", 5, [dict(e) for e in parent]))
@@ -279,7 +297,9 @@ def test_the_projection_reads_a_real_work_and_dedups_by_lineage(tmp_path):
     assert t["prose_turns"] == 1, "分叉复制的那一轮被数了两遍"
     assert rules_rate(stats.turns) == 1.0
     assert stats.seed_events_skipped == 5
-    assert outcome_totals(stats.turns)["pending"] == 1
+    # 翻面之后真读盘这一侧也只剩 `landed` 一档；`pending` 恒在但恒 0（不是缺格）
+    assert outcome_totals(stats.turns)["landed"] == 1
+    assert outcome_totals(stats.turns)["pending"] == 0
 
 
 def test_the_catalog_is_the_disk_listing_not_a_hand_written_number():
@@ -379,7 +399,7 @@ def test_the_readout_actually_runs_and_says_so_when_there_is_no_sample(tmp_path,
     _write_session(book / ".novelai" / "agent" / "events", "sess_p", [
         {"seq": 1, "ts": "2026-10-27T10:01:00", "type": "turn/start", "data": {"turn": 1}},
         _tool_event("tool/call", "edit_file", {"file_path": CHAPTER}, "", 2),
-        _tool_event("tool/result", "edit_file", {}, PENDING, 3),
+        _tool_event("tool/result", "edit_file", {}, LANDED, 3),
     ])
 
     assert module.main([str(book)]) == 0

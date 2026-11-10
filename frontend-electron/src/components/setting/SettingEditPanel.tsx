@@ -7,8 +7,12 @@ import { ChevronLeft, BookOpen, Lightbulb } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
-import type { EntryAdoption } from '@/lib/entryAdoption'
+import {
+  AdoptionFlipButton,
+  AdoptionStateLine,
+  ProposalDecision,
+} from '@/components/bible/AdoptionMark'
+import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption'
 
 export interface Setting {
   id: string
@@ -20,6 +24,8 @@ export interface Setting {
   // 采纳态。⚠️ 这个 `Setting` 与 `SettingPanel.tsx` 里那个同名接口是**两处各写一遍的同一形状**
   // （本口之前就存在，不在这里顺手合并）；两处都得带上这一格，少一处就是详情看不见标记。
   adoption?: EntryAdoption
+  // 待采纳的改法（v1.28）：同上，两处形状都得带上这一格，少一处就是详情画不出定夺那块
+  proposed_edit?: ProposalSlot
 }
 
 interface SettingEditPanelProps {
@@ -28,6 +34,12 @@ interface SettingEditPanelProps {
   onFieldChange: (settingId: string, field: string, value: string) => void
   /** 打完标回写这一条那一个字段（走 `POST /bible/entry/adoption`，不是内容那条写路） */
   onAdoptionFlipped: (next: EntryAdoption) => void
+  /**
+   * 处置完一条改法之后**重读这一条**（走 `POST /bible/entry/proposal`）。
+   * 这里不许由详情自己把 `proposed_edit` 本地置空：采纳换掉的是内容那一格，
+   * 而这块面板带自动保存 —— 屏幕不跟着磁盘走，下一次保存就把旧版本写回盘上。
+   */
+  onProposalResolved: () => void
 }
 
 export function SettingEditPanel({
@@ -35,6 +47,7 @@ export function SettingEditPanel({
   onClose,
   onFieldChange,
   onAdoptionFlipped,
+  onProposalResolved,
 }: SettingEditPanelProps) {
   const [editedSetting, setEditedSetting] = useState<Setting>(setting)
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
@@ -79,7 +92,7 @@ export function SettingEditPanel({
   }
 
   return (
-    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-paper-card flex flex-col h-full">
       {/* 头部 */}
       <div className="flex-none px-4 h-12 border-b border-line-1 flex items-center gap-1.5">
         <button
@@ -117,6 +130,15 @@ export function SettingEditPanel({
             {/* 这一条现在 agent 读不读得到：判据与措辞在 lib/entryAdoption，这里只摆出来 */}
             <div className="mt-1.5 text-[11px]">
               <AdoptionStateLine adoption={setting.adoption} />
+            </div>
+            {/* 这一条上挂着的改法：先说改哪几格、改成什么、为什么，然后才是那两枚按钮 */}
+            <div className="mt-1.5">
+              <ProposalDecision
+                grid="worldbuilding"
+                entryId={setting.id}
+                proposal={setting.proposed_edit}
+                onResolved={onProposalResolved}
+              />
             </div>
           </div>
 

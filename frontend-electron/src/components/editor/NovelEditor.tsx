@@ -13,6 +13,7 @@ import { IndexProgressBar } from '@/components/editor/IndexProgressBar'
 import { TokensDisplay } from '@/components/editor/TokensDisplay'
 import { VersionHistoryBar } from '@/components/editor/VersionHistoryBar'
 import { ProposalInlineBar } from '@/components/editor/ProposalInlineBar'
+import { ExternalChangeBanner } from '@/components/editor/ExternalChangeBanner'
 import {
   createProposalPlugin,
   dispatchProposals,
@@ -42,6 +43,10 @@ export function NovelEditor() {
   } = useNovelStore()
   const { setEditor, setSelectedText, setCursorPosition } = useEditorStore()
   const { fontFamily, fontSize, lineHeight, lineWidth } = useEditorSettingsStore()
+  // AI 每落一次盘就多一版快照。版本历史那个 refreshKey 过去只在 ⌘S 成功后自增，
+  // 于是"退回 AI 改之前那一版"这一退路在列表里根本没有对应的版本 —— 现在把
+  // 本章节的落盘信号也并进这个 key（跨章不并入：换版本列表本来就会自己重取）。
+  const diskSaveSignal = useNovelStore((s) => s.diskSaveSignal)
   const [editingTitle, setEditingTitle] = useState('')
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSavedTitleRef = useRef('')
@@ -176,13 +181,13 @@ export function NovelEditor() {
     }
   }, [editor, currentChapter?.content, currentChapter?.id])
 
-  // 🔥 换章即换审阅对象：留着上一章的待审项渲染在新章里，
-  // 用户会对着毫不相干的段落点"保留"。
+  // 🔥 换章即换处理对象：留着上一章的未处置改动渲染在新章里，
+  // 用户会对着毫不相干的段落点"退回"（那可是会写盘的）。
   useEffect(() => {
     void useProposalStore.getState().focusChapter(currentChapter?.id ?? null)
   }, [currentChapter?.id])
 
-  // 🔥 内联审阅：AI 的改动直接渲染在正文原位（红=被改的原文，绿=将要换成什么）
+  // 🔥 内联审阅：AI 改的字长在正文原位（高亮 = AI 改成的那几个字，widget = 改前的原文）
   //
   // 走 store.subscribe 而不是 React props：推进编辑器只需要一次 dispatch，
   // 为它重渲染整个 NovelEditor（含 TipTap）不值，也徒增一次 setContent 竞态的机会。
@@ -191,20 +196,22 @@ export function NovelEditor() {
 
     editor.registerPlugin(
       createProposalPlugin({
-        onAccept: (h) => {
+        onSettle: (h) => {
           // 按 h.id 寻址，不按"这是第几处"：另一处被摘掉之后序号会前移，
-          // 按序号点就会写到作者没点的那一处上去
+          // 按序号点就会处理到作者没点的那一处上去
+          // 收下这一处：正文一个字都不动，只销账（后端那条 `/drop-hunk`）
           useProposalStore
             .getState()
-            .accept(h.proposalId, [h.id])
-            .catch((e) => toast.error(`保留失败：${e?.message || e}`))
+            .settleHunks(h.proposalId, [h.id])
+            .catch((e) => toast.error(`收下失败：${e?.message || e}`))
         },
-        onReject: (h) => {
-          // 撤回的是**这一处**未保留的改动，正文一个字不动；整份提案的其余各处继续待审
+        onRevert: (h) => {
+          // 退回这一处：把那几个字换回原文，**会写盘**（后端那条 `/apply`），
+          // store 里随后会从磁盘重读这一章 —— 屏幕不追平就是下一次整章覆盖
           useProposalStore
             .getState()
-            .dropHunk(h.proposalId, h.id)
-            .catch((e) => toast.error(`撤回失败：${e?.message || e}`))
+            .revertHunks(h.proposalId, [h.id])
+            .catch((e) => toast.error(`退回失败：${e?.message || e}`))
         },
       })
     )
@@ -291,6 +298,11 @@ export function NovelEditor() {
     if (!currentChapter?.content) return 0
     return countWords(currentChapter.content)
   }, [currentChapter?.content])
+
+  // 版本列表的刷新触发器：⌘S 成功 + 本章每一次落盘（含 AI 那一路）
+  const versionKey =
+    versionRefreshKey +
+    (diskSaveSignal && diskSaveSignal.chapterId === currentChapter?.id ? diskSaveSignal.seq : 0)
 
   // 🔥 一键修复所有章节段落格式（⌘⇧P 唤起）
   const handleRepairParagraphs = useCallback(async () => {
@@ -444,7 +456,7 @@ export function NovelEditor() {
   }
 
   return (
-    <div className="flex flex-col h-full bg-[#f5f5f5] relative">
+    <div className="flex flex-col h-full bg-paper-page relative">
       {/* 🔥 查找/替换浮层 */}
       {showSearch && editor && <SearchBar editor={editor} onClose={() => setShowSearch(false)} />}
 
@@ -452,10 +464,15 @@ export function NovelEditor() {
           availableWidth 让行宽滑杆的上限跟着编辑区实测宽度走 */}
       <EditorSettingsFloating availableWidth={paneWidth} />
 
+      {/* 🔥 屏幕与磁盘不一致时那条横幅：先于操作条出现。同一章既有未处置改动、
+          又有这种外部写入时，"你眼前这份已经不是磁盘那份"是更前一句要说的话 ——
+          它决定了下面那些高亮此刻读不读得准（屏幕上这份是旧的）。 */}
+      {!isPreviewMode && <ExternalChangeBanner />}
+
       {/* 🔥 AI 改稿审阅的控制端：常驻编辑器顶部，不跟着正文滚走。
-          改动是一路往下读的，处理到第 20 处时"全保留/全撤回"不该已经滚出屏幕。
-          无待审项时组件自己返回 null，正常写稿看不到这一条。
-          预览历史版本时不出现：那时内联渲染已挂起，只留一排"3 处待审"
+          改动是一路往下读的，处理到第 20 处时"全部收下/全部退回"不该已经滚出屏幕。
+          账上是空的时组件自己返回 null，正常写稿看不到这一条。
+          预览历史版本时不出现：那时内联渲染已挂起，只留一排"3 处未处置"
           却看不到对应改动，等于摆了个对不上号的计数器。 */}
       {!isPreviewMode && <ProposalInlineBar />}
 
@@ -533,7 +550,7 @@ export function NovelEditor() {
                   }
                 }
               }}
-              className="text-2xl font-medium text-gray-900 w-full focus:outline-none bg-transparent border-b-2 border-transparent focus:border-blue-500 transition-colors cursor-text"
+              className="text-2xl font-medium text-ink-primary w-full focus:outline-none bg-transparent border-b-2 border-transparent focus:border-brand-500 transition-colors cursor-text"
             />
           </div>
 
@@ -546,7 +563,7 @@ export function NovelEditor() {
 
       {/* 底部状态栏 */}
       <div
-        className={`flex items-center justify-between px-6 py-2 border-t text-xs text-gray-500 ${isPreviewMode ? 'bg-amber-50 border-amber-200' : 'bg-white'}`}
+        className={`flex items-center justify-between px-6 py-2 border-t text-xs text-ink-secondary ${isPreviewMode ? 'bg-warning/10 border-warning/30' : 'bg-paper-card'}`}
       >
         <div className="flex items-center gap-4">
           <span>字数: {wordCount.toLocaleString()}</span>
@@ -554,7 +571,7 @@ export function NovelEditor() {
           {/* 🔥 版本历史栏 */}
           <VersionHistoryBar
             onPreviewContent={handlePreviewContent}
-            refreshKey={versionRefreshKey}
+            refreshKey={versionKey}
             // 「当前正文」取 store 里这份（含未落盘改动）：预览历史版本时编辑器内容
             // 被换成了那一版的快照，只有 store 里仍是作者手上正在写的那一份
             getCurrentContent={() => currentChapter?.content ?? null}

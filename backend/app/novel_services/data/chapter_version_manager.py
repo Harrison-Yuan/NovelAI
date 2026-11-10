@@ -45,6 +45,19 @@ _EDITOR_SOURCES = frozenset({"user_edit", "manual_save"})
 SOURCE_CREATED = "created"
 SOURCE_PRE_ROLLBACK = "pre_rollback"
 
+#: AI 落盘前保下的那一版：整章覆盖与局部替换两个写入面各用一种名字，
+#: 语义**完全相同** —— 都装着"这次写入会抹掉的那一份"。
+SOURCE_PRE_WRITE_BACKUP = "pre_write_backup"
+SOURCE_PRE_EDIT_BACKUP = "pre_edit_backup"
+
+#: 「动手前那一版」这一族。收成元组放在注册表旁边，是因为 `file_tools` 那两个写盘点
+#: 现在都要问同一个问题（"这一轮我是不是已经保过一次了"）：各自列一遍名单就会漂开，
+#: 漏掉任何一种，那一族的去重就永远不生效 —— 表现为"改了还是没省名额"，且没有报错。
+PRE_LANDING_BACKUP_SOURCES: tuple[str, ...] = (
+    SOURCE_PRE_WRITE_BACKUP,
+    SOURCE_PRE_EDIT_BACKUP,
+)
+
 #: **章节版本 `source` 的全部取值**（与下面 `save_version` 的 docstring 那份清单同源）。
 #: 之所以要从"清单"升级成"元组"：桌面端那张标签表（`VersionHistoryBar.tsx::sourceLabel`）
 #: 与这里是两侧，两侧各列一遍就迟早漂开——v3.9 实测到的正是这件事：
@@ -57,8 +70,8 @@ VERSION_SOURCES: tuple[str, ...] = (
     "manual_save",
     SOURCE_CREATED,
     "rename",
-    "pre_write_backup",
-    "pre_edit_backup",
+    SOURCE_PRE_WRITE_BACKUP,
+    SOURCE_PRE_EDIT_BACKUP,
     "pre_accept",
     SOURCE_PRE_ROLLBACK,
     "finalized",
@@ -451,6 +464,36 @@ class ChapterVersionManager:
         """
         manifest = self._load_manifest(chapter_id)
         return manifest.get("versions", [])
+
+    def has_pre_landing_backup_for_turn(
+        self, chapter_id: str, session_id: Optional[str], turn_seq: Optional[int]
+    ) -> bool:
+        """这一轮在这一章**是否已经保过"动手前那一版"**。
+
+        存在的理由只有一条：agent 的自检循环会在一轮里把同一章反复重写几次到十几次
+        （实测一轮 108 秒落 12 版），而每一次都先存一份"它将要盖掉的那一版"。
+        这些**中间版没有读者** —— 整任务撤回的落点取的是本轮**最早**那一版
+        （`change_task` 的 `min(版本 where 归属 == 本轮)`），逐处退回读的是改动账本里的
+        hunk，两条路都不碰中间版。可它们每版都占一个里程碑名额（那一档**不做时间衰减**，
+        超过硬上限才从最旧开始丢），于是先被挤掉的恰恰是很久以前那次
+        "作者点退回之前的保护版" —— 那是唯一能撤销一次处置的东西。
+
+        ⚠️ 只有**报得出归属**时才合并。`session_id` / `turn_seq` 缺一律返回 False：
+        "证不了这是哪一轮"不等于"和上一次是同一轮"。拿相邻两轮的写入去省一个名额，
+        省掉的正是另一轮唯一的退路 —— 那恰好是 P0a 立"每次改动都有归属"这一层要防的事。
+
+        ⚠️ 跳过快照**不等于**丢掉那次改动。被跳过的那一版此刻仍是盘上的正文，
+        而它作为"上一版"存在改动账本里（下一笔落盘的 `h.new` 就是它）；
+        它随账本一起被 `prune_unapplicable` 收敛，不是这里另立的一套保留策略。
+        """
+        if not session_id or turn_seq is None:
+            return False
+        return any(
+            meta.get("source") in PRE_LANDING_BACKUP_SOURCES
+            and meta.get("session_id") == session_id
+            and meta.get("turn_seq") == turn_seq
+            for meta in self.list_versions(chapter_id)
+        )
 
     def chapter_ids_with_history(self) -> list:
         """有版本目录的那些章的 chapter_id（升序）。只数目录，不读任何 manifest。

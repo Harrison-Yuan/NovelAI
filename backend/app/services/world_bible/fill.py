@@ -3,7 +3,12 @@
 三条作者定形（2026-10-29，逐条原话，别在我的措辞里丢掉它们的形状）：
 
 · **「字段级：只补空格，不盖作者填过的值」** —— 一次写入只能把"空"变成"非空"。
-  已经非空的字段，agent 一个字都不许改；要改得由作者在面板上动手。
+  已经非空的字段，agent 一个字都不许改。
+  ~~要改得由作者在面板上动手。~~ **v1.28 加了一条既守法又不靠作者重新打字的路**：
+  `action=propose` 提一条**待采纳的改法**（`ProposedEdit` 寄存在条目上）。它不改条目本身，
+  所以"作者填过的值"在这一刻仍然一个字没变；只有作者点采纳，`patch` 才套进去。
+  作者的定形是「ai 可以改设定，前提是作者采纳了才真正可以生效即 agent 后续读取。
+  作者不采纳就是无效设定」—— 这一格就是那句话的数据形状。
 · **「允许删 agent 自己建的（source=AGENT）」** —— 反过来：作者建的、采纳链建的，
   agent 删不掉。**改名不在这一条里**（面板、出处记录、忽略名单的 key 都以名字/ID 为身份，
   agent 改一个名字会让作者书里那些记录集体错位，见 N35），所以这里根本没有改名这个动作。
@@ -36,12 +41,15 @@ from typing import Any, Dict, List, Optional, Tuple, Type
 from pydantic import BaseModel, ValidationError
 
 from .models import (
+    ADOPTION_FIELD,
     AdoptionState,
     Characters,
     Conflicts,
     DataSource,
     ForeshadowingCollection,
     Outline,
+    PROPOSED_EDIT_FIELD,
+    ProposedEdit,
     Worldbuilding,
     is_adopted,
 )
@@ -92,7 +100,28 @@ _IDENTITY_CANDIDATES: Tuple[str, ...] = ("name", "title", "id")
 #: ⚠️ **`adoption` 必须在这个名单里，否则刀 1 那个入口就是自批的后门**：
 #: `create` 时 agent 只要写 `"adoption":"approved"`，它新建的条目当场变成"作者已采纳"，
 #: 而作者根本还不知道。作者定形说的是"采纳后才允许 agent 读"，不是"agent 可以自己宣布已采纳"。
-SYSTEM_FIELDS: Tuple[str, ...] = ("source", "created_at", "updated_at", "adoption")
+#:
+#: ⚠️ `proposed_edit` 进这个名单是**同一件事的另一半**（v1.28）：那一格是"等作者点头的改法"，
+#: 它能被条目级入口直接写 = agent 可以自己摆一个"采纳"按钮在面板上；更糟的是**作者一点，
+#: 改法就落进条目**，于是自批改走了一条看起来完全合法的路。
+#: 而 `json_edit` 那扇门今天仍开着（它是不改条目内容的非条目字段唯一通路），
+#: 所以那一格的**出口**也有一道同源的判断：作者点采纳时，`patch` 里这些字段一律被套用不了
+#: （见 `apply_proposal`）。
+SYSTEM_FIELDS: Tuple[str, ...] = (
+    "source", "created_at", "updated_at", ADOPTION_FIELD, PROPOSED_EDIT_FIELD,
+)
+
+
+#: `propose` 那一格之外的第二个键：给作者看的那句话。它**不是**条目的字段，
+#: 所以只在"这一格压根没有叫 `note` 的字段"时才当注释用 —— 有的话它就是被改的那一格，
+#: 不猜（宁可不收这句注释，也不悄悄把作者的一格吃掉）。
+PROPOSAL_NOTE_KEY = "note"
+
+
+def proposable_fields(entry_cls: Type[BaseModel], id_field: str) -> set:
+    """这一格里 agent **能提改法**的字段：模型认的、不是身份的、不是系统登记的。"""
+    blocked = set(SYSTEM_FIELDS) | {id_field, "id"}
+    return {name for name in entry_cls.model_fields if name not in blocked}
 
 
 class EntryEditError(ValueError):
@@ -258,6 +287,9 @@ class EditReport:
         self.created: List[str] = []
         self.filled: List[Tuple[str, List[str]]] = []
         self.deleted: List[str] = []
+        self.proposed: List[Tuple[str, List[str]]] = []   # 待采纳的改法（v1.28）
+        self.superseded: List[str] = []                   # 覆盖了上一版还没被点头的改法
+        self.unchanged: List[str] = []                    # 想改的那几格本来就是这个值
         self.missing: List[str] = []          # 找不到这一条（fill / delete）
         self.conflicts: List[Tuple[str, List[str]]] = []   # 作者填过、agent 想改
         self.not_agent: List[str] = []        # 想删但不是 agent 建的
@@ -277,9 +309,11 @@ class EditReport:
         """有冲突 / 有删不动的就返回那一句实话（整次不落盘）。"""
         if self.conflicts:
             who, paths = self.conflicts[0]
-            return (f"作者已经填过这些字段，agent 不许改：{who} 的 "
+            return (f"作者已经填过这些字段，`fill` 不许改：{who} 的 "
                     + "、".join(paths[:8])
-                    + (f" 等 {len(paths)} 处" if len(paths) > 8 else ""))
+                    + (f" 等 {len(paths)} 处" if len(paths) > 8 else "")
+                    + "。要改作者填过的格子，用 action=propose 提一条**待采纳的改法**"
+                      "（原文照旧生效，作者点头才替换；他不点头就等于没提过）")
         if self.not_agent:
             return ("只能删 agent 自己建的条目（source=agent），这些不是："
                     + "、".join(self.not_agent[:8]))
@@ -294,6 +328,15 @@ class EditReport:
         if self.filled:
             n = sum(len(p) for _, p in self.filled)
             bits.append(f"补空格子 {n} 处（{len(self.filled)} 条）")
+        if self.proposed:
+            n = sum(len(p) for _, p in self.proposed)
+            bits.append(
+                f"提出 {len(self.proposed)} 条待采纳的改法（{n} 格）"
+                "**作者点头之前条目内容一个字都没变，你读到的仍是作者那一版**")
+        if self.superseded:
+            bits.append(f"覆盖了上一版还没被点头的改法：{'、'.join(self.superseded[:5])}")
+        if self.unchanged:
+            bits.append(f"这些条目想改的格子本来就是这个值：{'、'.join(self.unchanged[:5])}")
         if self.deleted:
             bits.append(f"删掉 agent 自己建的 {len(self.deleted)} 条")
         if self.missing:
@@ -328,12 +371,19 @@ def _reject_invented_keys(entry_cls: Type[BaseModel], row: Dict[str, Any]) -> No
 
 
 def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str,
-                     entries: List[Dict[str, Any]]) -> EditReport:
+                     entries: List[Dict[str, Any]], *,
+                     attribution: "Optional[Tuple[Optional[str], Optional[int]]]" = None,
+                     ) -> EditReport:
     """在一次已加载的圣经实例上做条目级动作（作者写的通路 `adopt_candidates` 同形）。
 
     ⚠️ 只改**内存里那份**并返回回执；落盘由调用方走 `save_module(module, origin=agent_write)`
     —— 陈旧副本 409、读不懂 409、覆盖前落基线，这三道都住在 `save_module` 里，
     这一层一份都不许自己实现（那会长出第二条绕过防线的写通路）。
+
+    `attribution` 只有 `propose` 会用到（把改法记成"哪条会话的第几轮提的"）。它由**调用方**
+    交进来而不是在这里问 `run_context`：这一层是服务层，不该倒过来依赖 langgraph 的运行上下文；
+    而拿不到归属时也不折成 0/1 —— `ProposedEdit` 那两格留 None 是真话（`current_attribution`
+    文件头讲的正是这件事）。
     """
     report = EditReport()
     report.module, report.collection = module, collection
@@ -416,8 +466,56 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
             report.deleted.append(named)
             continue
 
+        if action == "propose":
+            note = ""
+            patch = dict(row)
+            if PROPOSAL_NOTE_KEY not in entry_cls.model_fields:
+                note = str(patch.pop(PROPOSAL_NOTE_KEY, "") or "").strip()
+            patch.pop(id_field, None)
+            patch.pop("id", None)
+            stripped = [f for f in SYSTEM_FIELDS if f in patch]
+            for field in stripped:
+                patch.pop(field, None)
+                if field not in report.system_fields:
+                    report.system_fields.append(field)
+            if not patch:
+                can = "、".join(sorted(proposable_fields(entry_cls, id_field)))
+                raise EntryEditError(
+                    f"{named}：propose 要带**要改哪几格、改成什么**（身份字段与系统登记的格子不算）。"
+                    f"这一格能改的字段：{can}")
+            _reject_invented_keys(entry_cls, patch)   # 改法也得认识 schema，否则作者采纳时落不进去
+            have = _plain(current)
+            blank = [k for k, v in patch.items()
+                     if k not in have or (is_blank(have[k]) and not is_blank(v))]
+            if blank:
+                raise EntryEditError(
+                    f"{named} 的 {'、'.join(sorted(blank))} 现在**是空的** —— 空格子走 action=fill，"
+                    "它写下去就落进条目，不必占作者一次「采纳」。propose 只用于作者已经填过的格子。")
+            same = [k for k, v in patch.items() if _same(have.get(k), v)]
+            for key in same:
+                patch.pop(key)
+            if not patch:
+                report.unchanged.append(named)
+                continue
+            previous = getattr(current, PROPOSED_EDIT_FIELD, None)
+            merged = dict(have)
+            session_id, turn_seq = (attribution or (None, None))
+            merged[PROPOSED_EDIT_FIELD] = ProposedEdit(
+                patch=patch, note=note, by="agent",
+                session_id=session_id, turn_seq=turn_seq,
+            )
+            try:
+                replaces[index] = entry_cls(**merged)
+            except ValidationError as e:
+                raise EntryEditError(schema_text(e, entry_cls)) from e
+            report.proposed.append((named, sorted(patch)))
+            if previous and previous.patch:
+                report.superseded.append(named)
+            continue
+
         if action != "fill":
-            raise EntryEditError(f"未知的 action: {action}（可用：create / fill / delete）")
+            raise EntryEditError(
+                f"未知的 action: {action}（可用：create / fill / propose / delete）")
 
         stripped = [f for f in SYSTEM_FIELDS if f in row]
         for field in stripped:
@@ -446,6 +544,7 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
         report.created.clear()
         report.filled.clear()
         report.deleted.clear()
+        report.proposed.clear()
         return report
 
     if replaces:
@@ -458,6 +557,41 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
         items.extend(payload)
     report.applied = bool(replaces or drops or payload)
     return report
+
+
+def apply_proposal(entry_cls: Type[BaseModel], current: BaseModel, *, accept: bool
+                   ) -> Tuple[BaseModel, List[str], List[str]]:
+    """作者对一条**待采纳的改法**定夺：采纳 = 把 patch 套进条目并清空那一格；拒绝 = 只清空。
+
+    返回 `(新的那一条, 套用的字段, 被丢掉的字段)`。
+
+    ⚠️ 出口这一侧**重新过一遍同一条白名单**，不是"写进去时判过了就算数"：
+    `json_edit` 那扇门今天仍开着，它能把任意形状写进 `proposed_edit` —— 包括一条带着
+    `"adoption": "approved"` 的改法。作者点一下采纳就照单全收，等于**我们替他自批**，
+    而那条防线（`assets.adoption_flip_reason`）只管三个通用写盘口的**原文**。
+    身份字段与模型不认的键同样在这儿丢掉：后者是 N34 那种寄生键的正门。
+    """
+    proposal = getattr(current, PROPOSED_EDIT_FIELD, None)
+    id_field = identity_field(entry_cls)
+    blocked = set(SYSTEM_FIELDS) | {id_field, "id"}
+
+    merged = _plain(current)
+    merged[PROPOSED_EDIT_FIELD] = None
+    applied: List[str] = []
+    dropped: List[str] = []
+    if accept and proposal is not None:
+        allowed = proposable_fields(entry_cls, id_field)
+        for key, want in dict(proposal.patch or {}).items():
+            if key in blocked or key not in allowed:
+                dropped.append(key)
+                continue
+            merged[key] = want
+            applied.append(key)
+    try:
+        replaced = entry_cls(**merged)
+    except ValidationError as e:
+        raise EntryEditError(schema_text(e, entry_cls)) from e
+    return replaced, sorted(applied), sorted(dropped)
 
 
 def schema_text(error: ValidationError, entry_cls: Type[BaseModel]) -> str:

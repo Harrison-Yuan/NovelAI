@@ -10,7 +10,11 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Trash2, Zap, ChevronLeft } from 'lucide-react'
 import { deleteConflict } from '@/api/conflict.api'
-import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
+import {
+  AdoptionFlipButton,
+  AdoptionStateLine,
+  ProposalDecision,
+} from '@/components/bible/AdoptionMark'
 import type { EntryAdoption } from '@/lib/entryAdoption'
 import type { Conflict } from '@/types/conflict.types'
 
@@ -21,6 +25,12 @@ interface ConflictDetailProps {
   onDelete: () => void
   /** 打完标回写这一条（列表与详情共用面板那份状态） */
   onAdoptionFlipped: (next: EntryAdoption) => void
+  /**
+   * 处置完一条改法之后**重读这一条**（走 `POST /bible/entry/proposal`）。
+   * 这里不许由详情自己把 `proposed_edit` 本地置空：采纳换掉的是内容那几格，
+   * 屏幕上留着旧的这一版、盘上已经是新的那一版，作者下一次编辑就写回旧稿。
+   */
+  onProposalResolved: () => void
 }
 
 export function ConflictDetail({
@@ -29,6 +39,7 @@ export function ConflictDetail({
   onClose,
   onDelete,
   onAdoptionFlipped,
+  onProposalResolved,
 }: ConflictDetailProps) {
   const getTypeLabel = (type: string) => {
     const labels: Record<string, string> = {
@@ -62,7 +73,7 @@ export function ConflictDetail({
   }
 
   return (
-    <div className="flex-1 min-w-0 bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+    <div className="flex-1 min-w-0 bg-paper-card flex flex-col h-full">
       {/* 详情头部：返回 + 标题 + 删除（与设定/伏笔详情同一套） */}
       <div className="flex-none px-4 h-12 border-b border-line-1 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -103,6 +114,15 @@ export function ConflictDetail({
               <span>{getTypeLabel(conflict.type)}</span>
               <span className="text-ink-tertiary">·</span>
               <AdoptionStateLine adoption={conflict.adoption} />
+            </div>
+            {/* 这一条上挂着的改法：先说改哪几格、改成什么、为什么，然后才是那两枚按钮 */}
+            <div className="mt-1.5">
+              <ProposalDecision
+                grid="conflicts"
+                entryId={conflict.id}
+                proposal={conflict.proposed_edit}
+                onResolved={onProposalResolved}
+              />
             </div>
           </div>
 

@@ -25,7 +25,7 @@
 6. 撤掉的稿子如果是后面几轮的基础 ⇒ 与文件层同一形状的交叠保护：只报不用猜。
 7. notice 由 `rollback_task` 统一发（`change_task.note_rollback`，`op="rolled_back"`），
    **不由 `record_turn_voided` 顺带发**：事件写入只管事实源，而回告讲的是
-   "撤回这一次点击"的后果 —— 它与正文退回、提案丢弃是同一批后果，该一处发完。
+   "撤回这一次点击"的后果 —— 它与正文退回、账目作废是同一批后果，该一处发完。
 """
 
 import pytest
@@ -60,7 +60,8 @@ def write_two_turns(log):
     log.set_round(1)
     log.record_tool_call("edit_file", {"file_path": "chapters/chapter_00001_开局.md"},
                          call_id="c1")
-    log.record_tool_result("edit_file", True, result="📝 提案待审", call_id="c1")
+    log.record_tool_result("edit_file", True, result="✅ 已编辑 chapters/chapter_00001_开局.md",
+                           call_id="c1")
     log.record_chat_message("assistant", A1)
     log.record_turn_end(status="completed", final_output=A1)
 
@@ -245,7 +246,7 @@ def test_rolling_back_sends_one_notice_naming_the_voided_turn(tmp_path):
     只有后者 → 稿子已经退回去了，AI 还在按改过的版本往下推理。
 
     ⚠️ 回告不是 `record_turn_voided` 发的。事件写入只管事实源（哪个读者信不信是各读者
-    自己的事），而 notice 讲的是"**撤回这一次点击**"的后果 —— 它和正文退回、提案丢弃
+    自己的事），而 notice 讲的是"**撤回这一次点击**"的后果 —— 它和正文退回、账目作废
     同属 `rollback_task` 那次动作，所以由它统一发，不在事件写入里偷偷带一条。
     """
     from app.langgraph_agent import notices
@@ -617,10 +618,15 @@ def book(tmp_path, monkeypatch):
 
 
 def test_a_rollback_moves_all_three_layers_at_once(book):
-    """一次撤回 = 正文退回 + 提案拒掉 + 对话作废。少一层就是一种错位，所以整体验。
+    """一次撤回 = 正文退回 + 账目拒掉留痕 + 对话作废。少一层就是一种错位，所以整体验。
 
     这一条是 R7 第三层的**总验收**：前面每一组测试各管一层，而作者点的是**一个按钮**。
     最真实的失败不是某一层写错，是三层各自都对、但没有任何一处把它们绑在一起。
+
+    ⚠️ 中间那一层的**造法**随 2026-11-10 语义翻面换了：账目必须先落盘再登记
+    （`save_content` + `record_landed_change`）。前身用的 `proposals.create` 是"只挂账、
+    磁盘不动"的旧入口，迁到新语义下会留一条指向盘上不存在内容的假账 —— 读路径一回收就没了，
+    `dropped_proposals` 会莫名其妙地空掉。
     """
     from app.langgraph_agent import notices
     from app.services.chapter.change_task import rollback_task
@@ -629,23 +635,31 @@ def test_a_rollback_moves_all_three_layers_at_once(book):
 
     log = open_session_event_log(book, "sess_v")
     write_two_turns(log)
+    LANDED = AI_TEXT + "\n\n还压着一处没处置的改动。"
     ChapterStore(book).save_content(
         1, AI_TEXT, force_version=True, version_source="pre_accept",
         version_attribution=("sess_v", 2),
     )
+    # 同轮里 AI 又写了一次：照样先落盘，再按"此刻盘上这一版"记账
+    ChapterStore(book).save_content(
+        1, LANDED, force_version=True, version_source="pre_accept",
+        version_attribution=("sess_v", 2),
+    )
     proposals = ChapterProposalStore(book)
-    proposals.create(1, AI_TEXT, AI_TEXT + "\n\n还压着一处没采纳的改动。",
-                     source_tool="edit_file", session_id="sess_v", turn_seq=2)
-    assert proposals.list_pending(1), "前置条件：确实有一份属于这次任务的待审项"
+    proposals.record_landed_change(
+        1, prev_body=AI_TEXT, landed_body=LANDED,
+        source_tool="edit_file", session_id="sess_v", turn_seq=2,
+    )
+    assert proposals.list_pending(1), "前置条件：确实有一份属于这次任务的未处置账目"
 
     result = rollback_task(book, "sess_v", turns=[2])
 
     # ① 正文
     entry = ChapterStore(book)._entry_or_raise(1)
     assert body_of(entry.path.read_text(encoding="utf-8")) == BEFORE
-    # ② 待审提案
+    # ② 未处置账目
     assert proposals.list_pending(1) == []
-    assert result.dropped_proposals, "本任务的待审项必须一起拒掉并留痕"
+    assert result.dropped_proposals, "本任务的账目必须一起拒掉并留痕"
     # ③ 对话
     assert result.voided_turns == [2]
     assert [m["content"] for m in open_session_event_log(book, "sess_v").context_messages()] \

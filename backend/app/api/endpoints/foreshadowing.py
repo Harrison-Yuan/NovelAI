@@ -20,6 +20,7 @@ from app.services.world_bible.models import (
     ForeshadowingStatus,
     ForeshadowingHint,
     DataSource,
+    entry_to_api,
 )
 from app.core.logging_config import get_logger
 
@@ -77,7 +78,7 @@ async def get_foreshadowing(
         return ApiResponse(
             success=True,
             data={
-                "foreshadowing": [f.dict() for f in foreshadowing],
+                "foreshadowing": [entry_to_api(f) for f in foreshadowing],
                 "total": len(foreshadowing)
             }
         )
@@ -113,7 +114,7 @@ async def get_foreshadowing_detail(
         
         return ApiResponse(
             success=True,
-            data=foreshadowing.dict()
+            data=entry_to_api(foreshadowing)
         )
     except HTTPException:
         raise
@@ -174,7 +175,7 @@ async def create_foreshadowing(
         return ApiResponse(
             success=True,
             message="创建伏笔成功",
-            data=new_foreshadowing.dict()
+            data=entry_to_api(new_foreshadowing)
         )
     except HTTPException:
         raise
@@ -234,7 +235,7 @@ async def update_foreshadowing(
         return ApiResponse(
             success=True,
             message="更新伏笔成功",
-            data=foreshadowing.dict()
+            data=entry_to_api(foreshadowing)
         )
     except HTTPException:
         raise

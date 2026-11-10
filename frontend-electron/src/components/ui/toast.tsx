@@ -6,10 +6,10 @@ import type { Toast, ToastType } from '@/stores/toast.store'
 const ToastIcon = ({ type }: { type: ToastType }) => {
   const iconClass = 'w-5 h-5 shrink-0'
   const colorMap: Record<ToastType, string> = {
-    success: 'text-[#34c759]',
-    error: 'text-[#ff3b30]',
-    warning: 'text-[#ff9500]',
-    info: 'text-[#0a84ff]',
+    success: 'text-success',
+    error: 'text-error',
+    warning: 'text-warning',
+    info: 'text-info',
   }
   switch (type) {
     case 'success':

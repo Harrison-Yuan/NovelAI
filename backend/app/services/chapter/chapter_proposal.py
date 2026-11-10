@@ -1,22 +1,56 @@
-"""章节改动提案 —— 审阅模式（AI 改已有章节先出提案，人逐段同意才落盘）。
+"""章节改动账本 —— AI 改过的每一处都记账，作者逐处「收下」或「退回原文」。
 
-为什么需要这一层
-----------------
-write_file / edit_file 原本直接改磁盘：改完磁盘上只有一份真相（新内容）。
-于是"看到改动"和"接受改动"之间没有位置 —— 老内容只能事后从版本快照里捞，
-"同意"这个动作根本不存在，"回退"只能反向覆写一遍。要做出逐行对比、可同意可回退的
-审阅体验，唯一的办法是**把写入本身推迟**：AI 产出提案，用户决策之前磁盘基线一字不动。
+⚠️ 本模块的语义在 2026-11-10 翻过一次面，读代码前先看这一段，否则会处处觉得别扭。
 
-存下来的只有两样
-----------------
-hunks        段落级的 {old, new} 对 —— "AI 想改哪里、改成什么"（文件名 `prop_` 前缀）
-rejected_at  作者点"不要"的时刻 —— 同一份形状的另一档下落（`rej_` 前缀）
+旧语义（已废除）：**写入被推迟**。AI 改动只登记成提案，磁盘一字不动，作者逐段点头
+之后 `apply_hunks` 才把它写进正文。
+新语义（现在这份）：**改动照常落盘，账本记录的是"已生效但尚未处置"**。作者点「退回」
+才写盘（写回原文），点「收下」只是销账。
 
-除这两样之外的一切都是派生值，读时现算。第二样是后加的，加它的理由写在本模块
-"拒绝"那一节的开头：**没有承载物，"回告"就无从回告** —— 一条不落盘的点击，
-与"根本没提过"在磁盘上完全同形。
+为什么必须翻（`docs/creation-scenarios.md` §6.9 的第三次修订）
+--------------------------------------------------------------
+推迟写入这条路有一个无法回避的代价：**AI 看不见自己刚改的东西**。`read_file` 读的是
+磁盘，而磁盘被扣在原文上；读侧注解只能告诉它"有 N 份提案尚未生效"（旧
+`pending_review_note`），告不了它"生效后长什么样"。于是同一轮内"改开头 → 按新开头
+改结尾"必然断链，它只能拿原文重写整章，每重写一次多挂一份互斥记录，攒到
+`MAX_PENDING_PER_CHAPTER=20` 时 `create` 直接抛错、工具当场失败。实测这一条路今天
+就在跑（闸门射程内 90 次成功写入 81 次停在待审），只是范围被放行判据限住了而已。
+把"先批后生效"扩展到所有章，得到的是一个会失忆、会自相矛盾、会死锁的 agent，
+和一个同一章挂着 12 份互斥稿子的审阅界面 —— 比作者原先抱怨的"看不见改动"更糟。
 
-一份提案还能不能要，问的是"这些 {old,new} 还在这份正文上定位得上"（is_applicable），
+作者要的从来是「但凡改动必然让我知道改了什么」，不是「必须我先点头才准生效」。
+这两件事在旧语义里被绑成了一件，拆开就是现在这套：**落盘保证 AI 不失忆，记账保证
+作者不遗漏，退回保证作者随时能否决。**
+
+反向 hunk：为什么下游一行没改就换到了新语义
+--------------------------------------------
+记账时算的是 `compute_hunks(现正文, 基线原文)`，而不是旧那样
+`compute_hunks(基线原文, 现正文)`。参数顺序一换，产出的每一处 hunk 就变成
+"把现正文变回原文"的那个动作：`old` 装 AI 改成的（此刻磁盘上的），`new` 装退回后
+变成的（原文），`after` 取自新稿、因此天然能在现正文里定位。
+于是 `apply_hunks` / `hunk_is_applicable` / `_plan` 那套段落定位**全部原样成立**，
+`land_proposal` 也不用改一行 —— 它现在做的事就叫"退回"。这不是取巧：判据与写盘动作
+同源这件事，正是本模块开头那条"整章指纹"教训要求的东西。
+**代价是所有 `old`/`new` 的读法都反了过来**：任何想"这处改动改成了什么"的代码，
+要读 `h.new` 以外的另一侧（`h.old`）。界面措辞、读侧注解、台账判据三处都因此重写过，
+漏一处就是对着作者撒一个方向相反的谎。
+
+存下来的两样
+------------
+hunks        段落级的 {现文, 原文} 对 —— "这一处被改成了什么、退回会变回什么"（`prop_` 前缀）
+rejected_at  作者点"退回"的时刻 —— 同一份形状的另一档下落（`rej_` 前缀）
+
+每份账只描述 **AI 那一次落盘的动作**，不存"本轮的净改动"，也不存整章基线：
+一次落盘的差异精确等于它自己盖掉的那几段，退回它才不会顺手抹掉作者在两次落盘之间
+亲手改的字。"这一轮把稿子改成了什么样"是展示层的聚合（按轮分组，数据源是版本快照），
+存储层一旦自留一份聚合口径，就多出一种"聚合与实际动过什么不一致"的可能 ——
+而磁盘现在是三方共用的：AI 在改，作者也在改。
+
+除这两样之外的一切都是派生值，读时现算。`rejected_at` 一族的理由写在本模块
+"退回"那一节的开头：**没有承载物，"回告"就无从回告** —— 一次不留下痕迹的点击，
+与"根本没发生过"在磁盘上完全同形。
+
+一份改动还能不能退，问的是"这些 {现文,原文} 还在这份正文上定位得上"（is_applicable），
 因此不需要另存一份"产生时的整章指纹"。这个字段存在过，而它的用法是错的，值得留在这里：
 
 它被当作失效判据 —— 整章指纹一变就把提案回收。但"作者在这章别处敲了一个字"同样会让它
@@ -37,11 +71,12 @@ rejected_at  作者点"不要"的时刻 —— 同一份形状的另一档下落
 按行号定位的第二个改动会写到错误的位置。段落文本自带定位能力（与 edit_file
 的模糊匹配同一套思路），所以每个 hunk 独立可判定、可采纳、可跳过。
 
-为什么提案不碰标题
+为什么账本不碰标题
 ------------------
 标题的唯一权威是 H1，改标题走 PUT /chapters/rename。本模块一切计算都在
-body_of() 剥掉 H1 之后进行，因此提案永远无法从后门改标题。若模型只改了 H1，
-剥完正文后 hunks 为空，闸门会明确回绝而不是静默丢弃这个改动。
+body_of() 剥掉 H1 之后进行，因此账目永远无法从后门改标题。若模型只改了 H1，
+剥完正文后 hunks 为空：**那一次写入照常落盘（闸门已经不存在，没人拦它），
+但一分钱账都不记** —— 作者会看到一处"AI 改了正文"而正文一个字没变，那是假账。
 """
 
 from __future__ import annotations
@@ -65,15 +100,18 @@ from app.tools.diff import compute_unified_diff, diff_stats
 
 logger = get_logger(__name__)
 
-# 单章最多同时挂多少个提案：防失控（模型反复提交会让待审项越堆越长，
-# 也更可能是它绕圈子而不是真有新改动）。超出时拒收新提案并回报已有数量。
-MAX_PENDING_PER_CHAPTER = 20
-
-# 提案回执的固定前缀。它同时是给模型读的话和给 Agent 循环判的分支条件：
-# 看到"改动已提交待审"就必须跳过"章节已写入"那套后续动作（通知前端刷新、
-# 更新追踪账本、质量护栏），否则模型会以为自己已经改好了磁盘上的正文。
-# 与 agent_node 既有的 `startswith("错误:")` 同一类字符串契约，故只定义一次。
-PROPOSAL_MARKER = "📝 提案待审"
+# 单章挂多少条账**不设上限**。旧语义里这里是硬限（20 份，超出拒收并抛 RuntimeError），
+# 因为"待审项越堆越长"当时是模型失控的信号 —— 而拒收的代价是**扣着不写**。
+# 新语义下这条判据必须拆：一条账就是"作者必须知道、且必须能否决的一处改动"，
+# 超限就丢掉一条，等于系统自己造出一个"AI 改了正文而作者无从否决"的洞 ——
+# 那正是这本账存在的理由的反面，而且是唯一不可逆的那种错。
+#
+# 条数的量级 = **AI 的落盘次数 × 章**（记账单位就是单次落盘动作，见
+# `record_landed_change`；同轮改写同一章三五次是常态）。控制展示压力的地方在界面：
+# 按轮分组折叠（`GET /chapters/changes/flow` 已经把一轮的净改动算好了），
+# 不在存储层削账本。
+# 真正会让账自动变少的是 `prune_unapplicable`：作者改掉那一处现文，那条就退不回去，
+# 摘掉它 —— 那是"这条账已经无法兑现"，不是"太多了"。
 
 # 目录里两类文件的命名。**待审的一律 `prop_` 开头、被拒的一律 `rej_` 开头**，
 # 所有计数与列举都按这两个前缀过滤 —— 用前缀而不是用子目录，是为了让"某一章的全部
@@ -104,10 +142,17 @@ def _normalize(text: str) -> str:
 
 @dataclass(frozen=True)
 class Hunk:
-    """一处独立可采纳的改动。
+    """一处可独立处置的改动 —— **方向是"退回"，不是"写入"**（见模块头）。
 
-    old 为空 = 纯插入，此时靠 after（基线中紧邻其前的那一段）定位插入点；
-    new 为空 = 纯删除。
+    `old` 此刻磁盘上那一版（AI 改成的文字），`new` 退回之后变成的文字（原文）。
+    所以两侧的空值含义与直觉相反，务必看清：
+      - `new` 为空 ⇒ 这一段是 AI **新增**的，退回就是把它删掉；
+      - `old` 为空 ⇒ AI **删掉**了这一段，退回就是把它插回去，
+        此时没有现文可匹配，只能靠 `after`（现正文里紧邻其前的那一段）定位插入点。
+
+    `kind` 说的是**这个动作**（要把 new 插进去 = insert），因此它和"AI 干了什么"
+    恰好相反。给作者看的标签在 `proposal_view` 里对调过一次，别在这儿改 ——
+    定位、判失效、写盘全都按动作方向算，那边是对的；错的只有措辞。
     """
 
     old: Tuple[str, ...]
@@ -162,15 +207,15 @@ class Hunk:
 
 @dataclass(frozen=True)
 class Proposal:
-    """一份待审的章节改动。
+    """一份「AI 已改正文、作者尚未处置」的账目（类名沿用，语义见模块头）。
 
     `session_id` / `turn_seq` 是**产生它时**那次 AI 任务的归属（哪条会话的第几轮）。
-    为什么必须由提案来携带，而不是等采纳时现读：采纳是**作者的 HTTP 动作**，
+    为什么必须由记录来携带，而不是等处置时现读：处置是**作者的 HTTP 动作**，
     那一刻根本不在任何轮次之内（`POST /chapter/proposals/apply` 里没有 RunContext）。
-    所以归属只能在工具调用内创建提案的那一刻盖上去，一路带到落盘 ——
-    见 `save_version` 的 `turn_seq` 与 `project.py` 的采纳端点。
+    所以归属只能在工具调用内记账的那一刻盖上去，一路带到落盘 ——
+    见 `save_version` 的 `turn_seq` 与 `project.py` 的处置端点。
 
-    两者都可以是 None：非 Agent 运行内产生的提案（目前没有这种入口）就没有归属。
+    两者都可以是 None：非 Agent 运行内产生的记录（目前没有这种入口）就没有归属。
     None 是真话，不要折成 0 —— 那等于把"不知道谁改的"伪装成"第 0 轮改的"。
     """
 
@@ -181,10 +226,10 @@ class Proposal:
     created_at: float
     session_id: Optional[str] = None
     turn_seq: Optional[int] = None
-    #: 作者点"不要"的时刻。**只有被拒的记录才有这个键**，待审的永远没有 ——
+    #: 作者点"退回"的时刻。**只有被退回的记录才有这个键**，待处置的永远没有 ——
     #: 同一份数据两种下落，用同一份形状承载（读出来落在哪一档由文件名前缀决定，
-    #: 见 `PENDING_PREFIX` / `REJECTED_PREFIX`）。少了这个字段，"拒绝"就只剩
-    #: 一次 logger.info，下一轮模型重读那一章时与"我根本没提过"完全不可区分。
+    #: 见 `PENDING_PREFIX` / `REJECTED_PREFIX`）。少了这个字段，"退回"就只剩
+    #: 一次 logger.info，下一轮模型重读那一章时与"我根本没改过"完全不可区分。
     rejected_at: Optional[float] = None
 
     @property
@@ -424,32 +469,53 @@ def applicable_hunks(proposal: Proposal, current_body: str) -> List[Hunk]:
 
 
 def proposal_view(proposal: Proposal) -> List[Dict]:
-    """逐处改动的可审阅形态：[{id, kind, old, new, added, removed, anchor}]
+    """逐处改动的可处置形态：`[{id, kind, landed, original, anchor, added, removed}]`
 
-    id 是给作者点的那把把手（采纳/撤回都按它寻址），不是位置序号 —— 序号会在一旁
+    ⚠️ 这里**刻意不再输出 `old` / `new`** —— 存储层的 hunk 是"退回"方向
+    （`h.old` = 现正文，`h.new` = 退回目标），这两个名字对翻转后的账本恰好指反方向，
+    按字面读一定会读错。视图层用说人话的键名把方向钉死：
+
+        landed     AI 改成的、**此刻正文里就是这几个字**（内联高亮标在它身上）
+        original   退回之后会变回的文字（widget 里作为"改前的原文"给作者看）
+
+    `kind` 同理按 **AI 干了什么** 命名，而不是按"退回动作"命名：
+      - `h.old` 为空 ⇒ 退回要把原文插回去 ⇒ AI 当时**删掉**了它 ⇒ `kind = "delete"`
+      - `h.new` 为空 ⇒ 退回要把现文删掉 ⇒ AI 当时**新增**了它 ⇒ `kind = "insert"`
+      - 两侧都有 ⇒ `"replace"`
+    （存储层 `Hunk.kind` 说的是动作方向，那里是对的；措辞只在这一层对调一次。）
+
+    `added` / `removed` 也是按"AI 改了多少"算的：diff 取 `原文 → 现文`，
+    于是 `+` 就是作者新看到的字。拿反过来的那一对去数行数，界面上会说
+    "AI 删掉了它其实加上的内容"。
+
+    `id` 是给作者点的那把把手（收下/退回都按它寻址），不是位置序号 —— 序号会在一旁
     某处被摘掉之后整体前移，把手就会指向另一处改动。
 
-    不需要 current_body —— 这一层只把 hunks 摊开，红绿两色各自来自它自己的
-    {old, new}，与磁盘上那份正文无关。"还能不能落地"由 is_applicable 单独回答：
+    不需要 current_body —— 这一层只把 hunks 摊开，两色各自来自它自己的
+    {landed, original}，与磁盘上那份正文无关。"还能不能退回"由 is_applicable 单独回答：
     判定与展示分家，展示侧就不会再发生"拿展示的输入顺手当判据"那种事。
 
-    整份文件的 unified diff 与提案级行数统计都不给 —— 它们都能由 hunks 推出，
+    整份文件的 unified diff 与账本级行数统计都不给 —— 它们都能由 hunks 推出，
     而界面正是逐处渲染的；多送一份就多出一种"两处显示不一致"的可能。
-    落不了地的提案根本走不到这里（读端已回收），所以也不再需要 conflict 字段。
-
-    old / new 是**段落数组**而不是拼好的字符串：前端据此分别着红/绿，不必（也不许）
-    再实现一遍 diff —— 两套算法迟早算出两种结果，而这里算错一次就意味着用户点头的
-    不是他看到的那份。单处只由它自己的 {old,new} 决定，与文档其它部分无关 ——
-    这正是"逐段采纳"能成立的前提。
+    退不回去的账根本走不到这里（读端已回收），所以也不再需要 conflict 字段。
     """
     views = []
     for hunk in proposal.hunks:
-        text = compute_unified_diff("\n\n".join(hunk.old), "\n\n".join(hunk.new), label="hunk")
+        landed, original = list(hunk.old), list(hunk.new)
+        if not landed:
+            kind = "delete"
+        elif not original:
+            kind = "insert"
+        else:
+            kind = "replace"
+        text = compute_unified_diff(
+            "\n\n".join(original), "\n\n".join(landed), label="hunk"
+        )
         views.append({
             "id": hunk.id,
-            "kind": hunk.kind,
-            "old": list(hunk.old),
-            "new": list(hunk.new),
+            "kind": kind,
+            "landed": landed,
+            "original": original,
             "anchor": hunk.preview()["anchor"],
             **diff_stats(text),
         })
@@ -491,49 +557,53 @@ class ChapterProposalStore:
 
     # ── 写 ──
 
-    def create(
+    def record_landed_change(
         self,
         chapter_no: int,
-        old_body: str,
-        new_body: str,
+        prev_body: str,
+        landed_body: str,
         source_tool: str = "",
         session_id: Optional[str] = None,
         turn_seq: Optional[int] = None,
     ) -> Optional[Proposal]:
-        """登记一份提案；无实质差异或重复提交时返回 None。
+        """记一笔「AI 刚把这一章落盘成了 `landed_body`」；无实质改动时返回 None。
 
-        重复提交必须收敛成一份：模型会在"自检→修复→再自检"的循环里把同一处改动
-        再提一遍，每次生成新提案就让待审项越堆越长，用户分不清哪条是最新的。
+        ⚠️ 调用时机必须是**落盘成功之后**（`file_tools._note_chapter_change`，
+        与 `_note_nonchapter_change` 同一个位置）。写在落盘之前，一次失败的覆盖
+        会在账上留下一条"AI 改过这一格"，而作者点开看稿子一个字没变 ——
+        那条假账比不记更糟，它教给作者的是"这本账不可信"。
 
-        `session_id` / `turn_seq` 由**调用方**（工具层，那里还在轮次之内）传进来。
-        本模块不去现读：存储层伸手进 Agent 运行上下文，等于让一份数据的归属
-        取决于"读的时候谁在跑"，而不是"写的时候是谁干的"。
+        记账的原子单位是 **AI 这一次落盘的动作**，不是"本轮的净改动"。
+        一次 `write_file` 的差异精确等于它自己盖掉的那几段，所以退回它也绝不会
+        顺手抹掉作者在两次落盘之间亲手改的字 —— 这一点必须成立，因为磁盘现在是
+        三方共用的：AI 在改，作者也在改。
+        "这一轮把稿子改成了什么样"是**展示**层的聚合（按轮分组，数据源见
+        `change_task.task_change_detail` 与 `GET /chapters/changes/flow`），
+        不是存储层的事：存一份聚合口径就多出一种"聚合与实际动过什么不一致"的可能。
+
+        hunk 的方向是**反的** —— `compute_hunks(landed_body, prev_body)` 算的是
+        "把刚写进去的正文变回它盖掉的那一版"，于是下游的 apply 天生就是"退回"
+        （模块头"反向 hunk"一节详述）。两个参数别写反，写反了就变成
+        "作者点退回，稿子朝 AI 的方向再走一遍"。
+
+        不需要旧语义那套"重复提交合并"：改动既然已经落盘，模型把同一版再写一次
+        得到的是 `prev_body == landed_body` → hunks 为空 → 不记账。空转自然收敛，
+        不必拿指纹去猜它是不是在绕圈子。
         """
         chapter_id = format_id(chapter_no)
-        # 先摘掉落不了地的，再查额度：顺序反了的话，积压的废改动会把新改动挡在门外。
-        # old_body 就是**此刻磁盘上的正文**（write_file / edit_file 两道闸门都是先读盘
-        # 再调这里），所以这一次判定与作者随后打开那一章时 GET 得到的判据完全一致。
-        dropped, pruned = self.prune_unapplicable(chapter_no, old_body)
+        # 先摘掉退不回去的，再记新账：顺序反了一条已经点不动的记录会一直占着
+        # 读侧计数，而作者会对着一个反复点击、永远没反应的工具条以为界面坏了。
+        # 判据用 `landed_body`（**此刻磁盘上的正文**），与作者随后打开这一章 GET 到的
+        # 那份是同一把尺子 —— 两边的输入必须一致，否则总览数出来的处数点不进去。
+        dropped, pruned = self.prune_unapplicable(chapter_no, landed_body)
         if dropped or pruned:
             logger.info(
-                f"🧹 {chapter_id} 回收 {pruned} 处已失效改动（{dropped} 份提案随之清空）"
-            )
-        pending = self.list_pending(chapter_no)
-        if len(pending) >= MAX_PENDING_PER_CHAPTER:
-            raise RuntimeError(
-                f"{chapter_id} 已有 {len(pending)} 份提案待审，"
-                f"已达上限 {MAX_PENDING_PER_CHAPTER}。请先让作者处理正文里的待审改动。"
+                f"🧹 {chapter_id} 回收 {pruned} 处已无法退回的改动（{dropped} 份账随之清空）"
             )
 
-        hunks = compute_hunks(old_body, new_body)
+        hunks = compute_hunks(landed_body, prev_body)
         if not hunks:
             return None
-
-        signature = self._signature(chapter_no, hunks)
-        for existing in pending:
-            if self._signature(chapter_no, existing.hunks) == signature:
-                logger.info(f"⏭️ 重复提案已合并: {chapter_id} {existing.id}")
-                return existing
 
         proposal = Proposal(
             id=f"prop_{uuid.uuid4().hex[:12]}",
@@ -548,18 +618,10 @@ class ChapterProposalStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._atomic_write(path, json.dumps(proposal.to_dict(), ensure_ascii=False, indent=2))
         logger.info(
-            f"📝 提案待审: {chapter_id} {proposal.id}"
-            f"（{len(hunks)} 处改动，来源 {source_tool or 'unknown'}）"
+            f"📒 已落盘改动记账: {chapter_id} {proposal.id}"
+            f"（{len(hunks)} 处，来源 {source_tool or 'unknown'}，作者尚未处置）"
         )
         return proposal
-
-    def _signature(self, chapter_no: int, hunks: Sequence[Hunk]) -> str:
-        """改动内容指纹（与提案 id 无关）：同一批改动任何时候再提都是同一份。"""
-        payload = json.dumps(
-            [[list(h.old), list(h.new), h.after] for h in hunks],
-            ensure_ascii=False,
-        )
-        return hashlib.sha256(f"{chapter_no}:{payload}".encode("utf-8")).hexdigest()
 
     def delete(self, chapter_no: int, proposal_id: str) -> bool:
         path = self._proposal_path(format_id(chapter_no), proposal_id)
@@ -631,19 +693,6 @@ class ChapterProposalStore:
         out.sort(key=lambda p: (p.rejected_at or 0.0, p.id))
         return out
 
-    def rejected_hunk_ids(self, chapter_no: int) -> Dict[str, float]:
-        """`{hunk_id: 被拒时刻}` —— 给闸门判"这一处是不是刚被拒过的同一处"。
-
-        hunk 的身份由内容派生（见 `Hunk.id`），所以"同一处"在这里是**逐字相同**的改动，
-        不会把"改法不同但碰同一段"误判成重提。
-        """
-        out: Dict[str, float] = {}
-        for record in self.list_rejected(chapter_no):
-            for hunk in record.hunks:
-                # 同一处被拒多次以**最近一次**为准：那才是模型该当回事的时间
-                out[hunk.id] = max(out.get(hunk.id, 0.0), record.rejected_at or 0.0)
-        return out
-
     def _trim_rejected(self, chapter_no: int) -> None:
         """每章只留最近 `MAX_REJECTED_PER_CHAPTER` 条被拒记录，超了从最旧丢。"""
         records = self.list_rejected(chapter_no)
@@ -701,29 +750,15 @@ class ChapterProposalStore:
             self.delete(chapter_no, proposal.id)
         return len(rejected), len(self.list_pending(chapter_no))
 
-    def reject_all(self, chapter_no: int) -> Tuple[int, int]:
-        """拒掉某一章当前挂着的**全部**待审提案。返回 (记下的处数, 原本几份提案)。
-
-        为什么单独一个方法，而不是让调用方 `for p in list_pending(): reject(...)`：
-        notice 是**按章**发的，逐份循环会把"这一章作者全不要了"发成 N 条几乎一样的话，
-        正好灌满下一轮的注入额度（`MAX_INJECT`）。留痕与计数也同理 —— 一件事的三种范围
-        （一处 / 一份 / 一章）必须共用同一段收尾，各写一遍迟早各说一套。
-
-        与按任务丢弃（`change_task.discard_task_proposals`）的分别是射程：
-        这里数的是**这一章的所有**待审项，不看归属；那里只动打了这个标的。
-        """
-        proposals = self.list_pending(chapter_no)
-        rejected = 0
-        for proposal in proposals:
-            n, _left = self.reject(chapter_no, proposal.id)
-            rejected += n
-        return rejected, len(proposals)
-
     def prune_unapplicable(self, chapter_no: int, current_body: str) -> Tuple[int, int]:
-        """把落不了地的改动从盘上摘掉，返回 (整份删掉的份数, 摘掉的处数)。
+        """把**退不回去**的改动从账上摘掉，返回 (整份删掉的份数, 摘掉的处数)。
 
-        **逐处摘，不是整份删**：一份提案三处改动，作者改掉其中一处的原话，另外两处
-        还在等他点头 —— 连着一起丢就是第二次误删（判据从整章指纹换成段落定位要修的
+        判据与写盘同源（`hunk_is_applicable` 拿这一处试退一遍）：作者在那一段又改了字，
+        AI 那一版就不再逐字躺在正文里，按锚点定位不上 —— 这条硬退会把作者刚写的话
+        一起盖掉，所以它不是"还能不能落地"的问题，而是"还能不能安全地退回"的问题。
+
+        **逐处摘，不是整份删**：一份账三处改动，作者改掉其中一处的现文，另外两处
+        还在等他处置 —— 连着一起丢就是第二次误删（判据从整章指纹换成段落定位要修的
         正是这类账）。摘到一处不剩才删记录 —— replace_hunks 本来就管这件事。
         """
         dropped = pruned = 0
@@ -781,7 +816,7 @@ class ChapterProposalStore:
         return proposal if proposal.id == proposal_id else None
 
     def list_pending(self, chapter_no: int) -> List[Proposal]:
-        """某章待审提案，按产生时间升序（用户先看到的应该是更早的改动）。"""
+        """某一章**尚未处置**的账，按产生时间升序（作者先看到的应该是更早的改动）。"""
         chapter_dir = self._chapter_dir(format_id(chapter_no))
         if not chapter_dir.exists():
             return []
@@ -795,11 +830,11 @@ class ChapterProposalStore:
         return out
 
     def list_all_pending(self) -> List[Proposal]:
-        """全项目所有待审提案（按章目录遍历，不按章节列表遍历）。
+        """全项目所有**尚未处置**的账（按章目录遍历，不按章节列表遍历）。
 
-        为什么单独一个入口：**被删掉的章也可能还压着提案**。跨章撤回要能看见它们才能
+        为什么单独一个入口：**被删掉的章也可能还压着账**。跨章撤回要能看见它们才能
         一并清掉；若实现成 `for e in index.entries(): list_pending(e.chapter_no)`，
-        那些提案就成了谁也数不清、谁也删不掉的幽灵角标。
+        那些账就成了谁也数不清、谁也删不掉的幽灵角标。
         代价是拿不到标题，由调用方按 chapter_no 现查。
         """
         root = self._root()
@@ -853,26 +888,27 @@ class ChapterProposalStore:
 
 # ==================== 读侧状态注入 ====================
 ##
-## 审阅模式扣住了 AI 的**写**，却没有补偿它的**读**：模型提交完提案再回去读同一章，
-## 读到的是磁盘原文，于是判定"刚才没写进去"、原样再提一次 —— 提案库里多出近似重复的
-## 一份，作者要连点两次采纳。下面两个函数补的就是这个事实：模型零成本查不到、查错代价
-## 大，与 agent_node 里的 index_coverage 同属"能力缺口提示"那一类。
+## 改动照常落盘之后，旧那条洞（"模型读回来看到磁盘原文，于是判定没写进去、原样再提一次"）
+## 自动没了：它读回来的就是自己刚写进去的文字。这一节的注解补的是**另一件**模型零成本查
+## 不到、查错代价又大的事 —— 这些字虽然在场，却**还没被作者处置**，随时可能被逐处退回原文。
+## 与 agent_node 里的 index_coverage 同属"能力缺口提示"那一类。
 ##
-## 只注入**状态**，不注入内容。给模型一份"原文叠加待审改动"的合并稿看着更贴心，实际是
-## 换了一个更隐蔽的错：它会以为自己已经改好、并据此往下写，而作者随后点了"放弃"。那时
-## 第三章那处钩子从未存在，第四章却已有三句话在承接它 —— 从"浪费一次工具调用"升级成
-## "作品里的一处实际矛盾"，而且模型毫无线索，因为它"核对过"。
+## 仍然只注入**状态**，不注入内容。理由换了，结论没换：账本里存的是逐处的 {现文, 原文}，
+## 把"作者若逐处退回之后会长成什么样"摊成一份合并稿递过去，模型就会照着那份谁都没收下的
+## 稿子往下写 —— 而作者随时能退回其中任何一处。那时第三章那处钩子被抽走，第四章却已有
+## 三句话在承接它 —— 从"浪费一次工具调用"升级成"作品里的一处实际矛盾"，而且模型毫无线索，
+## 因为它"核对过"。
 
 
 def note_rejection(project_path: Path, chapter_no: int, count: int) -> None:
-    """把"作者拒了几处"broadcast 一条 notice 出去 —— 回告模型的第二条路。
+    """把"作者退回了几个处"broadcast 一条 notice 出去 —— 回告模型的第二条路。
 
     为什么两条路都要：`rejected_review_note` 说的是**这一章**的状态（得去读那一章才看得见），
     notice 说的是**下一轮**的开场白（模型没去读也照样知道）。R3 那个循环里最贵的一步
     恰恰是"模型以为自己没提过"，堵一处不堵另一处都还会转下去。
 
-    失败只告警不抛：作者那一下点击已经生效了（提案确实摘掉了），回告没送出去不该让
-    整端点回 500 —— 但也不能不说，那又是一处静默。
+    失败只告警不抛：作者那一下点击已经生效了（正文已换回原文、账也从待审里摘掉了），
+    回告没送出去不该让整端点回 500 —— 但也不能不说，那又是一处静默。
     """
     if count <= 0:
         return
@@ -889,11 +925,13 @@ def note_rejection(project_path: Path, chapter_no: int, count: int) -> None:
             if entry
             else f"第{chapter_no}章（文件已不在盘上）"
         )
+        # `op="rejected"` 是既有的事件键名（前端与投影按它分拣），本轮不改名：
+        # 它现在说的是"作者退回了这些处"，与 `rej_` 前缀同属一笔命名债务。
         append_notice(
             project_path,
             op="rejected",
             relpath=relpath,
-            summary=f"作者拒绝了 {count} 处待审改动。不要再提同一处改动。",
+            summary=f"作者已退回 {count} 处改动（正文已换回原文）。不要再把它们改回去。",
         )
     except Exception as e:  # noqa: BLE001
         logger.warning(f"⚠️ 拒绝回告投递失败（不影响本次拒绝）: 第{chapter_no}章 ({e})")
@@ -902,17 +940,21 @@ def note_rejection(project_path: Path, chapter_no: int, count: int) -> None:
 def pending_review_summary(
     project_path: Path, chapter_no: Optional[int], current_file: str
 ) -> Dict:
-    """某章待审提案的计数 —— 读侧注解与"全书改动"总览共用同一份判定。
+    """某章**未处置**的 AI 改动计数 —— 读侧注解与"全书改动"总览共用同一份判定。
 
     Args:
         current_file: 这一章**当前在磁盘上的整份文本**（含 H1）。标题由本函数自己剥，
             理由与 pending_review_note 相同：加/剥不对称会数出假的失效份数。
 
     Returns:
-        {"proposals": 还能落地的份数, "hunks": 还能落地的处数}
+        {"proposals": 还能退回的份数, "hunks": 还能退回的处数}
 
-        两个数都只算 is_applicable 通过的那些：定位不上的改动永远点不动，把它们算进
-        "还有几处待审"会同时骗到两个对象 —— 模型以为作者还有一堆确认要点，作者打开
+        键名 `proposals` / `hunks` 是前端与总览的契约，本轮不动；读它们的人要清楚
+        数的是**已经生效、作者还没处置**的改动，不是"悬着等写入"的改动。
+
+        两个数都只算 is_applicable 通过的那些 —— 在新语义里这句话读作
+        "这一处还退得回去"：现文已被作者改掉原话的那些处，点退回必然 409，把它们算进
+        "还有几处没处置"会同时骗到两个对象 —— 模型以为作者还有一堆处理要点，作者打开
         总览却数不出那么多块红绿。
     """
     if chapter_no is None:
@@ -924,7 +966,8 @@ def pending_review_summary(
 
     body = body_of(current_file or "")
     # 只数、不删：这是读路径（模型注解、全书总览都会走），回收留给 GET /chapter/proposals
-    # 与 create 那两处。判据一致，所以这里数出来的和作者随后看到的必然是同一批。
+    # 与 `record_landed_change` 那两处。判据一致，所以这里数出来的和作者随后看到的
+    # 必然是同一批。
     usable = [ls for ls in (applicable_hunks(p, body) for p in proposals) if ls]
     return {"proposals": len(usable), "hunks": sum(len(ls) for ls in usable)}
 
@@ -932,9 +975,9 @@ def pending_review_summary(
 def pending_review_note(
     project_path: Path, chapter_no: Optional[int], current_file: str
 ) -> str:
-    """某一章压着多少处未生效的改动 —— 附在"读这一章"的工具结果后面。
+    """某一章压着多少处**作者尚未处置**的 AI 改动 —— 附在"读这一章"的工具结果后面。
 
-    无待审项时返回空串。稳态下一分钱不占，这是这条注解能常驻读路径的前提。
+    无未处置项时返回空串。稳态下一分钱不占，这是这条注解能常驻读路径的前提。
 
     Args:
         current_file: 这一章**当前在磁盘上的整份文本**（含 H1）。标题由本函数自己剥，
@@ -947,32 +990,67 @@ def pending_review_note(
     if not summary["proposals"]:
         return ""
 
+    # ⚠️ 这句说的是"已经在正文里了"，不是旧语义那句"尚未生效"。方向反过来的后果是
+    # 现成的：模型读到旧那句会以为自己的改动还悬着，于是原样再写一遍 —— 而它这一遍
+    # 确实落了盘，账上因此多挂一份互斥的改动，作者对着两版同一处不知道哪版是你要的。
     note = (
-        f"\n\n📝 本章另有 {summary['proposals']} 份待审提案（共 {summary['hunks']} 处改动）"
-        "**尚未生效**，你看到的仍是磁盘原文。这不是「没写进去」，别再提交同一处改动。"
+        f"\n\n📝 这一章有 {summary['proposals']} 份**尚未处置**的 AI 改动"
+        f"（共 {summary['hunks']} 处）：它们**已经写进正文**，你现在读到的就是改后的文字。"
+        "作者还没逐处「收下」，随时可能把其中任何一处退回原文 —— 所以别把这版当定稿继续"
+        "往下盖，更不要为了「让它生效」再写同一处一遍（那只会多挂一条账）。"
     )
     return note
+
+
+def reverted_change_is_live(hunk: Hunk, current_body: str) -> bool:
+    """这一处"作者已退回"的记录，今天还算不算一笔账。
+
+    判据两句话：**AI 那一版（`h.old`）已经不在正文里，且（若 `h.new` 非空）原文又回到了
+    正文里**。三种 hunk 各自读作：
+
+      AI 新增被删掉（`h.new` 空，退回 = 删掉现文）
+          ⇒ 只看 `h.old` 还在不在。还在 ⇒ 没退回（或又被写回去了），不算账。
+      AI 删除被插回（`h.old` 空，退回 = 把原文插回来）
+          ⇒ 只看 `h.new` 在不在。不在 ⇒ 那次删除仍然生效着，这笔退回还没发生过。
+      改写（两侧都非空）
+          ⇒ 两侧都要：AI 那版已消失**且**原文回来了，才叫"这一处已经退回了"。
+
+    ⚠️ **不能沿用 `applicable_hunks`**（旧语义里这条判据用的就是它）。`is_applicable` 问的是
+    "`h.old` 还能不能在现正文里定位上"，也就是"还能不能退回"；被退回的那一处恰好**再也不
+    能定位**（`h.old` 已被换掉了）。沿用它会刚好在"作者刚刚退回"那一刻判成过期 ——
+    而那正是最该提醒模型"这一处作者已经退了、别再改回去"的时刻。判据必须与它要回答的
+    问题同源，这里问的是"退回发生过没有"，不是"退回还做不做得到"。
+
+    作者后来把这段整个重写掉（两侧都找不到）时它也返回 False：继续 nag 一句正文里
+    已经不存在的事实，只会把模型的注意力往错方向带。这条判据因此顺带让台账自动过期，
+    不需要另设 TTL。
+    """
+    texts = [t for _, _, t in split_paragraphs(current_body)]
+    if hunk.old and _find_run(texts, hunk.old, 0) >= 0:
+        return False
+    if hunk.new and _find_run(texts, hunk.new, 0) < 0:
+        return False
+    return bool(hunk.old or hunk.new)
 
 
 def rejected_review_note(
     project_path: Path, chapter_no: Optional[int], current_file: str
 ) -> str:
-    """这一章有几处改动作者已经说过不要 —— 附在"读这一章"的工具结果后面。
+    """这一章有几处改动作者已经退回原文 —— 附在"读这一章"的工具结果后面。
 
-    与 `pending_review_note` 对称，补的是 R3 那个洞：闸门扣住了写，拒绝却只留一行日志。
-    模型重读那一章时，"我刚提的被拒了"和"我根本没提过"在磁盘上长得一模一样，
-    于是它原地重提，作者原地再拒。
+    与 `pending_review_note` 对称，补的是 R3 那个洞：模型重读那一章时，"作者刚把这一处
+    退回原文"与"我根本没提过"在磁盘上长得一模一样（都是原文），于是它原地再改一遍，
+    作者原地再退一次。留一份 `rej_` 记录 + 这一句回告，是唯一对称补上这个洞的办法。
 
-    判据沿用"这一处还落不落得了地"（`applicable_hunks`）：**原话还在正文里才算一笔账**。
-    作者后来自己把那段重写掉、或干脆照着被拒的方向改了，那条拒绝就随之失效 ——
-    继续 nag 一句已经不存在的事实，只会把模型的注意力往错方向带。
-    这条判据同时让台账自动过期，不需要另设 TTL。
+    判据见 `reverted_change_is_live`：**AI 那一版已不在正文里、原文又回来了，才算一笔账**。
+    方向与旧语义相反（旧的那句是"被拒改动的那个原话还在正文里"），因为旧语义下"拒绝"
+    意味着从没写入，新语义下"退回"意味着正文已被换回去。
 
-    数的是**去重之后的处数**（按 `Hunk.id`）：同一处被拒两遍就是台账上的两条记录，
-    但盘上仍然只有一处别重提。而"重提→再拒"恰恰是本模块要打断的那个循环，
+    数的是**去重之后的处数**（按 `Hunk.id`）：同一处被退两遍就是台账上的两条记录，
+    但盘上仍然只有一处别再去动它。而"改回去→再被退"恰恰是本模块要打断的那个循环，
     若按记录行数报数，最该说准的时候它说得最离谱。
 
-    只报处数、不报内容：被拒的措辞是 AI 写的、作者明确不要的东西，
+    只报处数、不报内容：被退回的措辞是 AI 写的、作者明确不要的东西，
     把它原样送回上下文等于再递一次。
     """
     if chapter_no is None:
@@ -982,29 +1060,17 @@ def rejected_review_note(
         return ""
 
     body = body_of(current_file or "")
-    live = len({h.id for r in records for h in applicable_hunks(r, body)})
+    live = len({
+        h.id
+        for r in records
+        for h in r.hunks
+        if reverted_change_is_live(h, body)
+    })
     if not live:
         return ""
 
     return (
-        f"\n\n⛔ 这一章此前有 {live} 处改动**已被作者拒绝**，而那些原话现在还躺在正文里"
-        "（= 你随时能原样再提一次）。**不要再提同一处**：作者没改主意的话，重提只会让他"
-        "再点一次拒绝。确实认为这个改动必要，就在回答里说明理由并直接问他要不要，别提交。"
-    )
-
-
-def unmerged_review_note(project_path: Path) -> str:
-    """全书还有多少章没落盘 —— 附在"什么都没搜到"的检索结果后面。
-
-    搜不到有两种完全不同的原因：书里真的没有，或者那部分还压在待审队列里、从未进过
-    正文。只报前者的话，模型会拿它当前提继续推理（"这条设定没出现过，那我新增一条"），
-    而新增的很可能正撞上一份待审改动。同 index_status 那句"别把没索引当成没内容"。
-    """
-    counts = ChapterProposalStore(Path(project_path)).count_pending_by_chapter()
-    if not counts:
-        return ""
-    total = sum(counts.values())
-    return (
-        f"\n\n注意：{len(counts)} 章共 {total} 份待审提案尚未写入正文，本次检索覆盖不到它们。"
-        "搜不到不等于书里没有。"
+        f"\n\n⛔ 这一章有 {live} 处 AI 改动**已被作者退回原文**，正文里现在就是退回后的样子。"
+        "**不要再把它们改回去**：作者已经用一次退回表过态，改回去只会让他再退一次。"
+        "确实认为这个改动必要，就在回答里说明理由并直接问他要不要，别提交。"
     )

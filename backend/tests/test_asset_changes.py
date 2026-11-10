@@ -94,13 +94,23 @@ def _author_outline(root: Path) -> Path:
 
 
 def _overwrite(root: Path, doc: str, *, start_turn: bool = False) -> None:
-    """真走工具链：开轮（要的话）、落基线、落盘、埋点。一环都不 mock。"""
+    """真走工具链：开轮（要的话）、落基线、落盘、埋点。一环都不 mock。
+
+    ⚠️ 落点是五份 JSON，而 v1.27 之后 `write_file` / `edit_file` 被"只许条目级改法"的闸门
+    拒在门外，这条链今天由 `json_edit` 走（它仍是非条目字段唯一那条通路，也是这一族
+    还要防的那次整份重写）。换成被拒的入口，这张卡就没有一次真改动了。
+    """
+    from app.tools.atomic.json_edit_tool import _json_edit_fn
+
     log = _log(root)
     set_current_event_log(log)
     try:
         if start_turn:
             log.record_turn_start("把大纲重设一版")
-        result = asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=doc))
+        result = asyncio.run(_json_edit_fn(
+            operation="set", file_path=f"{WB}/outline.json", json_path="$.volumes",
+            value=json.dumps(json.loads(doc)["volumes"], ensure_ascii=False),
+        ))
         assert result.success, result.error
     finally:
         set_current_event_log(None)
@@ -269,14 +279,17 @@ def test_the_net_baseline_is_the_one_this_turn_started_from(work):
 
 
 def test_a_brand_new_asset_is_listed_as_created(work):
-    """本轮新建 = 没有改前可比。这不是一种"改动"：画成一类就会问出一个不可能有的答案。"""
+    """本轮新建 = 没有改前可比。这不是一种"改动"：画成一类就会问出一个不可能有的答案。
+
+    落点是手稿：五份 JSON 今天新建不了（v1.27 的闸门判在 `exists()` 之前，
+    新建与覆盖收到的是同一句"请走条目级通路"）。
+    """
     log = _log(work)
-    log.record_turn_start("新建一份人物表")
+    log.record_turn_start("新建一份科技底盘手稿")
     set_current_event_log(log)
     try:
-        result = asyncio.run(
-            _write_file_fn(file_path=f"{WB}/characters.json", content='{"characters": []}')
-        )
+        result = asyncio.run(_write_file_fn(
+            file_path=f"{WB}/tech_base_v3.md", content="# 科技底盘 v3\n\n第一版。\n"))
         assert result.success, result.error
     finally:
         set_current_event_log(None)
@@ -285,7 +298,7 @@ def test_a_brand_new_asset_is_listed_as_created(work):
         EventType.TURN_START, EventType.NONCHAPTER_WRITE
     ]
     row = describe_asset_changes(work, SESSION, [1]).changes[0]
-    assert (row.net, row.baseline, row.label) == (NET_NO_BEFORE, None, "角色")
+    assert (row.net, row.baseline, row.label) == (NET_NO_BEFORE, None, "tech_base_v3.md")
 
 
 def test_a_write_recorded_before_the_defense_is_not_claimed_as_created(work):

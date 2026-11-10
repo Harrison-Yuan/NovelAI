@@ -177,7 +177,8 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-surface-1">
+    // 窗的底 = 场地那一档纸（`--paper-field`）：加载与报错时露出来的就是它，不写颜色字面量
+    <div className="flex h-screen flex-col bg-paper-field">
       <TitleBar
         title={barTitle}
         hintTitle={projectPath}
@@ -226,6 +227,11 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
         </div>
       )}
 
+      {/* 卡底与抽屉底共用 `renderNodeStatus` 那一只插槽：改法定夺成功之后走 `load`
+          （就是标题栏那枚「重新读取」，`outlineApi.getOutline` 那一条读路）——
+          采纳换掉的是内容那几格，只有重读才让屏幕跟着磁盘走，本地清那一格不算。
+          ⚠️ 画布自己那条老规矩照旧：作者手上还有没落盘的编辑（dirty/saving）时它不拿读数覆盖画布，
+          那一条改法下一次重读就补上 —— 不让正在敲的字凭空没了。 */}
       <div className="min-h-0 flex-1">
         {loading && projectPath ? (
           <Spinner text="读取大纲…" />
@@ -241,7 +247,9 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
             messages={OUTLINE_CANVAS_MESSAGES}
             renderNodeBadge={(node) => <CanvasNodeBadge node={node} />}
             renderNodeActions={(node, ctx) => <CanvasNodeActions node={node} ctx={ctx} />}
-            renderNodeStatus={(node) => <CanvasNodeStatus node={node} />}
+            renderNodeStatus={(node) => (
+              <CanvasNodeStatus node={node} onProposalResolved={() => void load()} />
+            )}
             renderToolbarExtra={(rows) => <CanvasPendingCount rows={rows} />}
             renderHeader={() => <OutlineDocBanner view={view} />}
           />
@@ -275,7 +283,10 @@ function TitleBar({
 }) {
   return (
     <header
-      className="flex h-10 shrink-0 items-center gap-3 border-b border-line-1 bg-white pr-4 dark:border-slate-700 dark:bg-[#1c1c1e]"
+      // 标题条与画布是同一件东西的两层：底走卡面那一档纸（`--paper-card`），
+      // 细线走 `line-1` —— 两边都指回 `index.css` 那一族，这里**不写任何颜色字面量**，
+      // 深浅两档由 token 自己换，不需要 `dark:` 补丁（那是"同一个颜色维护两处"的旧写法）。
+      className="flex h-10 shrink-0 items-center gap-3 border-b border-line-1 bg-paper-card pr-4"
       style={{ WebkitAppRegion: 'drag', paddingLeft: '70px' } as React.CSSProperties}
     >
       <span className="shrink-0 select-none text-[13px] font-medium text-ink-primary">{title}</span>
@@ -301,7 +312,7 @@ function TitleBar({
 
 function WindowShell({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex h-screen flex-col bg-surface-1">
+    <div className="flex h-screen flex-col bg-paper-field">
       <TitleBar title={title} />
       {children}
     </div>

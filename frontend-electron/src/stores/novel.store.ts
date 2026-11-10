@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
 import { OutlineTemplate } from '@/types/outline.types'
 import { isEmptyContent } from '@/utils/wordCount'
-import { saveRejectionText } from '@/lib/saveRejection'
+import { saveRejectionText, isExternalModification } from '@/lib/saveRejection'
 import { toast } from '@/stores/toast.store'
 import {
   loadTabsForWork,
@@ -25,6 +25,13 @@ export interface Chapter {
   wordCount: number
   // 最后修改时间：已加载章节取后端派生的文件 mtime，本地未保存的编辑取标脏那一刻
   updatedAt?: string
+  // 屏幕上这份**所依据的磁盘那一版**的指纹（GET /chapter 的 content_hash）。
+  // ⚠️ 它不是"屏幕这份正文的哈希"：作者改了多少都不该让它变，只有从磁盘重读
+  // 或保存成功之后才推进它。唯一用途是保存时带回去做基线校验 ——
+  // 少了它，AI 当场落盘的改动会被作者一按保存静默盖掉（实测事故：一轮 108 秒
+  // 改写同一章 12 次，屏幕一直停在第 0 版）。没加载过正文的章节没有这一格，
+  // 那一次保存就退化成"不做校验"，绝不能拿猜出来的值冒充基线。
+  contentHash?: string
 }
 
 // 作品接口（本地项目）
@@ -80,6 +87,47 @@ interface NovelState {
   // 计时器未到时切走，脏信息就永久丢失：内容只活在内存，再没有谁去落盘。
   // 现在脏与计时器解耦，切章/切 tab/关 tab/切作品前都能无条件 flush 那一章。
   dirtyChapterIds: Record<string, true>
+  /**
+   * 🔥 磁盘被 AI 改过、而屏幕上还是作者自己那份的章（键存在 = 编辑器顶部该拦一条横幅）。
+   *
+   * 为什么需要这一格：`chapter_saved` 过去只刷章节列表，而列表那一路明写"正文一律保留
+   * 本地那一份"。于是实测过的事故：AI 一轮内改写同一章 12 次，作者屏幕上一直是第 0 版，
+   * 他一按保存就把 AI 那一版整章盖回去，全过程零提示。屏幕与磁盘的不一致必须**有形状**，
+   * 而它的形状只能是"拦下来问作者"，不能是一个他自己看不到的布尔。
+   *
+   * 值里的 `baselineVersion` 是**分叉基线**：记下这条横幅拉起来那一刻的最新版本号。
+   * AI 每次改写都先把"它要覆盖掉的那一版"落成快照，所以那一刻的最新一版就是
+   * 作者屏幕上这份最后落盘的样子 —— 「看差异」拿它和磁盘现在那份比，比的才是
+   * "AI 这一轮到底改了什么"。晚一步再取就取到 AI 倒数第二次改之前的那一版，
+   * 差异只剩最后一次，等于少报。null = 那一章还没有任何版本可比（横幅上就不给「看差异」）。
+   */
+  externalChapterSaves: Record<string, { baselineVersion: number | null }>
+  /**
+   * 这一章的保存被**基线校验**拦下过（409 `external_modification`）⇒ 暂停自动重试。
+   *
+   * 为什么必须暂停而不是照旧每 3 秒再撞一次：那一种失败**不会因为再试而变成成功**，
+   * 它要的是作者做一次选择。让防抖一直撞墙，得到的只是刷屏的提示，
+   * 而刷屏的下场是作者把提示当噪声关掉 —— 那时这条拦截才真的等于没有
+   * （同 `noteSaveOutcome` 为了不去重复报而设计的理由）。
+   * 解锁只有三条路：横幅里「用 AI 的版本」（追平磁盘）、「用我这份覆盖」（作者明说一次），
+   * 或换作品/关章时整片清掉。
+   */
+  saveBlocked: Record<string, boolean>
+  /**
+   * 一次性放行标记：作者已经在横幅里明说"用我手上这份覆盖磁盘上那一版"。
+   *
+   * 只允许**一次**保存不带基线，用完立刻抹掉 —— 留着它等于给这一章永久关掉拦截，
+   * 而那正是本条要堵的那类静默覆盖。AI 那一版不会因此消失：`save_content` 在覆盖前
+   * 先把盘上那份落成版本快照，作者退得回来。
+   */
+  overwriteFromLocal: Record<string, boolean>
+  /**
+   * 最近一次"这一章被写到了磁盘"的信号（章 id + 递增号）。
+   *
+   * 版本历史栏的 `refreshKey` 过去只在 ⌘S 成功后自增，所以 AI 落盘产出的新版本
+   * 在列表里看不见 —— 作者要退到"AI 改之前那一版"时，那里根本没有那一版。
+   */
+  diskSaveSignal: { chapterId: string; seq: number } | null
   isSaving: boolean
   lastSaved: Date | null
   // 最近一次保存没成时那句话（null = 目前保存得顺）。
@@ -111,6 +159,25 @@ interface NovelState {
   // 返回是否成功取到正文——openChapter 据此决定要不要留这个 tab
   refreshChapter: (chapterId: string) => Promise<boolean>
   refreshChapterList: () => Promise<void>
+  /**
+   * AI 把某一章写到了磁盘 —— 屏幕要么**追平**，要么**拦下**，绝不静默落后。
+   *
+   * 判据就是 `dirtyChapterIds`：不脏 ⇒ 屏幕上那份已经等于磁盘上此前那份，直接重读；
+   * 脏 ⇒ 作者手上有没保存的字，这一章**绝对不许覆盖屏幕**（那才是丢稿），
+   * 改为记下"磁盘已被 AI 改过而你没看到"，由编辑器顶部那条横幅去问作者。
+   */
+  noteExternalChapterSave: (chapterId: string) => Promise<void>
+  /**
+   * 作者选了「用 AI 的版本」：丢掉本地未保存的那份，从磁盘重读。
+   *
+   * 先清脏再重读，顺序不能反：防抖计时器随时可能抢在重读之后落一次盘，
+   * 带着脏标记的那一次会把作者手上那份（AI 之前的样子）写回磁盘，
+   * 于是"用 AI 的版本"这一句刚刚说出口就被自己盖掉。
+   * 重读失败时把脏标记原样还回去 —— 作者的字既没落盘也没被丢，横幅也还在。
+   */
+  discardLocalAndReload: (chapterId: string) => Promise<boolean>
+  /** 这一章的屏幕与磁盘已经对齐（追平、作者选了本地、或本地已落盘）：横幅撤下 */
+  clearExternalChapterSave: (chapterId: string) => void
   setCurrentView: (view: 'editor' | 'outline-detail' | 'empty', templateId?: string) => void
   closeNovel: (novelId: string) => void
   updateChapterContent: (chapterId: string, content: string) => void
@@ -118,6 +185,16 @@ interface NovelState {
   markChapterDirty: (chapterId: string, dirty?: boolean) => void
   // 落盘指定章节；该章不脏则直接返回 false（不发无谓请求）。返回是否真的保存成功。
   saveChapterNow: (chapterId: string) => Promise<boolean>
+  /**
+   * 解掉某一章的"暂停保存"（409 external_modification 之后挂上的那把锁）。
+   * 追平磁盘、作者选了覆盖、或换作品时调用；不脏的章没有它也会是空操作。
+   */
+  unblockChapterSave: (chapterId: string) => void
+  /**
+   * 作者明说"用我手上这份覆盖磁盘那一版"：放行**一次**不带基线的保存并撤下横幅。
+   * 整条链上唯一能绕过基线校验的入口，返回值即那一次保存的结果。
+   */
+  overwriteWithLocal: (chapterId: string) => Promise<boolean>
   setLastSaved: (date: Date) => void
   // 记一笔保存的结果：null = 这次真的写进磁盘了。没写进去时报一次即可（⌘S 与防抖自动
   // 保存共用这一处，见 saveRejection）；`announce` 给 ⌘S 用 —— 作者主动按的那一次
@@ -165,6 +242,10 @@ export const useNovelStore = create<NovelState>()(
         importedTemplates: [],
         deletedTemplateIds: [],
         dirtyChapterIds: {} as Record<string, true>,
+        externalChapterSaves: {} as Record<string, { baselineVersion: number | null }>,
+        saveBlocked: {} as Record<string, boolean>,
+        overwriteFromLocal: {} as Record<string, boolean>,
+        diskSaveSignal: null as { chapterId: string; seq: number } | null,
         isSaving: false,
         lastSaved: null,
         saveRejection: null,
@@ -196,6 +277,12 @@ export const useNovelStore = create<NovelState>()(
                 currentChapter: null,
                 openedChapterIds: [],
                 dirtyChapterIds: {},
+                // 章 id 是"第几章"那种号，跨作品会撞：留着旧作品的"磁盘被 AI 改过"标记
+                // 会在新书的同名章上拉起一条毫不相干的横幅；同理，旧书某章的"暂停保存"
+                // 与"放行覆盖"挂到新书上，会既拦住一次正常保存、又放开一次该拦的覆盖
+                externalChapterSaves: {},
+                saveBlocked: {},
+                overwriteFromLocal: {},
               })
               return
             }
@@ -204,6 +291,15 @@ export const useNovelStore = create<NovelState>()(
             const dirtyChapterIds = Object.fromEntries(
               Object.entries(get().dirtyChapterIds).filter(([id]) => owns(id))
             )
+            const externalChapterSaves = Object.fromEntries(
+              Object.entries(get().externalChapterSaves).filter(([id]) => owns(id))
+            )
+            const saveBlocked = Object.fromEntries(
+              Object.entries(get().saveBlocked).filter(([id]) => owns(id))
+            )
+            const overwriteFromLocal = Object.fromEntries(
+              Object.entries(get().overwriteFromLocal).filter(([id]) => owns(id))
+            )
             set({
               currentNovel: novel,
               currentView: 'editor',
@@ -211,6 +307,9 @@ export const useNovelStore = create<NovelState>()(
                 currentChapter && owns(currentChapter.id) ? currentChapter : null,
               openedChapterIds: openedChapterIds.filter(owns),
               dirtyChapterIds,
+              externalChapterSaves,
+              saveBlocked,
+              overwriteFromLocal,
             })
           } else {
             set({
@@ -218,6 +317,7 @@ export const useNovelStore = create<NovelState>()(
               currentChapter: null,
               openedChapterIds: [],
               dirtyChapterIds: {},
+              externalChapterSaves: {},
             })
           }
         },
@@ -344,7 +444,9 @@ export const useNovelStore = create<NovelState>()(
                 const updatedChapter = {
                   ...chapter,
                   content: response.chapter.content,
-                  wordCount: response.chapter.word_count || 0
+                  wordCount: response.chapter.word_count || 0,
+                  // 从磁盘重读 = 基线推进到磁盘这一版（这是唯一该刷新它的两个时机之一）
+                  contentHash: response.chapter.content_hash
                 }
 
                 set((state) => {
@@ -388,6 +490,10 @@ export const useNovelStore = create<NovelState>()(
                     id: ch.id,
                     title: ch.title,
                     content: known?.content,
+                    // 基线必须跟着正文走：漏了这一格，"刷新一次章节列表"就把
+                    // 已加载章节的基线抹成空，之后的保存全都不再校验 ——
+                    // 而这正是 AI 覆盖作者、或作者覆盖 AI 的那条静默通道。
+                    contentHash: known?.contentHash,
                     order: ch.order,
                     wordCount: ch.word_count || 0,
                     updatedAt: ch.updated_at,
@@ -404,8 +510,14 @@ export const useNovelStore = create<NovelState>()(
                     chapters,
                     total_words: chapters.reduce((sum, c) => sum + c.wordCount, 0),
                   },
-                  // 激活章节同步元数据（标题/顺序/字数在 agent 那边可能已经变了），
-                  // 正文一律保留本地那一份——编辑器显示的就是它，换掉等于丢掉未保存的输入。
+                  // 激活章节同步元数据（标题/顺序/字数在 agent 那边可能已经变了）。
+                  // 正文这里一律不动 —— 这一条只管清单，"让屏幕追平磁盘"是
+                  // noteExternalChapterSave 的活，因为只有它知道那一章脏不脏
+                  // （脏的时候覆盖屏幕就是丢稿，见那里）。
+                  // ⚠️ 从前这句的理由写的是"编辑器显示的就是它，换掉等于丢掉未保存的输入"：
+                  // 那个理由在 AI 会改写磁盘之后就作废了 —— 它把"作者没动过"的那种情形
+                  // 也一并留在旧版上，于是屏幕永远落后于磁盘，而下一次保存会把落后那一份
+                  // 整章写回去。保留本地只适用于**脏**的那一章。
                   currentChapter:
                     active && activeFresh
                       ? { ...activeFresh, content: active.content, title: active.title }
@@ -420,6 +532,80 @@ export const useNovelStore = create<NovelState>()(
           }
         },
 
+        /**
+         * AI 把某一章写到了磁盘：干净就追平，脏就拦下。
+         *
+         * 两条都会走到这里 —— `chapter_saved`（正文已落盘）与 `proposal_pending`
+         * （新增一条未处置账目）是同一笔改动的两面，正文那一面由这个函数负责。
+         */
+        noteExternalChapterSave: async (chapterId) => {
+          // 落盘一次 = 版本列表多一版（AI 改写前那一版已先落成快照）。
+          // 不把这个信号送出去，作者在这一章的"版本历史"里根本找不到 AI 改之前那一版，
+          // 而「全部收下」的 tooltip 与横幅都在指他去那里反悔。
+          set((state) => {
+            const prev = state.diskSaveSignal
+            const seq = prev && prev.chapterId === chapterId ? prev.seq + 1 : 1
+            return { diskSaveSignal: { chapterId, seq } }
+          })
+
+          const { currentNovel, dirtyChapterIds, externalChapterSaves } = get()
+          // 这一章的正文从没加载过（作者没打开过它）：清单那一路会带回元数据，
+          // 这里没有"屏幕上那份"要对齐，也没有东西会被覆盖 —— 什么都不用做
+          const known = currentNovel?.chapters.find((ch) => ch.id === chapterId)
+          if (!known || known.content === undefined) return
+
+          if (dirtyChapterIds[chapterId]) {
+            // 作者手上有没保存的字 ⇒ 绝对不许覆盖屏幕。
+            // 只记一次：AI 一轮内改写同一章三五次是常态，重复覆盖基线会把差异缩成最后一次
+            if (externalChapterSaves[chapterId]) return
+            const { projectApi } = await import('@/api/project.api')
+            let baselineVersion: number | null = null
+            try {
+              const res = await projectApi.getChapterVersions(chapterId)
+              const list = res.versions || []
+              baselineVersion = list.length ? list[list.length - 1].version : null
+            } catch (error) {
+              // 拿不到基线就不给「看差异」，但横幅必须照拉：
+              // 少一个入口是小事，作者看不见"磁盘已经不是他那份"是丢稿
+              console.warn('[novel] 取分叉基线版本失败:', error)
+            }
+            set((state) => ({
+              externalChapterSaves: {
+                ...state.externalChapterSaves,
+                [chapterId]: { baselineVersion },
+              },
+            }))
+            return
+          }
+
+          // 干净 ⇒ 屏幕上那份没有任何东西会丢，直接从磁盘重读（编辑器自然重渲染）
+          if (await get().refreshChapter(chapterId)) {
+            get().clearExternalChapterSave(chapterId)
+          }
+        },
+
+        clearExternalChapterSave: (chapterId) => {
+          if (!get().externalChapterSaves[chapterId]) return
+          set((state) => {
+            const next = { ...state.externalChapterSaves }
+            delete next[chapterId]
+            return { externalChapterSaves: next }
+          })
+        },
+
+        discardLocalAndReload: async (chapterId) => {
+          get().markChapterDirty(chapterId, false)
+          const ok = await get().refreshChapter(chapterId)
+          if (!ok) {
+            // 重读没成：把脏标记还回去，作者的字仍然只在内存里 —— 横幅也留在原地。
+            // 这一步不能省：清脏而没换回正文，等于把"我还没保存"这个事实也一起丢了
+            get().markChapterDirty(chapterId, true)
+            return false
+          }
+          get().clearExternalChapterSave(chapterId)
+          return true
+        },
+
         closeNovel: (novelId) => {
           const { openedNovels, currentNovel } = get()
           const newOpenedNovels = openedNovels.filter(n => n.id !== novelId)
@@ -432,6 +618,7 @@ export const useNovelStore = create<NovelState>()(
               currentView: 'empty',
               openedChapterIds: [],
               dirtyChapterIds: {},
+              externalChapterSaves: {},
             })
           }
         },
@@ -468,8 +655,11 @@ export const useNovelStore = create<NovelState>()(
         // 🔥 落盘指定章节：不脏直接返回 false，避免切章时刷一堆无谓写盘请求。
         // 保存失败**保留脏标记**——下一章切换时会再试一次，不会静默丢掉编辑。
         saveChapterNow: async (chapterId) => {
-          const { currentNovel, dirtyChapterIds } = get()
+          const { currentNovel, dirtyChapterIds, saveBlocked } = get()
           if (!currentNovel || !dirtyChapterIds[chapterId]) return false
+          // 被基线拦下过的章不再自动重试（理由见 state 里 `saveBlocked` 那段）：
+          // 脏标记照旧留着，作者的字一个都不会丢，丢的只是"再撞一次墙"这件事
+          if (saveBlocked[chapterId]) return false
 
           const chapter = currentNovel.chapters.find((ch) => ch.id === chapterId)
           if (!chapter) {
@@ -491,17 +681,35 @@ export const useNovelStore = create<NovelState>()(
             get().updateChapterContent(chapterId, content)
           }
 
+          // 作者已经在横幅里明说过"用我这份覆盖" ⇒ 这一次不带基线（一次性，用完就抹）。
+          // 没有 `contentHash` 时也发不出去校验：宁可不拦，也不能拿猜出来的值当基线
+          // 让每一次正常保存都被误拒 —— 那是把作者支去做错的事（同 `_backup_refusal` 那条理由）。
+          const force = !!get().overwriteFromLocal[chapterId]
+          if (force) {
+            set((s) => {
+              const next = { ...s.overwriteFromLocal }
+              delete next[chapterId]
+              return { overwriteFromLocal: next }
+            })
+          }
+          const baseHash = force ? null : chapter.contentHash ?? null
+
           set({ isSaving: true })
           try {
             const { projectApi } = await import('@/api/project.api')
-            const response = await projectApi.saveChapter(chapterId, content)
+            const response = await projectApi.saveChapter(chapterId, content, false, baseHash)
 
             // 以后端字数为准回写（不碰 content，避免打断正在输入的光标）
             const backendWordCount = response.word_count || 0
+            // 基线跟着推进到"刚写下去的这一版"（后端读回磁盘算的，不是我们猜的）：
+            // 不推进它，下一次保存会拿旧指纹去比，自己刚写的那版反倒成了"被别人改过"
+            const backendHash = response.content_hash || null
             set((s) => {
               if (!s.currentNovel) return s
               const chapters = s.currentNovel.chapters.map((ch) =>
-                ch.id === chapterId ? { ...ch, wordCount: backendWordCount } : ch
+                ch.id === chapterId
+                  ? { ...ch, wordCount: backendWordCount, contentHash: backendHash ?? ch.contentHash }
+                  : ch
               )
               return {
                 currentNovel: { ...s.currentNovel, chapters },
@@ -517,6 +725,11 @@ export const useNovelStore = create<NovelState>()(
             const latest = get().currentNovel?.chapters.find((ch) => ch.id === chapterId)
             if (latest?.content === content) {
               get().markChapterDirty(chapterId, false)
+              // 写盘成功 ⇒ 屏幕与磁盘已经是同一份：那条"AI 改过而你没看到"的横幅
+              // 说的不再是事实，留着它就是在指一个已经不存在的不一致
+              get().clearExternalChapterSave(chapterId)
+              // 写盘成了 ⇒ 那条"暂停重试"也跟着解掉，否则下一次真冲突时它已经不成立了
+              get().unblockChapterSave(chapterId)
             }
             set({ isSaving: false, lastSaved: new Date() })
             get().noteSaveOutcome(null)
@@ -524,6 +737,28 @@ export const useNovelStore = create<NovelState>()(
             return true
           } catch (error) {
             console.error('自动保存失败:', error)
+            if (isExternalModification(error)) {
+              // 磁盘已经不是屏幕上这份所依据的那一版 ⇒ 这次保存被拒是**故意的**。
+              // 三件事必须同时成立，少一件就回到老问题：
+              // ① 脏标记留着（作者的字只在内存里，清掉它才是真丢稿）；
+              // ② 横幅拉起来，把"屏幕 ≠ 磁盘"说到他眼前并给三个出口
+              //    （`noteExternalChapterSave` 认的正是"这一章脏"这一条，直接复用，
+              //     不另写一份拉起逻辑——两处各拉一套迟早各说一套）；
+              // ③ 暂停自动重试，让那句话有时间被读，而不是每 3 秒再撞一次同一堵墙。
+              get().noteExternalChapterSave(chapterId)
+              set((s) => ({
+                isSaving: false,
+                saveBlocked: { ...s.saveBlocked, [chapterId]: true },
+              }))
+              get().noteSaveOutcome(
+                saveRejectionText(
+                  error,
+                  '这一章在磁盘上已经被改过了，这次保存被拒绝：你写的字还在编辑器里。' +
+                    '请在顶部那条提示里选一次，别继续按保存。'
+                )
+              )
+              return false
+            }
             // 🔥 失败不许只活在 console 里。后端现在会**主动拒绝覆盖**（旧版存不进
             // 版本库时 409 reason=version_backup_failed），磁盘上的正文一字未动 ——
             // 这是有意为之的一次"没存成"，作者必须知道自己没存成，否则它与静默丢稿
@@ -538,6 +773,32 @@ export const useNovelStore = create<NovelState>()(
             set({ isSaving: false })
             return false
           }
+        },
+
+        unblockChapterSave: (chapterId) => {
+          if (!get().saveBlocked[chapterId]) return
+          set((s) => {
+            const next = { ...s.saveBlocked }
+            delete next[chapterId]
+            return { saveBlocked: next }
+          })
+        },
+
+        /**
+         * 作者明说"用我手上这一份覆盖磁盘那一版"——横幅里的第三个出口。
+         *
+         * 这是整条链上**唯一**允许绕过基线校验的地方，而且只放行一次保存
+         * （`saveChapterNow` 取用后立即抹掉标记）。它不是"关掉拦截"：
+         * 拦截要防的是"谁都没注意的一次覆盖"，而这里作者刚刚亲口选了覆盖。
+         * AI 那一版也不会消失——`save_content` 在覆盖前先把盘上那份落成版本快照。
+         */
+        overwriteWithLocal: async (chapterId) => {
+          set((s) => ({
+            overwriteFromLocal: { ...s.overwriteFromLocal, [chapterId]: true },
+          }))
+          get().clearExternalChapterSave(chapterId)
+          get().unblockChapterSave(chapterId)
+          return get().saveChapterNow(chapterId)
         },
 
         setLastSaved: (date) => set({ lastSaved: date }),

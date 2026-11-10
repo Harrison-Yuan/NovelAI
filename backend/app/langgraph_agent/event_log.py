@@ -1387,21 +1387,59 @@ def new_session_id(user_id: str = "") -> str:
     return f"session_{owner}_{stamp}" if owner else f"session_{stamp}"
 
 
+def session_events_dir(project_path: Path, create: bool = False) -> Path:
+    """会话事件流**所在的那个目录**（`{project}/.novelai/agent/events`）。
+
+    目录形状的唯一产地：`session_event_log_path` 与"要扫一眼有哪些会话"的读侧都走这里。
+    这个路径在本仓已被拼过好几遍（`project_context` / `ws_agent_sessions` / `event_log` /
+    统计层各一份），`services/analytics/decisions.py` 的注释登记过这个病 —— 再加一处
+    手写拼接就是给"目录口径改了、前五处里必有一处漏"再添一个候选。
+    `create=False` 是默认：只想问在哪儿的人不该顺手把目录建出来。
+    """
+    from app.services.summary.storage_config import StorageConfig
+
+    events_dir = StorageConfig.get_project_storage_dir(project_path, create=create) / "agent" / "events"
+    if create:
+        events_dir.mkdir(parents=True, exist_ok=True)
+    return events_dir
+
+
 def session_event_log_path(project_path: Path, session_id: str, create: bool = False) -> Path:
     """一条会话事件流的落点。**这条形状只有一个产地**（下面两个读口都走它）。
 
     `create=False` 是默认：想读一条流的人不该顺手把目录建出来 ——
     一次读取在作品里留下新东西，下次就说不清是谁写的（`test_project_structure` 钉过的旧病）。
     """
-    from app.services.summary.storage_config import StorageConfig
-
     if not is_valid_session_id(session_id):
         # 不抛 HTTPException：这个模块不认识 HTTP。调用方（端点）负责翻译成 400
         raise ValueError(f"非法的 session_id：{session_id!r}")
-    events_dir = StorageConfig.get_project_storage_dir(project_path, create=create) / "agent" / "events"
-    if create:
-        events_dir.mkdir(parents=True, exist_ok=True)
-    return events_dir / f"{session_id}.jsonl"
+    return session_events_dir(project_path, create=create) / f"{session_id}.jsonl"
+
+
+def session_event_files_modified_after(project_path: Path, after: datetime) -> List[Path]:
+    """**可能**写过 `after` 之后事件的会话文件（按文件 mtime 整条筛，不看内容）。
+
+    为什么按 mtime 筛是安全而不是猜：一条会话流是 append-only、只会往后长，
+    所以文件的最后写入时刻就是它最后一条事件的时刻 —— 它早于窗口起点，这个文件里
+    就**不可能**有窗口内的事件，整条不必打开。
+
+    这条上界存在的理由（不是优化，是这一栏能不能常驻的前提）：为了"最近动过哪几份地基
+    文件"这一屏提示去无差别扫全部会话文件，会让"展开一次面板"变成一次全项目遍历，
+    而且慢的部分恰恰是没人要看的旧会话（历史越多越慢，而这一栏只报最近几天）。
+    剩下的成本只与**窗口内被写过的会话数**有关，与这本书攒过多少条历史无关。
+
+    目录不存在 / 读不动 → 空清单（"没有这一栏"不是错误，见 `read_session_events` 同一条纪律）。
+    """
+    events_dir = session_events_dir(project_path, create=False)
+    if not events_dir.is_dir():
+        return []
+    boundary = after.timestamp()
+    try:
+        fresh = [p for p in events_dir.glob("*.jsonl") if p.stat().st_mtime >= boundary]
+    except OSError as e:
+        logger.debug(f"事件流目录扫不动（这一栏就当没有）: {e}")
+        return []
+    return sorted(fresh)
 
 
 def read_session_events(project_path: Path, session_id: str) -> List[Dict[str, Any]]:

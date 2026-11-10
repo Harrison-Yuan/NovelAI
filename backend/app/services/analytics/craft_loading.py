@@ -27,9 +27,15 @@
   签名猜，用血缘头里那格 `boundary_seq`：`seq <= boundary_seq` 的事件不是这一条会话自己
   发生的。这条纪律的价值当场兑现了一次 —— 去重后 `rules/` 被读 **9** 次、`refs/` **3** 次，
   而第二刀那晚登记的是 **13 / 5**（那是没去重的数，已订正）。
-· **动笔之后的下落也报**（待审 / 落盘 / 失败）。"停在待审"的判据用
-  `chapter_proposal.PROPOSAL_MARKER` 这个既有字符串契约（运行层认闸门用的是同一个），
-  不另发明一套说法。这一格是第二刀那条设计依据（"闸门那条路最常走"）的持续可复核版本。
+· **动笔之后的下落也报**（落盘 / 失败 / 未收尾）。旧语义里这里还有一档"停在待审"，判据是
+  `chapter_proposal.PROPOSAL_MARKER` 那个字符串契约（回执以它起头 = 闸门把这次写入扣住了）。
+  闸门已随 2026-11-10 那次语义翻转删除：**每一次成功的写正文都真的落了盘**，那个前缀再也没有
+  生产者，`_is_pending_result` 与它的调用点一起删了。`OUTCOMES` 里 `pending` 那一格留着，只为
+  让 `outcome_totals` 的四键形状不漂（它从此**恒为 0**）。
+  ⚠️ 代价要说清：跨这条界比"待审率"没有意义 —— 翻转之前那些确实停在待审的写入，今天一律
+  折成 `landed`。这一格读数在 2026-11-10 之前与之后不是同一个口径，要查旧档只能读事件流里
+  回执的原文。第二刀那条设计依据（"闸门那条路最常走"）到此**不再可复核**，它已被换掉的行为
+  本身作废。
 · **镜子（自我评估工具）按"射程"分档，名单从注册表现拉**。见下面 `MIRROR_TIERS`：
   判据 T45 钉"四档的并集 == `ToolCategory.INSPECT` 全集"，所以这不是手抄的清单，
   是一条会被机器核对的映射 —— 新增一个分析类工具就必须当场决定它算哪一档。
@@ -69,6 +75,8 @@ logger = get_logger(__name__)
 
 #: 一次动笔的下落。`unknown` = 调用发生了但没收到回执（崩溃/未收尾的那一轮）——
 #: 它**照样算一次动笔**（模型确实写了那段），但不许被算进"落盘"那一格。
+#: ⚠️ `pending` 那一档**再也没有生产者**（闸门已删，成功的写入就是落盘的写入），
+#: 留着它只为 `outcome_totals` 的四键形状不漂；它恒为 0，跨 2026-11-10 比较它没有意义。
 OUTCOMES = ("pending", "landed", "failed", "unknown")
 
 #: 一次镜子调用的下落，直接沿用 `transcript.ToolNode.state` 的四个取值
@@ -207,13 +215,6 @@ def is_prose_call(name: str, args: Dict[str, Any]) -> bool:
     return chapter_no_from_path(p) is not None
 
 
-def _is_pending_result(result: Optional[str]) -> bool:
-    """停在待审（审阅闸门扣住，一个字都没落盘）—— 用的是运行层同一个字符串契约。"""
-    from app.services.chapter.chapter_proposal import PROPOSAL_MARKER
-
-    return bool(result) and str(result).startswith(PROPOSAL_MARKER)
-
-
 def _mirror_outcome(state: str) -> str:
     return state if state in ("ok", "error", "lost") else "unknown"
 
@@ -269,8 +270,9 @@ def fold_turn(
             if first_prose_at is None:
                 first_prose_at = len(reads)
             if state == "ok":
-                held = _is_pending_result(result)
-                prose.append((name, "pending" if held else "landed"))
+                # 闸门已删：回执 `ok` 的写正文一律是**已落盘**（旧那条"停在待审"再无生产者，
+                # 见模块头那条口径与 `OUTCOMES` 上那句恒为 0 的申报）
+                prose.append((name, "landed"))
                 if bool(getattr(node, "result_truncated", False)) and REMINDER_MARK not in result:
                     lost_tail = True
             elif state in ("error", "lost"):
@@ -733,8 +735,11 @@ def craft_loading_to_text(stats: CraftLoading) -> str:
         )
     lines.extend(_mirror_lines(stats))
     lines.append(
+        # 「停在待审」那一档已从这句话里删掉：它自 2026-11-10 起恒为 0（闸门已删，
+        # 见模块头），而一句永远读得出 0 的指标会指挥人去查一个不存在的问题。
+        # `OUTCOMES` 里那一格仍留着，只为 `outcome_totals` 的四键形状不漂。
         f"动笔下落：{t['prose_calls']} 次调用 —— "
-        f"停在待审 {t['pending']} / 落盘 {t['landed']} / 失败 {t['failed']}"
+        f"落盘 {t['landed']} / 失败 {t['failed']}"
         + (f" / 无回执 {t['unknown']}" if t["unknown"] else "")
         + (f"；其中 {t['voided_prose_turns']} 轮后来被作者作废"
            if t["voided_prose_turns"] else "")

@@ -19,6 +19,7 @@ from app.services.world_bible.models import (
     Conflict,
     ConflictStatus,
     DataSource,
+    entry_to_api,
 )
 from app.core.logging_config import get_logger
 
@@ -68,7 +69,7 @@ async def get_conflicts(
         return ApiResponse(
             success=True,
             data={
-                "conflicts": [c.dict() for c in conflicts],
+                "conflicts": [entry_to_api(c) for c in conflicts],
                 "total": len(conflicts)
             }
         )
@@ -104,7 +105,7 @@ async def get_conflict(
         
         return ApiResponse(
             success=True,
-            data=conflict.dict()
+            data=entry_to_api(conflict)
         )
     except HTTPException:
         raise
@@ -165,7 +166,7 @@ async def create_conflict(
         return ApiResponse(
             success=True,
             message="创建矛盾成功",
-            data=new_conflict.dict()
+            data=entry_to_api(new_conflict)
         )
     except HTTPException:
         raise
@@ -223,7 +224,7 @@ async def update_conflict(
         return ApiResponse(
             success=True,
             message="更新矛盾成功",
-            data=conflict.dict()
+            data=entry_to_api(conflict)
         )
     except HTTPException:
         raise

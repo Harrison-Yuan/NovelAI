@@ -8,10 +8,11 @@ from pydantic import BaseModel
 from pathlib import Path
 from typing import Optional, List
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from app.services.project.project_manager import ProjectManager
 from app.services.project.project_context import project_context
+from app.core.clock import is_at_or_after
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_store import VersionBackupFailed
 from app.services.summary.storage_config import StorageConfig
@@ -92,6 +93,45 @@ def _store(project_path: Path):
     from app.services.chapter.chapter_store import ChapterStore
 
     return ChapterStore(project_path)
+
+
+def _body_fingerprint(body: str) -> str:
+    """一份正文的指纹 —— 保存时"我所依据的那一版"的判据。
+
+    **只有这一处算**：`GET /chapter` 把它交给客户端、`POST /chapters/save` 拿它比对盘上
+    那一份，两处各写一遍哈希口径（一个 sha256、一个 md5，或一个剥 H1 一个不剥），
+    客户端带回来的基线就永远对不上 —— 那个错的表现形式是"每次保存都被拒"，
+    而作者会觉得是自己在发疯。
+    算的是**剥掉 H1 之后的正文**，与 `_chapter_body` / 审阅链路同一个口径。
+    """
+    import hashlib
+
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _stale_base_refusal(chapter_id: str) -> HTTPException:
+    """作者手上的那份，已经不是磁盘上的那份 ⇒ 当场拒掉这次覆盖。
+
+    409 与 `_backup_refusal` 同一族：这不是程序故障，是"照话做就能救回来"的外部状态。
+
+    ⚠️ 这句话必须先回答"我写的字还在不在"，再回答该做什么。作者此刻按的是 ⌘S，
+    他唯一关心的是手上这稿有没有丢 —— 而它**没丢**，它还在编辑器里，被拒的只是覆盖。
+    真正丢不起的是另一头：这条拦截存在的唯一理由，是过去 AI 改了正文而屏幕不追平，
+    作者一按保存就把 AI 那一整版从正文里换掉，全过程零提示（实测 108 秒内 12 次
+    改写同一章，屏幕一直停在第 0 版）。少这一次拦截，就又是一次静默互相覆盖。
+    """
+    return HTTPException(status_code=409, detail={
+        "reason": "external_modification",
+        "chapter_id": chapter_id,
+        "message": (
+            "这一章在磁盘上已经被改过了（多半是 AI 刚写过它），而你编辑器里还是改前那一份 —— "
+            "所以这次保存被拒绝：正文一个字没动，**你写的字还在编辑器里，没有丢**。"
+            "别继续按保存：那等于拿一份旧稿盖掉新稿。"
+            "请先在编辑器顶部那条提示里选一次——「看差异」看看 AI 改了什么，"
+            "「用 AI 的版本」放弃你屏幕上这份未保存的改动，或「用我这份覆盖」"
+            "（覆盖前 AI 那一版会先进版本历史，随时退得回来）。"
+        ),
+    })
 
 
 def _backup_refusal_text(e: VersionBackupFailed) -> str:
@@ -552,14 +592,19 @@ async def get_chapter(chapter_id: str):
             raise HTTPException(status_code=500, detail=f"章节正文不可读: {chapter.path.name}")
         
         # 索引状态不在此返回：作品级事实，唯一口径见 /api/global-index/coverage
+        body = body_of(text)
         return {
             "success": True,
             "chapter": {
                 "id": chapter.chapter_id,
                 "order": chapter.order,
                 "title": chapter.title,
-                "content": body_of(text),
+                "content": body,
                 "word_count": count_words(text),
+                # 编辑器把它存成"我所依据的那一版"，下次保存原样带回来（见
+                # `SaveChapterRequest.base_hash`）。没有这一格，屏幕与磁盘之间
+                # 就没有任何可比的东西，AI 改过的正文只能靠作者自己发现。
+                "content_hash": _body_fingerprint(body),
             }
         }
     
@@ -1008,44 +1053,69 @@ async def post_chapter_finalize(
 
 # ==================== 全书改动总览 ====================
 ##
-## 这本账系统一直在算，只是原先只喂给模型（unmerged_review_note 那句
-## "N 章共 M 份待审提案尚未写入正文"）。作者自己没有地方看，只能一章一章撞见。
+## 这本账系统一直在算，只是原先只喂给模型（旧 `unmerged_review_note` 那句
+## "N 章共 M 份待审提案尚未写入正文" —— 那句话随语义翻转一起删了）。
+## 作者自己没有地方看，只能一章一章撞见。
+
+#: 「最近」到底是多久 —— 这本账里**唯一的产地**。
+#: 正文那一支（"最近动过哪几章"）与地基文件那一支（"最近 AI 动过哪几份资产"）说的是
+#: 同一个"最近"。在两个函数里各写一遍 7，迟早有一处漂开，而漂开是看不出来的：
+#: 作者只会看到两栏对"最近"给出不一样的答案（律一：一个口径一个家）。
+RECENT_CHANGE_DAYS = 7
 
 
-def _touched_after(updated_at: str, cutoff) -> bool:
-    """章节文件的 mtime 是否晚于 cutoff。时间戳读不懂就当"没动过" —— 宁可不显示，
-    也不要在总览里摆一章对不上号的记录。"""
-    if not updated_at:
-        return False
-    from datetime import datetime
+def _recent_change_cutoff() -> datetime:
+    """窗口起点。整个「稿件改动」只在这一处算它，两支读法共用同一份 cutoff。"""
+    return datetime.now(timezone.utc) - timedelta(days=RECENT_CHANGE_DAYS)
+
+
+def _recent_asset_changes_column(project_path: Path, *, cutoff: datetime) -> list:
+    """「最近动过的地基文件」那一栏的取数（失败只意味着这一栏空着）。
+
+    单独收成一个小函数只为一件事：把"这一栏绝不拦住正文那本账"写在结构上而不是写在
+    注释里。它读的是跨会话的事件流（比正文那本账多几次文件 IO），而正文那本账是权威、
+    这一栏是提示 —— 提示读不出时该整块没有，不该把作者唯一那本能处置的账一起带崩。
+    """
+    from app.services.world_bible.changes import describe_recent_asset_changes
 
     try:
-        stamp = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return stamp >= cutoff
+        return describe_recent_asset_changes(project_path, cutoff=cutoff)
+    except Exception as e:      # 读不出 = 这一栏空着，正文那本账照常（见函数头那段）
+        logger.warning(f"地基文件那一栏读不出（正文那本账照常返回）: {e}")
+        return []
 
 
 @router.get("/chapters/changes")
 async def get_chapter_changes():
-    """全书视角：哪些章还压着未落地的 AI 改动、哪些章最近动过。
+    """全书视角：哪些章还压着**未处置**的 AI 改动、哪些章最近动过、最近动过哪几份地基文件。
 
-    只列出"还悬着"或"最近 7 天动过"的章：一本两百章的书全铺出来不叫总览。
-    "最近动过"取的是章节文件的 mtime（正文最后一次变动的时刻），不是快照时间 ——
+    这是左侧栏「稿件改动」面板的数据源。这些改动**已经写进正文**（AI 落盘那一刻就写了），
+    这本账数的是"作者还没逐处收下或退回"，不是"还悬着等写入"。
+
+    只列出"还有未处置改动"或"最近 `RECENT_CHANGE_DAYS` 天动过"的章：一本两百章的书
+    全铺出来不叫总览。"最近动过"取的是章节文件的 mtime（正文最后一次变动的时刻），不是快照时间 ——
     快照存的是"那次写入**之前**的那一版"，永远慢一步，拿它当"上次改动"会少报。
 
     Returns:
         {"success","pending_hunks_total","recent_days","chapters":[
-            {chapter_id, order, title, pending_proposals, pending_hunks, updated_at}]}
-        pending_hunks / pending_proposals 只数**还能应用**的那些：作者已经改掉了那一处
-        本身的（段落定位不上）既不算待审、也不显示 —— 它落地不了，摆给作者看只会多出
+            {chapter_id, order, title, pending_proposals, pending_hunks, updated_at}],
+         "assets":[{path, label, writes, last_at}]}
+        ⚠️ `pending_*` 这一族键名是前端契约，本轮不改名；它们现在读作
+        **未处置**：`pending_hunks` = 未处置处数，`pending_proposals` = 未处置份数，
+        `pending_hunks_total` = **全书未处置处数**。
+        三个数都只算**还退得回去**的那些（判据 `is_applicable`，读作"还能不能退回"）：
+        作者已经把现文改掉原话的那些处既退不回去、也不显示 —— 它摆给作者看只会多出
         一个他清理不了的概念。
-        排序：悬着多的在前，同样多的按章序。
+        排序：未处置多的在前，同样多的按章序。
+
+        `assets` 是**只读的一栏**（最近 `recent_days` 天内 AI 动过的非正文物件，按文件聚合，
+        最后一次改动时刻倒序）：它不进 `pending_hunks_total`，也没有任何可处置的动作 ——
+        那一格现在的意思是"等你逐处收下或退回的处数"，把不需要处置的东西加进去，
+        这个数字就变成谎话。`recent_days` 一支共用，没有第二个窗口。
+        这一栏**读不到就是空**（不报错、不拦住正文那本账）：它是提示，权威账本在上面那一支。
     """
     try:
         project_path = _require_project_path()
-
-        from datetime import datetime, timedelta, timezone
 
         from app.novel_services import chapter_utils
         from app.services.chapter.chapter_proposal import (
@@ -1053,8 +1123,7 @@ async def get_chapter_changes():
             pending_review_summary,
         )
 
-        recent_days = 7
-        cutoff = datetime.now(timezone.utc) - timedelta(days=recent_days)
+        cutoff = _recent_change_cutoff()
         counts = ChapterProposalStore(project_path).count_pending_by_chapter()
 
         chapters = []
@@ -1066,7 +1135,7 @@ async def get_chapter_changes():
                 summary = pending_review_summary(project_path, ch["chapter_no"], whole)
                 proposals = summary["proposals"]
                 hunks = summary["hunks"]
-            if not hunks and not _touched_after(ch.get("updated_at") or "", cutoff):
+            if not hunks and not is_at_or_after(ch.get("updated_at") or "", cutoff):
                 continue
             chapters.append(
                 {
@@ -1081,11 +1150,13 @@ async def get_chapter_changes():
             total += hunks
 
         chapters.sort(key=lambda c: (-c["pending_hunks"], c["order"]))
+        assets = _recent_asset_changes_column(project_path, cutoff=cutoff)
         return {
             "success": True,
             "pending_hunks_total": total,
-            "recent_days": recent_days,
+            "recent_days": RECENT_CHANGE_DAYS,
             "chapters": chapters,
+            "assets": [row.to_dict() for row in assets],
         }
 
     except HTTPException:
@@ -1095,16 +1166,28 @@ async def get_chapter_changes():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ==================== 章节改动提案（审阅模式） ====================
+# ==================== 章节改动账本处置（审阅） ====================
 ##
-## 提案是"尚未生效的改动"：AI 改已有章节时先落在这里，磁盘上的正文一个字没动。
-## 因此这三个端点是整套审阅体验的收口 —— 采纳才写盘，拒绝只是删掉一条记录。
+## ⚠️ 这一节的全部措辞在 2026-11-10 跟着语义翻过一次面，URL 路径本轮**不改名**（前端已接），
+## 但每个端点的**对外含义**如下，读代码与改界面时按这张表读：
+##
+##   GET  /chapter/proposals          这一章有哪些已生效、尚未处置的改动
+##   POST /chapter/proposals/apply    「退回」：把选中的那些处换回原文（**唯一写盘的那一个**）
+##   POST /chapter/proposals/drop-hunk「收下」：作者认可这些处，只销账，正文一个字不动
+##   POST /chapter/proposals/reject   「退回整份」：这一份账里的处全部退回原文
+##   POST /chapter/proposals/reject-all「全撤回」：这一章的全部未处置改动退回原文
+##
+## 命名债务（`apply` 指的是退回、`drop` 指的是收下、`reject` 指的是退回而不是丢弃）：
+## 这四个路径与 `Proposal*Request` 类名、`version_source="pre_accept"` 同属一笔债，
+## 还债的位置在前端把手文案与本仓端点一起改名的那一轮，登记在这里以免被当成"名字与
+## 行为不一致是有意为之"。真正危险的不一致只有一处：`apply` 与 `reject` 都会**写盘**，
+## 而 `drop-hunk`（收下）**永远不写盘也不记被拒台账** —— 这三件事的区别在下面的 docstring 里。
 
 
 class ProposalApplyRequest(BaseModel):
-    """采纳提案。hunk_ids 省略 = 全部采纳；给了就只采纳列出的那几处。
+    """退回选中的那些处。hunk_ids 省略 = 这份账里全部退回；给了就只退回列出的那几处。
 
-    按改动 id 寻址，不按"第几处"：提案会被摘短（某处被作者改掉原话、或部分采纳后
+    按改动 id 寻址，不按"第几处"：账会被摘短（某一处被作者改掉现文、或部分处置后
     只剩几处），序号一前移，作者点的那块绿和系统取到的那一处就不是同一个东西了。
     """
     chapter_id: str
@@ -1113,7 +1196,7 @@ class ProposalApplyRequest(BaseModel):
 
 
 class ProposalRejectRequest(BaseModel):
-    """拒绝提案：丢弃未生效的改动，章节保持原样。"""
+    """退回**整份**账：这份记录里的每一处都换回原文（不是只删记录）。"""
     chapter_id: str
     proposal_id: str
 
@@ -1122,7 +1205,7 @@ def _chapter_body(project_path: Path, chapter_no: int) -> str:
     """读某一章当前在磁盘上的正文（不含 H1）。
 
     口径与 GET /chapter 完全一致：审阅比的是"编辑器里那份"，
-    提案采纳后写的也是那一份。中间只要有一次 H1 的加/剥不对称，
+    退回时写的也是那一份。中间只要有一次 H1 的加/剥不对称，
     就会出现"H1 被删了"这种根本不存在的差异（见 chapter_version_manager.diff_against）。
     """
     from app.novel_services import chapter_utils
@@ -1134,27 +1217,115 @@ def _chapter_body(project_path: Path, chapter_no: int) -> str:
     return body_of(text)
 
 
+def _landing_refusal(landing) -> Optional[HTTPException]:
+    """一次退回的三态 → HTTP 码；退回成功时返回 None。
+
+    三个**会写盘**的处置端点（逐处退回 / 整份退回 / 整章「全撤回」）共用这一处翻译：
+    各自翻译一遍，迟早一份改了判据另一份没改，同一个状态就在三颗按钮上给出三种码，
+    前端没法为它画一句人话。状态本身也只有一份产地
+    （`services/chapter/proposal_landing.py::land_proposal`，§E5 契约 1 / 契约 4）。
+    """
+    from app.services.chapter.proposal_landing import (
+        STATUS_APPLIED,
+        STATUS_BACKUP_FAILED,
+        STATUS_CONFLICT,
+        STATUS_GONE,
+        STATUS_NOT_FOUND,
+        STATUS_UNREADABLE,
+    )
+
+    if landing.status == STATUS_APPLIED:
+        return None
+    if landing.status == STATUS_NOT_FOUND:
+        return HTTPException(
+            status_code=404,
+            detail=f"这份账不存在或已被处置: {landing.proposal_id}",
+        )
+    if landing.status == STATUS_CONFLICT:
+        # 409 而不是 500：这不是故障，是"这一处的现文已被作者改掉，退不回去，请重读这一章"
+        return HTTPException(status_code=409, detail={
+            "reason": "conflict",
+            "hunk_id": landing.hunk_id,
+            "anchor": landing.anchor,
+            "message": landing.message,
+        })
+    if landing.status == STATUS_GONE:
+        return HTTPException(status_code=409, detail={
+            "reason": "gone",
+            "hunk_ids": list(landing.missing_hunk_ids),
+            "message": landing.message,
+        })
+    if landing.status == STATUS_UNREADABLE:
+        return HTTPException(status_code=500, detail=landing.message)
+    if landing.status == STATUS_BACKUP_FAILED:
+        # 服务层把异常原样带上来（`landing.error`），措辞仍由 `_backup_refusal` 分档：
+        # "盘满"与"快照撞号"要给的下一步动作不一样，那两句人话属于界面不属于服务层。
+        return _backup_refusal(landing.error)
+    # 新增状态却忘了在这里翻译 ⇒ 宁可 500 也别回一句"成功"
+    return HTTPException(status_code=500, detail=f"未知的处置状态: {landing.status}")
+
+
+def _revert_and_record(project_path, store, proposal, hunk_ids: Optional[List[str]] = None):
+    """退回这份账里点中的那些处，**退回成功后**才把它们归档成"作者已退回"的记录。
+
+    顺序必须是先退回、后留痕，两个理由各要命：
+    · `land_proposal` 成功会把这份账消费掉（全退完删记录，部分退完摘短），所以要留痕的
+      那几处只能取自退回之前攥在手里的这份快照；
+    · 反过来先留痕，一旦某一处退不回去（整体一字未写），账上就多出一条"作者已退回"，
+      而正文里躺着的仍然是 AI 那一版 —— 下一轮模型读到的是一句对不上稿子的谎。
+
+    留痕为什么不能省：`rejected_review_note` 与那条 notice 是"作者退回了这一处、
+    别再把它改回去"唯一的依据。少了它，一次退回与"AI 根本没提过"在磁盘上完全同形，
+    模型下一轮重读那一章只会原地再改一遍，作者原地再退一次（R3）。
+    """
+    from app.services.chapter.chapter_proposal import Proposal
+    from app.services.chapter.proposal_landing import land_proposal
+
+    landing = land_proposal(project_path, proposal.chapter_no, proposal.id, hunk_ids)
+    if landing.ok:
+        wanted = set(hunk_ids) if hunk_ids else None
+        reverted = [h for h in proposal.hunks if wanted is None or h.id in wanted]
+        store.record_rejection(
+            Proposal(
+                id=proposal.id,
+                chapter_no=proposal.chapter_no,
+                hunks=tuple(reverted),
+                source_tool=proposal.source_tool,
+                created_at=proposal.created_at,
+                session_id=proposal.session_id,
+                turn_seq=proposal.turn_seq,
+            ),
+            reason="all" if wanted is None else "+".join(h.id for h in reverted),
+        )
+    return landing
+
+
 @router.get("/chapter/proposals")
 async def get_chapter_proposals(chapter_id: str):
     """
-    某章当前有哪些待审改动，以及它们在**当前正文**上各自会长成什么样。
+    某章当前有哪些**已生效、尚未处置**的 AI 改动，以及它们在**当前正文**上各自长什么样。
 
-    每次读都对着磁盘现算：提案产生之后用户可能自己又改过（编辑器 3 秒防抖自动保存），
-    缓存一份视图就会让人基于过期的差异点同意。
+    每次读都对着磁盘现算：改动落盘之后作者可能自己又改过（编辑器 3 秒防抖自动保存），
+    缓存一份视图就会让人基于过期的差异点「收下」或「退回」。
 
-    这个端点同时是废改动的回收点：在**当前正文**上已经定位不上的那几处在这里被摘掉，
-    不再返回（一处不剩的提案随之删除）。判据是 hunk_is_applicable，与 apply 用的是同一
-    套段落定位 —— 被摘掉的那一处必然是 apply 也会 409 的那一处，不存在"还能用却被删了"。
-    摘的是记录，作者手上的正文一个字不动。
+    这个端点同时是**退不回去的账**的回收点：在**当前正文**上已经定位不上的那几处在这里
+    被摘掉，不再返回（一处不剩的记录随之删除）。判据是 hunk_is_applicable，与退回用的是
+    同一套段落定位 —— 被摘掉的那一处必然是点退回也会 409 的那一处，不存在"还能退却被删了"。
+    摘的是账，作者手上的正文一个字不动（改动本来就在那里，它只是不再要求作者处置）。
 
     Args:
         chapter_id: 规范章节标识（chapter_00035）
 
     Returns:
         {"success","chapter_id","proposals":[{
-            id, source_tool, created_at, hunks:[{index,kind,old,new,added,removed,anchor}]}]}
-        返回里的每一处改动都是可以直接采纳的：落不了地的已经被摘走，所以这里没有
-        conflict 这种"看得见点不动"的状态，前端也不必为它多画一条解释。
+            id, source_tool, created_at, hunks:[proposal_view…]}]}
+        `hunks` 的每一项由 `proposal_view` 给出：`{id, kind, landed, original, anchor,
+        added, removed}`。`landed` = **此刻正文里就是这几个字**，`original` = 点退回了会变回
+        的文字；`kind` 按"AI 干了什么"命名（insert=AI 新增了这段 / delete=AI 删掉了那段 /
+        replace=改写）。这里**没有** `old` / `new` 两个键 —— 存储层那一对是退回方向，
+        按字面读必然读反（见 chapter_proposal.proposal_view）。
+        返回里的每一处都是可以直接退回的：退不回去的已经被摘走，所以这里没有 conflict
+        这种"看得见点不动"的状态，前端也不必为它多画一条解释。
     """
     try:
         project_path = _require_project_path()
@@ -1169,12 +1340,12 @@ async def get_chapter_proposals(chapter_id: str):
         store = ChapterProposalStore(project_path)
         dropped, pruned = store.prune_unapplicable(chapter_no, current_body)
         if dropped or pruned:
-            # 落不了地 = 作者已经改掉了那一处的原话 = apply 必然 409 = 他永远处理不掉它。
-            # 留着还占 MAX_PENDING_PER_CHAPTER 的额度，攒够就把整章审阅顶死。
+            # 退不回去 = 作者已经改掉了那一处的现文 = 点退回必然 409 = 他永远处理不掉它。
+            # 留着还占着读侧计数，作者对着一个反复点击、永远没反应的工具条只会以为界面坏了。
             # 回收是系统的活，不该做成按钮让作者去清理自己看不见的东西。
             logger.info(
-                f"🧹 第{chapter_no}章回收 {pruned} 处已失效改动"
-                f"（{dropped} 份提案随之清空）"
+                f"🧹 第{chapter_no}章回收 {pruned} 处已退不回去的改动"
+                f"（{dropped} 份账随之清空）"
             )
         proposals = [
             {
@@ -1194,88 +1365,80 @@ async def get_chapter_proposals(chapter_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"获取待审提案失败: {e}", exc_info=True)
+        logger.error(f"获取本章未处置改动失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/chapter/proposals/apply")
 async def post_chapter_proposal_apply(request: ProposalApplyRequest):
     """
-    采纳提案中选定的改动 —— 这一刻才真正写盘。
+    「退回」——把这份账里选中的那些处**换回原文**。这一刻才真正写盘。
+
+    ⚠️ 路径叫 `apply`，做的是退回：那是旧语义（"采纳 = 把提案应用进正文"）留下的名字。
+    URL 与函数名本轮不改（前端已接），这笔命名债务登记在本节开头的对照表里。
 
     **实现只有一处**：判据与写盘全在 `services/chapter/proposal_landing.py::land_proposal`，
-    这个端点只做"三态 → HTTP 码"的翻译。工具 `land_pending_proposals`（§E5 第二半）
-    调的是同一个服务函数 —— 两份采纳实现迟早一份改了冲突判据另一份没改，
-    后果是同一个提案点按钮成功、走对话半写（§E5 契约 1 / T5 封条）。
+    这个端点只做"三态 → HTTP 码"的翻译。另两个会写盘的端点（`reject` 整份 /
+    `reject-all` 整章）调的是同一个服务函数 —— 两份退回实现迟早一份改了冲突判据另一份没改，
+    后果是同一个动作点按钮成功、走另一条路半退（§E5 契约 1 / T5 封条）。
 
     事务性：选中的任何一处定位不上就整体不写并回 409，绝不写半成品。
-    这不是保守，是唯一的正确选择 —— 半份改动既不通顺，也没法靠再点一次撤销。
+    这不是保守，是唯一的正确选择 —— 半份退回（一段回到原文、隔壁留着 AI 那版）
+    既不通顺，也没法靠再点一次撤销。
 
-    只采纳了一部分时，**未被采纳的那些仍留在同一份提案上待审**：内联审阅里
-    每处改动各有一对 ✓/✕，用户点了其中一处不该顺手作废其余几处。
+    只退回了一部分时，**未被退回的那些仍留在同一份账上等待处置**：内联审阅里
+    每处改动各有「收下 / 退回」一对，用户点了其中一处不该顺手作废其余几处。
 
     走 ChapterStore.save_content 而不是自己写文件：备份、原子替换、标题保留、
     派生工件记账这些规矩全在那一处，绕开它就会有一份第二套写盘路径。
+
+    版本快照的 `version_source` 仍写 `pre_accept`（名字是债务，含义是"**退回前**那一版"，
+    也就是 AI 改成的那一版还躺在盘上的那一刻 —— 它是唯一能撤销这次退回的东西）。
 
     Args:
         request: chapter_id / proposal_id / hunk_ids（省略 = 全部）
 
     Returns:
         {"success","word_count","applied","remaining","message"}
-        applied = 本次写入的处数；remaining = 该章**剩余待审提案份数**
-        （部分采纳后这份提案仍在，所以它会大于 0）
-        提案不存在 → 404；那一处的原话已被作者改掉 → 409 reason=conflict；
-        请求里的 id 已不在提案上（被摘走或已采纳过）→ 409 reason=gone。
+        applied = 本次退回原文的处数；remaining = 该章**剩余未处置的账的份数**
+        （部分退回后这份账仍在，所以它会大于 0）
+        `applied` / `remaining` 这两个键名是前端契约，本轮不改。
+        账目不在了 → 404；那一处的现文已被作者改掉 → 409 reason=conflict；
+        请求里的 id 已不在这份账上（已退回/已收下/已被摘走）→ 409 reason=gone。
         两种 409 都一字未写，前端重拉一次列表即可。
-        采纳前那一版没能存进版本库 → 409 reason=version_backup_failed：
-        一字未写、**提案也没被消费**，作者腾出磁盘后可以原样再采纳一次。
-    """
-    from app.services.chapter.proposal_landing import (
-        STATUS_APPLIED,
-        STATUS_BACKUP_FAILED,
-        STATUS_CONFLICT,
-        STATUS_GONE,
-        STATUS_NOT_FOUND,
-        STATUS_UNREADABLE,
-        land_proposal,
-    )
+        退回前那一版没能存进版本库 → 409 reason=version_backup_failed：
+        一字未写、**账目也没被消费**，作者腾出磁盘后可以原样再退回一次。
 
+    退成功的那几处会归档成一条 `rej_` 记录并 broadcast 一条 notice —— 那是读侧注解
+    "作者已退回这一处、别再把它改回去"唯一的依据（见 `_revert_and_record`）。
+    """
     try:
         project_path = _require_project_path()
         chapter_no = _require_chapter_no(project_path, request.chapter_id)
 
-        landing = land_proposal(
-            project_path, chapter_no, request.proposal_id, request.hunk_ids
+        from app.services.chapter.chapter_proposal import (
+            ChapterProposalStore,
+            note_rejection,
         )
 
-        if landing.status == STATUS_NOT_FOUND:
+        store = ChapterProposalStore(project_path)
+        # 退回之前先攥住这份快照：land 成功会把它消费掉，而留痕要记的正是被退掉的那几处
+        proposal = store.get(chapter_no, request.proposal_id)
+        if proposal is None:
             raise HTTPException(
                 status_code=404,
-                detail=f"提案不存在或已被处理: {request.proposal_id}",
+                detail=f"这份账不存在或已被处置: {request.proposal_id}",
             )
-        if landing.status == STATUS_CONFLICT:
-            # 409 而不是 500：这不是故障，是"这一处的原文已被作者改掉，请重新审阅"
-            raise HTTPException(status_code=409, detail={
-                "reason": "conflict",
-                "hunk_id": landing.hunk_id,
-                "anchor": landing.anchor,
-                "message": landing.message,
-            })
-        if landing.status == STATUS_GONE:
-            raise HTTPException(status_code=409, detail={
-                "reason": "gone",
-                "hunk_ids": list(landing.missing_hunk_ids),
-                "message": landing.message,
-            })
-        if landing.status == STATUS_UNREADABLE:
-            raise HTTPException(status_code=500, detail=landing.message)
-        if landing.status == STATUS_BACKUP_FAILED:
-            # 服务层把异常原样带上来（`landing.error`），措辞仍由 `_backup_refusal` 分档：
-            # "盘满"与"快照撞号"要给的下一步动作不一样，那两句人话属于界面不属于服务层。
-            raise _backup_refusal(landing.error)
-        if landing.status != STATUS_APPLIED:
-            # 新增状态却忘了在这里翻译 ⇒ 宁可 500 也别回一句"成功"
-            raise HTTPException(status_code=500, detail=f"未知的落地状态: {landing.status}")
+
+        landing = _revert_and_record(
+            project_path, store, proposal, request.hunk_ids
+        )
+        refusal = _landing_refusal(landing)
+        if refusal is not None:
+            raise refusal
+
+        if landing.applied:
+            note_rejection(project_path, chapter_no, landing.applied)
 
         return {
             "success": True,
@@ -1288,16 +1451,19 @@ async def post_chapter_proposal_apply(request: ProposalApplyRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"采纳提案失败: {e}", exc_info=True)
+        logger.error(f"退回改动失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
 def _pick_hunks(proposal, hunk_ids: Optional[List[str]]):
-    """按 id 取要采纳的那些改动，保持文档顺序（顺序错乱会让锚点互相打架）。
+    """按 id 取要点中的那些改动，保持文档顺序（顺序错乱会让锚点互相打架）。
 
-    省略 = 全部。请求里出现提案上没有的 id 就整体作罢、回 409：那说明客户端拿着的
-    是一份过期列表（这一处已被摘走或已采纳过），此时"把剩下的几处写进去"等于替作者
-    猜他要干什么 —— 而采纳这个动作的后果是改写他的稿子。
+    省略 = 全部。请求里出现账上没有的 id 就整体作罢、回 409：那说明客户端拿着的
+    是一份过期列表（这一处已被作者退回、收下，或已被摘走），此时"对剩下的几处动手"
+    等于替作者猜他要干什么 —— 而这些动作的后果是改写他的稿子。
+
+    这里只做**校验**（把不在账上的 id 换成一个 409），不写盘：「收下」那条路要的就是
+    "确认这一处还在账上，然后把它从账上摘掉"。
     """
     if not hunk_ids:
         return list(proposal.hunks)
@@ -1309,7 +1475,7 @@ def _pick_hunks(proposal, hunk_ids: Optional[List[str]]):
             detail={
                 "reason": "gone",
                 "hunk_ids": missing,
-                "message": "这几处改动已经不在这份提案里了（可能被作者改掉了原文，或已采纳过）。"
+                "message": "这几处改动已经不在这份账上了（可能已被作者退回、收下，或被摘走）。"
                            "请重新审阅。",
             },
         )
@@ -1318,7 +1484,8 @@ def _pick_hunks(proposal, hunk_ids: Optional[List[str]]):
 
 
 class ProposalDropHunkRequest(BaseModel):
-    """放弃提案中的某一处改动（其余各处保持待审）。按改动 id 寻址，理由同采纳。"""
+    """「收下」账目中的某一处改动（其余各处照旧挂在同一份账上等待处置）。
+    按改动 id 寻址，理由同退回。"""
     chapter_id: str
     proposal_id: str
     hunk_id: str
@@ -1327,16 +1494,82 @@ class ProposalDropHunkRequest(BaseModel):
 @router.post("/chapter/proposals/drop-hunk")
 async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
     """
-    拒绝提案里的**一处**改动 —— 内联审阅里每处改动自己的 ✕ 走这里。
+    「收下」账里的**一处**改动 —— 内联审阅里每处改动自己的「收下」把手走这里。
 
-    与"部分采纳"是两件事：采纳会把选中的写进正文，这里只把这一处从提案上摘掉，
-    正文一个字都不动。所以它不需要走 ChapterStore，也就没有冲突可言。
+    ⚠️ 命名债务：路径与函数名都还叫 drop-hunk（旧语义里那一下点的是"放弃这一处"），
+    而它现在做的是**收下**：作者认可 AI 改成的这几个字，把它们留在稿子里。
 
-    id 不在提案上 → 409（与采纳同一口径）：这一处本来就已经不在了，但客户端的界面
-    还是旧的，让前端借这个码重拉一次，把那块绿字从作者眼前收掉。
+    这个端点**绝不写盘**：正文里此刻就是作者要留下的那一版，没有任何东西要写。
+    它只销账 —— 把这一处从那份未处置的记录里摘掉，摘到一处不剩就连记录一起删。
+
+    也**绝不记被拒台账**（不调 `store.reject`，也不调 `note_rejection`）：`rej_` 记录与那条
+    notice 讲的都是"作者不要这一处"。收下是作者的**反面**表态，把它记成被拒会让模型
+    下一轮读到"这处作者不要"，于是它主动去把作者刚收下的文字再改一遍 —— 方向完全相反，
+    而这一次动手的是它。所以这里只走 `replace_hunks` / `delete` 这一对纯账目操作。
+
+    id 不在账上 → 409（与退回同一口径）：这一处本来就已经不在了，但客户端的界面
+    还是旧的，让前端借这个码重拉一次，把那块高亮从作者眼前收掉。
 
     Returns:
-        {"success","remaining"}；提案已因此清空时 remaining 反映章节剩余提案数。
+        {"success","remaining"}；这份账因此清空时 remaining 反映该章剩余未处置的份数。
+    """
+    try:
+        project_path = _require_project_path()
+        chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        from app.services.chapter.chapter_proposal import ChapterProposalStore
+
+        store = ChapterProposalStore(project_path)
+        proposal = store.get(chapter_no, request.proposal_id)
+        if proposal is None:
+            raise HTTPException(
+                status_code=404, detail=f"这份账不存在或已被处置: {request.proposal_id}",
+            )
+        _pick_hunks(proposal, [request.hunk_id])  # 不在账上 → 409 gone
+
+        # 内容完全相同的两处共享一个 id（见 `Hunk.id`），点一次「收下」就是两处一起收下，
+        # 所以这里按 id 筛"其余各处"，而不是按序号切掉一个。
+        kept = [h for h in proposal.hunks if h.id != request.hunk_id]
+        # 一处不剩时 `replace_hunks` 会把这份记录连文件一起删掉（返回 None）
+        store.replace_hunks(proposal, kept)
+        remaining = len(store.list_pending(chapter_no))
+
+        logger.info(
+            f"👍 已收下 {len(proposal.hunks) - len(kept)} 处改动（正文一字未动）: "
+            f"第{chapter_no}章 {request.proposal_id}[{request.hunk_id}]，"
+            f"该章还剩 {remaining} 份未处置"
+        )
+        return {"success": True, "remaining": remaining}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"收下改动失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/chapter/proposals/reject")
+async def post_chapter_proposal_reject(request: ProposalRejectRequest):
+    """
+    退回**一整份**账 —— 这份记录里的每一处都换回原文，并**留下一次退回的痕迹**。
+
+    ⚠️ 命名债务：路径里的 `reject` 在旧语义里是"丢弃一条从未生效的记录"（章节从没被
+    动过，所以那时没有"恢复"要做）。新语义下这些改动**早就写进正文了**，"这一份我不要"
+    只能靠把它们逐处退回原文来兑现 —— 只删记录等于按钮白点，而界面会写着"已拒绝"，
+    稿子里却仍然满是作者刚说不要的那版文字。
+
+    实现就是逐处走 `land_proposal`（与「退回那一处」同一个实现：冲突判据、版本归属、
+    事务性一处都不另写）。整份里任何一处退不回去 → 409，**这份账一字不写**，
+    既不会写出半份退回，也就不会留下半条"已退回"的台账。
+
+    留痕与 notice 照旧要有（`_revert_and_record`）：一次退回与"AI 根本没提过"在磁盘上
+    同形（都是原文），不回告的话模型下一轮只会原地再改一遍，作者原地再退一次（R3）。
+
+    Returns:
+        {"success","remaining","rejected","message"}；账目不存在 → 404。
+        rejected = 这次退回了几处（与前端显示的处数同源，不另算一遍），
+        remaining = 该章剩余未处置的份数（这份已退完，剩下的都是别的账）。
+        某一处退不回去 → 409 reason=conflict（一字未写，账也原样留着）。
     """
     try:
         project_path = _require_project_path()
@@ -1351,41 +1584,66 @@ async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
         proposal = store.get(chapter_no, request.proposal_id)
         if proposal is None:
             raise HTTPException(
-                status_code=404, detail=f"提案不存在或已被处理: {request.proposal_id}",
+                status_code=404,
+                detail=f"这份账不存在或已被处置: {request.proposal_id}",
             )
-        _pick_hunks(proposal, [request.hunk_id])  # 不在提案上 → 409 gone
 
-        # 走 store.reject 而不是自己 replace_hunks：单处拒绝同样**必须留下被拒记录**，
-        # 那是读侧注解唯一的依据。漏掉它，这一处就成了"没提过"，下一轮原样再来一遍。
-        dropped, remaining = store.reject(chapter_no, request.proposal_id, [request.hunk_id])
-        note_rejection(project_path, chapter_no, dropped)
+        landing = _revert_and_record(project_path, store, proposal)
+        refusal = _landing_refusal(landing)
+        if refusal is not None:
+            raise refusal
+
+        if landing.applied:
+            note_rejection(project_path, chapter_no, landing.applied)
 
         logger.info(
-            f"🗑️ 已放弃一处改动: 第{chapter_no}章 {request.proposal_id}"
-            f"[{request.hunk_id}]，剩余待审 {remaining}"
+            f"↩️ 整份改动已退回原文: 第{chapter_no}章 {request.proposal_id}"
+            f"（{landing.applied} 处已记为退回），该章还剩 {landing.remaining} 份未处置"
         )
-        return {"success": True, "remaining": remaining}
+        return {
+            "success": True,
+            "remaining": landing.remaining,
+            "rejected": landing.applied,
+            "message": landing.message,
+        }
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"放弃单处改动失败: {e}", exc_info=True)
+        logger.error(f"退回整份改动失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/chapter/proposals/reject")
-async def post_chapter_proposal_reject(request: ProposalRejectRequest):
-    """
-    拒绝提案 —— 摘掉这条待审记录，并**留下一次被拒的痕迹**。
+class ChapterScopeRequest(BaseModel):
+    """只按章寻址的批量动作（目前没有别的字段）。"""
+    chapter_id: str
 
-    章节从来没有任何时刻被改动过，所以这里没有"恢复"要做什么：回退不是一个反向操作，
-    而是"那次操作根本没发生"。但"没发生"不等于"没说过" —— 模型说过什么、作者怎么答的，
-    必须留得下来，否则下一轮它重读这一章，看到的只是磁盘原文，与"我根本没提过"
-    完全不可区分，于是原地重提（作者再拒一次）。这条链就是 R3。
+
+@router.post("/chapter/proposals/reject-all")
+async def post_chapter_proposals_reject_all(request: ChapterScopeRequest):
+    """「全撤回」：把某一章**当前挂着的全部未处置改动**退回原文（编辑器顶栏那颗按钮）。
+
+    ⚠️ 命名债务同 `reject`：这个动作必须**真的把稿子退回去**。旧语义里它是"清掉这一章
+    的全部待审记录"（记录本来就压在盘外，删了就是"从未发生"）；今天改动已经生效，
+    只删记录的话作者按了「全撤回」，稿子里仍然满是 AI 那一版 —— 而界面上写着"已全部撤回"。
+
+    逐份走 `_revert_and_record`（= `land_proposal` 那一份实现），而不是自己再写一遍写盘循环：
+    一处 / 一份 / 一章三种射程共用同一段收尾，各写一遍迟早各说一套。
+
+    为什么不复用整份 reject 让前端循环：notice 是**按章**发的，前端逐份调就会把一句
+    "这一章作者全退了" 发成 N 条几乎一样的通知，正好灌满下一轮的注入额度。
+    留痕、计数、回告三件事因此必须收在这一个入口里。
+
+    事务性的边界要说清：**章级整批不是一个大事务**。每一份账各自原子（某一处退不回去
+    → 那一份一字不写、账也原样留着），其余各份照退。理由是把整章包成一个大事务会让
+    "有一处退不回去"变成"这一章一处都退不掉"，而作者按的是「全撤回」。
+    退不干净的那些**必须如实报出来**（`blocked` / `remaining`），界面不许只说"已撤回"。
 
     Returns:
-        {"success","remaining","rejected"}；提案不存在 → 404。
-        rejected = 这次记下几处被拒（与前端显示的处数同源，不另算一遍）。
+        {"success","rejected","proposals","blocked","remaining","message"}
+        rejected = 退回几处，proposals = 退干净几份账，blocked = 几份退不回去
+        （它们的账仍挂在未处置里，等作者重读这一章再处理），remaining = 该章剩余份数。
+        一章本来没有未处置项时 rejected / proposals 都是 0，这不是错误（按钮本来也不该那时出现）。
     """
     try:
         project_path = _require_project_path()
@@ -1397,67 +1655,50 @@ async def post_chapter_proposal_reject(request: ProposalRejectRequest):
         )
 
         store = ChapterProposalStore(project_path)
-        rejected, remaining = store.reject(chapter_no, request.proposal_id)
-        if not rejected:
-            raise HTTPException(
-                status_code=404,
-                detail=f"提案不存在或已被处理: {request.proposal_id}",
+        proposals = store.list_pending(chapter_no)
+
+        reverted = cleared = blocked = 0
+        for proposal in proposals:
+            landing = _revert_and_record(project_path, store, proposal)
+            if landing.ok:
+                reverted += landing.applied
+                cleared += 1
+            else:
+                # 这一份一字未写、账也还在（`_revert_and_record` 失败时不留痕）
+                blocked += 1
+
+        if reverted:
+            note_rejection(project_path, chapter_no, reverted)
+        remaining = len(store.list_pending(chapter_no))
+
+        if not proposals:
+            message = "这一章没有未处置的改动，正文一个字没动。"
+        elif blocked:
+            message = (
+                f"已把 {reverted} 处改动退回原文（{cleared} 份账）；"
+                f"另有 {blocked} 份退不回去：那些地方的现文在 AI 落盘之后又被改动过，"
+                f"它们的账仍挂着（该章还剩 {remaining} 份）。请重读这一章后再处理。"
             )
-        note_rejection(project_path, chapter_no, rejected)
+        else:
+            message = f"已把 {reverted} 处改动退回原文（{cleared} 份账）。"
 
         logger.info(
-            f"🗑️ 提案已拒绝: 第{chapter_no}章 {request.proposal_id}"
-            f"（{rejected} 处已记为被拒），剩余待审 {remaining}"
+            f"↩️ 本章未处置改动已退回: 第{chapter_no}章"
+            f"（{cleared} 份 / {reverted} 处已退回原文，{blocked} 份退不回去）"
         )
-        return {"success": True, "remaining": remaining, "rejected": rejected}
+        return {
+            "success": True,
+            "rejected": reverted,
+            "proposals": cleared,
+            "blocked": blocked,
+            "remaining": remaining,
+            "message": message,
+        }
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"拒绝提案失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-class ChapterScopeRequest(BaseModel):
-    """只按章寻址的批量动作（目前没有别的字段）。"""
-    chapter_id: str
-
-
-@router.post("/chapter/proposals/reject-all")
-async def post_chapter_proposals_reject_all(request: ChapterScopeRequest):
-    """拒掉某一章**当前挂着的全部**待审提案（正文里那块「全撤回」按钮）。
-
-    为什么不复用整份 reject 让前端循环：notice 是按章发的，前端逐份调就会把一句
-    "这一章作者全不要了" 发成 N 条几乎一样的通知，正好灌满下一轮的注入额度。
-    留痕、计数、回告三件事因此必须收在这一个入口里（一处 / 一份 / 一章三种射程
-    共用同一段收尾，各写一遍迟早各说一套）。
-
-    Returns:
-        {"success","rejected","proposals"}；rejected = 记下几处，proposals = 清掉几份。
-        一章本来没有待审项时两个数都是 0，这不是错误（按钮本来也不该在那时出现）。
-    """
-    try:
-        project_path = _require_project_path()
-        chapter_no = _require_chapter_no(project_path, request.chapter_id)
-
-        from app.services.chapter.chapter_proposal import (
-            ChapterProposalStore,
-            note_rejection,
-        )
-
-        rejected, proposals = ChapterProposalStore(project_path).reject_all(chapter_no)
-        note_rejection(project_path, chapter_no, rejected)
-
-        logger.info(
-            f"🗑️ 本章提案已全部拒绝: 第{chapter_no}章"
-            f"（{proposals} 份 / {rejected} 处已记为被拒）"
-        )
-        return {"success": True, "rejected": rejected, "proposals": proposals}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"批量拒绝本章提案失败: {e}", exc_info=True)
+        logger.error(f"整章退回改动失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1769,6 +2010,11 @@ class SaveChapterRequest(BaseModel):
     chapter_id: str
     content: str
     force_version: bool = False  # 🔥 ⌘S 手动保存时强制创建版本
+    #: 客户端这份正文**所依据的磁盘那一版**的指纹（`GET /chapter` 交出去的 `content_hash`）。
+    #: 带了它，磁盘已经不是那一版时就**拒绝覆盖**（409 external_modification）——
+    #: 这是"AI 改了正文而屏幕没追平"之后唯一能挡住静默互相覆盖的东西。
+    #: 省略 = 不做基线校验（非编辑器发起的写入，如导入、批量修复）。
+    base_hash: Optional[str] = None
 
 
 class RenameChapterRequest(BaseModel):
@@ -1798,6 +2044,15 @@ async def save_chapter_content(request: SaveChapterRequest):
         project_path = _require_project_path()
 
         chapter_no = _require_chapter_no(project_path, request.chapter_id)
+
+        # 🔥 基线校验：**先验后写**。客户端交出它所依据的那一版指纹，盘上已经不是那一版
+        # 就说明中间有人（AI、另一个窗口、外部编辑器）改过这一章，这次保存是一次覆盖。
+        # 默认拒 —— 一次误覆盖吃掉的是作者看不见的整段文字；而"我确实要用这份覆盖"
+        # 由作者在那条提示里明说一次（前端把基线清空再发），代价是一次点击。
+        if request.base_hash:
+            if _body_fingerprint(_chapter_body(project_path, chapter_no)) != request.base_hash:
+                raise _stale_base_refusal(request.chapter_id)
+
         entry = _store(project_path).save_content(
             chapter_no, request.content, force_version=bool(request.force_version)
         )
@@ -1815,9 +2070,13 @@ async def save_chapter_content(request: SaveChapterRequest):
             logger.warning(f"⚠️ 索引刷新调度失败（不影响保存）: {entry.chapter_id} ({e})")
 
         logger.info(f"✅ 章节已保存: {entry.chapter_id}, 字数: {entry.word_count}")
+        # 把**写完之后**盘上那一版的指纹回给客户端，让它把基线推进一格。
+        # 读回磁盘而不是就地算 `content` 的哈希：`save_content` 会重建 H1、规范化分隔，
+        # 客户端下一轮要拿它和盘上比对 —— 基线必须来自磁盘，不能来自我们的推测。
         return {
             "success": True,
             "word_count": entry.word_count,
+            "content_hash": _body_fingerprint(_chapter_body(project_path, chapter_no)),
             "message": "章节已保存"
         }
 

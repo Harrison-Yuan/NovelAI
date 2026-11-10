@@ -456,28 +456,41 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 - HTTP（四个"拒绝"入口，**全部**走 `store.reject*` + `note_rejection`，不各写一份收尾）：
   `POST /chapter/proposals/drop-hunk`（一处）· `/reject`（一份）· `/reject-all`（整章）·
   `POST /chapters/proposals/discard-task`（按任务；界面暂无入口，见 `creation-scenarios.md` §附 c4）
-- **落地（采纳）只有 `land_proposal` 一处实现**（`app/services/chapter/proposal_landing.py`，
-  `docs/harness-alignment.md` §E5 契约 1），两个调用方共享它：
-  · `POST /chapter/proposals/apply` —— 作者在**那一章编辑器顶部**点「全保留」或逐处 ✓，
-    请求体带 `proposal_id` / 可选 `hunk_ids`；端点只做"六态 `Landing.status` → HTTP 码"的翻译。
-  · `land_pending_proposals` 工具 —— 作者发消息时勾那枚「同时保留本章 N 处待审改动」，
-    `POST /chat` 请求体因此多一个布尔 `approve_land_pending`（**默认关闭**，前端一次一投：
-    投递完立刻归零，下一条消息必须重新勾）。它**不接受任何参数**，落地范围只认
-    `user/message` 上那份授权快照（见 §六）。
-  ⚠️ 这条记录在此是因为**存储格式变了**（`user/message` 多一个可选 metadata 键、`/chat` 多一个请求字段），
-  而盘上仍只有 `prop_*.json` / `rej_*.json` 两类文件 —— 没有为授权新开任何存储（契约 7）。
-- 形状是同一个 `Proposal`；被拒记录多一个 `rejected_at`，**只在有值时写键**。
-  谁在哪一档由**文件名**决定，不由字段决定 —— 待审侧的读取器根本不认这个键。
-- 它不是派生数据，**删不得也重算不出**：hunks 里是 AI 已经写好但从未落盘的正文。
+- **退回原文只有 `land_proposal` 一处实现**（`app/services/chapter/proposal_landing.py`，
+  `docs/harness-alignment.md` §E5 契约 1），三个**会写盘**的处置入口共享它：
+  · `POST /chapter/proposals/apply` —— 作者点逐处「退回这处改动」，请求体带
+    `proposal_id` / 可选 `hunk_ids`；端点只做"六态 `Landing.status` → HTTP 码"的翻译。
+  · `POST /chapter/proposals/reject`（一份）· `/reject-all`（整章「全部退回」）。
+  ⚠️ **名字与含义在 2026-11-10 翻过一次面**（`chapter_proposal.py` 模块头）：
+  存的 hunk 是**退回方向**，所以 `land_proposal` 里那行 `apply_hunks` 写的就是原文。
+  `apply` 读作"退回"、`drop-hunk` 读作"收下"、`Landing.applied` 读作"退回了几处"，
+  URL 与键名本轮一律未改（登记为命名债务）。
+- 「**收下**」走 `POST /chapter/proposals/drop-hunk`：作者认可 AI 改成的那几个字，
+  **只销账、不写盘、也不记被拒台账**。最后那半句是翻面时才补上的：旧实现里 drop 顺手
+  `record_rejection`，而收下是作者**反面**的表态，记成被拒会让模型下一轮读到
+  "这处作者不要"，于是它主动去把作者刚收下的文字再改一遍。
+- ~~`land_pending_proposals` 工具 + `approve_land_pending` 请求字段 + `pending_approval.py`
+  那枚一次性授权凭据~~ **整块删除**（v1.25）：改动既已落盘，就没有"未落地的改动"需要授权去
+  落地；而"勾一下就把 N 处写进正文"反而是一条作者没看过逐处 diff 的静默改写入口。
+  ⚠️ 更要紧的是它在新语义下**会反向生效** —— `land_proposal` 现在写的是原文。
+- 形状是同一个 `Proposal`；被退回记录多一个 `rejected_at`，**只在有值时写键**。
+  谁在哪一档由**文件名**决定，不由字段决定 —— 待处置侧的读取器根本不认这个键。
+- 它不是派生数据，**删不得也重算不出**：hunks 里是"AI 改成了什么"与"退回去会变回什么"，
+  两份内容只有这里存着（磁盘上只有前者，版本库里只有后者的整章形态）。
+- **不设条数上限**（v1.25 拆掉的旧硬限 20）：一条账 = 作者一次否决权，超限丢弃等于
+  造出"AI 改了正文而作者无从否决"的洞。条数量级是"AI 落盘次数 × 章"，折叠归界面管。
 - `reject()` 与 `delete()` 是两件不同的事：前者"作者看过并说了不要"（必须留痕），
-  后者"这条请求不存在了"（失效回收用）。少了留痕，拒绝与从未提交过在盘上完全同形。
-- **拒绝台账是提示，不是审计日志**：每章只留最近 `MAX_REJECTED_PER_CHAPTER` 条，
-  且按"这一处还落不落得了地"**自动过期**，不设 TTL —— 判据与 apply 同源（§6.4）。
+  后者"这条账不存在了"（收下、或回收用）。少了留痕，退回与从未发生过在盘上完全同形。
+- **退回台账是提示，不是审计日志**：每章只留最近 `MAX_REJECTED_PER_CHAPTER` 条，
+  且**自动过期**、不设 TTL。⚠️ 过期判据随翻面对调过：旧的那条是"被拒改动的原话还在正文里
+  才算账"，而新语义下作者刚退回那一刻正文已经换回原文，沿用旧判据恰好会在最该提醒的时候
+  闭嘴 ⇒ 现在的产地是 `reverted_change_is_live`（AI 那一版已不在正文里、且原文回来了，才算账）。
 - **删章时由 `ChapterStore.delete` 连带清掉整个章目录**（`purge_chapter`）。
   幽灵计数的正解在写入侧，不在读侧：给计数加"这一章还在不在"的过滤，
-  会让临时读不到的章的待审计数凭空消失（作者的改动看不见 = 更坏的故障）。
-- 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（有意：那是请求不是内容），
-  而 `search_chapters` 零命中时会补一句"待审队列覆盖不到"（`unmerged_review_note`）。
+  会让临时读不到的章的未处置计数凭空消失（作者的改动看不见 = 更坏的故障）。
+- 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（有意：那是账本不是内容）。
+  ~~旧 `unmerged_review_note` 会在检索零命中时补一句"待审队列覆盖不到"~~ —— 那句话随翻面
+  **删除**：改动已经在正文里，检索天然覆盖得到，留着只会让模型凭空怀疑一次干净的否定结论。
 
 ## 十、能力包配置（E3）
 

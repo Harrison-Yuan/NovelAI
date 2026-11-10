@@ -1,13 +1,17 @@
 /**
- * 采纳态在界面上的两枚零件：列表行那一枚、详情头部那一枚
+ * 作者在界面上对一条条目定夺的几枚零件：采纳态那一族、待采纳改法那一族（v1.28）
  *
  * 判断与措辞一律走 `lib/entryAdoption`（本仓立场：组件里重述一遍就有两套字，
  * 加一档说法时迟早有一处漏）。这里只放形状：谁在什么条件下出现、点了之后做什么。
  *
- * 两枚零件共用同一个写侧动作 `bibleAdoptionApi.set`：一次一条，成功后把**回执**写回
- * 本地那一格（不重拉整张列表——改的就是眼前这一条的一个字段）。失败不写：
- * `client.ts` 的拦截器已经按状态码 toast 过后端原文（陈旧副本 409 那句是"先刷新"），
- * 本地状态跟着后端走才不会出现在作者屏幕上自己批了自己的条目。
+ * 两族零件共用同一条纪律：
+ * · 写侧动作各走各的端点（`bibleAdoptionApi.set` / `resolveProposal`），一次一条；
+ * · 成功后把**回执**写回本地那一条（不重拉整张列表——改的就是眼前这一格）。
+ *   失败不写：`client.ts` 的拦截器已经按状态码 toast 过后端原文（陈旧副本 409 那句是
+ *   "先刷新"，改法那扇门的 409 是"现在没有待采纳的改法"），本地状态跟着后端走才不会出现
+ *   作者屏幕上自己批了自己的条目、或按掉一枚其实早已失效的按钮。
+ * · 名字不许混：「采纳 / 退回待批」翻采纳态，「采纳这一改法 / 丢弃这一改法」翻条目内容。
+ *   两枚按钮共用「采纳」两个字，作者就分不清自己批的是哪一样（作者定名「不要有歧义」）。
  */
 
 import { useState } from 'react'
@@ -16,6 +20,8 @@ import { Button } from '@/components/ui/button'
 import { toast } from '@/stores/toast.store'
 import { bibleAdoptionApi } from '@/api/bible-adoption.api'
 import {
+  PROPOSAL_ACCEPT_LABEL,
+  PROPOSAL_DISCARD_LABEL,
   adoptionAction,
   adoptionActionLabel,
   adoptionBadge,
@@ -25,8 +31,15 @@ import {
   adoptionNotice,
   adoptionStateSentence,
   isPendingAdoption,
+  pendingProposal,
+  proposalBadge,
+  proposalCellText,
+  proposalDoneMessage,
+  proposalNotice,
+  proposalSentence,
   type BibleGrid,
   type EntryAdoption,
+  type ProposalSlot,
 } from '@/lib/entryAdoption'
 import { cn } from '@/lib/utils'
 
@@ -141,5 +154,108 @@ export function AdoptionStateLine({ adoption }: { adoption: EntryAdoption }) {
     <span className={isPendingAdoption(adoption) ? 'text-warning' : 'text-ink-tertiary'}>
       {adoptionStateSentence(adoption)}
     </span>
+  )
+}
+
+// ═══════════════ 待采纳的改法（v1.28）那两枚零件 ═══════════════
+
+interface ProposalProps {
+  grid: BibleGrid
+  entryId: string
+  proposal: ProposalSlot
+  /** 以后端回执为准把本地这一格清掉（采纳与丢弃之后都是 `null`）；不重拉整张列表。 */
+  onResolved: () => void
+}
+
+function useResolveProposal({ grid, entryId, onResolved }: ProposalProps) {
+  const [busy, setBusy] = useState(false)
+
+  const resolve = async (accept: boolean) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await bibleAdoptionApi.resolveProposal(grid, entryId, accept)
+      onResolved()
+      toast.success(proposalDoneMessage(accept, grid))
+    } catch (error) {
+      // 409（"现在没有待采纳的改法"）等原文由 `client.ts` 的拦截器 toast；
+      // 这里不吞掉也不改口 —— 作者点了没成功时看到的那句必须是后端说的哪一句。
+      console.error('处置改法失败:', error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return { busy, resolve }
+}
+
+/**
+ * 列表行上那一枚「待采纳改法」。
+ *
+ * ⚠️ 这里**只画徽标、不给按钮**：行上放不下"改的是哪一格、改成什么"，
+ * 而一句作者看不懂的"采纳"是最坏的一种按钮 —— 他会为了一口清干净而乱点。
+ * 定夺的动作住在详情里那一块（`ProposalDecision`），悬停这句话会把范围说清。
+ */
+export function ProposalRowBadge({ grid, proposal }: { grid: BibleGrid; proposal: ProposalSlot }) {
+  const badge = proposalBadge(proposal)
+  if (!badge) return null
+
+  return (
+    <span
+      title={proposalNotice(proposal, grid)}
+      className="text-[10px] px-1.5 py-0.5 rounded-md font-medium bg-brand-500/10 text-brand-500 shrink-0"
+    >
+      {badge}
+    </span>
+  )
+}
+
+/**
+ * 详情里那一块：改哪几格、改成什么、为什么，然后才是两枚按钮。
+ *
+ * 顺序是刻意的 —— 作者要在点头之前读完这三样。把按钮放在第一行就成了"先按再说"。
+ */
+export function ProposalDecision(props: ProposalProps) {
+  const { grid, proposal } = props
+  const found = pendingProposal(proposal)
+  const { busy, resolve } = useResolveProposal(props)
+  if (!found) return null
+
+  return (
+    <div className="rounded-md border border-brand-500/25 bg-brand-500/5 px-3 py-2 space-y-1.5">
+      <div className="text-[11px] text-ink-secondary">{proposalSentence(proposal, grid)}</div>
+      <ul className="space-y-1">
+        {found.cells.map((cell) => (
+          <li key={cell.key} className="text-[11px] leading-relaxed">
+            <span className="text-ink-tertiary">{cell.label}：</span>
+            <span className="text-ink-primary">{proposalCellText(cell)}</span>
+          </li>
+        ))}
+      </ul>
+      {found.note && <div className="text-[11px] text-ink-tertiary">它的理由：{found.note}</div>}
+      <div className="text-[11px] text-ink-tertiary">{proposalNotice(proposal, grid)}</div>
+      <div className="flex items-center gap-2 pt-0.5">
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          className="h-6 px-2 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
+          onClick={() => void resolve(true)}
+        >
+          <Check className="w-3 h-3" />
+          {PROPOSAL_ACCEPT_LABEL}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          className="h-6 px-2 text-[11px] gap-1 text-ink-tertiary hover:text-ink-secondary"
+          onClick={() => void resolve(false)}
+        >
+          <RotateCcw className="w-3 h-3" />
+          {PROPOSAL_DISCARD_LABEL}
+        </Button>
+      </div>
+    </div>
   )
 }

@@ -20,11 +20,12 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { SettingEditPanel } from './SettingEditPanel'
-import { AdoptionRowMark } from '@/components/bible/AdoptionMark'
-import type { EntryAdoption } from '@/lib/entryAdoption'
+import { AdoptionRowMark, ProposalRowBadge } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { toast } from '@/stores/toast.store'
 import { confirmDialog } from '@/components/ui/feedback'
+import type { SettingDetail } from '@/api/setting.api'
 
 // 设定分类数据类型
 export interface SettingCategory {
@@ -44,10 +45,28 @@ export interface Setting {
   // 采纳态：判据与措辞在 `lib/entryAdoption`。⚠️ 这一格在 API 那边叫 `worldbuilding`
   // （后端 `assets.ASSET_LABELS` 给它起的名字是「设定」），打标时要按那个键送。
   adoption?: EntryAdoption
+  // 待采纳的改法（v1.28）：判据与措辞同样只住 `lib/entryAdoption`；键名逐字跟后端那一格
+  proposed_edit?: ProposalSlot
 }
 
 interface SettingPanelProps {
   workId?: string // 保留向后兼容，但不再使用
+}
+
+/**
+ * 详情读数 → 面板那一行要跟着磁盘换掉的那几格（`proposed_edit` 也在其中）。
+ *
+ * 只有一个产地：`handleSelectSetting` 与 `reloadSetting` 搬的是同一批格子，各写一遍
+ * 就会有一处漏（`adoption` 当年在手写投影里漏过一次，同一个形状）。
+ */
+function detailCells(details: SettingDetail): Partial<Setting> {
+  return {
+    content: details.content,
+    source_chapters: details.source_chapters,
+    importance: details.importance,
+    adoption: details.adoption,
+    proposed_edit: details.proposed_edit,
+  }
 }
 
 export function SettingPanel(_props: SettingPanelProps) {
@@ -121,6 +140,8 @@ export function SettingPanel(_props: SettingPanelProps) {
           content: setting.content,
           // 后端 `/api/settings/list` 交出这一格之前，面板上永远不会有待批标记
           adoption: setting.adoption,
+          // 手写投影：这一格不一起搬过去，行上那枚「待采纳改法」就永远画不出来
+          proposed_edit: setting.proposed_edit,
         }))
 
         setSettings(loadedSettings)
@@ -146,6 +167,25 @@ export function SettingPanel(_props: SettingPanelProps) {
   const applyAdoption = (id: string, next: EntryAdoption) => {
     setSettings((prev) => prev.map((s) => (s.id === id ? { ...s, adoption: next } : s)))
     setSelectedSetting((cur) => (cur && cur.id === id ? { ...cur, adoption: next } : cur))
+  }
+
+  /**
+   * 处置完一条改法之后**重读这一条**（与上面那两行本地回写不是一回事）。
+   *
+   * 采纳会把设定那几格真的换成 AI 提的那一版，丢弃只清掉 `proposed_edit`：只在前端把那一格
+   * 置空而留着旧的格子内容显示在屏幕上，屏幕与磁盘就各有一份稿子 —— 而这一格带自动保存，
+   * 作者下一次改动会把屏幕上那份旧版本**写回盘上**。
+   * 设定有单条读路（`setting.api.getSetting`），所以重读那一条、不重拉整张列表。
+   */
+  const reloadSetting = async (id: string) => {
+    try {
+      const { getSetting } = await import('@/api/setting.api')
+      const cells = detailCells(await getSetting(id))
+      setSettings((prev) => prev.map((s) => (s.id === id ? { ...s, ...cells } : s)))
+      setSelectedSetting((cur) => (cur && cur.id === id ? { ...cur, ...cells } : cur))
+    } catch (error) {
+      console.error('重读设定失败:', error)
+    }
   }
 
   const groupedSettings = categories.map((category) => ({
@@ -301,12 +341,8 @@ export function SettingPanel(_props: SettingPanelProps) {
       const { getSetting } = await import('@/api/setting.api')
       const details = await getSetting(setting.id)
 
-      const fullSetting: Setting = {
-        ...setting,
-        content: details.content,
-        source_chapters: details.source_chapters,
-        importance: details.importance,
-      }
+      // 合并详情数据（要搬哪几格只有一个产地：`detailCells`）
+      const fullSetting: Setting = { ...setting, ...detailCells(details) }
 
       setSelectedSetting(fullSetting)
       console.log('✅ 加载设定详情:', fullSetting)
@@ -356,9 +392,10 @@ export function SettingPanel(_props: SettingPanelProps) {
           onClose={() => setSelectedSetting(null)}
           onFieldChange={handleFieldChange}
           onAdoptionFlipped={(next) => applyAdoption(selectedSetting.id, next)}
+          onProposalResolved={() => reloadSetting(selectedSetting.id)}
         />
       ) : (
-        <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+        <div className="w-full bg-paper-card flex flex-col h-full">
           {/* 搜索框 + L1 候选 */}
           <div className="flex-none p-3 border-b border-line-1 space-y-2">
             <div className="relative">
@@ -466,12 +503,20 @@ export function SettingPanel(_props: SettingPanelProps) {
                             <span className="text-[13px] font-medium text-ink-primary truncate">
                               {setting.name}
                             </span>
-                            <AdoptionRowMark
-                              grid="worldbuilding"
-                              entryId={setting.id}
-                              adoption={setting.adoption}
-                              onFlipped={(next) => applyAdoption(setting.id, next)}
-                            />
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {/* 行上只画徽标：这一行放不下"改哪一格、改成什么"，
+                                  定夺的动作住在详情里那一块（`ProposalDecision`） */}
+                              <ProposalRowBadge
+                                grid="worldbuilding"
+                                proposal={setting.proposed_edit}
+                              />
+                              <AdoptionRowMark
+                                grid="worldbuilding"
+                                entryId={setting.id}
+                                adoption={setting.adoption}
+                                onFlipped={(next) => applyAdoption(setting.id, next)}
+                              />
+                            </div>
                           </div>
                         ))}
                       </div>

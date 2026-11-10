@@ -45,7 +45,10 @@ v1@A / v2@A / v3@B，撤回 A 时后者会命中 v3，而 v3 的内容正是"A �
 ## 撤回一次做的是三层
 
   ① 正文 → 落点那一版（`rollback_task` 主循环）
-  ② 本任务的待审提案 → 拒掉并留被拒记录（R3 的那套台账，下一轮回告给模型）
+  ② 本任务留下的**未处置账目** → 拒掉并留被拒记录（R3 的那套台账，下一轮回告给模型）。
+     ⚠️ 语义已翻面（字段名沿用）：那些账目记的是**已经落盘、作者还没逐处处置**的改动，
+     不是"磁盘未动的待审稿子"。丢掉一条账的含义是"这一处不再需要作者逐处处置"——
+     因为 ① 已经把整章退回本轮动手之前，那处改动连同它的正文一起不见了。
   ③ 这几轮的对话 → 从模型上下文里作废（`void_turns`），并 broadcast 一条 `rolled_back`
 
 缺任何一层都是一种错位，而**错位的形状各不相同**：只做 ① 会得到"稿子回到从前、
@@ -162,7 +165,11 @@ class ChapterImpact:
     order: int
     word_count: int
     #: delete = 删除整章（本章是本任务新建的）；restore = 恢复落点那一版；
-    #: pending_only = 只压着待审提案、磁盘未动；none = 查不出影响
+    #: pending_only = 这一章只留下账目、没有任何属于本任务的正文快照（新语义下的异常形态，
+    #:              见下方 `pending_proposals` 那条注释）；none = 查不出影响
+    #: ⚠️ 取值名沿用旧语义时代的（"pending_only = 磁盘未动"），本轮不重命名：
+    #:    它同时是响应里的 action 字符串与前端判别的字面量，改名牵动前端与封条测试。
+    #:    现在它的判据是**归属快照**（`task_versions` 为空），不是"有没有压着待审"。
     action: str
     #: 撤回要把哪一版写回去（action=restore 时非空）
     landing_version: Optional[int] = None
@@ -177,11 +184,15 @@ class ChapterImpact:
     foreign_after_landing: Tuple[int, ...] = ()
     #: 落点之后的定稿版（不阻塞撤回：那些版本被钉住，撤回后仍然读得出来）
     pinned_after_landing: Tuple[int, ...] = ()
-    #: 本任务在本章留下的待审提案 id（磁盘未动的那部分改动）
+    #: 本任务在本章留下的**未处置账目** id。
+    #: ⚠️ 字段名沿用（`pending_proposals`、响应里的 `pending_*` 一族都保留），语义已翻面：
+    #:    这些改动**已经落盘**，"pending"说的是"作者还没逐处收下/退回"，不再是"磁盘未动"。
+    #:    本轮不改名的原因：键名同时出现在 URL 响应与前端渲染里，改名要连前端与封条测试一起动，
+    #:    属登记债务（改名时这一条注释就是要删掉的那句解释）。
     pending_proposals: Tuple[str, ...] = ()
-    #: 本章还压着别人的待审提案（撤回不许顺手丢掉，只能另案处理）
+    #: 本章还压着别的任务的未处置账目（撤回不许顺手丢掉，只能另案处理）
     foreign_pending_proposals: int = 0
-    #: 证不了归属的待审提案（P0a 之前产生的）
+    #: 证不了归属的未处置账目（P0a 之前产生的）
     unowned_pending_proposals: int = 0
     #: 当前正文已经等于落点内容 ⇒ 撤回这一章是空操作（幂等判据靠它）
     already_at_landing: bool = False
@@ -192,7 +203,12 @@ class ChapterImpact:
 
     @property
     def will_change_disk(self) -> bool:
-        """这一章的撤回到底会不会动盘。连点第二次时全是 False。"""
+        """这一章的撤回到底会不会动盘。连点第二次时全是 False。
+
+        ⚠️ 这里判的是"**本任务有没有可退回的落点**"，不是"这一章的盘上有没有本任务的改动"：
+        账目（`pending_proposals`）本身不代表磁盘未动 —— 新语义下它恰恰代表已经动过。
+        退回的依据只有归属快照，读不出落点（`pending_only`）时只能不动并如实报。
+        """
         if self.action == "delete":
             return True
         if self.action == "restore":
@@ -236,7 +252,9 @@ class TaskReport:
     session_id: Optional[str]
     turn_seqs: Tuple[int, ...]
     impacts: Tuple[ChapterImpact, ...]
-    #: 查不出归属、但确实压在盘上的待审提案数（界面上要说明为什么退不掉）
+    #: 这份投影算出来的时刻。它不是账（投影可重算，重启即失效），只是给界面看新鲜度。
+    #: 原来这一格的位置上挂的是"查不出归属、但确实压在盘上的待审提案数"—— 那个字段已删，
+    #: 数现在由 `pending_total` 现算（新语义下它是"已落盘、作者尚未处置"的账目数）。
     generated_at: float = 0.0
 
     @property
@@ -253,6 +271,10 @@ class TaskReport:
 
     @property
     def pending_total(self) -> int:
+        """本任务留下的**未处置账目**份数（键名 `pending_proposals` 沿用，语义已翻面）。
+
+        数的是"已经落盘、作者还没逐处收下/退回"的改动记录，不是"还有几处没写进正文"。
+        """
         return sum(len(i.pending_proposals) for i in self.impacts)
 
     @property
@@ -386,7 +408,11 @@ def _analyze(
 
     # ── 分支 2：本章是这个任务改掉的 → 恢复最早那条同标快照 ──
     if not restore_nos:
-        # 走到这里说明这次任务在这章只留下待审提案，一个字都没落盘
+        # 走到这里说明这一章**没有任何属于本任务的正文快照**，只留下账目。
+        # ⚠️ 旧语义把这解释成"改动还没落盘"；新语义下每一次落盘都先存快照（`save_version`）
+        # 再记账（`_note_chapter_change`），所以这一支现在是**异常形态**而不是常态：
+        # 要么账目来自语义翻面之前（老数据），要么落盘那一次没归属（轮次之外）。
+        # 无论哪种，撤回都没有落点可依 —— 只能不动正文、只处置账目，并如实报出去。
         return ChapterImpact(action="pending_only", **base)
 
     landing = min(restore_nos)
@@ -455,7 +481,11 @@ def describe_task(
     turn: Optional[int] = None,
     turns: Optional[Sequence[int]] = None,
 ) -> TaskReport:
-    """这次任务动了哪些章、每章压着几处待审、撤回各会退到哪一版。
+    """这次任务动了哪些章、每章留下几处未处置的账目、撤回各会退到哪一版。
+
+    ⚠️ "留下几处未处置的账目"说的**不是**"有几处还没写进正文"：那些改动都已经落盘，
+    账目说的是作者还没逐处收下或退回（`chapter_proposal.py` 模块头）。响应里的
+    `pending_*` 键名沿用旧语义，本轮不改名（牵动前端与封条测试，属登记债务）。
 
     只读，不改任何东西；结果全部由版本元数据与提案文件现算，重启即失效。
 
@@ -567,11 +597,18 @@ def discard_task_proposals(
     turn: Optional[int] = None,
     turns: Optional[Sequence[int]] = None,
 ) -> Dict:
-    """丢掉这次任务的全部**待审**提案（跨章）。磁盘本来就没动，这里只改下落。
+    """丢掉这次任务留下的全部**未处置账目**（跨章）。只改账的下落，不碰正文。
 
-    走 `store.reject` 而不是 `store.delete`：这是作者点出来的"全不要"，与逐处点 ✕
-    是同一个动作的批量形态，因此同样**必须留下被拒记录**。少了这一步，
-    "作者整批拒掉"在磁盘上就等于"从没提过"，模型下一轮会原样再提一整批。
+    ⚠️ 语义已翻面（函数名与端点沿用）：旧语义里这里写着"磁盘本来就没动"，因为当时
+    待审提案就是没落盘的稿子。**现在账目描述的改动早就写在正文里了**，所以本函数做的
+    是"这些改动不再需要作者逐处处置"，正文一个字都不动。
+    作者想连正文一起要回原样，走的是 `rollback_task`（正文退回落点 + 顺带处置这些账）；
+    只丢账不退稿，等于"这一轮的改动我整批认下，不再逐处看"。这条区别是翻面后新长出来的，
+    界面文案必须说清，否则作者会以为点了一下就把稿子退回去了。
+
+    走 `store.reject` 而不是 `store.delete`：这是作者点出来的"不必再逐处过问"，
+    与逐处点 ✕ 是同一个动作的批量形态，因此同样**必须留下被拒记录**。少了这一步，
+    "作者整批处置掉"在磁盘上就等于"从没提过"，模型下一轮会原样再提一整批。
     """
     turn_seqs = normalize_turns(turn, turns)
     if not turn_seqs:
@@ -598,7 +635,7 @@ def discard_task_proposals(
     for chapter_no, n in sorted(by_chapter.items()):
         note_rejection(project_path, chapter_no, n)
     logger.info(
-        f"🗑️ 任务撤回：丢弃 {len(dropped)} 份待审提案（共 {rejected_hunks} 处）"
+        f"🗑️ 只丢账不退稿：处置掉 {len(dropped)} 份未处置账目（共 {rejected_hunks} 处，正文不动）"
         f"，另有 {len(remaining)} 份属于其它任务，未动"
     )
     return {"dropped": dropped, "hunks": rejected_hunks, "kept": len(remaining)}
@@ -615,7 +652,8 @@ def rollback_task(
     """把这次任务已经落盘的改动退回任务开始前，并连带处置对话层。
 
     三层一起做，缺任何一层都是一种错位：
-      ① 正文 → 落点那一版；② 本任务的待审提案 → 拒掉并留痕；
+      ① 正文 → 落点那一版；② 本任务留下的未处置账目 → 拒掉并留痕（正文已经由 ① 退回，
+      这些账目描述的改动连正文都不在了，留着只会让作者去点一个"退回"到不存在的稿子）；
       ③ 这一轮的对话 → 作废（模型不再记得内容，但仍知道"这轮被撤过"）。
 
     Args:
@@ -663,7 +701,7 @@ def rollback_task(
     store = ChapterStore(project_path)
     version_mgr = ChapterVersionManager(project_path)
     proposal_store = ChapterProposalStore(project_path)
-    # 这次顺手拒了几处待审。只数总量、不按章攒：撤回是一条 `rolled_back` 通知的事，
+    # 这次顺手处置掉几处账目（记成被拒）。只数总量、不按章攒：撤回是一条 `rolled_back` 通知的事，
     # 逐章那份细节由**读侧**的 `rejected_review_note` 覆盖（R3 的两条通路各管一头）。
     rejected_total = 0
 
@@ -671,9 +709,10 @@ def rollback_task(
         if impact.action == "none":
             continue
 
-        # 需要确认的章**整条跳过**：正文不写、它的待审提案也不删。
-        # 提案是 AI 已经写好但还没落盘的内容，删了就再也回不来 ——
-        # 在作者还没决定要不要退这一章的时候先把它销毁，等于用"撤回"造出一次新丢失。
+        # 需要确认的章**整条跳过**：正文不写、它留下的账目也不动。
+        # 账目此刻描述的是**已经在盘上生效**的改动。在作者还没决定要不要退这一章的时候
+        # 先把账销掉，等于把那几处改动从"看得见、能逐处退回"变成"已经生效但账上查无此事"——
+        # 撤回本该是把改动交还给作者处置，不该反过来造一次静默生效。
         if impact.needs_confirmation and not confirm_overlap:
             result.unconfirmed.append(impact.chapter_id)
             continue
@@ -825,7 +864,8 @@ def note_rollback(
     下一轮它读到退回的正文，唯一自洽的解释就是"我没写进去 / 被谁改坏了"，
     于是重提同一批改动 —— 那正是 R3 那个循环，只是换了一层发生。
 
-    `rejected` 是这次撤回顺手拒掉的待审处数。它**并进这一条**而不是逐章走
+    `rejected` 是这次撤回顺手处置掉的账目处数——它们描述的是**已经落盘、作者还没逐处看过**
+    的改动，正文已经随撤回退回，所以这些账也不再需要作者处置。它**并进这一条**而不是逐章走
     `note_rejection`：撤回是一次动作，撤五章就有六条通知是纯噪声，而那条被撤的章
     本来就在 `chapter_ids` 里列着。台账照旧逐章写（那是盘上的事实，不是通知）。
 
@@ -842,7 +882,10 @@ def note_rollback(
             f"正文已退回该轮动手之前（{where or '没有章实际变动'}）。"
         ]
         if rejected:
-            parts.append(f"该轮还留有 {rejected} 处尚未采纳的改动，一并被拒掉了。")
+            parts.append(
+                f"该轮还留有 {rejected} 处作者尚未逐处处置的改动，"
+                "它们已经落盘、此刻随正文一起退回，账也一并记为已拒。"
+            )
         if voided:
             parts.append(
                 f"第 {'、'.join(str(t) for t in voided)} 轮的对话也已作废，"
@@ -873,7 +916,7 @@ def void_turns(
 ) -> List[int]:
     """把这几轮的对话从**模型的上下文**里剔掉。返回真正作废成功的轮号。
 
-    这是"整体撤回"缺的第三层。撤回已经做了两层：文件退回、待审提案丢弃。
+    这是"整体撤回"缺的第三层。撤回已经做了两层：文件退回、未处置账目丢弃。
     只有这两层会留下一种很别扭的错位 —— 稿子回到从前，AI 却记得自己"改好了"，
     下一轮照着一篇已经不存在的稿子往下推理。作者点的是一次撤销，得到的却是
     一个还在讨论旧稿的助手。
@@ -947,53 +990,25 @@ def _compose_note(report: TaskReport, result: RollbackResult) -> str:
         )
     foreign = sum(i.foreign_pending_proposals + i.unowned_pending_proposals for i in report.impacts)
     if foreign:
-        parts.append(f"另有 {foreign} 处待审改动不属于这次任务，保持原样")
+        # ⚠️ 语义已翻面：这些账目描述的是**已经在盘上生效**的改动（别轮/别会话/无归属）。
+        # "保持原样"现在说的是**账目继续挂着等作者逐处处置**，正文照旧一字未动 ——
+        # 撤回只退本任务那一份，绝不能顺手把别人已经生效的改动从作者眼前销账。
+        parts.append(f"另有 {foreign} 处已生效的改动不属于这次任务，账目继续挂着，正文未动")
     return "；".join(parts)
 
 
-# ==================== 按归属分级放行（第 6 步：自动落盘） ====================
+# ==================== 放行判据已废除（2026-11-10 语义翻面） ====================
+#
+# 这里曾经有过一条"按归属分级的自动落盘放行判据"，它回答的是"这一章 AI 能不能直接写、
+# 不必先拦下来等作者点头"。那条判据连同它的替补（"作者此刻正打开着这一章 ⇒ 一律不放行"）
+# 一起删掉了，而且**不会再长回来**：新语义下每一笔对已有章节正文的改动都必然落盘、
+# 必然留下一条未处置账目（见 `chapter_proposal.py` 模块头与 `file_tools._note_chapter_change`）。
+# 于是"放行"不再是一个需要判的事实 —— 没有"可以静默改而不告诉作者"这条路。
+# 归属这一层仍然有人读，但它读的是**撤回落点**与**逐章改动视图**，不是放行资格。
+# 封条：钉改动账本契约的那份测试断言这条判据的函数名在全仓零命中，复发即红。
 
 
-def auto_landing_eligible_versions(versions: List[Dict]) -> bool:
-    """这一章的版本史能不能说"只有 AI 写过、作者没碰过"（§6.9 首期范围）。
-
-    两件证据缺一不可，判不准时一律不放行：
-    1. **这一章由 AI 建**——存在 created 快照且带归属。P0a 之前没打标的老章
-       过不去这一条：没有证据就是不放行，这是闸门而不是偏好。
-    2. **全部历史里每一次写正文的快照都有归属**——作者从没在编辑器里亲手保存过。
-       `manual_save`/`user_edit` 天生无归属，出现一条就一票否决；
-       `finalized`/`rename`/`pre_rollback` 留快照但没改正文，不算作者碰过
-       （与 `_after` 同一条 `_NON_BODY_SOURCES` 判据，一处定义两处消费）。
-
-    别的会话的归属（FOREIGN）不拦：这条判据问的是"作者有没有碰过"，不是"是不是我"——
-    AI 建的书由任何一个会话的 AI 续写都可以直落。带归属的提案采纳快照（pre_accept）
-    同理不拦，但要说清首期的实际形状：**AI 自建的章根本不走审阅**（建完即符合这两条），
-    而作者一旦亲手编辑过某章，那条无归属快照会永远留在历史里——**碰过一次，此后每写
-    必确认**。这不是缺陷，是"作者碰过的章他在乎"这条事实的诚实映射；放宽它需要新的
-    判据（比如"最后一次作者编辑之后的历史仍全有归属"），那种分级不在首期范围。
-    """
-    created = next((v for v in versions if v.get("source") == SOURCE_CREATED), None)
-    if created is None or attribution_key(created) is None:
-        return False
-    for v in versions:
-        if v.get("source") in _NON_BODY_SOURCES:
-            continue
-        if attribution_key(v) is None:
-            return False
-    return True
-
-
-def auto_landing_eligible(project_path: Path, chapter_no: int) -> bool:
-    """读盘版的放行判据：只取版本元数据，不读任何快照内容。"""
-    from app.novel_services.data.chapter_version_manager import ChapterVersionManager
-
-    versions = ChapterVersionManager(Path(project_path)).list_versions(
-        format_id(chapter_no)
-    )
-    return auto_landing_eligible_versions(versions)
-
-
-# ==================== 变更流视图（§6.8：第 6 步前提） ====================
+# ==================== 变更流视图（§6.8：作者回看逐章净改动） ====================
 
 
 @dataclass(frozen=True)
@@ -1008,8 +1023,10 @@ class ChapterChange:
                     （词表刻意避开版本 source 的 "created"：那个字面量只许住在
                     版本管理器的注册表里——封条抓的正是"同一个词两处各说各话"，
                     显示枚举撞名字不是它的豁免，是它的靶子。）
-      pending       只压着待审、磁盘一字未动 → 改的内容在提案 hunks 里（编辑器行内已渲染），
-                    这里只给处数，不把同一事实渲染第二遍。
+      pending       ⚠️ 名字沿用，语义已翻面：它说的是"这一章只留下**未处置账目**、
+      却没有一条属于本任务的正文快照"，即**读不出落点**、拿不出 diff 的那一章——
+      旧语义把它写成"磁盘一字未动"，那一句话今天已经不成立（账目本身就代表落盘）。
+      改动内容在账本的 hunks 里（编辑器行内已渲染），这里只给处数，不把同一事实渲染第二遍。
     """
 
     chapter_no: int
@@ -1029,7 +1046,8 @@ class ChapterChange:
     #: 落点之后还发生过别的写入（手改或别的任务）——diff 里混有"不是这次任务的改动"，
     #: 视图必须摊开说，不装精。判据与撤回确认框同源（unowned/foreign_after_landing）。
     overwritten_after: Tuple[int, ...] = ()
-    #: pending：压着的待审处数
+    #: kind=pending：这一章挂着几处**未处置账目**（键名沿用，语义已翻面：这些改动已落盘，
+    #: 只是没有可读出的落点，所以拿不出 diff；不是"还有几处没写进正文"）
     pending_count: int = 0
 
     def to_dict(self) -> Dict:
@@ -1055,8 +1073,11 @@ def task_change_detail(
     turn: Optional[int] = None,
     turns: Optional[Sequence[int]] = None,
 ) -> List[ChapterChange]:
-    """这次任务改了什么（逐章）。第 6 步放宽闸门的底气押在这个函数上：
-    自动落盘之后没有待审卡拦着，作者回看的必须是**内容**，不是撤回计划。
+    """这次任务改了什么（逐章）：作者回看这一轮时必须看到**内容**，不是撤回计划。
+
+    旧注释把这条视图说成"放宽闸门的底气"——那是放行判据时代的说法，判据已经删掉了
+    （每一笔对已有章节正文的改动都落盘并留下一条账目，没有"静默直落"这条路了）。
+    视图本身的意义不变，而且更吃重：改动既然先生效后过问，作者逐处看的就是这里算出的 diff。
 
     建立在 `describe_task` 之上（同一套归属判据、同一个落点），再对每章现算 diff。
     只读；重启即失效；不许有人往它写东西。
@@ -1098,7 +1119,14 @@ def task_change_detail(
             )
             continue
 
+        # ⚠️ 语义已翻面（`kind="pending"` / `pending_count` 两个名字沿用）：账目现在描述的是
+        # **已经落盘、作者尚未处置**的改动，不再等于"磁盘未动"。
+        # 但"这一章到底有没有被本轮动过"这条判据**不在视图里**：它由 `_analyze` 按归属快照判
+        # （封条 `test_the_view_never_recomputes_a_landing_of_its_own` 不许这里自己算落点，
+        # 否则 diff 与撤回各有一套"动手之前"）。新语义下一次任务常常既落盘又留账，
+        # 那种章拿到的是 restore ⇒ 走下面的 diff 分支，净改动照样看得见，不会漏进这一支。
         if impact.action == "pending_only":
+            # 读不出落点：只能给出还挂着几处未处置账目，不造假 diff
             out.append(
                 ChapterChange(
                     kind="pending",

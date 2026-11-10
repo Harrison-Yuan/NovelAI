@@ -1,18 +1,21 @@
 """变更流视图（§6.8）：这次任务"改了什么"，逐章净改动 diff。
 
-第 6 步要把闸门从"一律待审"放宽成"干净章自动落盘"——待审卡消失后作者回看的
-必须是内容，不是撤回计划。钉四件事：
+2026-11-10 语义翻面之后，**每一次落盘都先改盘再留账**，作者回看的必须是内容而不是撤回计划
+——这条视图的意义反而更吃重（改动先生效、后过问，作者逐处看的就是这里算出的 diff）。
+钉四件事：
 
 1. **落点同源**：diff 的基准必须就是 `describe_task` 的 `landing_version`——
    作者看着 diff 决定要不要退，两边若不是同一份"动手之前"，看的就是别人的稿子。
-2. **三种事实互不冒充**：改掉（diff）/ 新建（全文，不造假基线）/ 只压待审（处数，
-   编辑器行内已有逐段对比，这里不渲染第二遍）。
+2. **三种事实互不冒充**：改掉（diff）/ 新建（全文，不造假基线）/
+   只有账却没有可读落点（`kind="pending"`、只给处数 —— 名字沿用旧语义，
+   含义已翻面：那些改动**已经在正文里**，只是这一章拿不出"动手之前"那一版，
+   于是画不出 diff；内容编辑器行内已有逐段对比，这里不渲染第二遍）。
 3. **混入手改要摊开说**：落点之后有别的写入时，diff 里必然混着"不是这次任务的改动"，
    `overwritten_after` 不许为空着骗人。
 4. **没得看就说什么没得看**：落点被淘汰 → baseline_missing；盘上就是落点 → unchanged；
    空 diff 永远带 reason，不冒充"没有变化"。
 
-与全书改动总览（`/chapters/changes`，章级待审计数）的分工见 §6.8——这里答的是
+与全书改动总览（`/chapters/changes`，章级"还没处置的处数"计数）的分工见 §6.8——这里答的是
 任务（归属）视角的"改了什么"。
 """
 
@@ -27,6 +30,7 @@ from app.services.chapter import change_task
 from app.services.chapter.change_task import describe_task, task_change_detail
 from app.services.chapter.chapter_proposal import ChapterProposalStore
 from app.services.chapter.chapter_store import ChapterStore
+from app.services.chapter.chapter_text import body_of
 from app.services.project.project_context import project_context
 
 SESS = "sess_flow"
@@ -40,6 +44,13 @@ def call(coro):
 
 def flow(project, turn):
     return task_change_detail(project, session_id=SESS, turn=turn)
+
+
+def on_disk_text(project, chapter_no) -> str:
+    """这一章**盘上的整份文件**（含 H1）—— 断"改动已经在正文里"要看的就是这一份。"""
+    entry = ChapterStore(project).index.by_no(chapter_no)
+    assert entry is not None, f"第{chapter_no}章不在索引里，夹具坏了"
+    return entry.path.read_text(encoding="utf-8")
 
 
 def chapter_of(changes, chapter_no):
@@ -92,7 +103,7 @@ def test_diff_base_is_the_very_landing_rollback_would_use(book):
     assert "-作者原来的开头" in change.diff, "两次改写 ⇒ diff 仍是动手前 vs 现在（净改动）"
 
 
-# ==================== 2. 新建与待审：不造假、不重复渲染 ====================
+# ==================== 2. 新建与"只有账没有落点"：不造假、不重复渲染 ====================
 
 
 def test_created_chapter_shows_whole_text_not_a_fake_diff(book):
@@ -108,18 +119,38 @@ def test_created_chapter_shows_whole_text_not_a_fake_diff(book):
     assert change.stats["removed"] == 0
 
 
-def test_pending_only_chapter_defers_to_inline_review(book):
-    """磁盘一字未动：改的内容编辑器行内已逐段渲染，视图只报处数——
-    同一份事实的第二种表示就是第二个产地。"""
-    ChapterProposalStore(book).create(
-        1, BEFORE, "AI 想改的开头。\n\n这一段谁也没动过。",
+def test_a_chapter_with_accounts_but_no_landing_defers_to_inline_review(book):
+    """这一章只有账、没有属于本任务的可读落点 ⇒ 视图报不出 diff，只给处数。
+
+    ⚠️ 前身那句 docstring 的第一行是「**磁盘一字未动**」。2026-11-10 语义翻面之后那句话
+    不成立：一条账目本身就代表一次落盘，这一章正文里装的正是 AI 改成的那一版
+    （`ChapterChange.kind="pending"` / `pending_count` 两个名字沿用，含义已翻面 ——
+    它说的是"还没逐处收下或退回"，不是"还没写进正文"）。
+    视图仍然只报处数、不把同一份事实渲染第二遍，这一半的理由一个字没变：
+    改动的内容编辑器行内已经逐段画过红绿了。
+
+    怎么造出这一支：新语义里每一次真落盘都**先存一份带归属的快照**再记账，
+    所以"有账却没有本任务的快照"是 `_analyze` 分支 2 说的那种**异常形态**
+    （老数据，或落盘发生在轮次之外）。这里照后一种情形造：落盘不带 attribution，
+    账再按"此刻盘上这一版"登记。前身用的 `store.create` 是"只挂账不写盘"的旧入口 ——
+    那是一条指向盘上不存在内容的假账，任何走 `prune_unapplicable` 的读路径都会当场摘掉它，
+    迁移时照搬就会表现为"账目莫名消失"。
+    """
+    landed = "AI 改过、作者还没处置的一版。\n\n这一段谁也没动过。"
+    ChapterStore(book).save_content(1, landed, force_version=True)
+    ChapterProposalStore(book).record_landed_change(
+        1, prev_body=BEFORE, landed_body=landed,
         source_tool="edit_file", session_id=SESS, turn_seq=3,
     )
 
     change = chapter_of(flow(book, 3), 1)
     assert change.kind == "pending"
     assert change.pending_count == 1
-    assert change.diff == ""
+    assert change.diff == "", "读不出落点就不许造一条 diff：视图里「没得看」也有第二种说法"
+
+    assert body_of(on_disk_text(book, 1)) == landed, (
+        "账目代表的是**已经在正文里**的那一版，不是悬着的改动（前身断的正是反面：磁盘未动）"
+    )
 
 
 # ==================== 3. 混入手改要摊开说 ====================

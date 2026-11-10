@@ -32,17 +32,20 @@ from app.tools.base import (
 
 logger = get_logger(__name__)
 
-#: agent 能做的三种动作。**只有这三种**：没有改名、没有"改作者填过的值"（作者定形，
-#: 缘由与判据住 `fill.py`，那才是唯一产地）。
+#: agent 能做的四种动作。**只有这四种**：没有改名、没有"直接改作者填过的值"
+#: （作者定形，缘由与判据住 `fill.py`，那才是唯一产地）。
 #:
 #: ⚠️ 这一行原来挂着一句"大纲那一格不在这个枚举里（先不开大纲）" —— 那句话既挂错了对象
 #: （射程住在 `WRITABLE_MODULES`，不在动作名单里），也在 2026-11-03 被作者本人推翻
 #: （「先不开大纲的禁令去掉」）。两句都是假的注释比没注释更坏，所以这里改说这一行自己的事实。
-_ACTIONS = ("create", "fill", "delete")
+#:
+#: `propose` 是 v1.28 加的那一条：它**不是**"允许 agent 改作者填过的值"的松口，
+#: 而是把"想改"与"改了"分成两个时刻 —— 提的时候盘上还是作者那一版，作者点头才算数。
+_ACTIONS = ("create", "fill", "propose", "delete")
 
 _HINT = (
-    "\n（只补空格这条判据不许绕：想改作者填过的字段，请把这些字段从这次调用里去掉，"
-    "并告诉作者哪几格他已经填过、需要他自己改。）"
+    "\n（`fill` 只补空格这条判据不许绕：想改作者已经填过的字段，改用 action=propose "
+    "提一条待采纳的改法 —— 作者采纳之前条目内容一个字都没变，他不采纳就等于没提过。）"
 )
 
 
@@ -50,6 +53,18 @@ def _current_project_path():
     from app.langgraph_agent.run_context import current_project_path
 
     return current_project_path()
+
+
+def _current_attribution():
+    """这一次调用属于「哪条会话的第几轮」。拿不到就是 (None, None)，不折成 0/1。
+
+    改法要带这把坐标，是因为作者迟早要问"这一轮提的那几条一起算不算数"
+    （`docs/creation-scenarios.md` §6.9 里"设定撤回"缺的就是它）。归属的口径**只有一处**：
+    `run_context.current_attribution`，这里只是读，不搬运、不自己数轮。
+    """
+    from app.langgraph_agent.run_context import current_attribution
+
+    return current_attribution()
 
 
 def _coerce_entries(entries: Any) -> List[Dict[str, Any]]:
@@ -87,14 +102,17 @@ async def _edit_world_bible_fn(
     entries: Any = None,
     collection: str = "",
 ) -> ToolResult:
-    """在作者资产上做一次条目级写入（只新建、只补空、只删 agent 自己建的）。
+    """在作者资产上做一次条目级写入（新建 / 只补空 / 提一条待采纳的改法 / 删 agent 自己建的）。
 
     Args:
         module: `WRITABLE_MODULES` 里的一格（2026-11-03 起含 outline，五格）
             （大纲那一格 2026-11-03 也进来了：四类条目 `events` / `edges` / `groups` / `threads`，
               必须点名 collection，判据与其余四格同一套，没有另开一条口）
-        action: create 新建条目 / fill 只补这一条里空的字段 / delete 删 agent 自己建过的条目
-        entries: 对象数组。create 给完整条目；fill 给身份字段（name 或 title）加要补的字段；
+        action: create 新建条目 / fill 只补这一条里空的字段 /
+            propose 对作者**已经填过**的格子提一条待采纳的改法（当场不改条目内容）/
+            delete 删 agent 自己建的条目
+        entries: 对象数组。create 给完整条目；fill 与 propose 给身份字段（name 或 title）
+            加要补 / 要改的字段（propose 另可带一句 `note` 向作者解释为什么）；
             delete 给身份字段即可
         collection: 条目落在哪一类（worldbuilding 必填：concepts / power_systems / ...）
     """
@@ -123,7 +141,8 @@ async def _edit_world_bible_fn(
         if not rows:
             return fail("entries 是空的：这一次没有任何要写的条目", ErrorCode.INVALID_INPUT)
         wb = WorldBibleManager.get_instance(project_path)
-        report = apply_entry_edit(wb, module, picked, action, rows)
+        report = apply_entry_edit(wb, module, picked, action, rows,
+                                  attribution=_current_attribution())
     except EntryEditError as e:
         # 形状与身份的问题都在这里收口：报错必须把 schema 端回去，否则模型只能再猜一次
         return fail(f"{label} 这一次没写：{e}", ErrorCode.INVALID_INPUT)
@@ -162,6 +181,7 @@ async def _edit_world_bible_fn(
         data={"summary": report.summary(), "written": True,
               "new_entries": report.created, "removed": report.deleted,
               "filled": [[who, paths] for who, paths in report.filled],
+              "proposed": [[who, paths] for who, paths in report.proposed],
               "missing": report.missing},
         message=f"✅ {label}：{report.summary()}",
     )
@@ -171,12 +191,18 @@ edit_world_bible_tool = Tool(
     name="edit_world_bible",
     description=(
         "在**作者资产**（角色 characters / 矛盾 conflicts / 伏笔 foreshadowing / "
-        "设定 worldbuilding / 大纲 outline）上新建条目、补空格、删掉 agent 自己建过的条目。"
+        "设定 worldbuilding / 大纲 outline）上做一次条目级写入：新建条目、补空格、"
+        "对作者填过的格子提一条待采纳的改法、删掉 agent 自己建过的条目。"
         "这是改这几格的**唯一**正道：不要再用 write_file / json_edit 直接改那几个 JSON —— "
         "它们不认识 schema，你编出来的键系统读不回来，作者看到的就是一份读不懂的文件。\n"
-        "铁律：作者填过的字段**一个字都不能改**，这个工具会整次拒绝并告诉你是哪几个字段；"
-        "你只能新建条目、只能往**空着的位置**补内容。想改作者写的东西，把要改什么告诉作者，"
-        "由他在面板上动手。改名与删作者建的条目这条路不存在。\n"
+        "四种动作各管一件事：`create` 新建（自带 pending，作者采纳之前**你自己读不到它**）；"
+        "`fill` 只往**空着的位置**补内容（写下去就落进条目）；`propose` 对作者**已经填过**的格子"
+        "提一条改法（**当场不生效**：条目的字一个没变，你下一次读到的还是作者那一版，"
+        "作者点头才替换、他不做声就等于没提过）；`delete` 只删 agent 自己建过的条目。\n"
+        "铁律没变：`fill` 改不动作者填过的格子，这个工具会整次拒绝并告诉你是哪几个字段 —— "
+        "那种字段请改用 `propose`。改名这条路不存在（身份是面板与出处记录的 key）。\n"
+        "propose 的 entries 每一项 = 身份字段 + 要改的格子 + 一句 `note`（给作者看为什么），"
+        "同一条再次 propose 会**整份替换**上一次那条，不是往里追加。\n"
         "大纲那一格有**四类**条目，必须点名 collection：`events`（一场戏）、`edges`（因果边）、"
         "`groups`（分组/卷）、`threads`（线）。一条事件 = 「写」加七样，各说一件事、不许合并："
         "`happen` 写（这一场戏实际发生什么，**必填**）/ `conflict_shape` 冲突形态 / "
@@ -200,7 +226,8 @@ edit_world_bible_tool = Tool(
         ),
         ToolParameter(
             name="action", type=ParameterType.STRING,
-            description="create 新建 / fill 只补空字段 / delete 删 agent 自己建的条目",
+            description="create 新建 / fill 只补空字段 / propose 对作者填过的格子提一条待采纳的"
+                        "改法（当场不生效）/ delete 删 agent 自己建的条目",
             required=True, enum=list(_ACTIONS),
         ),
         ToolParameter(

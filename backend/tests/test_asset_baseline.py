@@ -10,6 +10,10 @@
 
 · **基线**（`services/world_bible/assets.py`）：三个写盘点在覆盖前把盘上那份存成
   有坐标的基线。**存不下就中止这次覆盖** —— 不可逆损失不许静默（上线三问第一条）。
+  ⚠️ v1.27 之后这条防线对那五份结构化 JSON 只剩 `json_edit` 一个通用入口：
+  `write_file` / `edit_file` 打到那里，会被"只许条目级改法"的闸门**拒在留底之前**
+  （见 `test_the_gate_sits_in_front_of_the_baseline_lane`）。手稿 `.md` 那一层与
+  `user_save` 照旧整份可写，所以这一族不是遗产 —— 它防的还是真会发生的那几次覆盖。
 · **坐标**（`nonchapter/write` 事件的 `baseline` 字段）：这次改动落在哪一版之上，将来
   交付卡据此算 diff。事件里仍然只有原始事实，不存分类、不存 diff。
 · **不盖回去**（`manager.py` 的指纹）：缓存里那份必须是盘上内容的投影 —— 读的时候对
@@ -74,6 +78,20 @@ def _dump(doc):
 
 def _titles(text):
     return [v["name"] for v in json.loads(text).get("groups", [])]
+
+
+#: 那一层里的**手稿**（`.md`）：v1.27 之后 W 组与中止组都要用它 —— 那两组的通用写盘链
+#: 只有打 `.md` 才还活着（五份 JSON 已被闸门拒在留底之前）。判据与副作用见 M 组那段说明。
+MANUSCRIPT = f"{WB}/story_outline.md"
+AUTHOR_MD = "# 长夜无疆 · 故事大纲 v1.0（可读版）\n\n第一版：六卷因果链。\n"
+AGENT_MD = "# 长夜无疆 · 故事大纲 v2.0（可读版）\n\n第二版：AI 把它重写成五卷。\n"
+
+
+def _manuscript(root, text=AUTHOR_MD):
+    target = root / MANUSCRIPT
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, "utf-8")
+    return target
 
 
 # ═══════════════════════ J：判据（射程） ═══════════════════════
@@ -148,6 +166,16 @@ def _author_outline(root):
     return target
 
 
+def _agent_sets_outline_groups(root, groups):
+    """AI 改掉 outline.json：v1.27 之后 `write_file` / `edit_file` 已被闸门拒在门外，
+    下面 C/D/E 三组要的那次"盘上被人改了"只能由 `json_edit` 落下（它仍是非条目字段的通路）。
+    """
+    return asyncio.run(_json_edit_fn(
+        operation="set", file_path=f"{WB}/outline.json",
+        json_path="$.groups", value=json.dumps(groups, ensure_ascii=False),
+    ))
+
+
 def _baselines(root, origin):
     return sorted((root / WB / ".history").glob(f"*_{origin}.json"))
 
@@ -156,38 +184,46 @@ def _any_baseline(root):
     return sorted(root.glob("**/.history/*.json"))
 
 
-def test_write_file_leaves_the_author_version_behind(work):
-    """AI 整份盖掉大纲之前，作者那一版必须先变成一个能读回来的基线。
+def test_the_gate_sits_in_front_of_the_baseline_lane(work):
+    """v1.27 的闸门在这条防线上的形状：**拒在留底之前**。
 
-    这条链的终点不是"多出个文件"，而是"能读出改前原文"：断言的是基线内容 == 作者那一版。
+    这一格原先断的是"AI 整份盖掉大纲之前，作者那一版必须先变成能读回来的基线"，
+    而它的前提（AI 还能整份盖）已被粒度那一刀取消 —— 照原样留着，它就变成一条
+    "只有闸门坏了才会红"的死判据。改断闸门自己：两次拒绝都不许在 `.history` 里留下基线。
+    那半格很实在 —— 一次没发生的覆盖留下一份"改前那一版"，改动卡就能替它编出一段 diff。
     """
     target = _author_outline(work)
-    result = asyncio.run(
+    overwrite = asyncio.run(
         _write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC))
     )
-    assert result.success, result.error
-    assert _titles(target.read_text("utf-8")) == ["AI 重设的一卷", "AI 重设的二卷"]
+    assert not overwrite.success, "整份覆盖没拦住"
+    replace = asyncio.run(_edit_file_fn(
+        file_path=f"{WB}/outline.json",
+        old_string="作者攒了三年的卷", new_string="作者改了一处的卷",
+    ))
+    assert not replace.success, "把地基 JSON 当纯文本替换没拦住"
 
-    made = _baselines(work, ORIGIN_AGENT_WRITE)
+    assert _titles(target.read_text("utf-8")) == ["作者攒了三年的卷"], "拒了却改了盘"
+    assert _baselines(work, ORIGIN_AGENT_WRITE) == [], "被拒的写入留下一份「改前那一版」"
+
+
+def test_edit_file_on_a_manuscript_leaves_the_previous_version_behind(work):
+    """`edit_file` 改掉那一层里的手稿时同样先落底 —— 这条链只有这一条测试走过。
+
+    粒度那一刀刻意**不**收 `.md`：手稿没有条目级通路，而真实流量里 AI 重写可读大纲走的就是
+    这条路（`tech_base_v3.md` 4 次、`story_outline.md` 1 次）。收掉它等于把作者逼进死角，
+    见 `docs/creation-scenarios.md` §6.9 那条边界。
+    """
+    target = _manuscript(work)
+    result = asyncio.run(_edit_file_fn(
+        file_path=MANUSCRIPT, old_string="六卷因果链", new_string="五卷因果链",
+    ))
+    assert result.success, result.error
+    assert "五卷因果链" in target.read_text("utf-8")
+
+    made = _md_baselines(work, ORIGIN_AGENT_WRITE)
     assert len(made) == 1, made
-    assert _titles(made[0].read_text("utf-8")) == ["作者攒了三年的卷"]
-
-
-def test_edit_file_leaves_the_author_version_behind(work):
-    """局部编辑同样把盘上那份换掉了 —— 三个写盘点共用一条判据，缺一不可。"""
-    target = _author_outline(work)
-    result = asyncio.run(
-        _edit_file_fn(
-            file_path=f"{WB}/outline.json",
-            old_string="作者攒了三年的卷",
-            new_string="作者改了一处的卷",
-        )
-    )
-    assert result.success, result.error
-    assert _titles(target.read_text("utf-8")) == ["作者改了一处的卷"]
-
-    made = _baselines(work, ORIGIN_AGENT_WRITE)
-    assert len(made) == 1 and _titles(made[0].read_text("utf-8")) == ["作者攒了三年的卷"]
+    assert made[0].read_text("utf-8") == AUTHOR_MD
 
 
 def test_json_edit_leaves_the_author_version_behind(work):
@@ -220,12 +256,15 @@ def test_an_author_save_also_leaves_a_baseline(work):
 
 
 def test_a_brand_new_asset_has_no_baseline(work):
-    """新建没有"改前"可言：硬造一份空基线只会让后来人以为有。"""
-    result = asyncio.run(
-        _write_file_fn(file_path=f"{WB}/characters.json", content='{"characters": []}')
-    )
+    """新建没有"改前"可言：硬造一份空基线只会让后来人以为有。
+
+    落点换成手稿 —— v1.27 之后"AI 新建一份五个模块之一的 JSON"这条路本身也不存在了
+    （闸门判在 `exists()` 之前，新建与覆盖收到的是同一句拒绝）。
+    """
+    result = asyncio.run(_write_file_fn(
+        file_path=f"{WB}/tech_base_v9.md", content="# 科技底盘 v9（AI 新写的一版）\n"))
     assert result.success, result.error
-    assert _any_baseline(work) == [], "新建资产却落了基线"
+    assert list((work / WB / ".history").glob("*")) == [], "新建资产却落了基线"
 
 
 def test_files_outside_the_range_are_not_baselined(work):
@@ -309,38 +348,35 @@ def test_a_baseline_that_cannot_be_stored_aborts_the_overwrite(work, no_room):
     """**整条链上最要紧的一格**：没有退路的覆盖不许发生（旧实现把它吞成一句 warning）。
 
     断言三件事：工具回报失败、盘上还是作者那一版、而且没有留下"AI 改过大纲"的假事实。
+
+    落点是手稿而不是 `outline.json`：五份 JSON 今天到不了这一步（闸门先拒，见 W 组），
+    而"作者的原稿只有一次"这句话在 `.md` 那一层仍然归这条防线管。
     """
-    target = _author_outline(work)
+    target = _manuscript(work)
     events_dir = work / ".novelai" / "agent" / "events"
     events_dir.mkdir(parents=True, exist_ok=True)
     log = SessionEventLog(events_dir / "sess_abort.jsonl", "sess_abort")
     set_current_event_log(log)
     try:
-        result = asyncio.run(
-            _write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC))
-        )
+        result = asyncio.run(_write_file_fn(file_path=MANUSCRIPT, content=AGENT_MD))
     finally:
         set_current_event_log(None)
 
     assert not result.success, "基线存不下却照样盖掉了"
     assert "未改动" in result.error and "作者资产" in result.error, result.error
-    assert _titles(target.read_text("utf-8")) == ["作者攒了三年的卷"]
+    assert target.read_text("utf-8") == AUTHOR_MD
     assert [e for e in log.read_all() if e["type"] == EventType.NONCHAPTER_WRITE] == []
 
 
 def test_edit_file_aborts_too(work, no_room):
-    """三个写盘点是同一道防线，谁都不能"写成功而历史没了"。"""
-    target = _author_outline(work)
-    result = asyncio.run(
-        _edit_file_fn(
-            file_path=f"{WB}/outline.json",
-            old_string="作者攒了三年的卷",
-            new_string="没落成的卷",
-        )
-    )
+    """几个写盘点是同一道防线，谁都不能"写成功而历史没了"。"""
+    target = _manuscript(work)
+    result = asyncio.run(_edit_file_fn(
+        file_path=MANUSCRIPT, old_string="六卷因果链", new_string="没落成的五卷",
+    ))
     assert not result.success, result.error
     assert "未改动" in (result.error or ""), result.error
-    assert _titles(target.read_text("utf-8")) == ["作者攒了三年的卷"]
+    assert target.read_text("utf-8") == AUTHOR_MD
 
 
 def test_json_edit_aborts_too(work, no_room):
@@ -385,7 +421,7 @@ def test_the_event_points_at_a_real_file(work):
     """
     _author_outline(work)
     with _bound_log(work) as log:
-        asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC)))
+        assert _agent_sets_outline_groups(work, AGENT_DOC["groups"]).success
         asyncio.run(_write_file_fn(file_path="追踪/上下文.md", content="进度：第 5 章\n"))
 
     events = _writes(log)
@@ -449,7 +485,7 @@ def test_a_direct_write_by_the_agent_is_visible_on_next_read(work):
     assert isinstance(bible.outline, Outline)
     assert [v.name for v in bible.outline.groups] == ["作者攒了三年的卷"]
 
-    asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC)))
+    assert _agent_sets_outline_groups(work, AGENT_DOC["groups"]).success
     assert [v.name for v in bible.outline.groups] == ["AI 重设的一卷", "AI 重设的二卷"], \
         "缓存把 agent 的成果挡住了"
 
@@ -464,7 +500,7 @@ def test_saving_a_stale_copy_is_refused(work):
     _author_outline(work)
     bible = WorldBibleManager.get_instance(work)
     stale = bible.outline                      # 面板拿到的那一份（作者版）
-    asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC)))
+    _agent_sets_outline_groups(work, AGENT_DOC["groups"])
 
     bible._outline = stale                     # 面板整体 PUT：把它手上那份塞回来再保存
     with pytest.raises(HTTPException) as caught:
@@ -529,7 +565,11 @@ def test_the_refusal_reaches_the_author_as_409_through_the_endpoint(work):
     _author_worldbuilding(work)
     wb = WorldBibleManager.get_instance(work)
     panel_copy = Worldbuilding(**wb.worldbuilding.dict())      # 面板手上那一份（作者版）
-    asyncio.run(_write_file_fn(file_path=f"{WB}/worldbuilding.json", content=_dump(AGENT_WB_DOC)))
+    landed = asyncio.run(_json_edit_fn(
+        operation="set", file_path=f"{WB}/worldbuilding.json", json_path="$.power_systems",
+        value=json.dumps(AGENT_WB_DOC["power_systems"], ensure_ascii=False),
+    ))
+    assert landed.success, landed.error
 
     with pytest.raises(HTTPException) as caught:
         asyncio.run(update_worldbuilding(
@@ -787,9 +827,7 @@ def test_the_refusal_has_exactly_one_producer_and_one_class():
 # 那是归属判断（第二把尺子），不在"射程"这一条的射程里。宁可多留一份底，不可漏留一份手稿 ——
 # 多留的代价是 `.history` 多几个文件、卡上多一行；漏留的代价是作者的原稿只有一次。
 
-MANUSCRIPT = f"{WB}/story_outline.md"
-AUTHOR_MD = "# 长夜无疆 · 故事大纲 v1.0（可读版）\n\n第一版：六卷因果链。\n"
-AGENT_MD = "# 长夜无疆 · 故事大纲 v2.0（可读版）\n\n第二版：AI 把它重写成五卷。\n"
+# 夹具常量 MANUSCRIPT / AUTHOR_MD / AGENT_MD 在文件头（v1.27 起 W 组也要用）。
 
 
 def _md_baselines(root, origin):
@@ -842,7 +880,7 @@ def test_a_manuscript_and_a_json_never_share_a_baseline_name(work):
     (work / f"{WB}/outline.json").write_text(_dump(AUTHOR_DOC), "utf-8")
     (work / MANUSCRIPT).write_text(AUTHOR_MD, "utf-8")
 
-    asyncio.run(_write_file_fn(file_path=f"{WB}/outline.json", content=_dump(AGENT_DOC)))
+    _agent_sets_outline_groups(work, AGENT_DOC["groups"])
     asyncio.run(_write_file_fn(file_path=MANUSCRIPT, content=AGENT_MD))
 
     json_ones = _baselines(work, ORIGIN_AGENT_WRITE)

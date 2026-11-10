@@ -3,8 +3,10 @@
 改造前的形状（读码实证）：那些事实**早就在盘上**，只是没人读成一个数 ——
 采纳留 `pre_accept` 版本快照、拒绝留 `rej_*.json` 台账、整体撤回留 `turn/voided`、
 系统播报留 `notice` 事件。唯一真没有留痕的是「AI 改了非章节的记账文件」：
-`_review_gate` 第一道 `return None` 既不拦也不记（S14 那句"可以静默覆盖整份人设"），
-`json_edit` 更是连闸门都不过。所以这一轮：
+当年 `_review_gate` 第一道 `return None` 既不拦也不记（S14 那句"可以静默覆盖整份人设"），
+`json_edit` 更是连闸门都不过。⚠️ 那道闸门连同 `_review_gate` 本身已在 2026-11-10
+语义翻面时整块删除（改动照常落盘 + 必然留下一条未处置账目），上面那句说的是**改造前**。
+所以这一轮：
 
 · 补一类事实：`nonchapter/write`（只存相对路径 + 工具 + 操作，**不存分类**）；
 · 补一个下家：`services/analytics/decisions.py` 现算统计，读数走 `decisions_to_text`；
@@ -13,6 +15,12 @@
 钉五层：P 判据（纯函数与分类）、W 埋点接线（真的从工具落进事件流）、R 同源封条、
 S 只读封条（统计层不许写盘、不许修事件流）、M 下家（读数脚本真的跑一遍——
 统计没人调就是 §6.11 那个"产物没有下家"的病再犯一遍）。
+
+2026-11-10 翻面时本文件删了一条用例：`test_an_auto_landed_chapter_write_is_not_a_ledger_change`。
+它的前提是"这一章走的是自动落盘放行（`change_task.auto_landing_eligible`）⇒ 不过提案、
+直接落盘"，而放行判据与"落盘可以不过账"这个形态一起被删掉了：**现在每一笔正文落盘都必然
+留下一条账目**，"放行后不过账"那种章根本不存在，留着这条测试只能靠断言一件不可能发生的
+事而恒过。W 那一层的其余判据（章节正文不许混进记账文件流量）原样迁到新语义上。
 """
 
 import asyncio
@@ -122,7 +130,8 @@ def test_bucket_follows_the_roots_it_is_given():
 
 
 def test_a_chapter_file_never_hides_in_other():
-    """章节正文出现在这一类里，说明闸门对它的甄别漏了 —— 那必须单独成桶、必须被看见。"""
+    """章节正文出现在这一类里，说明两本账的分叉（`_note_chapter_change` /
+    `_note_nonchapter_change`）漏了它 —— 那必须单独成桶、必须被看见。"""
     assert bucket_of("chapters/chapter_00001_开局.md", ROOTS) == "manuscript"
     assert bucket_of("./chapters/x.md", ROOTS) == "manuscript"
 
@@ -318,23 +327,46 @@ def _chapter_file(work: Path, chapter_no: int) -> str:
     return real.relative_to(work).as_posix()
 
 
-def test_write_file_on_the_bible_leaves_a_fact(work):
-    """AI 用 write_file 整份盖掉人设 —— 今天不拦，但**不再无声**。"""
+def test_write_file_on_a_manuscript_leaves_a_fact(work):
+    """AI 整份写一份 world_bible 下的**手稿** —— 不拦，但**不再无声**。
+
+    ⚠️ 这条前身用的是 `characters.json`，那句"今天不拦"已经反了：那五份结构化 JSON
+    今天被 `_asset_json_write_guard` 挡在写盘之前（只许条目级的 `edit_world_bible`）。
+    换到手稿不是因为手稿不重要，而是它是这一类里**唯一还允许整份写**的一档 ——
+    它没有条目级通路，也没有"采纳"这一格（那是个未定形的产品决定）。
+    命题本身不变：**只要真的落了盘，就必须留下一条事实**。
+    """
     with _bound_log(work) as log:
         result = asyncio.run(
             _write_file_fn(
-                file_path=".novelai/world_bible/characters.json",
-                content=json.dumps({"name": "老周", "trait": "沉默"}, ensure_ascii=False),
+                file_path=".novelai/world_bible/tech_base_v3.md",
+                content="练气期之上是筑基，主角卡在这里三年。",
             )
         )
     assert result.success
     events = _writes(log)
     assert len(events) == 1
     data = events[0]["data"]
-    assert data["path"] == ".novelai/world_bible/characters.json"
+    assert data["path"] == ".novelai/world_bible/tech_base_v3.md"
     assert data["tool"] == "write_file"
     assert data["operation"] == ""
     assert "bucket" not in data and "category" not in data, "分类是派生量，不许写进事实源"
+
+
+def test_a_refused_asset_json_write_leaves_no_fact(work):
+    """被边界挡下的写入**一条事实都不留**。
+
+    这条与上一条是一对：埋点挂在 `os.replace` 成功之后，所以"拦在写盘之前"和
+    "写盘失败"两种都没发生过任何变化 —— 留一条"AI 改过设定"就是假事实，
+    而护栏将来会依据它去拦一次根本没发生的变化（与 `_note_nonchapter_change`
+    开头那句同一条理由）。
+    """
+    with _bound_log(work) as log:
+        result = asyncio.run(
+            _write_file_fn(file_path=".novelai/world_bible/characters.json", content='{"a": 1}')
+        )
+    assert not result.success, "五份结构化 JSON 已经能被整份盖 —— 那一刀漏了"
+    assert _writes(log) == [], "拒掉的写入留下一条事实，统计会把它数成一次真实改动"
 
 
 def test_edit_file_on_a_ledger_file_leaves_a_fact(work):
@@ -364,8 +396,18 @@ def test_unchanged_rewrite_is_not_recorded_as_a_change(work):
 
 
 def test_a_write_that_never_landed_records_nothing(work, monkeypatch):
-    """审阅闸门跑在写盘**之前**，埋点不能跟着闸门一起提前：`os.replace` 失败时一条都不记。
-    这条钉的是埋点的位置，不是它的判据 —— 判据由上面几条钉。"""
+    """埋点必须落在 `os.replace` **成功之后**：写盘失败时一条都不记。
+
+    2026-11-10 之前这条判据由"审阅闸门跑在写盘之前"撑着（闸门命中就根本不走到埋点）；
+    闸门删掉之后它反而更要紧 —— 现在每一次尝试都会走到写盘那一步，
+    埋点若写在落盘之前，一次失败的覆盖就留下一条"AI 改过这一格"的假事实。
+    这条钉的是埋点的**位置**，判据由上面几条钉。
+
+    ⚠️ 用的路径是 world_bible 那一层的 **`.md` 手稿**，不是那五份结构化 JSON ——
+    后者今天被 `_asset_json_write_guard` 挡在写盘之前（只许条目级的 `edit_world_bible`），
+    拿它来测会"照样通过但什么都没测到"：那次写入根本走不到 `os.replace`，
+    于是"埋点在落盘之后"这条判据被悄悄换成了"闸门在埋点之前"，而屏幕上一片绿。
+    """
     from app.tools.atomic import file_tools as ft
 
     def _refuse(*args, **kwargs):
@@ -374,14 +416,19 @@ def test_a_write_that_never_landed_records_nothing(work, monkeypatch):
     monkeypatch.setattr(ft.os, "replace", _refuse)
     with _bound_log(work) as log:
         result = asyncio.run(
-            _write_file_fn(file_path=".novelai/world_bible/characters.json", content='{"a": 1}')
+            _write_file_fn(file_path=".novelai/world_bible/tech_base_v3.md", content="练气期")
         )
     assert not result.success
     assert _writes(log) == [], "落盘失败却记了一笔，护栏会去拦一次根本没发生的变化"
 
 
 def test_a_chapter_write_is_not_recorded_as_nonchapter(work):
-    """已有章节的正文改动走的是审阅闸门，不许被算进"AI 动了记账文件"那一类。"""
+    """已有章节的正文改动走的是**改动账本**，不许被算进"AI 动了记账文件"那一类。
+
+    前提要重新钉住（翻面之前钉的是 `data["proposal_id"]`，那个键随闸门一起删了）：
+    这一次写入**真的落了盘**（回执 `✅ 已写入`），并且**真的留下一条未处置账目**。
+    两条缺一，这条测试就什么都没走到 —— 它读的会是一份本来就该为空的事件流，永远绿。
+    """
     store = ChapterStore(work)
     store.create("第一章 开棺", "他推开棺盖，里面是空的。")
     with _bound_log(work) as log:
@@ -390,28 +437,11 @@ def test_a_chapter_write_is_not_recorded_as_nonchapter(work):
                 file_path=_chapter_file(work, 1), content="# 第一章 开棺\n\n改过的正文。"
             )
         )
-    # 前提要先钉住：改动确实被闸门扣成提案（自己拼的裸名会被身份闸门拒掉，
-    # 那样这条测试就什么都没走，永远绿）。
-    assert "proposal_id" in (result.data or {}), "改动没进提案，这条测试空转"
+    assert result.success, result.error
+    assert result.message.startswith("✅ 已写入"), f"回执说的不是当场生效：{result.message}"
+    assert "proposal_id" not in (result.data or {}), "旧语义那个「这次没落盘」的键又回来了"
+    assert ChapterProposalStore(work).list_pending(1), "改动没进账本，这条测试空转"
     assert _writes(log) == [], "章节正文的改动混进这一类，护栏的数据就废了"
-
-
-def test_an_auto_landed_chapter_write_is_not_a_ledger_change(work):
-    """第 6 步放行之后，AI 的正文改动**不过提案、直接落盘**——这条路比闸门那条更容易
-    把正文写进账本流量，而一旦混进去，"AI 静默改了设定"那份数据再也读不干净。"""
-    from app.services.chapter.change_task import auto_landing_eligible
-
-    ChapterStore(work).create(
-        "第一章 开棺", "他推开棺盖，里面是空的。", created_attribution=("sess_decide", 1)
-    )
-    assert auto_landing_eligible(work, 1) is True, "前提：这一章走的是自动落盘"
-
-    with _bound_log(work) as log:
-        result = asyncio.run(
-            _write_file_fn(file_path=_chapter_file(work, 1), content="# 第一章 开棺\n\n换掉的正文。")
-        )
-    assert result.success and "proposal_id" not in (result.data or {})
-    assert _writes(log) == [], "落盘的正文改动不是「AI 动了账本」，一条都不许记"
 
 
 def test_a_rejected_edit_records_nothing(work):
@@ -497,7 +527,7 @@ def test_a_truncated_last_line_does_not_silence_the_session(work):
     统计读的是历史流：跳过坏的那一行就好，整份归零等于对作者说"你没动过设定"。"""
     with _bound_log(work):
         asyncio.run(
-            _write_file_fn(file_path=".novelai/world_bible/characters.json", content='{"a": 1}')
+            _write_file_fn(file_path=".novelai/world_bible/tech_base_v3.md", content="练气期")
         )
     stream = work / ".novelai" / "agent" / "events" / "sess_decide.jsonl"
     with open(stream, "a", encoding="utf-8") as f:
@@ -509,18 +539,26 @@ def test_a_truncated_last_line_does_not_silence_the_session(work):
 
 
 def test_stats_read_the_facts_the_tools_produced(work):
-    """端到端闭环：工具落的事件必须能被统计读回来（字段名两边对不上就是白埋）。"""
+    """端到端闭环：工具落的事件必须能被统计读回来（字段名两边对不上就是白埋）。
+
+    ⚠️ 第一条前身是 `write_file` 盖 `characters.json`，那一格今天被边界挡了
+    （五份结构化 JSON 只许条目级改法），于是换成 `json_edit` 改大纲里的一格 ——
+    这条因此顺带钉住了另一件事：**两条通路（结构化 / 通用写盘）落的事件都读得回来**，
+    少一条就是白埋。
+    """
+    target = _outline(work)
     with _bound_log(work):
         asyncio.run(
-            _write_file_fn(file_path=".novelai/world_bible/characters.json", content='{"a": 1}')
+            _json_edit_fn(operation="set", file_path=str(target.relative_to(work)),
+                          json_path="$.volumes[0].title", value="第二卷")
         )
         asyncio.run(_write_file_fn(file_path=".novelai/config/settings.json", content="{}"))
         asyncio.run(_write_file_fn(file_path="追踪/上下文.md", content="进度\n"))
 
     stats = compute_author_decisions(work)
     assert stats.nonchapter_writes == 3
-    assert stats.writes_by_bucket == {"characters": 1, "ledger": 1, "other": 1}
-    assert stats.writes_by_tool == {"write_file": 3}
+    assert stats.writes_by_bucket == {"outline": 1, "ledger": 1, "other": 1}
+    assert stats.writes_by_tool == {"json_edit": 1, "write_file": 2}
     assert stats.turns == 0 and stats.sessions == 1
 
 
@@ -543,14 +581,29 @@ def test_unreadable_parts_are_declared_not_counted_as_zero(work):
 
 def test_rejections_and_accepts_are_read_from_where_they_actually_live(work):
     """拒绝读 `rej_*.json` 台账，采纳读 `pre_accept` 版本快照 —— 都是既有事实源，
-    这一层一个新存储都不加（律一）。"""
+    这一层一个新存储都不加（律一）。
+
+    ⚠️ 台账那一半的**造法**在 2026-11-10 换了：账目必须"先落盘、再登记"
+    （`ChapterStore.save_content` + `record_landed_change`）。只登记不写盘是在造一条
+    指向"盘上根本不存在的内容"的假账 —— 任何走 `prune_unapplicable` 的读路径都会当场
+    把它摘掉，统计读回来就是 0，而没人看得出为什么（前身用的 `store.create` 恰好就是
+    那种只挂账不写盘的旧入口）。
+
+    `pre_accept` 那个来源名也换了含义：今天它标的是"**退回之前**那一版"
+    （`proposal_landing.land_proposal` 写的），名字是登记过的债务，这里按新含义读。
+    """
     store = ChapterStore(work)
-    store.create("第一章 开棺", "他推开棺盖，里面是空的。")
+    original = "他推开棺盖，里面是空的。"
+    landed = "他推开棺盖，里面躺着他自己。"
+    store.create("第一章 开棺", original)
+    store.save_content(1, landed, force_version=True)          # 先落盘
     proposals = ChapterProposalStore(work)
-    proposal = proposals.create(
-        1, "他推开棺盖，里面是空的。", "他推开棺盖，里面躺着他自己。",
+    proposal = proposals.record_landed_change(
+        1, prev_body=original, landed_body=landed,
         source_tool="edit_file", session_id="sess_x", turn_seq=2,
     )
+    assert proposal is not None, "夹具坏了：这笔落盘没记下账"
+
     rejected_hunks, _remaining = proposals.reject(1, proposal.id)
     assert rejected_hunks == 1
 

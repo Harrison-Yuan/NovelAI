@@ -261,9 +261,10 @@ async def deslop_chapter(
                     error_code=ErrorCode.NOT_FOUND,
                 )
 
-            # 下面这份报告评的是**磁盘上的正文**。若这一章还压着未生效的提案，模型刚
-            # 写的那些字根本不在被检文本里 —— 不说明这一点，它会照着报告去"修"一段
-            # 自己没写出来、甚至即将被作者放弃的文字。
+            # 下面这份报告评的是**磁盘上的正文**——而磁盘上此刻就是 AI 改过之后的那一版
+            # （改动当场落盘，不再有"还没生效"这回事）。报告里因此包含了模型刚写进去的
+            # 字，也包含了作者**尚未处置**的那些处：那几处随时可能被他退回原文。
+            # 不说明这一点，它会照着报告去"修"一段自己没打算留下、而作者马上要撤走的文字。
             from app.services.chapter.chapter_proposal import (
                 pending_review_note,
                 rejected_review_note,

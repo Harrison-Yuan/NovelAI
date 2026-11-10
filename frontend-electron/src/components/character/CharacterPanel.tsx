@@ -10,9 +10,10 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
-import { AdoptionRowMark } from '@/components/bible/AdoptionMark'
-import type { EntryAdoption } from '@/lib/entryAdoption'
+import { AdoptionRowMark, ProposalRowBadge } from '@/components/bible/AdoptionMark'
+import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption'
 import { CharacterEditPanel } from './CharacterEditPanel'
+import type { CharacterDetail } from '@/api/character.api'
 import { ContextMenu } from '@/components/ui/context-menu'
 import { useNovelStore } from '@/stores/novel.store'
 import { toast } from '@/stores/toast.store'
@@ -40,6 +41,28 @@ export interface Character {
   status?: string // 当前状态
   // 采纳态：判据与措辞在 `lib/entryAdoption`（后端那条是 `models.is_adopted`）
   adoption?: EntryAdoption
+  // 待采纳的改法（v1.28）：判据与措辞同样只住 `lib/entryAdoption`；键名逐字跟后端那一格
+  proposed_edit?: ProposalSlot
+}
+
+/**
+ * 详情读数 → 面板那一行要跟着磁盘换掉的那几格。
+ *
+ * 只有一个产地：`handleSelectCharacter` 与 `reloadCharacter` 都要搬同一批格子，
+ * 各写一遍就会有一处漏掉 `proposed_edit`（`adoption` 当年在手写投影里漏过一次，同一个形状）。
+ */
+function detailCells(details: CharacterDetail): Partial<Character> {
+  return {
+    description: details.description,
+    personality: details.personality,
+    background: details.background,
+    appearance: details.appearance,
+    other: details.other,
+    relationship: details.relationship,
+    status: details.status,
+    adoption: details.adoption,
+    proposed_edit: details.proposed_edit,
+  }
 }
 
 interface CharacterPanelProps {
@@ -117,6 +140,8 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
           relationship: char.character_relationship,
           status: char.character_status,
           adoption: char.adoption,
+          // 手写投影：这一格不一起搬过去，行上那枚「待采纳改法」就永远画不出来
+          proposed_edit: char.proposed_edit,
         }))
 
         setCharacters(loadedCharacters)
@@ -144,6 +169,26 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   const applyAdoption = (id: string, next: EntryAdoption) => {
     setCharacters((prev) => prev.map((c) => (c.id === id ? { ...c, adoption: next } : c)))
     setSelectedCharacter((cur) => (cur && cur.id === id ? { ...cur, adoption: next } : cur))
+  }
+
+  /**
+   * 处置完一条改法之后**重读这一条**（与上面那两行本地回写不是一回事）。
+   *
+   * 采纳会把角色那几格真的换成 AI 提的那一版，丢弃只清掉 `proposed_edit`：
+   * 若在前端本地把那一格置空而留着旧的格子内容显示在屏幕上，屏幕与磁盘就各有一份稿子
+   * （作者接下来那一次自动保存会把他正看着的旧版**写回盘上**）。
+   * 角色有单条读路（`character.api.getCharacter` = 后端 `_char_to_detail`，内容与 `proposed_edit` 都交），
+   * 所以这里重读那一条、不重拉整张列表。
+   */
+  const reloadCharacter = async (id: string) => {
+    try {
+      const { getCharacter } = await import('@/api/character.api')
+      const cells = detailCells(await getCharacter(id))
+      setCharacters((prev) => prev.map((c) => (c.id === id ? { ...c, ...cells } : c)))
+      setSelectedCharacter((cur) => (cur && cur.id === id ? { ...cur, ...cells } : cur))
+    } catch (error) {
+      console.error('重读角色失败:', error)
+    }
   }
 
   const groupedCharacters = categories.map((category) => ({
@@ -341,17 +386,8 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       const { getCharacter } = await import('@/api/character.api')
       const details = await getCharacter(character.id)
 
-      // 合并详情数据
-      const fullCharacter: Character = {
-        ...character,
-        description: details.description,
-        personality: details.personality,
-        background: details.background,
-        appearance: details.appearance,
-        other: details.other,
-        relationship: details.relationship,
-        status: details.status,
-      }
+      // 合并详情数据（要搬哪几格只有一个产地：`detailCells`）
+      const fullCharacter: Character = { ...character, ...detailCells(details) }
 
       setSelectedCharacter(fullCharacter)
       console.log('✅ 加载角色详情:', fullCharacter)
@@ -423,9 +459,10 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
           onSave={handleSaveCharacter}
           onFieldChange={handleFieldChange}
           onAdoptionFlipped={(next) => applyAdoption(selectedCharacter.id, next)}
+          onProposalResolved={() => reloadCharacter(selectedCharacter.id)}
         />
       ) : (
-        <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+        <div className="w-full bg-paper-card flex flex-col h-full">
           {/* 搜索框 + L1 候选 */}
           <div className="flex-none p-3 border-b border-line-1 space-y-2">
             <div className="relative">
@@ -521,12 +558,20 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                           <span className="text-[13px] font-medium text-ink-primary truncate">
                             {character.name}
                           </span>
-                          <AdoptionRowMark
-                            grid="characters"
-                            entryId={character.id}
-                            adoption={character.adoption}
-                            onFlipped={(next) => applyAdoption(character.id, next)}
-                          />
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {/* 行上只画徽标：这一行放不下"改哪一格、改成什么"，
+                                定夺的动作住在详情里那一块（`ProposalDecision`） */}
+                            <ProposalRowBadge
+                              grid="characters"
+                              proposal={character.proposed_edit}
+                            />
+                            <AdoptionRowMark
+                              grid="characters"
+                              entryId={character.id}
+                              adoption={character.adoption}
+                              onFlipped={(next) => applyAdoption(character.id, next)}
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>

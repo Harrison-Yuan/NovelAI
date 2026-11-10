@@ -413,7 +413,10 @@ def test_a_plain_list_cell_is_read_not_dropped(work):
 
 
 #: 每一行上都有的元数据格（不是内容，所以不算进"几格"那笔账）
-METADATA_CELLS = {"source", "adoption", "created_at", "updated_at"}
+#: ⚠️ `proposed_edit`（v1.28 的待采纳改法）属于这一族而不是内容格：它说的不是"这一行写了什么"，
+#: 而是"有人想改这一行、作者还没点头"。把它算进内容，`GROUP_CELLS` 那笔账就会多出一格
+#: 谁都没在画布上看见的东西 —— 这条判据存在的理由正是"名单与模型不许各说一套"。
+METADATA_CELLS = {"source", "adoption", "created_at", "updated_at", "proposed_edit"}
 
 
 def test_the_four_tables_are_what_the_author_settled():

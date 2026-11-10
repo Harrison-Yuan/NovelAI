@@ -43,16 +43,15 @@ async def search_chapters(query: str, limit: int = 5, **kwargs) -> ToolResult:
         truncated = outcome["truncated"]
 
         if not results:
-            from app.services.chapter.chapter_proposal import unmerged_review_note
-
             return ToolResult(
                 success=True,
                 data={"results": [], "total": 0},
                 message=f"没有任何一章的正文包含「{query}」。"
                         f"换个更短的关键词再试，或用 index_status 看已提取的章节摘要。"
-                        # 逐章读的是磁盘正文，所以待审提案里的字天生搜不到。不补这一句，
-                        # "没搜到"会被当成"书里没有"，模型于是新增一条撞上待审改动的设定。
-                        + unmerged_review_note(project_path),
+                        # 旧语义在这里还挂着一句「另有 N 份待审提案尚未写入正文，
+                        # 搜不到不等于书里没有」——那是真的：那批字只活在提案文件里。
+                        # 翻转之后 AI 的改动**当场落盘**，正文就是全部真相，逐章扫得到的
+                        # 就是全部。留着那句话会让模型凭空怀疑一次干净的否定结论。
             )
 
         return ToolResult(

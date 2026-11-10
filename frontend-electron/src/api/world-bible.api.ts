@@ -13,7 +13,7 @@
 
 import { apiClient } from './client';
 import type { OutlineEntryPatch, OutlineEntryReceipt, OutlineView } from '@/types/outline.types';
-import type { EntryAdoption } from '@/lib/entryAdoption';
+import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption';
 
 // ==================== 类型定义 ====================
 
@@ -81,6 +81,12 @@ export interface Foreshadowing {
   resolved_at?: number;
   // 采纳态（`null`=没记过，agent 读得到；缺席=这条读路没交这一格）。判据见 lib/entryAdoption
   adoption?: EntryAdoption;
+  // 待采纳的改法（v1.28）：判据与措辞只住 lib/entryAdoption。
+  // ⚠️ 这一格后端交的是 `Foreshadowing.dict()`：键名对得上，那份形状却是 `ProposedEdit` 本体
+  // （`patch`/`note`/`by`…），不是 `models.proposal_to_api` 那份带 `cells` 的作者面读数
+  // ⇒ `pendingProposal` 认不出改法，行上那枚徽标与编辑器里那块定夺都什么都不画；
+  // 后端把这条读路换成 `proposal_to_api` 之后，这一格自己就亮了（前端不另判一遍形状）。
+  proposed_edit?: ProposalSlot;
 }
 
 // ==================== 角色 API ====================

@@ -37,7 +37,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import ValidationError
 
-from .models import AdoptionState, Edge, Outline, is_adopted
+from .models import (
+    PROPOSED_EDIT_FIELD,
+    AdoptionState,
+    Edge,
+    Outline,
+    ProposedEdit,
+    is_adopted,
+    pending_edit_on,
+    proposal_to_api,
+)
 
 # ═══════════════════════════════════════════════════════════
 # 九格 + 分组一格 + 线：显示名的唯一产地
@@ -123,6 +132,10 @@ class OutlineRow:
     adoption: Optional[AdoptionState] = None       # None=没记过（视作已采纳）
     groups: Tuple[str, ...] = ()                   # 只有事件带：属于哪几个分组（标签式）
     threads: Tuple[str, ...] = ()                  # 只有事件带：落在哪几条线上（标签式）
+    #: 这一行上挂着的**待采纳改法**（v1.28）。名字与条目里那一格**同名**，
+    #: 所以 `models.pending_edit_on` 这一条判据在条目上、在读数上给的是同一个答案 ——
+    #: 在读数上另起一个名字（`has_proposal` 之类），就会长出"面板看得见、注入段数不出"那种裂缝。
+    proposed_edit: Optional[ProposedEdit] = None
 
     @property
     def visible_to_agent(self) -> bool:
@@ -167,6 +180,16 @@ class OutlineView:
         return [r for r in (*self.events, *self.groups, *self.threads) if not r.visible_to_agent]
 
     @property
+    def proposal_rows(self) -> List[OutlineRow]:
+        """挂着**待采纳改法**的那些行（判据同一条：`models.pending_edit_on`）。
+
+        与 `pending_rows` 是两个集合、两种等待：这里是"作者已定的条目，但他填的某几格
+        有人想改"，行本身照常进模型的眼。
+        """
+        return [r for r in (*self.events, *self.groups, *self.threads)
+                if pending_edit_on(r) is not None]
+
+    @property
     def has_content(self) -> bool:
         """读得出**任何一条大纲内容**才算有。外壳（version 那几格）不算。"""
         return bool(self.events or self.edges or self.groups or self.threads)
@@ -193,6 +216,7 @@ class OutlineView:
             "group_count": self.group_count,
             "thread_count": self.thread_count,
             "pending_count": len(self.pending_rows),
+            "proposal_count": len(self.proposal_rows),
             "cell_labels": {
                 "events": [{"key": k, "label": n} for k, n in EVENT_ROW_CELLS],
                 "groups": [{"key": k, "label": n} for k, n in GROUP_ROW_CELLS],
@@ -209,6 +233,7 @@ def _row_to_dict(r: OutlineRow) -> Dict[str, Any]:
         "adoption": r.adoption.value if r.adoption else None,
         "groups": list(r.groups),
         "threads": list(r.threads),
+        PROPOSED_EDIT_FIELD: proposal_to_api(r, {k: n for k, n, _t in r.cells}),
     }
 
 
@@ -279,6 +304,7 @@ def project_outline(raw: Any) -> OutlineView:
             adoption=ev.adoption,
             groups=tuple(_text(v) for v in ev.groups if _text(v)),
             threads=tuple(_text(v) for v in ev.threads if _text(v)),
+            proposed_edit=ev.proposed_edit,
         )
         for ev in outline.events
     ]
@@ -287,6 +313,7 @@ def project_outline(raw: Any) -> OutlineView:
             id=_text(g.id), label=_text(g.name),
             cells=_cells_of(g, GROUP_ROW_CELLS),
             adoption=g.adoption,
+            proposed_edit=g.proposed_edit,
         )
         for g in outline.groups
     ]
@@ -295,6 +322,7 @@ def project_outline(raw: Any) -> OutlineView:
             id=_text(t.id), label=_text(t.name),
             cells=_cells_of(t, (THREAD_NAME_CELL,)),
             adoption=t.adoption,
+            proposed_edit=t.proposed_edit,
         )
         for t in outline.threads
     ]
@@ -465,6 +493,13 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
         lines.append(
             f"  ⚠️ 另有 {pending} 条**还没被作者采纳**，上面一条都没念到它们"
             "（不是没有，是你现在读不到）；要作者打标后才进得来。"
+        )
+    proposals = len(view.proposal_rows)
+    if proposals:
+        lines.append(
+            f"  ⚠️ 另有 {proposals} 条**待采纳的改法**挂在上面的条目上：上面念到的字"
+            "**就是作者自己那一版**（改法没生效，别照着它写，也别以为自己已经改过了）。"
+            "要再改作者填过的格子，用 edit_world_bible 的 action=propose。"
         )
     if view.unknown_keys:
         names = "、".join(k for k, _ in view.unknown_keys[:6])

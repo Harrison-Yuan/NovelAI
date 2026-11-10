@@ -56,17 +56,29 @@ FOUNDATION_CONTENT_BUDGET = {
 
 
 def _pending_note(partition) -> str:
-    """待打标那几条的申报。**唯一产地**（契约 38：段里每一句陈述都要实测，也要只有一个家；
+    """等作者定夺那几条的申报。**唯一产地**（契约 38：段里每一句陈述都要实测，也要只有一个家；
     契约 40：一条判据一个家 —— 三处出口都念这一句，不许哪一处自己再拼一遍数字与措辞）。
 
     没有待批条目时返回空串 ⇒ 常驻段今天一个字都不多。有的时候必须说，
     因为 `state` 已经把它们滤掉了：不说的话，`empty` 这一句就让"作者真的一条没定"与
     "有条目、但全是他还没批的建议"两种事实共用同一句措辞 —— 那正是契约 41 禁的那类冒充。
+
+    v1.28 起这里念**两件**事，因为它们是两种等待：`pending_content` 是"整条还没被批"
+    （agent 完全读不到），`proposal_content` 是"条目批过了，但它填的某几格有人想改"
+    （agent 读得到条目，读到的仍是作者那一版）。并成一句就是假话——模型会以为自己
+    上次提的改法已经生效，或者干脆再提一遍。
     """
-    if not partition.pending_content:
-        return ""
-    return (f"（另有 {partition.pending_content} 条**还没打标的建议**：没列进来，"
-            "我也不当它们已经定了 —— 要作者先在面板上采纳）")
+    bits = []
+    if partition.pending_content:
+        bits.append(f"另有 {partition.pending_content} 条**还没打标的建议**：没列进来，"
+                    "我也不当它们已经定了 —— 要作者先在面板上采纳")
+    proposals = partition.proposal_content
+    if proposals:
+        bits.append(f"另有 {proposals} 条**待采纳的改法**挂在已定的条目上："
+                    "上面念到的字**就是作者自己那一版**（改法没生效，我也不照它写）；"
+                    "要改作者填过的格子只能用 edit_world_bible 的 action=propose，"
+                    "别拿 write_file / edit_file 去盖那份 JSON")
+    return "（" + "；".join(bits) + "）" if bits else ""
 
 
 def foundation_section(state: dict) -> str:
@@ -167,8 +179,12 @@ def foundation_section(state: dict) -> str:
                 "我们没有作者真填过的「重要性」坐标，所以这里**不是**「重要的那些」；"
                 "要全部就 read_file 这一格对应的 JSON，路径见开头 [数据文件] 那份清单）"
             )
-        if partition.pending_content:
-            lines.append(f"  {_pending_note(partition)}。")
+        # 「要不要念这句申报」也只许问一处。以前这里写的是 `if partition.pending_content:` ——
+        # 那个闸门只认第一种等待（整条没被批），v1.28 加了第二种（条目批了、某几格有人想改）
+        # 之后，它会让"只有改法在等"的那一本书**一个字都不申报**，而模型以为自己提过就改成了。
+        note = _pending_note(partition)
+        if note:
+            lines.append(f"  {note}。")
         if partition.module == "characters":
             lines.append("  （角色的「当前状态」在「角色当前状态」那一节，这里不重复。）")
 

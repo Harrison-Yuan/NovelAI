@@ -42,34 +42,48 @@ export interface VersionDiffResult {
 }
 
 /**
- * 一处独立可保留的改动（后端段落级 diff 的一个 hunk）
+ * 一处**已经落盘、作者还没处置**的改动（后端段落级 diff 的一个 hunk）
  *
- * old / new 是**段落数组**而不是拼好的字符串，也不是 unified diff 文本：
- * 红绿两色直接按数组渲染，前端不需要（也不许）实现第二套 diff —— 两套算法
- * 迟早算出两种结果，而这里算错一次就意味着用户点头的不是他看到的东西。
+ * ⚠️ 方向：这一层的两个键按"作者眼前是什么"命名，不是按存储层命名。存储层那份 hunk
+ * 是**退回方向**的（它的 `old` 就是这里的 `landed`、它的 `new` 就是这里的 `original`），
+ * 后端 `proposal_view` 在出口处把方向对调过一次才外送 —— 谁要是照着存储层那两个名字
+ * 在这里读回 `old`/`new`，画出来的就是"指着没变的字说这里变了"。
+ *
+ *   landed   AI 改成的文字，**此刻正文里就是它** ⇒ 就地高亮打在它身上、定位拿它比对
+ *   original 改前的原文 ⇒ 点「退回」之后正文会变回它，只在 widget 里给作者看
+ *
+ * 两者都是**段落数组**而不是拼好的字符串，也不是 unified diff 文本：
+ * 两个角色直接按数组渲染，前端不需要（也不许）实现第二套段落级 diff —— 两套算法
+ * 迟早算出两种结果，而这里算错一次就意味着作者点头的不是他看到的东西。
+ * （字级增量那一处例外：它只决定下划线落在哪几个字上，不产数据、不进接口，
+ * 见 proposalDecorations.ts 的 `diffSpan`。）
+ *
+ * `kind` 按 **AI 干了什么** 命名（与存储层那个"按退回动作"命名的 kind 相反）：
+ * insert = AI 新增了这段（original 为空，没有旧文可看）；delete = AI 删掉了那段
+ * （landed 为空，正文里没有可标的字，只能靠 anchor 定位）；replace = 改写。
+ * `added` / `removed` 按"原文 → 现文"算，所以 `+` 是作者新看到的字。
  *
  * 这里没有 conflict / locatable 一类的字段：能进列表的每一处都点得动，
- * 落不了地的（作者把那一处的原话本身改掉了）在后端返回前就被摘走了。
+ * 退不回去的（作者把现文本身改掉了）在后端返回前就被摘走了。
  */
 export interface ProposalHunk {
     /**
-     * 这一处改动的身份（后端由 old+new+after 算出）。
+     * 这一处改动的身份（后端由现文+原文+锚点算出）。
      *
-     * 采纳与撤回都按它寻址，不按"第几处"：同一份提案里另一处被摘掉之后序号会整体
-     * 前移，按序号点就会写到作者没点的那一处上去 —— 批准了一件事、稿子里进去另一件事。
+     * 收下与退回都按它寻址，不按"第几处"：同一份账里另一处被摘掉之后序号会整体
+     * 前移，按序号点就会处理到作者没点的那一处上去 —— 点头了一件事、稿子里动另一件事。
      */
     id: string
-    /** insert = 纯新增（old 为空，没有原文可标红）；delete = 纯删除（new 为空） */
     kind: 'insert' | 'replace' | 'delete'
-    old: string[]
-    new: string[]
-    /** 改动发生在哪一段之后：纯新增靠它定位，也用来告诉作者"加在这儿" */
+    landed: string[]
+    original: string[]
+    /** 改动发生在哪一段之后：AI 删掉的那一处正文里没有字可标，靠它定位；也说给作者"发生在哪儿" */
     anchor: string
     added: number
     removed: number
 }
 
-/** 一份待审提案：AI 想改的东西，磁盘上还没有 */
+/** 一份未处置的改动账目：AI 已经把这些处改进正文并落了盘，作者还没逐处收下或退回 */
 export interface ChapterProposal {
     id: string
     /** 产出它的工具：edit_file（局部改写）/ write_file（整章重写） */
@@ -81,22 +95,28 @@ export interface ChapterProposal {
 /**
  * 一处改动 + 客户端补上的定位信息
  *
- * 摊平成"章节内一个扁平序列"是为了内联渲染：正文里每一处红绿都要能独立
- * 发出"保留这一处 / 撤回这一处"，而那需要同时知道它属于哪份提案、是第几处。
+ * 摊平成"章节内一个扁平序列"是为了内联渲染：正文里每一处高亮都要能独立
+ * 发出"收下这一处 / 退回这一处"，而那需要同时知道它属于哪份账、是第几处。
  */
 export interface InlineHunk extends ProposalHunk {
     /** `${proposalId}:${hunkId}` —— 渲染与跳转用的稳定键 */
     key: string
     proposalId: string
-    /** 这份提案一共几处，用于「本提案还剩 N 处」 */
+    /** 这份账一共几处，用于「这份账还剩 N 处」 */
     proposalSize: number
 }
 
 /**
- * 全书改动总览里的一章：这章还悬着多少处未落地的 AI 改动、最近有没有动过
+ * 全书改动总览里的一章：这章还有多少处未处置的 AI 改动、最近有没有动过
  *
- * pending_hunks 只数**还能落地**的那些：作者把某一处的原话本身改掉了，那一处就
- * 落不了地，后端自动摘走 —— 既不计也不显示。摆一个作者清理不了的概念，不如不摆。
+ * ⚠️ 键名 `pending_*` 是后端契约、没跟着语义改名，它们的含义已经换成**未处置**：
+ * 改动早就在正文里了，这里的数说的是"作者还没逐处收下或退回"。
+ *
+ * 也只数**还退得回去**的那些：作者把现文本身改掉了的那一处既退不回去、也不显示 ——
+ * 摆一个作者清理不了的概念，不如不摆。
+ *
+ * 这里**没有**"最近那次改动是谁做的"这一档信息：`updated_at` 是章节文件的 mtime，
+ * 作者的手改与 AI 的落盘在它身上同形，前端不另造判据（不许靠"有没有未处置项"倒推）。
  */
 export interface ChapterChangeEntry {
     chapter_id: string
@@ -104,17 +124,44 @@ export interface ChapterChangeEntry {
     title: string
     pending_proposals: number
     pending_hunks: number
-    /** 章节文件的最后修改时间（ISO）；不是版本快照的时间 */
+    /** 章节文件的最后修改时间（ISO）；不是版本快照的时间。作者手改与 AI 落盘都会推它，
+     *  响应里没有"这一笔是谁做的"那一档 ⇒ 界面不许据此编出主语（见 ManuscriptChangesPanel） */
     updated_at: string
 }
 
 export interface ChapterChangesOverview {
     success: boolean
-    /** 全书还悬着几处改动：作者一眼要看的数 */
+    /** 全书还有几处改动没处置（作者既没收下也没退回）：一眼要看的数。
+     *  ⚠️ 只数**正文**那一支：`assets` 那些条数**不在**这个数里（也没有任何数加得进去）——
+     *  这一格的意思现在是"等你逐处收下或退回的处数"，把不需要处置的东西并进来就成了谎话 */
     pending_hunks_total: number
     recent_days: number
-    /** 只含"还悬着"或"最近 recent_days 天动过"的章，悬着多的在前 */
+    /** 只含"还有未处置项"或"最近 recent_days 天动过"的章，未处置多的在前 */
     chapters: ChapterChangeEntry[]
+    /** 最近 `recent_days` 天内 AI 动过的**非正文物件**（大纲/角色/矛盾/伏笔/设定/手稿），
+     *  按文件聚合、最后一次改动倒序。**只读**：没有待审、没有角标、没有撤回。
+     *
+     * 可选字段：旧后端不返回它 ⇒ 整块不显示，不许因此炸（也不许自己造一个空数组当"读过了"）。
+     * 读不到时后端给的是空数组 = "最近 AI 没动过地基文件"，那是一句实话，不是错误态。 */
+    assets?: RecentAssetChange[]
+}
+
+/**
+ * 「最近动过的地基文件」的一行（后端 `world_bible/changes.py::RecentAssetChange` 是权威形状）。
+ *
+ * 与 `AssetChange`（那一轮任务的资产改动卡）刻意不是一份形状：那张卡按**轮**说话、
+ * 带着"改前那一版"的坐标；这一栏按**时间窗**说话，跨了很多轮，"改前是哪一版"根本没有
+ * 唯一答案 ⇒ 这里没有 baseline/net，界面也就别提"退回"这个念头。
+ */
+export interface RecentAssetChange {
+    /** 作品内相对路径（原始事实，界面只当次要文字给出来；不许据此再判一次射程） */
+    path: string
+    /** 对作者说话的名字（产地：后端 `assets.py`）；手稿那一档就是它的文件名 */
+    label: string
+    /** 窗口内对它写了几处 */
+    writes: number
+    /** 窗口内最后一次写入的时刻（ISO，事件流原样给）；不是文件 mtime，也不区分是谁改的 */
+    last_at: string
 }
 
 /**
@@ -128,7 +175,8 @@ export interface TaskChapterImpact {
     order: number
     word_count: number
     /** delete = 本轮新建的章（撤回 = 删掉它）；restore = 本轮改掉的章；
-     *  pending_only = 只压着待审提案、磁盘没动；none = 查不出影响 */
+     *  pending_only = 只留下未处置的账、读不出属于本任务的落点（新语义下的异常形态，
+     *  账目本身**不代表**磁盘未动 —— 落盘的改动才记账）；none = 查不出影响 */
     action: 'delete' | 'restore' | 'pending_only' | 'none'
     /** 撤回要把哪一版写回去。注意快照存的是"被覆盖掉的那一版"，不是写完那一版 */
     landing_version: number | null
@@ -326,12 +374,23 @@ export const projectApi = {
 
     /**
      * 保存章节内容到本地文件
+     *
+     * @param baseHash 屏幕上这份**所依据的磁盘那一版**的指纹（来自 GET /chapter 的
+     *   `content_hash`）。带着它，磁盘在中间被改过时后端会**拒绝覆盖**（409
+     *   `reason=external_modification`），而不是让作者眼前那份旧稿静默盖掉 AI 的改动。
+     *   传 null/undefined = 放弃这次校验（作者已经在横幅里明说"用我这份覆盖"）。
      */
-    saveChapter: async (chapterId: string, content: string, forceVersion: boolean = false) => {
+    saveChapter: async (
+        chapterId: string,
+        content: string,
+        forceVersion: boolean = false,
+        baseHash: string | null = null
+    ) => {
         const response = await apiClient.post('/api/project/chapters/save', {
             chapter_id: chapterId,
             content: content,
-            force_version: forceVersion
+            force_version: forceVersion,
+            base_hash: baseHash ?? undefined
         })
         return response.data
     },
@@ -528,13 +587,13 @@ export const projectApi = {
         }
     },
 
-    // ==================== 章节改动提案（审阅模式） ====================
+    // ==================== 未处置改动（AI 已落盘的账目） ====================
 
     /**
-     * 某章当前有哪些待审改动
+     * 某一章还有哪些改动**没处置**
      *
-     * 每次都是后端对着磁盘现算的视图：提案产生之后作者可能自己又改过正文
-     * （编辑器 3 秒防抖自动保存），拿缓存的差异去点同意就会盖掉自己的改动。
+     * 每次都是后端对着磁盘现算的视图：账产生之后作者可能自己又改过正文
+     * （编辑器 3 秒防抖自动保存），拿缓存的差异去点退回就会退不到、或退掉作者刚写的字。
      */
     getChapterProposals: async (chapterId: string) => {
         const response = await apiClient.get('/api/project/chapter/proposals', {
@@ -548,14 +607,19 @@ export const projectApi = {
     },
 
     /**
-     * 保留提案（后端叫 apply）—— 这一刻才真正写盘
+     * 「退回」这份账里选中的那些处 —— 这一刻才真正写盘（把它们换回原文）
      *
-     * hunkIds 省略 = 全部保留；传两个 id 就只落这两处，其余保持待审。按 id 而不是
-     * 按第几处寻址：序号会在一旁某处被摘掉之后前移，按序号点就可能写到没点的那处上。
-     * 409 有两种，都不写任何东西：reason=conflict（这一处的原文被作者改掉了）、
-     * reason=gone（请求里的 id 已不在提案上，客户端那份列表旧了）。两种都重拉一次。
+     * 函数原名 `applyChapterProposal`，跟着那条 URL 一起说的是旧语义的"采纳"，
+     * 而它现在干的是**退回**：名字与动作指反方向正是这一轮要消灭的东西。
+     * URL 没改名（后端契约），所以只有这一层跟着动作走、路径照原样送。
+     *
+     * hunkIds 省略 = 整份退回；传两个 id 就只退回那两处，其余各处仍是未处置。
+     * 按 id 而不是按第几处寻址：序号会在一旁某处被摘掉之后前移。
+     * 409 有两种，都不写任何东西：reason=conflict（这一处的现文被作者改掉了）、
+     * reason=gone（请求里的 id 已不在账上，客户端那份列表旧了）。两种都重拉一次。
+     * `applied` 现在读作"退回了几处"（键名是旧契约）。
      */
-    applyChapterProposal: async (chapterId: string, proposalId: string, hunkIds?: string[]) => {
+    revertChapterProposal: async (chapterId: string, proposalId: string, hunkIds?: string[]) => {
         const response = await apiClient.post('/api/project/chapter/proposals/apply', {
             chapter_id: chapterId,
             proposal_id: proposalId,
@@ -564,6 +628,7 @@ export const projectApi = {
         return response.data as {
             success: boolean
             word_count: number
+            /** 退回了几处（键名沿用后端的 `applied`，语义已经是退回） */
             applied: number
             remaining: number
             message: string
@@ -571,11 +636,11 @@ export const projectApi = {
     },
 
     /**
-     * 撤回整份提案 —— 摘掉这条待审记录，并**留下一次被拒的痕迹**
+     * 退回**一整份**账（这份记录里每一处都换回原文），并留下一笔被拒的痕迹
      *
-     * 章节从来没有任何时刻被改动过，所以这里没有"恢复"要做什么；
-     * 但"没发生"不等于"没说过"：不留痕，AI 下一轮重读这一章时分不清
-     * "被拒了"和"根本没提过"，只会原地重提、作者原地再拒。
+     * 与逐处退回写的是同一个动作，只是射程是整份；这条路径的名字 `reject` 方向没指反
+     * （reject ≈ 退回），故函数名保持不变，只把说明换成今天的事实。
+     * 正文会因此变化 ⇒ 调用方之后必须重读那一章，否则屏幕上留着 AI 那一版。
      */
     rejectChapterProposal: async (chapterId: string, proposalId: string) => {
         const response = await apiClient.post('/api/project/chapter/proposals/reject', {
@@ -585,19 +650,23 @@ export const projectApi = {
         return response.data as {
             success: boolean
             remaining: number
-            /** 这次记下几处被拒（与后端台账同源，不是份数） */
+            /** 这次退回了几处（与后端台账同源，不是份数） */
             rejected: number
+            message?: string
         }
     },
 
     /**
-     * 撤回提案里的**一处**改动（其余各处继续待审）
+     * 「收下」账里的**一处**改动 —— 不写盘、不记被拒台账，只销账
      *
-     * 与"部分保留"是两件事：保留会把选中的写进正文，这里只把这一处从提案上摘掉，
-     * 正文一个字都不动。正文里每处绿块自带一对 ✓/✕，✕ 走的就是这条。
-     * hunkId 已不在提案上 → 409 gone（那一处本来就已经没了），前端借这个码重拉界面。
+     * 函数原名 `dropChapterProposalHunk`：旧语义里那一下点的是"放弃这一处未生效的提案"，
+     * 今天它是**收下**（正文此刻就是作者要留的那一版，所以没有任何东西要写）。
+     * 路径 `/drop-hunk` 是后端契约没改，只有这一层跟着动作走。
+     *
+     * 正文里每处高亮自带一对「收下 / 退回」，「收下」走的就是这条。
+     * hunkId 已不在账上 → 409 gone（那一处本来就已经没了），前端借这个码重拉界面。
      */
-    dropChapterProposalHunk: async (chapterId: string, proposalId: string, hunkId: string) => {
+    settleChapterProposalHunk: async (chapterId: string, proposalId: string, hunkId: string) => {
         const response = await apiClient.post('/api/project/chapter/proposals/drop-hunk', {
             chapter_id: chapterId,
             proposal_id: proposalId,
@@ -627,10 +696,11 @@ export const projectApi = {
     // ==================== 全书改动总览 ====================
 
     /**
-     * 全书视角：哪些章还压着未落地的 AI 改动、哪些章最近动过
+     * 全书视角：哪些章还有未处置的 AI 改动、哪些章最近动过
      *
      * 左侧栏「稿件改动」面板的数据源。它数的账与读侧注解、正文里那套内联审阅同源
-     * （后端同一个函数），所以不会出现"侧栏说 3 处、正文里数出 2 块绿"。
+     * （后端同一个函数），所以不会出现"侧栏说 3 处、正文里数出 2 块高亮"。
+     * 响应里**没有**"最近那次是谁改的"：只有 mtime，作者手改与 AI 落盘同形。
      */
     getChapterChanges: async (): Promise<ChapterChangesOverview> => {
         const response = await apiClient.get('/api/project/chapters/changes')
@@ -698,10 +768,17 @@ export const projectApi = {
     },
 
     /**
-     * 拒掉**整章**当前挂着的全部待审提案（正文里那块「全撤回」）
+     * 退回**整章**当前挂着的全部未处置改动（正文顶栏那颗「全部退回」）
+     *
+     * 这一下是真的写盘：每一处都换回原文。旧语义里它只是"清掉这一章的全部记录"
+     * （记录本就压在盘外，删了就等于从未发生），今天只删记录的话作者按了按钮，
+     * 稿子里仍然满是 AI 那一版 —— 而界面写着"已退回"。
      *
      * 一次请求而不是逐份循环：被拒记录与"作者拒绝了 N 处"这条回告都是**按章**发的，
      * 前端逐份调会把一句话说成 N 条几乎一样的通知，正好灌满模型下一轮的注入额度。
+     *
+     * ⚠️ 章级整批不是一个大事务：每一份账各自原子，某一份退不回去就一字不写、
+     * 账也原样留着。`blocked` 就是这种份数 —— 界面必须把它说出来，不许只报"已退回"。
      */
     rejectAllChapterProposals: async (chapterId: string) => {
         const response = await apiClient.post('/api/project/chapter/proposals/reject-all', {
@@ -709,20 +786,25 @@ export const projectApi = {
         })
         return response.data as {
             success: boolean
-            /** 记下几处被拒（跨这份章的全部提案合计） */
+            /** 退回了几处（跨这一章的全部账合计；键名沿用后端的 `rejected`） */
             rejected: number
-            /** 清掉几份提案 */
+            /** 退干净了几份账 */
             proposals: number
+            /** 几份退不回去（它们的账仍未处置，等作者重读这一章再处理） */
+            blocked: number
+            /** 该章剩余未处置的份数 */
+            remaining: number
+            message: string
         }
     },
 
     /**
      * 把这次任务已落盘的改动整体退回任务开始前
      *
-     * 待审提案由这一个调用一并处理（`rollbackTask` 内部会拒掉本任务名下的每一份并留下
-     * 被拒记录），所以这里**没有**单独的"只丢待审"方法。前端的动作只有一个：整体撤回；
-     * 后端的 `POST /chapters/proposals/discard-task` 是给"只想清空待审、正文一个字不动"
-     * 这个更窄的语义留的，界面目前没有这个入口 —— 加一个空壳方法只会多一处没人读的接口。
+     * 未处置的账由这一个调用一并处理（`rollbackTask` 内部会把本任务名下的每一份退回原文
+     * 并留下被拒记录），所以这里**没有**单独的"只销账不退回"方法。前端的动作只有一个：
+     * 整体退回；后端的 `POST /chapters/proposals/discard-task` 是给"只想销账、正文一个字
+     * 不动"这个更窄的语义留的，界面目前没有这个入口 —— 加一个空壳方法只会多一处没人读的接口。
      *
      * confirmOverlap 只在作者已经看过 diff、同意连带退掉期间那些无法归属的改动时才给
      * true。默认 false：那些章一字不动，只回在 `unconfirmed` 里让界面继续问 ——

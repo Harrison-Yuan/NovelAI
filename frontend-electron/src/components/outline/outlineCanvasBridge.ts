@@ -13,7 +13,7 @@
  *   就会有两处对同一份读数各自容错，迟早一边认 `null` 一边认 `undefined`。
  * · **反向没有"整个形状拼回去"那一只**：画布从不拼整份文档，每次只交"这一条、这几格"。
  *   整份 PUT 那条路一旦打开，"大纲的形状"就在浏览器里有了第二个家（第 0 刀那起事故就是这么来的）。
- * · **`adoption` 与 `source` 进 `payload`**：组件一个字段都不读，整片交给插槽（`OutlineCanvasAdoption.tsx`）。
+ * · **`adoption`、`proposed_edit` 与 `source` 进 `payload`**：组件一个字段都不读，整片交给插槽（`OutlineCanvasAdoption.tsx`）。
  * · **列名与动作名在这边核对**：组件交来的 `collection` / `action` 必须先对上后端那张表，
  *   对不上就当场抛 —— 让一个没人认的键发到后端去，换回来的是一句作者看不懂的 400。
  */
@@ -50,6 +50,7 @@ export const EMPTY_OUTLINE_VIEW: OutlineView = {
   group_count: 0,
   thread_count: 0,
   pending_count: 0,
+  proposal_count: 0,
   cell_labels: { events: [], groups: [], threads: [] },
 }
 
@@ -95,6 +96,9 @@ export function outlineCanvasSchema(cellLabels: OutlineView['cell_labels']): Can
  *
  * ⚠️ `adoption` 的三态**不许折叠**：投影交 `null` 是"没记过"，`undefined` 才是
  * "这条读路没交出这一格"。两者都收进 `payload` 原样带着，让插槽能说出"读不到"。
+ * ⚠️ 同一族纪律管着 `proposed_edit`（v1.28）：`null` 是"这一条上没人提过改法"，
+ * `undefined` 是"这条读路没交出这一格"。折起来插槽就分不清这两件事（那一枚徽标与那两枚按钮
+ * 都判 `pendingProposal`，被折成 `null` 的"读不到"会演成"没有"）。
  * ⚠️ `source` 不在投影里（后端 `_row_to_dict` 没交这一格）。这里**不猜**它是 `user` 还是 `agent`：
  * 把"我们没交"读成"它是某某"是契约 30 禁的那类冒充。
  */
@@ -108,6 +112,7 @@ function toNode(row: OutlineRowView): CanvasNodeData {
     threadIds: [...(row.threads ?? [])],
     payload: {
       adoption: 'adoption' in row ? row.adoption : undefined,
+      proposed_edit: 'proposed_edit' in row ? row.proposed_edit : undefined,
       source: null,
     },
   }
@@ -151,11 +156,18 @@ export function toEntryPatch(patch: CanvasPatch): OutlineEntryPatch {
  * 采纳态与来源收进 `payload`（新建那条落定之后要按回执回写）。
  */
 export function toCanvasReceipt(receipt: OutlineEntryReceipt): CanvasReceipt {
+  const payload: Record<string, unknown> = { adoption: receipt.adoption, source: receipt.source }
+  // ⚠️ 这一格与上面那两格不同：内容那条通路今天**不交** `proposed_edit`
+  // （`outline_edit._reject_system_fields` 明写它不归这条路改，定夺走 `/api/bible/entry/proposal`），
+  // 所以只在回执**真的带着这个键**时才换回节点。凭空补一个 `proposed_edit: undefined` 会被
+  // `commitPayload` 按键合并进去 ⇒ 画布那一行上真实挂着的一条改法从屏幕上消失，而盘上它还在
+  // （`undefined` 与 `null` 不许折叠在这里同样是两件不同的事，不是一条路数的写法）。
+  if ('proposed_edit' in receipt) payload.proposed_edit = receipt.proposed_edit
   return {
     entry_id: receipt.entry_id,
     index: receipt.index,
     shifted: receipt.shifted ?? {},
-    node: { payload: { adoption: receipt.adoption, source: receipt.source } },
+    node: { payload },
   }
 }
 

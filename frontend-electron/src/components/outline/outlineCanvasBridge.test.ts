@@ -20,7 +20,18 @@ import {
 // 组件那份**缺省表**：这一头是全场唯一同时拿得到两份表的地方，`{token}` 那本账只能在这里对
 import { t, zhCN } from './canvas/messages.ts'
 import type { CanvasMessageKey } from './canvas/messages.ts'
-import type { OutlineView } from '@/types/outline.types'
+import type { OutlineEntryReceipt, OutlineView } from '@/types/outline.types'
+import type { ProposalSlot } from '@/lib/entryAdoption'
+
+/** 一条待采纳的改法（v1.28）：形状逐字对后端 `models.proposal_to_api`。 */
+const PROPOSAL: ProposalSlot = {
+  cells: [{ key: 'happen', label: '写', value: 'AI 想改的那一版' }],
+  note: '和第一章的出场对齐',
+  by: 'agent',
+  session_id: 's_1',
+  turn_seq: 3,
+  at: '2026-11-10T12:00:00',
+}
 
 const VIEW: OutlineView = {
   exists: true,
@@ -30,6 +41,8 @@ const VIEW: OutlineView = {
   events: [
     {
       id: 'ev_001', label: '采季站的冬天', adoption: null, groups: ['g_001'], threads: ['th_001'],
+      // 这一条挂着一条待采纳的改法（作者面那一格：`cells` + 理由 + 轮次坐标）
+      proposed_edit: PROPOSAL,
       cells: [
         { key: 'label', label: '卡片名', text: '采季站的冬天', blank: false },
         { key: 'happen', label: '写', text: '他签了「待核」', blank: false },
@@ -45,6 +58,7 @@ const VIEW: OutlineView = {
     },
     {
       // 这条**没有** `adoption` 那一格：读路没交 ≠ 没记过。折叠掉就说不出"读不到"了。
+      // （`proposed_edit` 同一族：这条读路也没交那一格。）
       id: 'ev_002', label: 'ev_002', groups: [], threads: [],
       cells: [
         { key: 'happen', label: '写', text: '档案被调走了', blank: false },
@@ -60,6 +74,8 @@ const VIEW: OutlineView = {
     } as unknown as OutlineView['events'][number],
     {
       id: 'ev_003', label: 'ev_003', adoption: 'pending', groups: ['g_001'], threads: [],
+      // `null` = 后端把这一格交出来了、而这一条上没人提过改法（与 ev_002 的"没交"是两件事）
+      proposed_edit: null,
       cells: [{ key: 'happen', label: '写', text: '他跑了', blank: false }],
     },
   ],
@@ -84,6 +100,7 @@ const VIEW: OutlineView = {
   group_count: 1,
   thread_count: 1,
   pending_count: 1,
+  proposal_count: 1,
   cell_labels: {
     events: [
       { key: 'label', label: '卡片名' },
@@ -121,6 +138,19 @@ describe('读数转形状：那四种"看不见"一种都不许折叠', () => {
 
   test('`source` 读不到就说读不到，不许编一个填上', () => {
     assert.equal(toCanvasData(VIEW).events[0]!.payload!.source, null)
+  })
+
+  test('`proposed_edit`：`null` 是"没人提过改法"、`undefined` 是"这条读路没交出这一格"，两个都不许折', () => {
+    // 插槽那一头判"有没有改法"只认 `pendingProposal`：把"读不到"折成 `null`，
+    // 那一枚徽标与详情里那两枚按钮就把一件没说成的事演成"这一条没有改法"。
+    const data = toCanvasData(VIEW)
+    assert.deepEqual(data.events[0]!.payload!.proposed_edit, PROPOSAL)
+    assert.equal(
+      data.events[1]!.payload!.proposed_edit,
+      undefined,
+      '读不到被折成"没人提过" ⇒ 界面少说一句真话'
+    )
+    assert.equal(data.events[2]!.payload!.proposed_edit, null)
   })
 
   test('三列的 `headline` 各点名一格，且只此一处', () => {
@@ -198,6 +228,22 @@ describe('回执换回去：那几格以它为准，前端不许自己算', () =
       index: 3, shifted: {}, adoption: 'pending', source: 'agent',
     })
     assert.deepEqual(receipt.node!.payload, { adoption: 'pending', source: 'agent' })
+  })
+
+  test('内容那条路的回执**没交** `proposed_edit` ⇒ 不许凭空补一个 undefined 进 payload', () => {
+    // `commitPayload` 是按键合并的：凭空那一个 `undefined` 会盖掉画布那一行上真实挂着的一条改法
+    // —— 屏幕上没了、盘上还在，正是"屏幕与磁盘两份稿子"那一族。
+    const base: OutlineEntryReceipt = {
+      collection: 'events', action: 'update', entry_id: 'ev_002', written: ['happen'],
+      unlinked: [], index: 0, shifted: {}, adoption: null, source: 'user',
+    }
+    assert.equal('proposed_edit' in toCanvasReceipt(base).node!.payload!, false,
+      '回执没交这一格时，payload 里也不许多出这一格')
+    // 交出来了就原样带回去（`null` 是"没人提过改法"，是一句真话）
+    assert.equal(
+      toCanvasReceipt({ ...base, proposed_edit: null }).node!.payload!.proposed_edit,
+      null
+    )
   })
 })
 

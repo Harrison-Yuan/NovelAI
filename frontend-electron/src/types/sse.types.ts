@@ -57,8 +57,10 @@ export interface ContentEvent {
   is_final: boolean
   /**
    * 副作用。type：
-   * - chapter_saved：正文已落盘，刷章节列表
-   * - proposal_pending：AI 交来待审提案，**磁盘没动**，只刷正文里的内联审阅
+   * - chapter_saved：这一章已被 AI **写进磁盘**（正文要追平，脏就得拦下，见 novel.store）
+   * - proposal_pending：这一章**新增一条未处置改动**（改动同样已落盘；账本要刷）。
+   *   事件名沿用旧语义的，那时它是"提案扣在门外、磁盘没动" —— 那句话已经不成立，
+   *   两条事件现在**都会**发生，各管一面：正文归前者，账本归后者。
    */
   actions?: Array<{type: string; [key: string]: string}>
   session_id?: string

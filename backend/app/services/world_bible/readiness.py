@@ -79,6 +79,11 @@ class Partition:
     #: 也可能是"有条目，但全是他还没批的 agent 建议"。不把后半句说出来，
     #: 模型就会对作者讲"你还没定角色"，而他的面板上挂着三条待批 —— 那是新造的一句谎。
     pending_content: int = 0
+    #: 这一格里挂着**几条待采纳的改法**（v1.28 `ProposedEdit`）。它们不进正文也不进内容本体
+    #: —— 原文一个字没变，模型读到的仍是作者那一版；这一格只回答"有几件事在等作者点头"，
+    #: 免得模型以为自己提过就改成了，或下一轮又提一遍。与 `pending_content` 是两件事：
+    #: 那一条说"有条目他还没批"，这一条说"有条目他批了，但他填的那几格有人想改"。
+    proposal_content: int = 0
 
     @property
     def content_count(self) -> int:
@@ -255,7 +260,7 @@ def read_foundations(project_path: Path) -> Foundations:
         # 判据只有一个产地（`models.is_adopted`），这一处只是消费者。
         # ⚠️ `counts` 与 `content` 必须过**同一个筛子**：分成两遍各判一次，就会长出
         # "数字说 2 条、下面列出 5 条"那种同一份文件两种说法（N34 那族双消费者病）。
-        from .models import is_adopted
+        from .models import is_adopted, pending_edit_on
 
         groups = {
             name: list(getattr(model, name) or [])
@@ -272,9 +277,12 @@ def read_foundations(project_path: Path) -> Foundations:
             if hasattr(model, name)
         }
         pending = sum(len(group) - counts[name] for name, group in groups.items())
+        proposals = sum(1 for group in groups.values() for item in group
+                        if pending_edit_on(item) is not None)
         partitions.append(
             Partition(module, label, partition_state(module, counts),
-                      counts=counts, content=content, pending_content=pending)
+                      counts=counts, content=content, pending_content=pending,
+                      proposal_content=proposals)
         )
     return Foundations(partitions)
 

@@ -311,12 +311,19 @@ def test_attribution_has_exactly_one_reader():
 
     同理，`source="created"` 这个字面量只许定义在版本管理器那张 source 注册表里：
     抄一份到别处、改了一处，代价是本轮新建的章静默地退不掉。
+
+    ⚠️ 名单里最后那个 `services/world_bible/models.py` 是**另一把坐标**（v1.28）：
+    `ProposedEdit.turn_seq` 说的是"这条待采纳的设定改法是哪一轮提的"，它由那一格自己写、
+    自己随回执读出，**从不参与**"哪一版正文属于哪一轮"那件判定。它出现在这里不是因为
+    放松了本条封条，而是因为字符串比对分不出这两把坐标 —— 所以以后**谁要在正文撤回的
+    落点算法里读它，这条封条必须重新确认**，不是把名单再扩一格就过去。
     """
     app_root = Path(__file__).resolve().parents[1] / "app"
     allowed = {
         "novel_services/data/chapter_version_manager.py",  # 写进版本元数据
         "services/chapter/chapter_proposal.py",            # 写进提案文件
         "services/chapter/change_task.py",                 # 唯一的判定者
+        "services/world_bible/models.py",                  # 设定改法自带的那把坐标（见上）
     }
 
     readers, sources = [], []

@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { EntryAdoption } from '@/lib/entryAdoption'
+import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption'
 
 /**
  * 角色 API（世界圣经存储）
@@ -137,6 +137,8 @@ export interface CharacterDetail {
   relationships?: CharacterRelationshipItem[]
   // 采纳态；判据见 lib/entryAdoption（后端 `characters_new._char_to_detail` 手写交出这一格）
   adoption?: EntryAdoption
+  // 待采纳的改法（v1.28）；同一个家 `_char_to_detail` 交这一格。键名逐字跟后端 `models.proposal_to_api`
+  proposed_edit?: ProposalSlot
   created_at?: string
   updated_at?: string
 }
@@ -162,6 +164,8 @@ export interface CharacterListItem {
   character_status?: string
   // 采纳态；列表这一格也要——面板的待批徽标画在行上，判据见 lib/entryAdoption
   adoption?: EntryAdoption
+  // 待采纳的改法；同一个家 `_char_to_list_item` 交这一格（行上那枚徽标靠它）
+  proposed_edit?: ProposalSlot
   created_at?: string
   updated_at?: string
 }

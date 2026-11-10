@@ -4,7 +4,7 @@
  * 匹配后端 app.services.world_bible.models.Conflict 模型
  */
 
-import type { EntryAdoption } from '@/lib/entryAdoption'
+import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption'
 
 // 矛盾类型
 export type ConflictType = 'internal' | 'external' | 'person_vs_person' | 'person_vs_society' | 'person_vs_nature' | 'person_vs_self'
@@ -48,6 +48,13 @@ export interface Conflict {
   // 采纳态：`null`=没记过（agent 读得到）；`pending`=待批（agent 读不到）；`approved`=已采纳。
   // 判据只有一个产地：`lib/entryAdoption.ts`（后端那条是 `models.is_adopted`）
   adoption?: EntryAdoption
+  // 待采纳的改法（v1.28）：判据与措辞只有一个产地 `lib/entryAdoption`
+  // （`null`=没人提过改法；缺席=这条读路没交这一格）。
+  // ⚠️ 这一格后端交的是 `Conflict.dict()`：键名对得上，但那份形状是 `ProposedEdit` 本体
+  // （`patch`/`note`/`by`…），不是 `models.proposal_to_api` 那份带 `cells` 的作者面读数
+  // ⇒ `pendingProposal` 认不出改法，行上那枚徽标与详情里那块定夺都什么都不画。
+  // 后端把这两条读路换成 `proposal_to_api` 之后，这一格自己就亮了（前端不另判一遍形状）。
+  proposed_edit?: ProposalSlot
   created_at: string
   updated_at: string
 }

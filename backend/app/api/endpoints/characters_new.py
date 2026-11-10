@@ -22,10 +22,12 @@ from app.core.entitlements import require_feature
 from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import (
+    PROPOSED_EDIT_FIELD,
     Character,
     CharacterCategory,
     CharacterRelationship,
     DataSource,
+    proposal_to_api,
 )
 from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
@@ -75,6 +77,9 @@ def _char_to_list_item(char: Character) -> dict:
         # 采纳态。矛盾/伏笔/设定三格直接把模型 `.dict()` 交出去，这一格是手写的投影 ——
         # 不补这一行就成了"五格里有一格说不出哪几条还没打标"，而面板正是要靠它画那个标记。
         "adoption": char.adoption.value if char.adoption else None,
+        # 同一条理由的第二格（v1.28）：这一条上挂着待采纳的改法吗？序列化只有
+        # `models.proposal_to_api` 一个家，五格都调它，不各自拼一份。
+        PROPOSED_EDIT_FIELD: proposal_to_api(char),
     }
 
 
@@ -98,6 +103,7 @@ def _char_to_detail(char: Character) -> dict:
         "created_at": char.created_at.isoformat() if char.created_at else None,
         "updated_at": char.updated_at.isoformat() if char.updated_at else None,
         "adoption": char.adoption.value if char.adoption else None,
+        PROPOSED_EDIT_FIELD: proposal_to_api(char),
     }
 
 

@@ -11,9 +11,23 @@
  *   写入是 `AdoptionFlipButton` 里那扇门（`bibleAdoptionApi.set`）的事，画布只负责重画；
  * · `commit` **不发内容补丁**：那一格的家不在条目级编辑通路上（后端 `outline_edit` 收到就报错）。
  *   这条线原来由画布数据层守着，现在它压根不知道有这一格 ⇒ 更不可能顺手带上。
+ *
+ * ⚠️ 待采纳的改法那一族（v1.28）**不跟上面这条回写**：采纳换掉的是内容那几格，
+ * 只在本地把 `proposed_edit` 清掉就等于让屏幕上继续挂着作者早先那一版 —— 所以这里的
+ * `onProposalResolved` 一路指回画布那扇窗口自己那条重读路（`outlineApi.getOutline`）。
  */
-import { AdoptionFlipButton, AdoptionStateLine } from '@/components/bible/AdoptionMark'
-import { adoptionBadge, isPendingAdoption, type EntryAdoption } from '@/lib/entryAdoption'
+import {
+  AdoptionFlipButton,
+  AdoptionStateLine,
+  ProposalDecision,
+  ProposalRowBadge,
+} from '@/components/bible/AdoptionMark'
+import {
+  adoptionBadge,
+  isPendingAdoption,
+  type EntryAdoption,
+  type ProposalSlot,
+} from '@/lib/entryAdoption'
 
 import type { CanvasNodeData } from './canvas/types.ts'
 import type { CanvasNodeSlotContext } from './canvas/props.ts'
@@ -28,14 +42,28 @@ function adoptionOf(node: CanvasNodeData): EntryAdoption {
   return node.payload?.adoption as EntryAdoption
 }
 
-/** 头部那枚「待批」：只给待批画，其余什么都不画（有标记就该是异常）。 */
+/** 同一条纪律管着改法那一格：`null`=没人提过改法，`undefined`=这条读路没交出这一格。 */
+function proposalOf(node: CanvasNodeData): ProposalSlot {
+  return node.payload?.proposed_edit as ProposalSlot
+}
+
+/**
+ * 头部那两枚徽标：「待批」只给待批画，「待采纳改法」只给真挂着改法的那条画。
+ *
+ * 改法这一枚**只有徽标、没有按钮**（行的位置放不下"改哪一格、改成什么"），
+ * 定夺那块住在底部那一行（`CanvasNodeStatus` —— 卡底与抽屉底部共用这一只插槽）。
+ */
 export function CanvasNodeBadge({ node }: { node: CanvasNodeData }) {
   const badge = adoptionBadge(adoptionOf(node))
-  if (!badge) return null
   return (
-    <span className="shrink-0 rounded-md bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium text-warning">
-      {badge}
-    </span>
+    <>
+      {badge && (
+        <span className="shrink-0 rounded-md bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+          {badge}
+        </span>
+      )}
+      <ProposalRowBadge grid="outline" proposal={proposalOf(node)} />
+    </>
   )
 }
 
@@ -69,9 +97,34 @@ export function CanvasNodeActions({
   )
 }
 
-/** 底部那一行状态话（三态三句话；读不到那一格时也要说出来，不许装作"没记过"）。 */
-export function CanvasNodeStatus({ node }: { node: CanvasNodeData }) {
-  return <AdoptionStateLine adoption={adoptionOf(node)} />
+/**
+ * 底部那一行：状态那句 +（这一条挂着改法时）那块定夺。
+ *
+ * 三态三句话照旧（读不到那一格时也要说出来，不许装作"没记过"）。定夺那块摆在这里而不是
+ * 头部那一行，是因为头部只放得下一枚按钮。⚠️ 组件给项目的只有这三个位置，卡底与抽屉底共用
+ * 这一只插槽 —— 抽屉是那块真正读得全的地方（卡有 `NODE_MAX_H` 封顶，装不下会被裁掉）。
+ *
+ * ⚠️ `onProposalResolved` 是**必需**的：处置成功之后要让屏幕跟着磁盘走
+ * （`ProposalDecision` 只清自己那一格，被采纳换掉的内容那几格得靠重读 `GET /api/outline` 换回来）。
+ */
+export function CanvasNodeStatus({
+  node,
+  onProposalResolved,
+}: {
+  node: CanvasNodeData
+  onProposalResolved: () => void
+}) {
+  return (
+    <>
+      <AdoptionStateLine adoption={adoptionOf(node)} />
+      <ProposalDecision
+        grid="outline"
+        entryId={node.id}
+        proposal={proposalOf(node)}
+        onResolved={onProposalResolved}
+      />
+    </>
+  )
 }
 
 /**

@@ -140,3 +140,96 @@ export function adoptionDoneMessage(next: 'approved' | 'pending', grid: BibleGri
     ? `已采纳：这一条${GRID_LABEL[grid]}进入 agent 可读范围`
     : `已退回待批：这一条${GRID_LABEL[grid]}agent 读不到了`
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 待采纳的改法（v1.28）：与上面那一族是**两件事**，所以另起一套字
+// ═══════════════════════════════════════════════════════════════
+//
+// 作者定形：「ai 可以改设定，前提是作者采纳了才真正可以生效即 agent 后续读取。
+// 作者不采纳就是无效设定」。后端那一格叫 `proposed_edit`（`models.ProposedEdit`），
+// 形状由 `models.proposal_to_api` 一个家交出，对账在
+// `backend/tests/test_asset_proposal.py::test_the_frontend_mirror_matches_the_proposal_shape`。
+//
+// ⚠️ 这一族的按钮**不许也叫「采纳」**：上面那一族那个字样翻的是"这一条算不算作者已定"
+// （`adoption`），这里翻的是"这一格换成谁写的那一版"（条目内容）。两枚按钮同名，
+// 作者点下去之前分不清自己批的是整条还是一格 —— 那正是作者定名「不要有歧义」批过的形状。
+// 所以这一族的动词固定是 **采纳这一改法 / 丢弃这一改法**，与后端回执那两句逐字同形。
+
+/** 改法要动的某一格：`key` 是后端字段名，`label` 是作者看得懂的那句中文。 */
+export interface ProposalCell {
+  key: string
+  label: string
+  value: unknown
+}
+
+/** 一条待采纳的改法（后端 `proposal_to_api` 的读数，键名逐字一致）。 */
+export interface EntryProposal {
+  cells: ProposalCell[]
+  note: string
+  by: string
+  session_id: string | null
+  turn_seq: number | null
+  at: string
+}
+
+/** `undefined` = 这条读路压根没交这一格（尺子坏了），`null` = 这一条上没人提过改法。 */
+export type ProposalSlot = EntryProposal | null | undefined
+
+/** 这一条上真的挂着一条改法吗？空的 `{cells: []}` 不算（与后端同一条判据）。 */
+export function pendingProposal(slot: ProposalSlot): EntryProposal | null {
+  if (!slot || !Array.isArray(slot.cells) || slot.cells.length === 0) return null
+  return slot
+}
+
+/** 列表行上那枚徽标；没有改法就不画。 */
+export function proposalBadge(slot: ProposalSlot): string | null {
+  return pendingProposal(slot) ? '待采纳改法' : null
+}
+
+/** 这一格存不存在于这条读路上（同 `adoptionReadable`：读不到不许演成"没有"）。 */
+export function proposalReadable(slot: ProposalSlot): boolean {
+  return slot !== undefined
+}
+
+/** 一格改成什么的人话。对象与数组交 JSON —— 拼成"a、b"那种会替作者猜语义。 */
+export function proposalCellText(cell: ProposalCell): string {
+  const { value } = cell
+  if (value === null || value === undefined) return '（清空）'
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+/** 详情里那句状态：改的是哪几格。作者点头之前必须看得见这一句。 */
+export function proposalSentence(slot: ProposalSlot, grid: BibleGrid): string {
+  const found = pendingProposal(slot)
+  if (!found) return ''
+  if (!proposalReadable(slot)) return '改法读不到'
+  const cells = found.cells.map((cell) => cell.label).join('、')
+  return `${GRID_LABEL[grid]}这一条上有 ${found.cells.length} 格 AI 想改：${cells}`
+}
+
+/** 悬停/正文里补的那一句：现在还没生效。 */
+export function proposalNotice(slot: ProposalSlot, grid: BibleGrid): string {
+  const found = pendingProposal(slot)
+  if (!found) return ''
+  const why = found.note ? ` 它给的理由：${found.note}` : ''
+  return (
+    `这条改法还没生效：${GRID_LABEL[grid]}里那几格现在仍是你自己写的字，` +
+    `agent 读到的也是你那一版。采纳这一改法才会替换；丢弃它，原文一个字不动。${why}`
+  )
+}
+
+export const PROPOSAL_ACCEPT_LABEL = '采纳这一改法'
+export const PROPOSAL_DISCARD_LABEL = '丢弃这一改法'
+
+/** 点完之后的 toast（与后端回执那两句同字，不另造一套说法）。 */
+export function proposalDoneMessage(accepted: boolean, grid: BibleGrid): string {
+  return accepted
+    ? `已采纳这一改法：${GRID_LABEL[grid]}那几格换成 AI 提的那一版`
+    : `已丢弃这一改法：${GRID_LABEL[grid]}仍是你自己那一版，一个字没变`
+}

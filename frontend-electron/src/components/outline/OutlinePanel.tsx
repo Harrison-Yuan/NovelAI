@@ -59,6 +59,7 @@ const EMPTY: OutlineView = {
   group_count: 0,
   thread_count: 0,
   pending_count: 0,
+  proposal_count: 0,
   cell_labels: { events: [], groups: [], threads: [] },
 }
 
@@ -234,7 +235,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Event({ row, heading }: { row: OutlineRowView; heading: string }) {
   const badge = adoptionBadge(row.adoption)
   return (
-    <div className="rounded-md border border-line-1 bg-white dark:bg-[#1c1c1e] px-2.5 py-1.5">
+    // 面板里的子块：比面板亮一档（raised），同档就没有"浮着"这层意思
+    <div className="rounded-md border border-line-1 bg-paper-raised px-2.5 py-1.5">
       <p className="flex items-baseline gap-1.5 text-[12px] leading-relaxed">
         <span className="font-medium text-ink-primary truncate">{heading}</span>
         {badge && (

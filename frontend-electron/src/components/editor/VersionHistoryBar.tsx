@@ -304,11 +304,10 @@ export function VersionHistoryBar({
 
     setIsSavingMeta(true)
     try {
-      const res = await projectApi.annotateChapterVersion(
-        currentChapter.id,
-        editing.version,
-        { label: editing.label, note: editing.note }
-      )
+      const res = await projectApi.annotateChapterVersion(currentChapter.id, editing.version, {
+        label: editing.label,
+        note: editing.note,
+      })
       if (res.success) {
         // 用后端回来的值回写：它才是 strip 之后真正存下来的那份
         setVersions((prev) =>
@@ -443,19 +442,19 @@ export function VersionHistoryBar({
   // ⇒ 新增一档要同批改那一份元组与此处；只改一边都红。
   const sourceLabel = (source: string) => {
     const labels: Record<string, { text: string; color: string }> = {
-      pre_write_backup: { text: 'AI写入前', color: 'text-purple-500' },
-      pre_edit_backup: { text: 'AI编辑前', color: 'text-purple-500' },
-      pre_accept: { text: '采纳AI前', color: 'text-purple-500' },
-      created: { text: '新建时', color: 'text-indigo-500' },
-      manual_save: { text: '手动保存', color: 'text-blue-500' },
-      user_edit: { text: '自动保存', color: 'text-gray-400' },
-      rename: { text: '改名前', color: 'text-cyan-600' },
-      pre_rollback: { text: '退回前', color: 'text-amber-500' },
-      finalized: { text: '定稿', color: 'text-emerald-600' },
+      pre_write_backup: { text: 'AI写入前', color: 'text-brand-500' },
+      pre_edit_backup: { text: 'AI编辑前', color: 'text-brand-500' },
+      pre_accept: { text: '采纳AI前', color: 'text-brand-500' },
+      created: { text: '新建时', color: 'text-brand-400' },
+      manual_save: { text: '手动保存', color: 'text-brand-600' },
+      user_edit: { text: '自动保存', color: 'text-ink-secondary' },
+      rename: { text: '改名前', color: 'text-info' },
+      pre_rollback: { text: '退回前', color: 'text-warning' },
+      finalized: { text: '定稿', color: 'text-success' },
     }
     // 兜底不是装饰：登记过但标签漏了的一档，印出英文代码名至少不撒谎；
     // 判据红的时候指的就是这一格该补。
-    return labels[source] || { text: source || '未知', color: 'text-gray-400' }
+    return labels[source] || { text: source || '未知', color: 'text-ink-secondary' }
   }
 
   const latestVersion = versions.length ? versions[versions.length - 1].version : null
@@ -480,15 +479,19 @@ export function VersionHistoryBar({
       <button
         ref={btnRef}
         onClick={() => setIsMenuOpen(!isMenuOpen)}
-        title={hasVersions ? '版本历史：预览、退回、定稿' : '还没有历史版本：每次保存与 AI 改写前会自动留一版'}
+        title={
+          hasVersions
+            ? '版本历史：预览、退回、定稿'
+            : '还没有历史版本：每次保存与 AI 改写前会自动留一版'
+        }
         className={`
           flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors
           ${
             activeVersion !== null
-              ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
+              ? 'bg-warning/15 text-warning'
               : isMenuOpen
-                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-                : 'hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500'
+                ? 'bg-brand-300/15 text-brand-600'
+                : 'hover:bg-surface-2 text-ink-secondary'
           }
           ${!hasVersions && activeVersion === null ? 'opacity-60' : ''}
         `}
@@ -522,14 +525,14 @@ export function VersionHistoryBar({
                 ? `已定稿 ${finalizedCount} 版，${editsAfterFinal} 版是定稿之后又改的`
                 : `已定稿 ${finalizedCount} 版`
             }
-            className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400"
+            className="flex items-center gap-0.5 text-success"
           >
             <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 24 24">
               <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-3.6L6 21V4z" />
             </svg>
             {finalizedCount}
             {editsAfterFinal > 0 && (
-              <span className="text-amber-600 dark:text-amber-400">· 又改 {editsAfterFinal} 版</span>
+              <span className="text-warning">· 又改 {editsAfterFinal} 版</span>
             )}
           </span>
         )}
@@ -587,8 +590,8 @@ export function VersionHistoryBar({
                   rounded px-1.5 py-0.5 text-[11px] transition-colors disabled:opacity-40
                   ${
                     finalizing
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : 'text-ink-tertiary hover:bg-emerald-500/15 hover:text-emerald-600'
+                      ? 'bg-success/15 text-success'
+                      : 'text-ink-tertiary hover:bg-success/15 hover:text-success'
                   }
                 `}
               >
@@ -625,7 +628,7 @@ export function VersionHistoryBar({
                 <button
                   onClick={() => void handleFinalize()}
                   disabled={isFinalizing}
-                  className="flex-shrink-0 rounded bg-emerald-600 px-2 py-1 text-[11px] text-white transition-opacity disabled:opacity-50"
+                  className="flex-shrink-0 rounded bg-success px-2 py-1 text-[11px] text-on-brand transition-opacity disabled:opacity-50"
                 >
                   {isFinalizing ? '定稿中…' : '定稿'}
                 </button>
@@ -729,7 +732,7 @@ export function VersionHistoryBar({
                           {/* 定稿序号是派生值：作者给过 label 就显示 label，没给就显示「定稿 #N」 */}
                           {v.pinned && (
                             <span
-                              className="flex flex-shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1 text-[11px] text-emerald-600 dark:text-emerald-400"
+                              className="flex flex-shrink-0 items-center gap-0.5 rounded bg-success/15 px-1 text-[11px] text-success"
                               title="这一版已定稿，不参与淘汰"
                             >
                               <svg className="h-2.5 w-2.5" fill="currentColor" viewBox="0 0 24 24">
@@ -741,7 +744,7 @@ export function VersionHistoryBar({
                           <span className={`text-xs flex-shrink-0 ${src.color}`}>{src.text}</span>
                           {!v.pinned && v.label && (
                             <span
-                              className="truncate rounded bg-amber-500/15 px-1.5 text-[11px] text-amber-700 dark:text-amber-400"
+                              className="truncate rounded bg-warning/15 px-1.5 text-[11px] text-warning"
                               title={`标记：${v.label}`}
                             >
                               {v.label}
@@ -760,9 +763,7 @@ export function VersionHistoryBar({
                           </div>
                         )}
                       </div>
-                      {active && (
-                        <span className="text-xs text-brand flex-shrink-0">预览中</span>
-                      )}
+                      {active && <span className="text-xs text-brand flex-shrink-0">预览中</span>}
                     </button>
 
                     {/* 动作都是图标钮：菜单只有 320px，带文字的按钮会把版本信息挤没 */}
@@ -781,8 +782,8 @@ export function VersionHistoryBar({
                           flex items-center rounded px-1.5 py-1 transition-colors
                           ${
                             v.pinned
-                              ? 'text-emerald-600 hover:bg-red-500/10 hover:text-red-500 dark:text-emerald-400'
-                              : 'text-ink-tertiary hover:bg-emerald-500/15 hover:text-emerald-600'
+                              ? 'text-success hover:bg-error/10 hover:text-error'
+                              : 'text-ink-tertiary hover:bg-success/15 hover:text-success'
                           }
                         `}
                       >
@@ -816,7 +817,7 @@ export function VersionHistoryBar({
                         disabled={isLoading}
                         title={`退回 v${v.version}（当前稿会先存一版，不会丢）`}
                         aria-label={`退回 v${v.version}`}
-                        className="flex items-center rounded px-1.5 py-1 text-ink-tertiary transition-colors hover:bg-amber-500/15 hover:text-amber-600"
+                        className="flex items-center rounded px-1.5 py-1 text-ink-tertiary transition-colors hover:bg-warning/15 hover:text-warning"
                       >
                         <svg
                           className="w-3.5 h-3.5"
@@ -904,7 +905,7 @@ export function VersionHistoryBar({
                         <button
                           onClick={handleSaveAnnotation}
                           disabled={isSavingMeta}
-                          className="rounded bg-brand px-2 py-0.5 text-[11px] text-white transition-opacity disabled:opacity-50"
+                          className="rounded bg-brand px-2 py-0.5 text-[11px] text-on-brand transition-opacity disabled:opacity-50"
                         >
                           {isSavingMeta ? '保存中…' : '保存'}
                         </button>

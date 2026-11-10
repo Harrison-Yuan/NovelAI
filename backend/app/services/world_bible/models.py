@@ -6,7 +6,7 @@
 """
 
 from pydantic import BaseModel, ConfigDict, Field
-from typing import List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -88,33 +88,137 @@ def is_adopted(entry: object) -> bool:
     return getattr(entry, ADOPTION_FIELD, None) is not AdoptionState.PENDING
 
 
+def proposal_with_patch(proposal: object) -> Optional["ProposedEdit"]:
+    """这一份改法**真的改了格子**吗？是 → 交回它，否 → None（判据本体）。
+
+    判据写成"有 patch 才算有"：那一格在盘上可能是 `null`、可能是 `{}`、
+    也可能是 pydantic 给的一个 `patch` 为空的 `ProposedEdit`。把它们分开数，
+    常驻段就会在"作者一个字都没被改动"的时候报一句"有一条改法在等你"。
+    """
+    if proposal is None or not getattr(proposal, "patch", None):
+        return None
+    return proposal
+
+
+def pending_edit_on(entry: object) -> Optional["ProposedEdit"]:
+    """这一条上挂着**待采纳的改法**吗？挂着就交出那一条，没有 → None（唯一产地）。
+
+    对条目（模型里那一格）与对读数（`outline_view.OutlineRow`）都给同一个答案 ——
+    两边各判一次就会长出"面板看得见、注入段数不出"那种裂缝。
+    """
+    return proposal_with_patch(getattr(entry, PROPOSED_EDIT_FIELD, None))
+
+
+def _field_label(entry: object, key: str) -> Optional[str]:
+    """这一格对作者叫什么 —— 取模型字段自己带的那句中文（`Field(description=...)`）。
+
+    为什么不在前端另拼一份中英对照：`description=` 这一格已经是中文（"描述" / "背景摘要…"），
+    再抄一张表就是两个家，而加字段的人只会更新其中一个 —— 于是界面上会出现
+    "改法动的是 `basic_info`"这种作者看不懂的话。
+    取第一个短句（"作者采纳态：None=…" 只留"作者采纳态"）。
+    """
+    field = type(entry).model_fields.get(key)
+    text = (field.description if field is not None else "") or ""
+    for stop in ("：", ":", "（", "("):
+        text = text.split(stop)[0]
+    text = text.strip()
+    return text or None
+
+
+def proposal_to_api(
+    entry: object, labels: "Optional[Mapping[str, str]]" = None
+) -> Optional[Dict[str, Any]]:
+    """把某一条上的改法交给**作者面**的形状；没有待采纳的改法 → None。
+
+    交出去的是 `cells`（`key` + 作者看得懂的名字 + 想改成的值）而不是裸 `patch`：
+    作者点头之前必须看得见"改的是哪一格、改成什么"，而字段名不是给人读的东西。
+    名字的产地有两条、都是权威：`labels`（调用方手上那份显示名，比如大纲那一格
+    的 `EVENT_ROW_CELLS`）优先，没有就取模型字段自带的中文说明。
+
+    键名与 `ProposedEdit` 的字段逐字一致（`note/by/session_id/turn_seq/at`）：
+    五个面板照同一份渲染，而"哪五格各拼一遍自己的形状"正是本仓反复清点的病
+    （`settings.py` 那一格漏过采纳态就是这么漏的）。所以序列化也只有这一个家。
+    """
+    found = pending_edit_on(entry)
+    if found is None:
+        return None
+    cells = [
+        {"key": key, "label": (labels or {}).get(key) or _field_label(entry, key) or key,
+         "value": value}
+        for key, value in sorted(dict(found.patch).items())
+    ]
+    return {
+        "cells": cells,
+        "note": found.note,
+        "by": found.by,
+        "session_id": found.session_id,
+        "turn_seq": found.turn_seq,
+        "at": found.at.isoformat(timespec="seconds") if found.at else "",
+    }
+
+
+def entry_to_api(entry: BaseModel) -> Dict[str, Any]:
+    """条目 → 作者面那份 dict：整条交出去，只把 `proposed_edit` 换成作者面那一份形状。
+
+    矛盾与伏笔这两格一直是把模型 `.dict()` 直接交出去的（`adoption` 那格因此天然在场）。
+    改法那一格不能这么交：裸的 `ProposedEdit` 带着 `patch`（字段名 → 值），而作者面要的是
+    `cells`（**作者看得懂的那一格的名字** → 值）—— 让前端自己认字段名，等于把后端 schema
+    的英文键摆给作者，也正是"序列化只有一个家"要防的那种第二份手抄。
+    所以这里仍调 `proposal_to_api`，只是把它接进 `.dict()` 那条路。
+    """
+    dump = entry.dict()
+    dump[PROPOSED_EDIT_FIELD] = proposal_to_api(entry)
+    return dump
+
+
+def iter_adoption_slots(node: object):
+    """遍历一份资产，对**真有 `adoption` 这一格**的条目交出 `(换回去的方法, 条目)`。
+
+    这是本体，`iter_adoption_entries` 是它的投影（只把条目那一半念给不需要替换的人听）。
+    为什么要能替换而不是只 `setattr`：条目级动作（采纳一条改法、丢弃一条改法）交回的是
+    **重新构造过的那一条** —— 重建才会走 pydantic 的 schema 校验，而 `setattr` 直接改已加载
+    的对象不校验（`fill.py` 的 fill / propose 走的就是 `entry_cls(**merged)` 这条路）。
+    拿着旧对象 setattr，等于作者点一下采纳就绕过了一次 schema 把关。
+    """
+    if isinstance(node, BaseModel):
+        for name in type(node).model_fields:
+            value = getattr(node, name, None)
+            if isinstance(value, BaseModel) and ADOPTION_FIELD in type(value).model_fields:
+                def replace(new: BaseModel, _parent: BaseModel = node, _name: str = name) -> None:
+                    setattr(_parent, _name, new)
+
+                yield replace, value
+            yield from iter_adoption_slots(value)
+        for value in (node.model_extra or {}).values():
+            yield from iter_adoption_slots(value)
+    elif isinstance(node, (list, tuple)):
+        for index, item in enumerate(node):
+            if isinstance(item, BaseModel) and ADOPTION_FIELD in type(item).model_fields:
+                def replace(new: BaseModel, _items: list = node, _i: int = index) -> None:
+                    _items[_i] = new
+
+                yield replace, item
+            else:
+                yield from iter_adoption_slots(item)
+
+
 def iter_adoption_entries(node: object):
     """遍历一份资产，交出其中**真有 `adoption` 这一格**的条目。
-
-    为什么写"按模型树遍历"而不是"按字段名列表"：2026-11-03 之前大纲是三层树
-    （卷→篇章→情节点），这一格嵌在两层下面，只能靠遍历；今天大纲是**两条平列**
-    （事件队列 + 卷平表），四类可写资产各一条，遍历这一份代码原样还能用，
-    而且以后谁再加一层嵌套不用回来改这里。
 
     为什么以模型树为准，而不是"看 json 里有 id 就算一条"：带 `id` 的对象远不止条目类
     （`CharacterCategory` 这类子对象也有 id，2026-11-03 之前大纲的 `Act`/`PlotThread` 同样），
     按 id 扫会把它们一起圈进来 —— 写侧会把"agent 加了一条情节线"误判成"新建了一条未标定的条目"。
     模型树里哪里有这一格，射程就只到哪里，不多不少。
 
+    射程的那条判据（`ADOPTION_FIELD in model_fields`）住在上面的 `iter_adoption_slots`，
+    这里只是把它投影成"只要条目、不要坐标"，所以两条永远不会各认一个地方。
+
     这条遍历**只有一份**，两个消费者共用它：
     · `assets.adoption_flip_reason` —— 写侧防线（agent 不许自批）；
-    · `api/endpoints/bible_adoption` —— 交付面（作者给某一条打标）。
+    · `api/endpoints/bible_adoption` —— 交付面（作者给某一条打标 / 定夺一条改法）。
     """
-    if isinstance(node, BaseModel):
-        if ADOPTION_FIELD in type(node).model_fields:
-            yield node
-        for name in type(node).model_fields:
-            yield from iter_adoption_entries(getattr(node, name, None))
-        for value in (node.model_extra or {}).values():
-            yield from iter_adoption_entries(value)
-    elif isinstance(node, (list, tuple)):
-        for item in node:
-            yield from iter_adoption_entries(item)
+    for _replace, entry in iter_adoption_slots(node):
+        yield entry
 
 
 def find_adoption_entry(model: object, entry_id: str):
@@ -123,10 +227,58 @@ def find_adoption_entry(model: object, entry_id: str):
     id 在同一格里应当是唯一的（`fill.py` 的 `by_id` 也按这个前提索引）。真出现重名重 id，
     这里取第一个 —— 打标是作者的显式动作，不是我们替他猜哪一条。
     """
-    for entry in iter_adoption_entries(model):
+    found = find_adoption_slot(model, entry_id)
+    return found[1] if found else None
+
+
+def find_adoption_slot(model: object, entry_id: str):
+    """同上，但交出 `(换回去的方法, 条目)` —— 需要把整条替换掉的动作用它。"""
+    for replace, entry in iter_adoption_slots(model):
         if getattr(entry, "id", None) == entry_id:
-            return entry
+            return replace, entry
     return None
+
+
+# ==================== 「待采纳的改法」（作者点头之前不算数） ====================
+
+#: 条目上"AI 提了一条改法、作者还没点头"那一格的字段名。**唯一产地**同 `ADOPTION_FIELD`：
+#: `fill.SYSTEM_FIELDS`（agent 从条目级入口传这一格算没传）、作者那扇门（套用/丢弃）、
+#: 界面读侧都引它，不许各处再拼一遍 `"proposed_edit"` 字面量。
+PROPOSED_EDIT_FIELD = "proposed_edit"
+
+
+class ProposedEdit(AssetModel):
+    """一条**待采纳的改法**：AI 想改作者已经填过的那几格，先把改法寄存在条目上。
+
+    三条形状是要它的全部理由，少一条就不该存在：
+
+    · **原文照常生效。** 这一格不改条目本身，作者与 agent 读到的仍是作者那一版；
+      只有作者点「采纳这一改法」，`patch` 才被套进条目、这一格随之清空。
+      ⇒ 「作者不采纳就是无效设定」在这一格上是**结构性的**，不靠任何一处记得去过滤它。
+    · **它有轮次坐标。** `session_id` + `turn_seq` 是这一格与 `adoption` 唯一的实质差别：
+      设定层以前答不出"这是哪一轮提的"，所以也答不出"这一轮提的要不要一起丢掉"
+      （`docs/creation-scenarios.md` §6.9 把撤回往后放，缺的就是这把坐标）。
+    · **它是建议，不是第二条内容。** `patch` 只装字段名 → 想改成的值；
+      身份字段与系统登记的字段进不来（判据在 `fill.py`），所以它**永远不可能**
+      把一条待批的条目变成已采纳 —— 那是自批的后门，与这一格存在的前提相反。
+    """
+
+    patch: Dict[str, Any] = Field(default_factory=dict, description="字段名 → 想改成的值")
+    note: str = Field(default="", description="为什么提这一改法（给作者看的一句话）")
+    by: str = Field(default="agent", description="谁提的（今天只有 agent 这条路会写它）")
+    session_id: Optional[str] = Field(default=None, description="哪一次会话提的")
+    turn_seq: Optional[int] = Field(default=None, description="会话里第几轮提的")
+    at: datetime = Field(default_factory=datetime.now, description="提出时刻")
+
+    def display(self) -> str:
+        """给界面与回执用的那句人话：改哪几格。"""
+        return "、".join(sorted(self.patch)) if self.patch else "（空的改法）"
+
+
+_PROPOSED_EDIT_DESC = (
+    "待采纳的改法（AI 提的）：None=没人提过；有值=作者还没点头，"
+    "点头之前条目内容一个字都没变、agent 读到的仍是作者那一版"
+)
 
 
 class EntityType(str, Enum):
@@ -251,6 +403,8 @@ class OutlineEvent(AssetModel):
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
@@ -276,6 +430,8 @@ class Group(AssetModel):
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
@@ -296,6 +452,8 @@ class Thread(AssetModel):
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
@@ -447,6 +605,8 @@ class Character(AssetModel):
         default=None,
         description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
     )
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(
@@ -515,6 +675,8 @@ class Conflict(AssetModel):
         default=None,
         description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
     )
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(
@@ -574,6 +736,8 @@ class Foreshadowing(AssetModel):
         default=None,
         description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
     )
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(
@@ -612,6 +776,8 @@ class PowerSystem(AssetModel):
         default=None,
         description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
     )
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
@@ -646,6 +812,8 @@ class Location(AssetModel):
         default=None,
         description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
     )
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
@@ -669,6 +837,8 @@ class Organization(AssetModel):
         default=None,
         description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
     )
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
 
@@ -689,6 +859,8 @@ class Concept(AssetModel):
         default=None,
         description="作者采纳态：None=历史数据/作者手填（读侧视作已采纳）；pending=待打标（agent 读不到）；approved=已采纳",
     )
+    proposed_edit: Optional[ProposedEdit] = Field(
+        default=None, description=_PROPOSED_EDIT_DESC)
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     origin_chapters: List[int] = Field(

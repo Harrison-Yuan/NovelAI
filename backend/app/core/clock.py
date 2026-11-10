@@ -45,6 +45,40 @@ def now() -> datetime:
     return datetime.now().astimezone()
 
 
+def parse_stamp(raw: object) -> Optional[datetime]:
+    """把盘上那一条时刻串读成一个**带偏移的** datetime；读不懂 → None（不猜）。
+
+    两种真实存在的写法，都在这里一次收掉：
+    · `Z` 结尾（章节文件 `updated_at` 那一族的出口）⇒ 换成 `+00:00` 再解析；
+    · **裸时刻**（事件流的 `ts`、改造前的 notices）⇒ 按**本机**解释，不猜它是 UTC。
+      这与 `offset_label` 是同一条口径，而它不是推论：模块头第 3 条实测过那些 naive 值
+      全是 `datetime.now()` 读出来的本地时间，当成 UTC 会差 8 小时——正是这次要消灭的错。
+
+    为什么要收成一个函数而不是让每个读侧自己 `fromisoformat`：换算规则一旦散出去，
+    「这条改动算不算在最近七天里」就会在两个界面各算出一个答案（律一：一个口径一个家）。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        stamp = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.astimezone()
+
+
+def is_at_or_after(raw: object, cutoff: datetime) -> bool:
+    """这条时刻晚不晚于窗口起点？读不懂 → False。
+
+    「读不懂就当没动过」不是偷懒，是这本账的取向：宁可不显示一条记录，
+    也不要在总览里摆一条谁都对不上号的条目（一次误报教会作者无视整栏，代价比漏报大）。
+    """
+    stamp = parse_stamp(raw)
+    return stamp is not None and stamp >= cutoff
+
+
 def offset_label(dt: Optional[datetime] = None) -> str:
     """`UTC+08:00` 这样的偏移串。naive 输入按本机处理（不猜它是 UTC）。"""
     dt = dt or now()

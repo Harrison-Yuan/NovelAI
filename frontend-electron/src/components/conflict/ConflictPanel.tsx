@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { PanelShell } from '@/components/panel/PanelShell'
 import { BibleCandidates } from '@/components/bible/BibleCandidates'
-import { AdoptionRowMark } from '@/components/bible/AdoptionMark'
+import { AdoptionRowMark, ProposalRowBadge } from '@/components/bible/AdoptionMark'
 import { getConflicts } from '@/api/conflict.api'
 import { useNovelStore } from '@/stores/novel.store'
 import type { Conflict } from '@/types/conflict.types'
@@ -67,8 +67,8 @@ function getStatusColor(status: string) {
   const colors: Record<string, string> = {
     planning: 'bg-surface-3 text-ink-secondary',
     ongoing: 'bg-brand-300/20 text-brand-500',
-    escalating: 'bg-[#ff9500]/10 text-[#ff9500]',
-    resolved: 'bg-[#34c759]/10 text-[#34c759]',
+    escalating: 'bg-warning/10 text-warning',
+    resolved: 'bg-success/10 text-success',
   }
   return colors[status] || 'bg-surface-3 text-ink-secondary'
 }
@@ -83,15 +83,18 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
 
   const projectPath = lastOpenedProjectPath || ''
 
-  // 加载矛盾列表
-  const loadConflicts = async () => {
-    if (!projectPath) return
+  // 加载矛盾列表（交回那一份读数：处置完一条改法之后要靠它把选中的那一条换成新的那份）
+  const loadConflicts = async (): Promise<Conflict[]> => {
+    if (!projectPath) return []
     try {
       setLoading(true)
       const result = await getConflicts(projectPath)
-      setConflicts(result.items || [])
+      const items = result.items || []
+      setConflicts(items)
+      return items
     } catch (error) {
       console.error('加载矛盾列表失败:', error)
+      return []
     } finally {
       setLoading(false)
     }
@@ -120,9 +123,24 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
     setSelectedConflict((cur) => (cur && cur.id === id ? { ...cur, adoption: next } : cur))
   }
 
+  /**
+   * 处置完一条改法之后**重读这一条**（与上面那两行本地回写不是一回事）。
+   *
+   * 采纳会把矛盾那几格真的换成 AI 提的那一版，丢弃只清掉 `proposed_edit`：只在前端把那一格
+   * 置空而留着旧的格子内容显示在屏幕上，屏幕与磁盘就各有一份稿子。
+   * 矛盾这一格面板只有一条读路（`getConflicts` 那一张列表；`conflict.api.getConflict`
+   * 这条单条读路面板从来没用过，这里不给它新开一个调用点），所以照面板既有的路子重拉列表，
+   * 再把选中的那一条换成列表里新的那份。
+   */
+  const reloadConflict = async (id: string) => {
+    const fresh = (await loadConflicts()).find((c) => c.id === id)
+    if (!fresh) return
+    setSelectedConflict((cur) => (cur && cur.id === id ? fresh : cur))
+  }
+
   // 列表视图（单栏全宽；选中某条后由详情视图替换，与角色/设定/伏笔同一套）
   const renderList = () => (
-    <div className="w-full bg-white dark:bg-[#1c1c1e] flex flex-col h-full">
+    <div className="w-full bg-paper-card flex flex-col h-full">
       {/* 搜索框 + L1 候选 */}
       <div className="flex-none p-3 border-b border-line-1 space-y-2">
         <div className="relative">
@@ -156,7 +174,7 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
                   'p-3 rounded-lg cursor-pointer transition-colors border',
                   selectedConflict?.id === conflict.id
                     ? 'bg-brand-300/20 border-brand-400'
-                    : 'bg-white dark:bg-[#1c1c1e] border-line-1 hover:bg-surface-2'
+                    : 'bg-paper-raised border-line-1 hover:bg-surface-2'
                 )}
                 onClick={() => setSelectedConflict(conflict)}
               >
@@ -181,6 +199,9 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
                     <Zap className="w-3 h-3" />
                     {conflict.intensity}/10
                   </span>
+                  {/* 行上只画徽标：这一行放不下"改哪一格、改成什么"，
+                      定夺的动作住在详情里那一块（`ProposalDecision`） */}
+                  <ProposalRowBadge grid="conflicts" proposal={conflict.proposed_edit} />
                   <AdoptionRowMark
                     grid="conflicts"
                     entryId={conflict.id}
@@ -228,6 +249,7 @@ export function ConflictPanel({ workId: _workId }: ConflictPanelProps) {
           conflict={selectedConflict}
           onClose={() => setSelectedConflict(null)}
           onAdoptionFlipped={(next) => applyAdoption(selectedConflict.id, next)}
+          onProposalResolved={() => reloadConflict(selectedConflict.id)}
           onDelete={() => {
             loadConflicts()
             setSelectedConflict(null)
