@@ -16,7 +16,7 @@ import type { CanvasMessages } from '../messages.ts'
 import type { CanvasColumn, CanvasPoint, CanvasPointMove, CanvasSchema } from '../types.ts'
 import {
   clearPositions, createEdge, createNode, deleteEdge, deleteMany, deleteNode, insertEventBetween,
-  pasteEvents as pasteEventsCommand, setCollapsed, setCollapsedMany, setPositions, setTags,
+  pasteEvents as pasteEventsCommand, setCollapsed, setPositions, setTags,
   setTagsMany, updateCell,
 } from '../store/canvasCommands.ts'
 
@@ -69,18 +69,16 @@ export interface CanvasActions {
   removeEdge: (id: string) => void
   commitCell: (column: CanvasColumn, id: string, key: string, text: string) => void
   toggleCollapse: (id: string) => void
-  /** 一次收起 / 展开所有分组。 */
-  toggleAllCollapsed: () => void
   commitPositions: (moves: CanvasPointMove[]) => void
   clearAllPositions: (before: Record<string, CanvasPointMove['to']>) => void
   /** 改一场戏属于哪些分组（`groupId` 交 `null` = 从所有分组摘掉）。 */
   setGroups: (id: string, groupIds: string[]) => void
   /** 改一场戏落在哪些线（`threadId` 交 `null` = 从所有线摘掉）。 */
   setThreads: (id: string, threadIds: string[]) => void
-  /** 一批事件一起归到某分组。 */
-  setGroupsMany: (ids: string[], groupId: string | null) => void
-  /** 一批事件一起落到某条线。 */
-  setThreadsMany: (ids: string[], threadId: string | null) => void
+  /** 一批事件一起归到某分组（`mode`：补进去 / 摘掉这一条 / 清空；`groupId` 给 `null` 也是清空）。 */
+  setGroupsMany: (ids: string[], groupId: string | null, mode?: 'add' | 'remove' | 'clear') => void
+  /** 一批事件一起落到某条线（同上）。 */
+  setThreadsMany: (ids: string[], threadId: string | null, mode?: 'add' | 'remove' | 'clear') => void
 }
 
 export function useCanvasActions(
@@ -209,15 +207,6 @@ export function useCanvasActions(
     [store, messages]
   )
 
-  const toggleAllCollapsed = useCallback(() => {
-    const state = store.getState()
-    if (!state.groups.length) return
-    const before: Record<string, boolean> = {}
-    for (const group of state.groups) before[group.id] = !!state.view.collapsed[group.id]
-    const all = Object.values(before).every(Boolean)
-    store.dispatch(setCollapsedMany(before, !all, messages))
-  }, [store, messages])
-
   const commitPositions = useCallback(
     (moves: CanvasPointMove[]) => {
       if (!moves.length) return
@@ -249,40 +238,43 @@ export function useCanvasActions(
     [store, schema, messages, write]
   )
 
-  const setGroupsMany = useCallback(
-    (ids: string[], groupId: string | null) => {
+  /**
+   * 一批事件一起改归属（框选之后一起归到某条标签 / 一起摘掉）。一批 = 一条撤销。
+   *
+   * 三种模式各有各的用处：`add` = 补进去（已在里面的不动，所以重复点不会反复发补丁）、
+   * `remove` = 把这一条摘掉（其余归属照旧）、`clear` = 归属全清空。
+   */
+  const assignMany = useCallback(
+    (attr: 'groupIds' | 'threadIds', ids: string[], laneId: string | null, mode: 'add' | 'remove' | 'clear') => {
       const changes = ids
         .filter((id) => store.columnOf(id) === 'event')
         .map((id) => {
           const row = store.nodeById(id)
           if (!row) return null
-          const cur = row.groupIds ?? []
-          const next = groupId === null ? [] : (cur.includes(groupId) ? cur : [...cur, groupId])
+          const cur = row[attr] ?? []
+          let next: string[]
+          if (mode === 'clear' || laneId === null) next = []
+          else if (mode === 'add') next = cur.includes(laneId) ? cur : [...cur, laneId]
+          else next = cur.filter((lane) => lane !== laneId)
           return { id, values: next }
         })
         .filter((change): change is { id: string; values: string[] } => !!change)
       if (!changes.length) return
-      void store.dispatch(setTagsMany(ctx, 'groupIds', changes), write)
+      void store.dispatch(setTagsMany(ctx, attr, changes), write)
     },
     [store, schema, messages, write]
   )
 
+  const setGroupsMany = useCallback(
+    (ids: string[], groupId: string | null, mode: 'add' | 'remove' | 'clear' = 'add') =>
+      assignMany('groupIds', ids, groupId, mode),
+    [assignMany]
+  )
+
   const setThreadsMany = useCallback(
-    (ids: string[], threadId: string | null) => {
-      const changes = ids
-        .filter((id) => store.columnOf(id) === 'event')
-        .map((id) => {
-          const row = store.nodeById(id)
-          if (!row) return null
-          const cur = row.threadIds ?? []
-          const next = threadId === null ? [] : (cur.includes(threadId) ? cur : [...cur, threadId])
-          return { id, values: next }
-        })
-        .filter((change): change is { id: string; values: string[] } => !!change)
-      if (!changes.length) return
-      void store.dispatch(setTagsMany(ctx, 'threadIds', changes), write)
-    },
-    [store, schema, messages, write]
+    (ids: string[], threadId: string | null, mode: 'add' | 'remove' | 'clear' = 'add') =>
+      assignMany('threadIds', ids, threadId, mode),
+    [assignMany]
   )
 
   return {
@@ -297,7 +289,6 @@ export function useCanvasActions(
     removeEdge,
     commitCell,
     toggleCollapse,
-    toggleAllCollapsed,
     commitPositions,
     clearAllPositions,
     setGroups,

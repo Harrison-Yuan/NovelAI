@@ -24,6 +24,15 @@ import { readEditable } from '../engine/editableText.ts'
 import { t } from '../messages.ts'
 import type { CanvasMessages } from '../messages.ts'
 
+/**
+ * 这一格写了多少字：**空白与换行都不算**。
+ * 中文作者说"这格三百字"指的是笔画的个数，把换行与空格数进去会让读数比体感大一截 ——
+ * 而挂这个数是为了帮他决定"这格还欠多少"，差二十字就得看着像差二十字。
+ */
+function charCount(text: string): number {
+  return text.replace(/\s+/g, '').length
+}
+
 interface NodeFieldProps {
   cellKey: string
   /** 中文名（来自 schema，不是这里拼的）。空串 = 这一格不挂牌照（横道自己那一张就是牌照）。 */
@@ -31,6 +40,30 @@ interface NodeFieldProps {
   text: string
   collapsed: boolean
   readOnly: boolean
+  /**
+   * 版面。`cell`（缺省）= 一格正文，前面挂中文名；`title` = 摆在头部的标题：
+   * 不挂牌照，那三个字改成**空着时的占位**（不写出来作者看不出这一处能打字）。
+   *
+   * ⚠️ 两种版面**共用同一套落盘时机**（失焦提交、挂载时写一次初值）：
+   * 为标题另写一只输入框，就会有两套"什么时候写进大纲"的规矩。
+   */
+  variant?: 'cell' | 'title'
+  /**
+   * 刚摆出来就要在这一格里打字（新建一条标签：作者下一步就是改名）。
+   *
+   * ⚠️ 只在**挂载那一次**生效：焦点已经在这儿时不许再抢（反复 `focus()` 会把光标弹回开头）。
+   * 里面预填的那句话是**给作者改掉**的，所以连着把整格选起来 —— 否则他还得先手动删一遍。
+   */
+  focused?: boolean
+  /**
+   * 格名右边挂不挂字数（长文格才挂）。
+   *
+   * 只在抽屉那一侧开：卡上是预览，字数对扫图的人是噪声；
+   * 而在逐格改稿时，"这一格写了多少字"是作者自己要看的一读数
+   * （短到看不出深浅、长到爆出一页，都得靠它）。
+   * 字数按**汉字个数**算（空白与换行不计）：中文作者说"这格三百字"时指的是这个。
+   */
+  showCount?: boolean
   /**
    * 查找命中：`'other'` = 这一格写着那几个字，`'current'` = 作者此刻停在这一处。
    * 不传就什么都不加。**高亮不许由视图层再猜一次"哪一格是标题"**（猜 = 第二个家）。
@@ -42,38 +75,92 @@ interface NodeFieldProps {
 }
 
 export function NodeField(props: NodeFieldProps) {
-  const { cellKey, label, text, collapsed, readOnly, hit, messages, onEditStart, onCommit } = props
+  const {
+    cellKey,
+    label,
+    text,
+    collapsed,
+    readOnly,
+    variant = 'cell',
+    focused,
+    showCount,
+    hit,
+    messages,
+    onEditStart,
+    onCommit,
+  } = props
   const seeded = useRef(false)
+  const isTitle = variant === 'title'
 
   // ⚠️ 键名只进 `data-cell`（那只 hook 用它定位某一格），**绝不进 `title`**：
   // `title` 是作者会看见的 —— 把 API 键名挂到界面上就是本仓批过好几轮的那处漏。
   const cls = ['oc-cell-text']
+  if (isTitle) cls.push('oc-cell-title')
   if (!text) cls.push('oc-cell-blank')
   if (hit) cls.push('oc-cell-hit')
   if (hit === 'current') cls.push('oc-cell-hit-current')
 
+  /* 两种版面共用这**同一只**可编辑的格子。这不是省几行：为抽屉那套版面另写一只输入框，
+     就会长出第二套"什么时候写进大纲"的规矩（挂载写初值、失焦提交，两处都得各抄一遍）。 */
+  const editable = (
+    <span
+      className={cls.join(' ')}
+      data-cell={cellKey}
+      // 空着时把"这一格还空着"直接画在格子里：占位不画，作者看不出这一块能下笔
+      // （标题那一格拿格名当占位 —— 那一处该说的是"这里写名字"）。
+      data-placeholder={isTitle ? label : t('node.blankCell', undefined, messages)}
+      contentEditable={!readOnly}
+      suppressContentEditableWarning
+      ref={(el) => {
+        if (!el || seeded.current) return
+        seeded.current = true
+        el.innerText = text
+        if (!focused || readOnly) return
+        el.focus({ preventScroll: true })
+        if (!text) return
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const selection = window.getSelection()
+        selection?.removeAllRanges()
+        selection?.addRange(range)
+      }}
+      onFocus={() => onEditStart(true)}
+      onBlur={(event) => {
+        onEditStart(false)
+        const next = readEditable(event.currentTarget)
+        if (next !== text) onCommit(cellKey, next)
+        else event.currentTarget.innerText = text
+      }}
+    />
+  )
+
+  if (isTitle) {
+    return (
+      <p className="oc-cell oc-cell-title-row">
+        {editable}
+        {!text && !collapsed && (
+          <span className="oc-sr-only">{t('node.blankCell', undefined, messages)}</span>
+        )}
+      </p>
+    )
+  }
+
+  // 抽屉那一侧：格名与内容各占一行（原来挤在同一行，中文长格名后面跟一长段正文，
+  // 眼睛要先跨过格名才知道这段是什么）。格名因此是"这一块的标题"，不再是行首的一个前缀。
   return (
-    <p className="oc-cell">
-      {label && <span className="oc-cell-label">{label}：</span>}
-      <span
-        className={cls.join(' ')}
-        data-cell={cellKey}
-        contentEditable={!readOnly}
-        suppressContentEditableWarning
-        ref={(el) => {
-          if (!el || seeded.current) return
-          seeded.current = true
-          el.innerText = text
-        }}
-        onFocus={() => onEditStart(true)}
-        onBlur={(event) => {
-          onEditStart(false)
-          const next = readEditable(event.currentTarget)
-          if (next !== text) onCommit(cellKey, next)
-          else event.currentTarget.innerText = text
-        }}
-      />
-      {!text && !collapsed && <span className="oc-sr-only">{t('node.blankCell', undefined, messages)}</span>}
+    <p className="oc-cell oc-cell-field">
+      <span className="oc-cell-head">
+        {label && <span className="oc-cell-label">{label}</span>}
+        {showCount && (
+          <span className="oc-cell-count">
+            {t('node.charCount', { n: charCount(text) }, messages)}
+          </span>
+        )}
+      </span>
+      {editable}
+      {!text && !collapsed && (
+        <span className="oc-sr-only">{t('node.blankCell', undefined, messages)}</span>
+      )}
     </p>
   )
 }

@@ -5,7 +5,19 @@
  * ⚠️ 尤其**不许在这里写"已保存"** —— 那句的家是 `store.notice`。
  * 所有措辞走 `messages`；所有样式走 `styles/outline-canvas.css`。
  */
-import { Grid2x2, Maximize2, Plus, Redo2, Scan, Search, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import {
+  Filter,
+  Grid2x2,
+  Maximize2,
+  Plus,
+  Redo2,
+  Scan,
+  Search,
+  Tags,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { t } from '../messages.ts'
@@ -34,13 +46,16 @@ interface ToolbarProps {
   onZoom: (direction: ZoomDirection) => void
   onAutoLayout: () => void
   onFitView: () => void
+  /** 标签栏（分组与线那一栏）开着没有。 */
+  lanesOpen: boolean
+  onToggleLanes: () => void
+  /** 「只看待归组的」开着没有（把已归组的淡掉）。 */
+  unassignedOnly: boolean
+  onToggleUnassigned: () => void
   /** 网格底纹开着没有（纯视觉，不吸附）。 */
   gridOn: boolean
   onToggleGrid: () => void
   onOpenSearch: () => void
-  /** 所有分组是不是都收起着（决定那枚按钮说"全部收起"还是"全部展开"）。 */
-  allGroupsCollapsed: boolean
-  onToggleCollapseAll: () => void
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -146,18 +161,28 @@ export function Toolbar(props: ToolbarProps) {
       >
         {t('toolbar.newLane', { noun: schema.thread.noun }, messages)}
       </button>
-      {counts.groups > 0 && (
-        <button
-          type="button"
-          className="oc-btn"
-          title={t('toolbar.collapseAllTitle', undefined, messages)}
-          onClick={props.onToggleCollapseAll}
-        >
-          {props.allGroupsCollapsed
-            ? t('toolbar.expandAll', undefined, messages)
-            : t('toolbar.collapseAll', undefined, messages)}
-        </button>
-      )}
+      {/* 分组与线**没有**"全部收起"这一枚：v2 那是泳道层的动作，v3 里它们是贴在卡上的标签
+          —— 收起来既省不出纵向空间，也没有任何东西可画（只剩一个把状态写进没人读的格子里的按钮）。 */}
+      <button
+        type="button"
+        className={props.lanesOpen ? 'oc-btn oc-btn-icon oc-btn-on' : 'oc-btn oc-btn-icon'}
+        title={t('toolbar.lanes', undefined, messages)}
+        aria-pressed={props.lanesOpen}
+        onClick={props.onToggleLanes}
+      >
+        <Tags className="oc-ic" />
+      </button>
+      {/* 查漏那枚：常驻显示（不在"还有 0 场"时消失）—— 作者要的是"我确认过没有漏挂"，
+          按钮忽隐忽现会让那一次确认没有落点。 */}
+      <button
+        type="button"
+        className={props.unassignedOnly ? 'oc-btn oc-btn-icon oc-btn-on' : 'oc-btn oc-btn-icon'}
+        title={t('lanes.unassignedTitle', undefined, messages)}
+        aria-pressed={props.unassignedOnly}
+        onClick={props.onToggleUnassigned}
+      >
+        <Filter className="oc-ic" />
+      </button>
       <button
         type="button"
         className="oc-btn oc-btn-icon"
@@ -182,7 +207,10 @@ export function Toolbar(props: ToolbarProps) {
           {counts.threads} {schema.thread.unit}
         </span>
         {props.extra}
-        <span aria-live="polite">
+        {/* 落盘状态要有颜色可辨：一句"已同步"埋在灰字里，作者每次改完都得去读那三个字。
+           绿 = 都写进去了，琥珀 = 正在写（`aria-live` 那份给读屏，颜色这份给眼睛）。 */}
+        <span className={saving ? 'oc-sync oc-sync-busy' : 'oc-sync'} aria-live="polite">
+          <i className="oc-sync-dot" />
           {saving
             ? t('toolbar.saving', undefined, messages)
             : t('toolbar.synced', undefined, messages)}

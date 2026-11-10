@@ -22,6 +22,7 @@ import type { CanvasViewState } from '../types.ts'
 function sameView(a: CanvasViewState, b: CanvasViewState): boolean {
   if (a.viewport.x !== b.viewport.x || a.viewport.y !== b.viewport.y || a.viewport.scale !== b.viewport.scale) return false
   if ((a.grid ?? false) !== (b.grid ?? false)) return false
+  if ((a.unassignedOnly ?? false) !== (b.unassignedOnly ?? false)) return false
   if (keyCount(a.positions) !== keyCount(b.positions)) return false
   if (keyCount(a.collapsed) !== keyCount(b.collapsed)) return false
   for (const [id, p] of Object.entries(a.positions)) {

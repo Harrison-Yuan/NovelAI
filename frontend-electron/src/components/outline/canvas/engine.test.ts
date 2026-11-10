@@ -36,6 +36,7 @@ import { visibleNodeIds } from './engine/viewportCull.ts'
 import { searchNodes, stepHit } from './engine/canvasSearch.ts'
 import { focusNodes, stepFocus } from './engine/canvasFocus.ts'
 import type { FocusNode } from './engine/canvasFocus.ts'
+import { LANE_TONES, arcPath, laneAnchors, laneBounds, laneStripe, laneTone, laneToneVars } from './engine/laneMath.ts'
 import type { CanvasEdge, CanvasNodeData, CanvasSchema } from './types.ts'
 
 const event = (id: string, what = '发生什么'): CanvasNodeData => ({
@@ -140,7 +141,9 @@ describe('拖拽：两种拖是两种量，混一次就全画歪', () => {
 describe('自动布局：一张因果图，x 来自拓扑层级、y 来自同层序号', () => {
   const events = [event('r_001'), event('r_002'), event('r_003')]
   const edges = [edge('e_1', 'r_001', 'r_002'), edge('e_2', 'r_002', 'r_003')]
-  const input = { events, edges, collapsed: {} }
+  // `leadKey: 'what'` 是新版面必须传的：卡面只画**那一格**正文，估高数的是它的行数。
+  // 不传就按"正文零行"估 —— 那是保底高度，正是上一版「待批」被裁掉的成因。
+  const input = { events, edges, collapsed: {}, leadKey: 'what' }
 
   test('卡片的标称尺寸被钉住（100% 缩放时 500 宽、最多 260 高）', () => {
     // 这是作者定的版面契约：卡上是预览，编辑在右侧抽屉里做。
@@ -148,12 +151,16 @@ describe('自动布局：一张因果图，x 来自拓扑层级、y 来自同层
     assert.equal(NODE_W, 500)
     assert.equal(NODE_MAX_H, 260)
     const tall = layoutOutline({
-      events: [{ id: 'tall', cells: { what: '这一格长得离谱'.repeat(200) } }],
+      events: [{ id: 'tall', cells: { what: '这一格长得离谱'.repeat(200) }, groupIds: ['g1'] }],
       edges: [],
       collapsed: {},
+      leadKey: 'what',
     })
     assert.equal(tall.nodes[0]!.width, 500, '卡宽不是标称的 500')
-    assert.equal(tall.nodes[0]!.height, NODE_MAX_H, '长文把卡撑过了标称高度')
+    // 满配那张卡 = 抬头 44 + 标签 28 + 正文 5 行 120 + 读数 26 + 底行 34 = 252。
+    // 它是**挂满东西**的高度，仍 <= 标称 260；再多一行正文就要顶破，所以截断停在 5 行。
+    assert.equal(tall.nodes[0]!.height, 252, '满配卡的高度与 CSS 那套版面尺寸脱节了')
+    assert.ok(tall.nodes[0]!.height <= NODE_MAX_H, '长文把卡撑过了标称高度')
   })
 
   test('x 来自拓扑层级，因果从左到右', () => {
@@ -261,15 +268,17 @@ describe('自动布局：一张因果图，x 来自拓扑层级、y 来自同层
     const laid = layoutOutline({ ...input, collapsed: { r_001: true } })
     const first = laid.nodes.find((n) => n.id === 'r_001')!
     const second = laid.nodes.find((n) => n.id === 'r_002')!
-    assert.equal(first.height, 34)
+    // 104 = 抬头 44 + 读数 26 + 底行 34：**正文可以不画，控件不能裁**。
+    // 上一版这里写的是 34（只剩一条抬头），那句「待批」就是这样消失的。
+    assert.equal(first.height, 104)
     assert.ok(first.height < second.height, '收起了还占着一样的纵向空间 ⇒ 折了个寂寞')
   })
 
   test('一行写长了，卡跟着长高（到标称高度为止）', () => {
     const long = '这一格写得很长'.repeat(40)
-    const shortLaid = layoutOutline({ events: [event('s', '短')], edges: [], collapsed: {} })
+    const shortLaid = layoutOutline({ events: [event('s', '短')], edges: [], collapsed: {}, leadKey: 'what' })
     const longLaid = layoutOutline({
-      events: [{ id: 'l', cells: { what: long, why: '', next: '' } }], edges: [], collapsed: {},
+      events: [{ id: 'l', cells: { what: long, why: '', next: '' } }], edges: [], collapsed: {}, leadKey: 'what',
     })
     assert.ok(longLaid.nodes[0]!.height > shortLaid.nodes[0]!.height + 60,
       `长文没有把卡撑高：长 ${longLaid.nodes[0]!.height} / 短 ${shortLaid.nodes[0]!.height}`)
@@ -727,5 +736,78 @@ describe('方向键漫游：邻居从布局算，链有头尾（与查找那一�
 
   test('没有任何卡时不编出一个 id', () => {
     assert.equal(stepFocus({ nodes: [], chain: [], current: null, direction: 'right' }), null)
+  })
+})
+
+describe('分组与线的几何：都从成员算（框不是容器，线不占位置）', () => {
+  const box = (x: number, y: number, width = 100, height = 50) => ({ x, y, width, height })
+
+  test('色档按 id 算：同一条永远同一档，删掉别的一条不许让它换色', () => {
+    assert.equal(laneTone('g_002'), laneTone('g_002'))
+    const alone = laneTone('g_002')
+    // 作者记的是"那条蓝的是主角弧"，不是"它排在第几"：按数组下标配色会在删一条之后全体变色
+    assert.equal(laneTone('g_002'), alone)
+    const ids = ['g_001', 'g_002', 'g_003', 'th_001', 'th_002', 'x_9']
+    assert.ok(new Set(ids.map(laneTone)).size > 1, '一批不同的 id 全落同一档 ⇒ 色签分不出谁是谁')
+    for (const id of ids) {
+      assert.ok(laneTone(id) >= 0 && laneTone(id) < LANE_TONES, `${id} 落在那几档之外`)
+    }
+  })
+
+  test('`--oc-tone` 那一格由色档拼出来（视图层不自己配色）', () => {
+    assert.deepEqual(laneToneVars('g_002'), { '--oc-tone': `var(--oc-tone-${laneTone('g_002')})` })
+  })
+
+  test('没有成员就没有框：凭空一圈空框会被读成"哪一批卡被漏掉了"', () => {
+    assert.equal(laneBounds([]), null)
+  })
+
+  test('包络包住所有成员再加一圈，且**允许重叠**（一场戏能同时属于两个分组）', () => {
+    const rect = laneBounds([box(100, 100), box(420, 300)])!
+    assert.deepEqual(rect, { x: 82, y: 82, width: 456, height: 286 })
+    const other = laneBounds([box(120, 120)])!
+    assert.ok(rect.x < other.x && other.x + other.width < rect.x + rect.width, '第二圈应当落在第一圈里面')
+  })
+
+  test('线的锚点是每张卡**顶边中点**再往上抬：不许从正文上划过去', () => {
+    const points = laneAnchors([box(0, 200), box(400, 200)], 26)
+    assert.deepEqual(points, [
+      { x: 50, y: 174 },
+      { x: 450, y: 174 },
+    ])
+  })
+
+  test('弧线：两个点一段、三个点两段；少于两个点没有线可画', () => {
+    const two = arcPath([{ x: 0, y: 0 }, { x: 100, y: 0 }])
+    assert.ok(two.startsWith('M 0 0'), two)
+    assert.equal((two.match(/C/g) ?? []).length, 1)
+    const three = arcPath([{ x: 0, y: 0 }, { x: 100, y: -20 }, { x: 200, y: 0 }])
+    assert.equal((three.match(/C/g) ?? []).length, 2, '几个点就该有几段，而不是把点粘成一条直线')
+    assert.ok(three.endsWith('200 0'), three)
+    assert.equal(arcPath([]), '')
+    assert.equal(arcPath([{ x: 0, y: 0 }]), '', '一场戏构不成一条轨迹：画一个点会被当成一条没连上的线')
+  })
+
+  test('三个以上各段首尾相接（第三段不会从第二段的终点漂走）', () => {
+    const points = [{ x: 0, y: 0 }, { x: 100, y: -20 }, { x: 200, y: 10 }, { x: 300, y: -5 }]
+    const segments = arcPath(points)
+      .split(' C ')
+      .slice(1)
+      .map((part) => part.split(',').pop()!.trim())
+    assert.deepEqual(segments, ['100 -20', '200 10', '300 -5'], '弧线没有依次穿过每一个成员')
+  })
+
+  test('归属色条：没挂标签就没有条（空是常态，不画灰条逼作者凑色）', () => {
+    assert.equal(laneStripe([]), '')
+  })
+
+  test('归属色条：一条一段、从上到下堆满 100%（多归属 = 多段）', () => {
+    const one = laneStripe([3])
+    assert.ok(one.startsWith('linear-gradient(to bottom, var(--oc-tone-3) 0.0000% 100.0000%)'), one)
+    const two = laneStripe([1, 5])
+    // 每色两个相同停点 = 硬分段（不是渐变糊过去）；边界两段相接、不留缝
+    assert.ok(two.includes('var(--oc-tone-1) 0.0000% 50.0000%'), two)
+    assert.ok(two.includes('var(--oc-tone-5) 50.0000% 100.0000%'), two)
+    assert.equal((two.match(/linear-gradient/g) ?? []).length, 1, '一条背景里塞了两个渐变：那是把一条标签拆成两截')
   })
 })

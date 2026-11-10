@@ -21,7 +21,7 @@ import type { CanvasPoint, CanvasViewState, CanvasViewport } from '../types.ts'
 import { IDENTITY, clampScale } from '../engine/viewportMath.ts'
 
 export function emptyViewState(): CanvasViewState {
-  return { viewport: IDENTITY, positions: {}, collapsed: {}, grid: false }
+  return { viewport: IDENTITY, positions: {}, collapsed: {}, grid: false, unassignedOnly: false }
 }
 
 /**
@@ -37,6 +37,11 @@ export function normalizeViewState(input: unknown, fallback: CanvasViewState = e
     collapsed: readFlags(input.collapsed),
     // 只认真正的 boolean：`"yes"` / `1` 这类读数一律回落（否则底纹会"自己开着"）
     grid: typeof input.grid === 'boolean' ? input.grid : (fallback.grid ?? false),
+    // 同一道判据：这一格开着时整张图会淡掉一批卡，"自己开着"比底纹自己开着更难被察觉
+    unassignedOnly:
+      typeof input.unassignedOnly === 'boolean'
+        ? input.unassignedOnly
+        : (fallback.unassignedOnly ?? false),
   }
 }
 

@@ -659,23 +659,4 @@ export function setCollapsed(id: string, before: boolean, to: boolean, messages?
   }
 }
 
-/** 一次收起 / 展开**一批**。一批 = 一条撤销。 */
-export function setCollapsedMany(
-  before: Record<string, boolean>, to: boolean, messages?: CanvasMessages
-): CanvasCommand {
-  return {
-    label: t(to ? 'cmd.collapse' : 'cmd.expand', undefined, messages),
-    content: false,
-    apply(state) {
-      const next = { ...state.view.collapsed }
-      for (const id of Object.keys(before)) next[id] = to
-      state.view.collapsed = next
-    },
-    revert(state) {
-      state.view.collapsed = { ...state.view.collapsed, ...before }
-    },
-    patchFor: () => [],
-  }
-}
-
 // 视角（平移/缩放）**没有命令**：它不进撤销栈 —— ⌘Z 要撤的是内容动作，不是"刚才看哪儿"。

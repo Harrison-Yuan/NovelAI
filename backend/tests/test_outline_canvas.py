@@ -493,7 +493,21 @@ def _function_chunk(src: str, name: str) -> str:
     raise AssertionError(f"没有这只函数：{name} —— 判据的对象不见了，不是它通过了")
 
 
-@pytest.mark.parametrize("name", ["setPositions", "setCollapsed", "setCollapsedMany", "clearPositions"])
+def _rule_body(css: str, selector: str) -> str:
+    """取**行首那条独立选择器**的规则体。
+
+    不用 `css.split(".oc-cell-text {")`：同一个类名也会出现在
+    `.oc-cell-field .oc-cell-text {` 这种后代选择器里，按子串切取到的第一块是**别人那一块**
+    —— 判据于是会在样式其实还对着的时候误红，而最省事的"修法"就成了删掉样式。
+    **判据认错对象比不判更糟。**
+    """
+    m = re.search(rf"^{re.escape(selector)} \{{(?P<body>.*?)\n\}}", css, re.M | re.S)
+    if m is None:
+        raise AssertionError(f"找不到 `{selector}` 那一块本体（要的是行首那条独立选择器）")
+    return m.group("body")
+
+
+@pytest.mark.parametrize("name", ["setPositions", "setCollapsed", "clearPositions"])
 def test_no_view_state_is_ever_sent_to_the_backend(name: str):
     """坐标、折叠、整理排版那几条命令必须各自 `content: false` 且**不发任何补丁**。
 
@@ -504,6 +518,11 @@ def test_no_view_state_is_ever_sent_to_the_backend(name: str):
     ⚠️ 这一族在"框选 + 批量"那一口改过名：`setPosition(id, from, to)` 变成
     `setPositions([{ id, from?, to }])`（一批位置 = 一条撤销），锚点跟着搬到新名字上 ——
     **名字换了，这几条闸一条没松**；`setCollapsedMany`（一次收起一批）同日加进来，同一个理由。
+    ⚠️ v3 本体那一口把它**连同工具条上那枚「全部收起」一起删了**：分组与线从此是
+    卡片上的 0/1/N 个标签，**不占排布、不是容器**，于是"一次收起所有分组"没有对象可收。
+    这不是松开了一条闸 —— 单张的 `setCollapsed` 仍在名单上，闸的形状没变，
+    变的是"有没有那条命令"。名单里留着它反而会让判据去追一只不存在的函数
+    （`_function_chunk` 当场红，正是它该有的反应）。
     """
     body = _function_chunk(_canvas_code("store/canvasCommands.ts"), name)
     assert "content: false" in body, f"{name} 被当成内容改动 ⇒ 会往盘上发"
@@ -631,13 +650,22 @@ def test_every_editing_action_has_a_mouse_entry_and_exactly_one_home():
 
     # 建完那一条必须**交回作者眼前**：滚过去 + 直接进调用方点名那一格。
     # 这一处最阴的形状是"三处入口只有一处记得滚"—— 于是作者按工具条有效、按卡片没反应。
-    assert canvas.count("navigate.goTo(") == 6, (
+    #
+    # ⚠️ 名单在 v3 那一口从"五只新建回调 + 查找"改成**只数事件那五处**（工具条新建 /
+    # 右键新建 / 线上插一场 / 查找跳转 / 抽屉里「上一场·下一场」）：分组与线从此**不是节点**，
+    # 不占排布，`goTo` 追四帧之后静默放弃 —— 在那儿许一个"滚过去"等于兑现不了的动作。
+    # 它们改走 `openLaneDraft`（打开左栏 + 展开 + 光标进名字格），下面**单独钉那一条**，
+    # 免得有人看见计数变小就把 `goTo` 加回去、把那个静默失败的坑再挖开。
+    assert canvas.count("navigate.goTo(") == 5, (
         f"跳某一条这件事的落点数变了（现在 {canvas.count('navigate.goTo(')} 处）："
-        "五只新建回调 + 查找跳转各一处"
+        "新建三条 + 查找跳转 + 逐场导航各一处"
     )
-    for column in ("event", "group", "thread"):
-        assert re.search(rf"navigate\.goTo\(id, data\.schema\.{column}\.headline\)", canvas), (
-            f"新建 {column} 那一条建完就丢在原地：作者还得自己滚过去、自己点进那一格"
+    assert canvas.count("navigate.goTo(id, data.schema.event.headline)") == 3, (
+        "新建事件那三条入口里有一条忘了把作者带回眼前：按工具条有效、按卡片没反应"
+    )
+    for add in ("addGroup", "addThread"):
+        assert f"openLaneDraft(actions.{add}())" in canvas, (
+            f"新建 {add} 不再打开左栏：建了就得当场能起名，否则每按一次多一条没人认领的空标签"
         )
 
     # 只读那一档不给"按不动的按钮"：入口在**传不传**那一层就断掉（不是 disabled 摆在那儿）
@@ -648,18 +676,22 @@ def test_every_editing_action_has_a_mouse_entry_and_exactly_one_home():
     assert "readOnly" in body and "undefined" in body, (
         "onDelete 在只读时仍被整枚递出去了：作者会看见一枚按不动的按钮"
     )
-    # 藏起来只用透明度：`display:none` 会把那两枚**移出焦点序列** —— 键盘 Tab 到不了它们，
-    # 于是"看不见时点不到"对了，"看得见靠鼠标才够"也一起错了（看不见 ≠ 按得到 那一族）
+    # ⚠️ 这一条在"逐场改稿"那一口**反了方向**：从前是"藏起来只用透明度"
+    # （`opacity: 0` + `pointer-events: none`，hover 才浮出），钉的是"不许看不见还按得到"。
+    # 40 岁作者的可用性判据把它顶掉了：**动作常驻、带字**（NN/g 与 Apple HIG 同一条 ——
+    # 只靠 hover 出现的控件对"看不见 ⇒ 那儿没东西"的心智模型就是不存在，
+    # 而"看不见但按得到"更要命：他会在没看见按钮的位置上删掉一场戏）。
+    # 现在根本不该有"看不见那一档"，所以下面钉的是**四个隐藏手段一个都不许出现**，
+    # 外加"按钮上必须带着字"（图标单独一枚读不出是"插一场"还是"删掉"）。
     css = _canvas_code("styles/outline-canvas.css")
-    tools = css.split(".oc-node-tools {")
-    assert len(tools) > 1, "读不到那两枚就近动作的样式：下面三条断言就是空转"
-    hidden = tools[1].split("}")[0]
-    assert "display: none" not in hidden and "visibility: hidden" not in hidden, (
-        "那两枚被整块移出了焦点序列：键盘作者再也 Tab 不到『在这条之后加一条』"
-    )
-    assert "opacity: 0" in hidden and "pointer-events: none" in hidden, (
-        "看不见时还点得到：作者会在没看见按钮的位置上删掉一条"
-    )
+    hidden = _rule_body(css, ".oc-node-tools")
+    for forbidden in ("display: none", "visibility: hidden", "opacity: 0", "pointer-events: none"):
+        assert forbidden not in hidden, (
+            f"那两枚又回到 hover 才出现（{forbidden}）：常驻动作被改回隐性动作"
+        )
+    card = _canvas_code("nodes/NodeCard.tsx")
+    for label_key in ("node.insertAfterLabel", "node.deleteLabel"):
+        assert label_key in card, f"就近那枚只剩图标没有字（{label_key}）：读不出它是干什么的"
     # 删卷**一次点击**：从前那条"撤不回来 ⇒ 要两下"的规矩，在这一口被**撤销真的成立**替代掉了
     # （重建成新号 + 用 `followUp` 把别处被摘掉的标签补回去）⇒ 待确认态必须一起撤掉，
     # 留着它就是"两次点击换一个已经存在的撤销"。
@@ -825,11 +857,16 @@ def test_a_drag_does_not_paint_the_other_cards_text():
       样式会被调用方覆写（那正是这套组件的承诺），而"拖一张、选走三张的字"是行为，不是配色。
     """
     css = _canvas_code("styles/outline-canvas.css")
-    root = css.split(".oc-root {")[1].split("\n}")[0]
+    # ⚠️ 锚一律**认行首那条独立选择器**，不用 `split(".oc-cell-text {")`：
+    # 抽屉那一口加了 `.oc-cell-field .oc-cell-text {` 这类后代选择器，
+    # 按子串 split 取到的第一块是**后代那一块**（它没有 `user-select`），
+    # 于是这条闸会在正文那一格明明还放开选区的时候当场误红 ——
+    # 判据认错对象比不判更糟：它会教下一个人"把样式删了才绿"。
+    root = _rule_body(css, ".oc-root")
     assert "user-select: none" in root, (
         "画布根上又把默认选区放开了：拖动会顺手把经过的那几张卡的字一起选中"
     )
-    cell = css.split(".oc-cell-text {")[1].split("\n}")[0]
+    cell = _rule_body(css, ".oc-cell-text")
     assert "user-select: text" in cell, (
         "正文那一格跟着根上一起关死了：改稿时连自己的字都选不了（关选区不是删功能）"
     )

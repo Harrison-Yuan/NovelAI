@@ -8,19 +8,32 @@
  * ⚠️ **全场只有这一处 `transform:`**：容器套矩阵，节点坐标一动不动。
  *
  * v3 的形状：一张**因果图**（事件节点 + 因果边）+ 分组 + 线。
- * · 画节点：只有事件是节点卡；分组 / 线是标签（色签），不占排布；
+ * · 画节点：只有事件是节点卡；分组 / 线是贴在卡上的标签（色签），不占排布；
  * · 画边：主线实线、支线虚线（`EdgeLayer`）；
- * · 归属（分组 / 线）不靠"拖进哪一道"改 —— 那是标签操作，走右键菜单。
+ * · 画标签：分组 = 成员算出来的一圈包络（`LaneBandLayer`，在卡之下），
+ *   线 = 成员按叙事顺序串起来的一条弧（`LaneArcLayer`，在卡之上）；
+ * · 改归属：不靠"拖进哪个框"（框是投影，不是容器）。两条入口共用同一条命令 ——
+ *   选完卡在这儿那一排点「归到分组 / 归到线」，或展开 `LanePanel` 里那一条逐张勾选。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 
-import type { CanvasNodeData, CanvasPoint, CanvasPointMove } from './types.ts'
+import type { CanvasColumnSpec, CanvasNodeData, CanvasPoint, CanvasPointMove } from './types.ts'
 import { CanvasStore } from './store/canvasStore.ts'
-import { GAP_X, layoutOutline, NODE_W, ORIGIN_X, ORIGIN_Y, ROW_H } from './engine/canvasLayout.ts'
+import {
+  GAP_X,
+  leadKeyOf,
+  layoutOutline,
+  NODE_W,
+  ORIGIN_X,
+  ORIGIN_Y,
+  ROW_H,
+} from './engine/canvasLayout.ts'
 import { alignMoves, distributeMoves } from './engine/arrangeNodes.ts'
 import type { AlignMode, DistributeAxis } from './engine/arrangeNodes.ts'
 import { gridStyle } from './engine/canvasGrid.ts'
+import { arcPath, laneAnchors, laneBounds, laneTone } from './engine/laneMath.ts'
+import type { LaneArcView, LaneBandView } from './chrome/LaneLayer.tsx'
 import { visibleNodeIds } from './engine/viewportCull.ts'
 import {
   containerTransform,
@@ -44,9 +57,12 @@ import { Toolbar } from './chrome/Toolbar.tsx'
 import { NoticeBanner } from './chrome/NoticeBanner.tsx'
 import { EdgeLayer } from './chrome/EdgeLayer.tsx'
 import { GuideLayer } from './chrome/GuideLayer.tsx'
+import { LaneArcLayer, LaneBandLayer } from './chrome/LaneLayer.tsx'
+import { LanePanel } from './chrome/LanePanel.tsx'
 import { MiniMap } from './chrome/MiniMap.tsx'
 import { HintBar } from './chrome/HintBar.tsx'
 import { SelectionBar } from './chrome/SelectionBar.tsx'
+import type { LaneAssignMenu } from './chrome/SelectionBar.tsx'
 import { SearchBar } from './chrome/SearchBar.tsx'
 import { NodeCard } from './nodes/NodeCard.tsx'
 import { NodeDrawer } from './nodes/NodeDrawer.tsx'
@@ -59,6 +75,9 @@ function cls(base: string, extra: string | undefined): string {
 
 /** 每粘一次，新卡相对原卡往下右让开这么多（连按两次 ⌘V 不会粘成一摞）。 */
 const PASTE_OFFSET = 32
+
+/** 那条线抬到卡顶之上这么多：线要说"这几场是一件事"，就不能从正文上划过去。 */
+const ARC_LIFT = 26
 
 /** 剪贴板里的一条：内容 + 归属标签 + 复制那一刻落在哪（坐标只在画布内有效）。 */
 interface ClipboardEntry {
@@ -109,6 +128,14 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   /** 选中的那一条因果边（点线选中）。节点选区与它互斥：点卡会把它清掉。 */
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
+  /** 左侧「分组与线」那一栏开着没有（新建一条标签会自动开——建了看不见等于没建）。 */
+  const [lanesOpen, setLanesOpen] = useState(false)
+  /** 栏里展开着挑成员的那一条（存的是**点开那一刻**的号，渲染前过一遍别名表）。 */
+  const [laneExpandedDraft, setLaneExpandedDraft] = useState<string | null>(null)
+  /** 刚新建、要把光标放进名字格的那一条（同上，存临时号）。 */
+  const [laneDraft, setLaneDraft] = useState<string | null>(null)
+  /** 指针正停在哪一条标签上（包络 / 弧线 / 栏里那一行共用：停住 ⇒ 只把它的成员画亮）。 */
+  const [laneHover, setLaneHover] = useState<string | null>(null)
 
   useEffect(() => store.setMessages(messages), [store, messages])
   useEffect(() => {
@@ -139,8 +166,15 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         edges: state.edges,
         collapsed: state.view.collapsed,
         manual: state.view.positions,
+        // 卡面上画的那一句正文是哪一格 —— 估高要数的字数就是它。
+        // ⚠️ 必须与 `NodeCard` 用同一处规矩（`leadKeyOf`）：两边各猜一次，
+        // 猜歪的那一格字数就对不上，卡面要么留一大片白、要么把底行那句状态裁掉。
+        leadKey: leadKeyOf(
+          data.schema.event.cells.map((cell) => cell.key),
+          data.schema.event.nameKey
+        ),
       }),
-    [state.events, state.edges, state.view.collapsed, state.view.positions]
+    [state.events, state.edges, state.view.collapsed, state.view.positions, data]
   )
   const bounds = useMemo(() => {
     let right = 1200
@@ -212,22 +246,255 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     },
     [actions, navigate, state.view.viewport, data.schema.event.headline]
   )
-  const createGroup = useCallback(() => {
-    const id = actions.addGroup()
-    navigate.goTo(id, data.schema.group.headline)
-  }, [actions, navigate, data.schema.group.headline])
-  const createThread = useCallback(() => {
-    const id = actions.addThread()
-    navigate.goTo(id, data.schema.thread.headline)
-  }, [actions, navigate, data.schema.thread.headline])
+  /**
+   * 新建一条标签（分组 / 线）。
+   *
+   * ⚠️ 这里**不**走 `navigate.goTo`：那条路要先把节点滚进可视区，而分组与线不是节点
+   * （它们不占排布、根本不进布局），于是追四帧之后静默放弃 —— 作者按下按钮，屏幕上
+   * 什么都不知道，而那一条其实**已经落盘**了。改走"把左栏打开 + 展开 + 光标进名字格"：
+   * 建了就得看得见、当场能起名，否则每按一次多一条没人认领的空标签。
+   */
+  const openLaneDraft = useCallback((id: string) => {
+    setLanesOpen(true)
+    setLaneExpandedDraft(id)
+    setLaneDraft(id)
+  }, [])
+  const createGroup = useCallback(() => openLaneDraft(actions.addGroup()), [actions, openLaneDraft])
+  const createThread = useCallback(
+    () => openLaneDraft(actions.addThread()),
+    [actions, openLaneDraft]
+  )
+
+  /** 那一行对作者叫什么：调用方点名的那一格；空着回落到 id（"没起名" ≠ "没这一条"）。 */
+  const nameOf = useCallback(
+    (row: CanvasNodeData, spec: CanvasColumnSpec): string =>
+      (row.cells[spec.nameKey ?? spec.headline] ?? '').trim() || row.id,
+    []
+  )
+
+  /** 每条标签现在挂着哪些卡片（左栏的勾与包络 / 弧线的成员都从这一份算）。 */
+  const laneMembers = useMemo(() => {
+    const out: Record<string, string[]> = {}
+    for (const row of state.groups) out[row.id] = []
+    for (const row of state.threads) out[row.id] = []
+    for (const event of state.events) {
+      for (const lane of event.groupIds ?? []) out[lane]?.push(event.id)
+      for (const lane of event.threadIds ?? []) out[lane]?.push(event.id)
+    }
+    return out
+  }, [state.groups, state.threads, state.events])
+
+  /**
+   * 分组那一圈包络 + 线那一条弧：都**从成员算**（框不是容器，它是成员位置的投影）。
+   *
+   * 没有成员的分组**不画框**（凭空一圈空框会让作者以为是哪一批卡被漏掉了）；
+   * 但它们仍然活在左栏里 —— 那里才是"给它挑成员"的地方。
+   */
+  const laneShapes = useMemo(() => {
+    const rects = new Map(layout.nodes.map((node) => [node.id, node]))
+    const boxesOf = (ids: string[]) =>
+      ids
+        .map((id) => rects.get(id))
+        .filter((box): box is (typeof layout.nodes)[number] => !!box)
+        .map((box) => ({ x: box.x, y: box.y, width: box.width, height: box.height }))
+
+    const bands: LaneBandView[] = []
+    for (const row of state.groups) {
+      const boxes = boxesOf(laneMembers[row.id] ?? [])
+      const rect = laneBounds(boxes)
+      if (!rect) continue
+      bands.push({
+        id: row.id,
+        name: nameOf(row, data.schema.group),
+        tone: laneTone(row.id),
+        count: boxes.length,
+        rect,
+      })
+    }
+
+    // 线要说的是"轨迹"，所以成员得按**叙事顺序**串，而不是按数组顺序（那是建条目的先后）。
+    const rank = new Map(layout.order.map((id, index) => [id, index]))
+    const arcs: LaneArcView[] = []
+    for (const row of state.threads) {
+      const members = [...(laneMembers[row.id] ?? [])].sort(
+        (a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0)
+      )
+      const points = laneAnchors(boxesOf(members), ARC_LIFT)
+      arcs.push({
+        id: row.id,
+        name: nameOf(row, data.schema.thread),
+        tone: laneTone(row.id),
+        count: points.length,
+        d: arcPath(points),
+        at: points[0] ?? { x: ORIGIN_X, y: ORIGIN_Y },
+      })
+    }
+    return { bands, arcs }
+  }, [layout, state.groups, state.threads, laneMembers, nameOf, data.schema])
+
+  /**
+   * 作者此刻"在看"哪一条标签：**悬停**优先，其次是**选中**它。
+   *
+   * 选中即钉住 —— 通读一卷时不该要求鼠标一直悬在那一小块标签上；松开鼠标、点别的卡、
+   * 或点画布空白（那条本来就会 `select(null)`）都自动解除。
+   * 聚焦态做三件事：成员之外的卡淡一档、成员描一圈同色的边、**这时才画包络**。
+   */
+  const lanePinned = state.selection.find((id) => store.columnOf(id) !== 'event') ?? null
+  const laneLook = laneHover ?? lanePinned
+  const focusMembers = useMemo(() => {
+    if (!laneLook) return null
+    const list = laneMembers[laneLook] ?? []
+    // 一条还没挂任何卡片的标签 ⇒ 不淡全场。淡的是"别人的"，一条都没有时全都成了别人，
+    // 作者看到的就是整张画布暗下去 —— 那会被读成画布坏了，而真相只是"这条还是空的"。
+    if (!list.length) return null
+    return new Set(list)
+  }, [laneLook, laneMembers])
+  /** 临时号 → 真号：新建那条落定之后，展开的那一行与光标都要跟着换过去。 */
+  const laneExpanded = laneExpandedDraft ? store.resolveId(laneExpandedDraft) : null
+  const laneFocus = laneDraft ? store.resolveId(laneDraft) : null
+
+  /**
+   * 还**一条标签都没挂**的那些卡（待归组）。
+   *
+   * ⚠️ 判据是"一条都没挂"，不是"没挂当前这一条"：归属是 0/1/N 个标签，一场戏可以同时属于
+   * 「卷三」和「高潮段」（卷边界上的交叉是常态），那些不是漏挂 —— 把它们算进待归组，
+   * 作者会去给已经归好组的场戏再挂一遍。
+   */
+  const unassignedIds = useMemo(
+    () =>
+      state.events
+        .filter((row) => !(row.groupIds?.length || row.threadIds?.length))
+        .map((row) => row.id),
+    [state.events]
+  )
+  const unassignedOnly = !!state.view.unassignedOnly
+  const toggleUnassigned = useCallback(
+    () => store.setUnassignedOnly(!unassignedOnly),
+    [store, unassignedOnly]
+  )
+
+  /**
+   * 此刻"该亮着"的那些卡（`null` = 没有筛选，全亮）。
+   *
+   * 两个来源共用一句判据 —— 作者此刻要看的是哪一堆：
+   * · 在看某条标签 ⇒ 它的成员；
+   * · 只看待归组 ⇒ 一条都没挂的那些。
+   * 两档同时开着取**交集**（都是"只要这些"的约束，不是"或"：并起来会把两种意图都淹掉）。
+   */
+  const litIds = useMemo(() => {
+    const sets: Array<Set<string>> = []
+    if (focusMembers) sets.push(focusMembers)
+    if (unassignedOnly) sets.push(new Set(unassignedIds))
+    if (!sets.length) return null
+    if (sets.length === 1) return sets[0] ?? null
+    const [first, second] = sets as [Set<string>, Set<string>]
+    return new Set([...first].filter((id) => second.has(id)))
+  }, [focusMembers, unassignedOnly, unassignedIds])
+
+  /**
+   * 点某一条标签（包络上的名字 / 那条弧 / 左栏里那一行）：**钉住它并展开挑成员**。
+   * 再点同一条 = 松开（作者要的是"我就看这一组"和"我不看了"两态，不是三态）。
+   */
+  const pickLane = useCallback(
+    (id: string) => {
+      setSelectedEdgeId(null)
+      if (store.primarySelection() === id) {
+        store.select(null)
+        setLaneExpandedDraft(null)
+        return
+      }
+      store.select(id)
+      setLaneExpandedDraft(id)
+      setLanesOpen(true)
+    },
+    [store]
+  )
+
+  /** 卡上那枚色签的 ×：把这一张从**那一条**标签上摘掉（其余归属一个不动）。 */
+  const detachLane = useCallback(
+    (eventId: string, laneId: string) => {
+      const row = store.nodeById(eventId)
+      if (!row) return
+      if (store.columnOf(laneId) === 'group') {
+        actions.setGroups(
+          eventId,
+          (row.groupIds ?? []).filter((lane) => lane !== laneId)
+        )
+      } else {
+        actions.setThreads(
+          eventId,
+          (row.threadIds ?? []).filter((lane) => lane !== laneId)
+        )
+      }
+    },
+    [store, actions]
+  )
+
+  /** 左栏里勾上 / 取消一张卡片（一次勾选 = 一条撤销，与卡上那枚 × 同一件事）。 */
+  const toggleCardInLane = useCallback(
+    (column: 'group' | 'thread', laneId: string, cardId: string, on: boolean) => {
+      const row = store.nodeById(cardId)
+      if (!row) return
+      const cur = (column === 'group' ? row.groupIds : row.threadIds) ?? []
+      const next = on
+        ? cur.includes(laneId)
+          ? cur
+          : [...cur, laneId]
+        : cur.filter((lane) => lane !== laneId)
+      if (column === 'group') actions.setGroups(cardId, next)
+      else actions.setThreads(cardId, next)
+    },
+    [store, actions]
+  )
+
+  /**
+   * 选区那一排的「归到…」：把选中的那些卡**在那一条标签上对齐**。
+   *
+   * 已经全在里面的 ⇒ 整体摘掉 —— 同一枚按钮点第二下是"我改主意了"，
+   * 而不是再补一遍（补第二遍没内容可写，作者只会以为这枚按钮坏了）。
+   */
+  const assignSelection = useCallback(
+    (column: 'group' | 'thread', laneId: string) => {
+      const ids = store.getState().selection.filter((id) => store.columnOf(id) === 'event')
+      if (!ids.length) return
+      const attr = column === 'group' ? 'groupIds' : 'threadIds'
+      const allIn = ids.every((id) => (store.nodeById(id)?.[attr] ?? []).includes(laneId))
+      if (column === 'group') actions.setGroupsMany(ids, laneId, allIn ? 'remove' : 'add')
+      else actions.setThreadsMany(ids, laneId, allIn ? 'remove' : 'add')
+    },
+    [store, actions]
+  )
+
+  /** 还没落到盘上的那几条标签（临时号）：看得见、能改名，但**不许勾成员**。 */
+  const unsettledLanes = useMemo(
+    () =>
+      [...state.groups, ...state.threads]
+        .filter((row) => store.isProvisional(row.id))
+        .map((row) => row.id),
+    [state.groups, state.threads, store]
+  )
+
+  /** 栏里改一条标签的某一格（名字、那一列还有的那些格 —— 键名全来自那份 schema）。 */
+  const commitLaneCell = useCallback(
+    (column: 'group' | 'thread', id: string, key: string, text: string) => {
+      actions.commitCell(column, id, key, text)
+    },
+    [actions]
+  )
 
   const requestDelete = useCallback(
     (id: string | null) => {
       if (!id) return
       if (editingId === id) setEditingId(null)
+      // 删的是一条标签：左栏里那一行已经没了，展开与光标都得跟着收（否则它们追着不存在的号跑）。
+      if (store.columnOf(id) !== 'event') {
+        if (laneExpandedDraft === id) setLaneExpandedDraft(null)
+        if (laneDraft === id) setLaneDraft(null)
+        if (laneHover === id) setLaneHover(null)
+      }
       actions.removeOne(id)
     },
-    [actions, editingId]
+    [actions, editingId, store, laneExpandedDraft, laneDraft, laneHover]
   )
 
   const requestDeleteSelection = useCallback(() => {
@@ -487,10 +754,81 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     if (editingId && !store.nodeById(store.resolveId(editingId))) setEditingId(null)
   }, [editingId, state.events, store])
 
+  /**
+   * 抽屉底部那两枚：逐条往下改（「上一场」「下一场」）。
+   *
+   * ⚠️ 走的是**叙事顺序**（`layout.order`），不是画布上谁在谁左边、也不是存储里的数组下标：
+   * 作者嘴里那句"下一场"指的是接下来发生的那一场，而这两枚存在的意义就是让他别退出抽屉再找。
+   * 到头了就真的不给那一只（按不动、不是消失）—— "这条线到底了"是一句要说出来的话。
+   */
+  const editingIndex = editingNode ? layout.order.indexOf(editingNode.id) : -1
+  const stepEditing = useCallback(
+    (direction: -1 | 1) => {
+      if (!editingNode) return
+      const index = layout.order.indexOf(editingNode.id)
+      const next = index < 0 ? undefined : layout.order[index + direction]
+      if (!next) return
+      setEditingId(next)
+      // 滚过去：抽屉换了内容，画布上那张卡却可能还在屏外 —— 那作者看不见自己在改哪一场
+      navigate.goTo(next)
+    },
+    [editingNode, layout, navigate]
+  )
+
   const selectionAllEvents =
     state.selection.length > 1 && state.selection.every((id) => store.columnOf(id) === 'event')
-  const allGroupsCollapsed =
-    state.groups.length > 0 && state.groups.every((row) => !!state.view.collapsed[row.id])
+
+  /**
+   * 选区那一排那两排「归到…」（分组一排、线一排）。
+   *
+   * 只有选区里**有事件**才给：本体里只有事件挂标签 —— 标签归进标签会长出第二个家
+   * （一条分组挂在另一条分组身上，谁都不认得那种形状）。
+   */
+  const assignMenus = useMemo<LaneAssignMenu[]>(() => {
+    const ids = state.selection.filter((id) => store.columnOf(id) === 'event')
+    if (!ids.length) return []
+    const allIn = (laneId: string, attr: 'groupIds' | 'threadIds') =>
+      ids.every((id) => (store.nodeById(id)?.[attr] ?? []).includes(laneId))
+    return [
+      {
+        key: 'group',
+        label: t('selection.assignGroup', undefined, messages),
+        createLabel: t('lanes.new', { noun: data.schema.group.noun }, messages),
+        options: state.groups.map((row) => ({
+          id: row.id,
+          name: nameOf(row, data.schema.group),
+          tone: laneTone(row.id),
+          in: allIn(row.id, 'groupIds'),
+        })),
+        onToggle: (laneId) => assignSelection('group', laneId),
+        onCreate: createGroup,
+      },
+      {
+        key: 'thread',
+        label: t('selection.assignThread', undefined, messages),
+        createLabel: t('lanes.new', { noun: data.schema.thread.noun }, messages),
+        options: state.threads.map((row) => ({
+          id: row.id,
+          name: nameOf(row, data.schema.thread),
+          tone: laneTone(row.id),
+          in: allIn(row.id, 'threadIds'),
+        })),
+        onToggle: (laneId) => assignSelection('thread', laneId),
+        onCreate: createThread,
+      },
+    ]
+  }, [
+    state.selection,
+    state.groups,
+    state.threads,
+    store,
+    messages,
+    data.schema,
+    nameOf,
+    assignSelection,
+    createGroup,
+    createThread,
+  ])
   const windowRect = worldWindow(state.view.viewport, measured)
   const isEmpty = !state.events.length && !state.groups.length && !state.threads.length
   /** 网格底纹：开着且有东西可画时给的 CSS（步长/偏移都从视口现算，见 `engine/canvasGrid`）。 */
@@ -501,6 +839,10 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
       className={cls('oc-root', classNames?.root ?? className)}
       style={style}
       data-oc-readonly={readOnly ? 'true' : undefined}
+      // 正在拖一条线：整张图上的端口都现身（作者要看得见"能落到哪几张"，而不是只有一张亮）
+      data-oc-connecting={connect.preview ? 'true' : undefined}
+      // 标签栏开着：查找框要让开它（两块都钉在左上角，见样式里那一条）
+      data-oc-lanes={lanesOpen ? 'open' : undefined}
     >
       <Toolbar
         schema={data.schema}
@@ -534,11 +876,13 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
         }}
         onAutoLayout={() => actions.clearAllPositions(state.view.positions)}
         onFitView={fitView}
+        lanesOpen={lanesOpen}
+        onToggleLanes={() => setLanesOpen((on) => !on)}
+        unassignedOnly={unassignedOnly}
+        onToggleUnassigned={toggleUnassigned}
         gridOn={!!state.view.grid}
         onToggleGrid={() => store.setGrid(!state.view.grid)}
         onOpenSearch={openSearch}
-        allGroupsCollapsed={allGroupsCollapsed}
-        onToggleCollapseAll={actions.toggleAllCollapsed}
       />
 
       <NoticeBanner notice={store.notice} header={renderHeader?.()} />
@@ -554,6 +898,14 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
           setContextMenu(null)
           // 点卡 / 点空白都先让掉"选中的边"：两套选区不会同时活着（线的命中路径自己拦了这一笔）
           setSelectedEdgeId(null)
+          /* 点空白 = "我不在改这一场了" ⇒ 抽屉收起。
+             ⚠️ 判据是"这一笔落点不在任何一层有内容的东西上"，不是"拖拽钩子没抓到卡"：
+             框选、平移画布、点左栏挑成员都会走到这一句，而那些地方作者可能正一边看着
+             抽屉一边操作 —— 只有真的点在**空地上**才收起。 */
+          const onChrome = (event.target as Element | null)?.closest?.(
+            '[data-node], .oc-drawer, .oc-lanes, .oc-search, .oc-selection, .oc-context-menu, .oc-minimap, .oc-edge-add'
+          )
+          if (!onChrome) setEditingId(null)
           drag.onPointerDown(event)
         }}
         onPointerMove={drag.onPointerMove}
@@ -579,6 +931,17 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
             height: bounds.height,
           }}
         >
+          {/* 分组那一圈包络：画在边**之下**（它是背景，不该压住任何一条因果或一段正文）。
+              框身只在作者正在看这一条时出现（`laneLook`），常驻的是名字那一小块 */}
+          <LaneBandLayer
+            bands={laneShapes.bands}
+            focusId={laneLook}
+            selectedIds={state.selection}
+            onHover={setLaneHover}
+            onSelect={pickLane}
+            messages={messages}
+          />
+
           <EdgeLayer
             nodes={layout.nodes}
             edges={layout.edges}
@@ -623,7 +986,30 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
                   node={node}
                   column={data.schema.event}
                   collapsed={store.isCollapsed(node.id)}
-                  lanes={[]}
+                  lanes={[...(node.groupIds ?? []), ...(node.threadIds ?? [])]
+                    .map((laneId) => {
+                      const lane = store.nodeById(laneId)
+                      if (!lane) return null
+                      const spec =
+                        store.columnOf(laneId) === 'group' ? data.schema.group : data.schema.thread
+                      return { id: laneId, name: nameOf(lane, spec), tone: laneTone(laneId) }
+                    })
+                    .filter((lane): lane is { id: string; name: string; tone: number } => !!lane)}
+                  onDetachLane={readOnly ? undefined : (laneId) => detachLane(node.id, laneId)}
+                  // 钉住一条标签是**看**的手势不是改的手势，所以只读那一档也给
+                  onFocusLane={pickLane}
+                  onOpenEditor={() => setEditingId(node.id)}
+                  dimmed={!!litIds && !litIds.has(node.id)}
+                  focusTone={
+                    laneLook && focusMembers?.has(node.id) ? laneTone(laneLook) : undefined
+                  }
+                  connectState={
+                    connect.preview?.targetId === node.id
+                      ? connect.preview.problem
+                        ? 'bad'
+                        : 'ok'
+                      : undefined
+                  }
                   selected={store.isSelected(node.id)}
                   provisional={store.isProvisional(node.id)}
                   readOnly={readOnly}
@@ -642,7 +1028,53 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
               </div>
             )
           })}
+          {/* 线那一条弧：画在卡**之上**（一条轨迹本来就要跨过几张卡的头顶），且不填色只描边 */}
+          <LaneArcLayer
+            arcs={laneShapes.arcs}
+            focusId={laneLook}
+            selectedIds={state.selection}
+            onHover={setLaneHover}
+            onSelect={pickLane}
+            width={bounds.width}
+            height={bounds.height}
+            messages={messages}
+          />
         </div>
+
+        {lanesOpen && (
+          <LanePanel
+            sections={[
+              { column: 'group', spec: data.schema.group, rows: state.groups },
+              { column: 'thread', spec: data.schema.thread, rows: state.threads },
+            ]}
+            cards={state.events.map((row) => ({
+              id: row.id,
+              label: nameOf(row, data.schema.event),
+            }))}
+            members={laneMembers}
+            expandedId={laneExpanded}
+            focusId={laneFocus}
+            hoverId={laneLook}
+            pinnedId={lanePinned}
+            unsettled={unsettledLanes}
+            unassigned={unassignedIds.length}
+            unassignedOnly={unassignedOnly}
+            onToggleUnassigned={toggleUnassigned}
+            readOnly={readOnly}
+            messages={messages}
+            onClose={() => setLanesOpen(false)}
+            onExpand={setLaneExpandedDraft}
+            onCreate={(column) => (column === 'group' ? createGroup() : createThread())}
+            onDelete={(id) => requestDelete(id)}
+            onCommitCell={commitLaneCell}
+            onToggleCard={toggleCardInLane}
+            onHover={setLaneHover}
+            onPin={pickLane}
+            onEditStart={(on) => {
+              editingRef.current = on
+            }}
+          />
+        )}
 
         {editingNode && (
           <NodeDrawer
@@ -657,6 +1089,13 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
               readOnly,
             })}
             status={renderNodeStatus?.(editingNode)}
+            provisional={store.isProvisional(editingNode.id)}
+            onStepPrev={editingIndex > 0 ? () => stepEditing(-1) : undefined}
+            onStepNext={
+              editingIndex >= 0 && editingIndex < layout.order.length - 1
+                ? () => stepEditing(1)
+                : undefined
+            }
             onClose={() => setEditingId(null)}
             onEditStart={(on) => {
               editingRef.current = on
@@ -791,6 +1230,8 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
             canDeleteMany={selectionAllEvents}
             readOnly={readOnly}
             messages={messages}
+            // 归标签：只有选区里有事件才给（分组与线不挂分组、也不挂线）
+            assign={selectedColumn === 'event' ? assignMenus : []}
             // 只有事件是画布上的节点；分组/线是标签，没有"摆成一条线"这回事
             onAlign={selectionAllEvents ? arrangeSelection : undefined}
             onDistribute={

@@ -416,6 +416,7 @@ export class CanvasStore {
       positions: { ...view.positions },
       collapsed: { ...view.collapsed },
       grid: view.grid ?? false,
+      unassignedOnly: view.unassignedOnly ?? false,
     } }
     this.emit()
   }
@@ -427,6 +428,16 @@ export class CanvasStore {
   setGrid(on: boolean): void {
     if ((this.state.view.grid ?? false) === on) return
     this.state = { ...this.state, view: { ...this.state.view, grid: on } }
+    this.emit()
+  }
+
+  /**
+   * 「只看待归组的」= **纯视觉**（与 `setGrid` 同一个待遇）：它只改"哪些卡淡一档"，
+   * 不改一个字节的内容，也不进撤销栈 —— ⌘Z 撤的是作者对内容做过的动作，不是他在看什么。
+   */
+  setUnassignedOnly(on: boolean): void {
+    if ((this.state.view.unassignedOnly ?? false) === on) return
+    this.state = { ...this.state, view: { ...this.state.view, unassignedOnly: on } }
     this.emit()
   }
 
@@ -466,14 +477,6 @@ export class CanvasStore {
     }
     if (!changed) return
     this.state = { ...this.state, view: { ...this.state.view, positions: next } }
-    this.emit()
-  }
-
-  expandCollapsed(id: string): void {
-    if (!this.state.view.collapsed[id]) return
-    const next = { ...this.state.view.collapsed }
-    delete next[id]
-    this.state = { ...this.state, view: { ...this.state.view, collapsed: next } }
     this.emit()
   }
 

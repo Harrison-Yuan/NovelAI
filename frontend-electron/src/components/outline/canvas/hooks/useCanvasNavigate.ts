@@ -98,10 +98,8 @@ export function useCanvasNavigate(args: NavigateArgs): CanvasNavigate {
 
   const goTo = useCallback(
     (id: string, editCellKey?: string) => {
-      // ⚠️ **收起着的分组**里那一条，先把它那个分组展开：不展开就等于"搜到了、跳不过去"。
-      // 展开**不进撤销栈**（那是"看得见"的前提，不是他对内容做的一次动作）。
-      const group = store.nodeById(id)?.groupIds?.find((gid) => store.columnOf(gid) === 'group')
-      if (group && store.isCollapsed(group)) store.expandCollapsed(group)
+      // v3 里分组不占排布（它是贴在卡上的标签），所以"跳过去"不需要先展开谁 ——
+      // 只有事件才是会被藏起来的容器，那是 v2 泳道层的事。
       store.select(id)
       setJob({ id, cellKey: editCellKey, phase: 'reveal', frames: 0 })
     },

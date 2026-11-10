@@ -21,7 +21,7 @@ import { describe, test } from 'node:test'
 import { CanvasStore } from './store/canvasStore.ts'
 import {
   clearPositions, createEdge, createNode, deleteEdge, deleteMany, deleteNode, insertEventBetween,
-  pasteEvents, setCollapsed, setCollapsedMany, setPositions, setTags, setTagsMany, updateCell,
+  pasteEvents, setCollapsed, setPositions, setTags, setTagsMany, updateCell,
 } from './store/canvasCommands.ts'
 import type { CommandContext } from './store/canvasCommands.ts'
 import { intentOf } from './engine/canvasShortcuts.ts'
@@ -496,19 +496,6 @@ describe('框选之后一起挪：一批 = 一条撤销', () => {
   })
 })
 
-describe('整批收起：一次收起一批 = 一条撤销', () => {
-  test('全部收起之后一次撤销全放回来', () => {
-    const s = store()
-    s.dispatch(setCollapsedMany({ g_001: false, r_001: false }, true))
-    assert.equal(s.isCollapsed('g_001'), true)
-    assert.equal(s.isCollapsed('r_001'), true)
-    s.undo()
-    assert.equal(s.isCollapsed('g_001'), false)
-    assert.equal(s.isCollapsed('r_001'), false)
-    assert.equal(s.canUndo(), false, '批量收起在栈里留了多条')
-  })
-})
-
 describe('归属要能减：摘掉一个标签发的仍是整串', () => {
   test('摘掉之后补丁里那一格少一个（不是发一条 delete）', async () => {
     const s = store()
@@ -741,6 +728,7 @@ describe('措辞表：作者看得见的那几句话都要有产地', () => {
   const PASSABLE = {
     noun: '一条记录', unit: '条', label: '改一格内容', detail: '那边说的那句话',
     lanes: '第一组', n: 2, sequence: 12, lane: 3, shown: 9, total: 4, width: 800, height: 600, at: 1,
+    filled: 3, empty: 6,
   }
 
   test('每一句里的 `{token}` 都换得掉（漏传一个参数在屏幕上看得见）', () => {
@@ -761,14 +749,31 @@ describe('措辞表：作者看得见的那几句话都要有产地', () => {
       'search.placeholder', 'search.close', 'search.none', 'search.count', 'search.total',
       'search.jumpHint', 'search.wrappedForward', 'search.wrappedBackward', 'search.next', 'search.prev',
       'node.insertAfterTitle', 'node.deleteTitle',
+      // 卡面降密度之后长出来的那几句：读数、入口、带字的动作、抽屉里逐条改
+      'node.cellsTally', 'node.cellsEmpty', 'node.cellsFull', 'node.openEditorTitle', 'node.charCount',
+      'node.insertAfterLabel', 'node.deleteLabel', 'node.pinLaneTitle',
+      'drawer.stepPrev', 'drawer.stepNext', 'drawer.stepPrevTitle', 'drawer.stepNextTitle',
       'selection.deleteMany', 'selection.deleteManyTitle',
       'empty.title', 'empty.hint', 'empty.readOnly',
     ] as CanvasMessageKey[]) {
       assert.ok(zhCN[key], `表里没有那一句：${key}`)
     }
-    for (const key of ['empty.title', 'search.none', 'node.deleteTitle'] as CanvasMessageKey[]) {
+    for (const key of [
+      'empty.title', 'search.none', 'node.deleteTitle', 'node.cellsFull', 'node.openEditorTitle',
+    ] as CanvasMessageKey[]) {
       assert.ok(!/事件|卷|大纲/.test(zhCN[key]), `组件那份缺省话说成了本体：${key} → ${zhCN[key]}`)
     }
+  })
+
+  test('卡上那行读数拼得出来：填了几格、还空几格（空格那一句不许在屏幕上留占位符）', () => {
+    assert.equal(
+      t('node.cellsTally', { filled: 3, total: 9 }) + t('node.cellsEmpty', { empty: 6 }),
+      '已填 3/9 格 · 还空 6 格'
+    )
+    assert.equal(t('node.cellsFull'), '每一格都写了')
+    assert.equal(t('node.charCount', { n: 128 }), '128 字')
+    // 「上一场/下一场」那个字来自调用方那份 schema 的量词，组件不许自己写死
+    assert.equal(t('drawer.stepNext', { unit: '条' }), '下一条')
   })
 
   test('计数那一句用 `{at}/{total}`（作者要的"跳到第几处"就靠它）', () => {

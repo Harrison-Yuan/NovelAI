@@ -131,8 +131,11 @@ export const EdgeLayer = memo(function EdgeLayer({
                 }}
               />
             )}
-            {/* 线上那一枚「＋」：指针扫过这条线时浮在中点上（Dify `handleNodeAdd` 那一手） */}
-            {onInsertBetween && hotEdgeId === edge.id && (
+            {/* 线上那一枚「＋」：指针扫过这条线时浮在中点上（Dify `handleNodeAdd` 那一手）。
+                ⚠️ **选中那条边时也留着**：只靠悬停的话，作者得一只手把指针钉在一根 1.4px 的线上、
+                另一只手去点中点那枚 —— 四十岁上下用鼠标的人最容易在这一步手抖点空。
+                点一下线把它选中，那枚「＋」就该稳住等他。 */}
+            {onInsertBetween && (hotEdgeId === edge.id || selectedEdgeId === edge.id) && (
               <g
                 className="oc-edge-add"
                 transform={`translate(${curve.mid.x} ${curve.mid.y})`}
@@ -142,8 +145,8 @@ export const EdgeLayer = memo(function EdgeLayer({
                 }}
               >
                 {insertTitle && <title>{insertTitle}</title>}
-                <circle className="oc-edge-add-hit" r={11} />
-                <path className="oc-edge-add-plus" d="M -4 0 H 4 M 0 -4 V 4" />
+                <circle className="oc-edge-add-hit" r={13} />
+                <path className="oc-edge-add-plus" d="M -5 0 H 5 M 0 -5 V 5" />
               </g>
             )}
           </g>

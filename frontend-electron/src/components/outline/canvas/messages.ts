@@ -55,9 +55,6 @@ export type CanvasMessageKey =
   | 'toolbar.fitView'
   | 'toolbar.fitViewTitle'
   | 'toolbar.gridTitle'
-  | 'toolbar.collapseAll'
-  | 'toolbar.expandAll'
-  | 'toolbar.collapseAllTitle'
   // ── 右键菜单（一次右键弹"新建"两个入口） ──
   | 'context.newSequenceAfter'
   // ── 选区那一排 ──
@@ -99,12 +96,25 @@ export type CanvasMessageKey =
   | 'node.laneTag'
   | 'node.restCells'
   | 'node.blankCell'
+  /** 卡上那一行读数：填了几格 / 还空几格 / 都填满了。它是"点开改"那个按钮的字面。 */
+  | 'node.cellsTally'
+  | 'node.cellsEmpty'
+  | 'node.cellsFull'
+  | 'node.openEditorTitle'
+  | 'node.charCount'
   | 'node.insertAfterTitle'
+  | 'node.insertAfterLabel'
   | 'node.deleteTitle'
+  | 'node.deleteLabel'
   | 'node.detachLaneTitle'
-  | 'node.openHint'
+  | 'node.pinLaneTitle'
   | 'drawer.close'
   | 'drawer.aria'
+  /** 抽屉底部的逐条改稿：上一{unit} / 下一{unit}（`unit` 由调用方那份 schema 给）。 */
+  | 'drawer.stepPrev'
+  | 'drawer.stepNext'
+  | 'drawer.stepPrevTitle'
+  | 'drawer.stepNextTitle'
   // ── 连线（从卡片端口拖出） ──
   | 'connect.dragHint'
   | 'connect.branchHint'
@@ -120,6 +130,33 @@ export type CanvasMessageKey =
   | 'port.outTitle'
   | 'lane.unplaced'
   | 'lane.collapsedCount'
+  | 'lane.memberCount'
+  | 'lane.unsettled'
+  | 'lane.pin'
+  | 'lane.unpin'
+  | 'lane.pinnedHint'
+  | 'lane.emptyGroup'
+  // ── 查漏：还一条都没挂的卡片 ──
+  | 'toolbar.unassigned'
+  | 'lanes.unassigned'
+  | 'lanes.unassignedTitle'
+  | 'lanes.unassignedNone'
+  // ── 分组与线那一栏（标签面板 + 画布上的包络/弧线） ──
+  | 'toolbar.lanes'
+  | 'lanes.title'
+  | 'lanes.new'
+  | 'lanes.empty'
+  | 'lanes.pick'
+  | 'lanes.noCards'
+  | 'lanes.noMembers'
+  | 'lanes.showMembers'
+  | 'lanes.hideMembers'
+  | 'lanes.focusTitle'
+  // ── 选区里「归到分组 / 归到线」那两排 ──
+  | 'selection.assignGroup'
+  | 'selection.assignThread'
+  | 'selection.assignTitle'
+  | 'selection.assignNone'
   // ── 空画布那个起点（只有能改的时候才给两枚按钮） ──
   | 'empty.title'
   | 'empty.hint'
@@ -176,9 +213,6 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'toolbar.fitView': '适应视图',
   'toolbar.fitViewTitle': '把所有内容装进这一屏（只缩小、不放大）',
   'toolbar.gridTitle': '显示网格底纹（只是参考，不吸附；缩小后会自动变疏）',
-  'toolbar.collapseAll': '全部收起',
-  'toolbar.expandAll': '全部展开',
-  'toolbar.collapseAllTitle': '把每一条横道都收起 / 展开：只省纵向空间，内容一个字节不动',
   'context.newSequenceAfter': '在这条之后新建{noun}',
 
   'selection.delete': '删掉这一条',
@@ -218,12 +252,23 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'node.laneTag': '落在 {lanes}',
   'node.restCells': '还有 {n} 格（点开看）',
   'node.blankCell': '这一格还空着',
+  'node.cellsTally': '已填 {filled}/{total} 格',
+  'node.cellsEmpty': ' · 还空 {empty} 格',
+  'node.cellsFull': '每一格都写了',
+  'node.openEditorTitle': '在右侧面板里逐格改这一条',
+  'node.charCount': '{n} 字',
   'node.insertAfterTitle': '在这条之后新建{noun}',
+  'node.insertAfterLabel': '插入',
   'node.deleteTitle': '删掉{noun}（可撤销：撤销会建一条新号的回来，内容一样）',
+  'node.deleteLabel': '删除',
   'node.detachLaneTitle': '从「{lane}」里摘掉这一条（它在画布上的位置不动）',
-  'node.openHint': '点开在右侧面板里改',
+  'node.pinLaneTitle': '只看挂这一条的卡（再点一次取消）',
   'drawer.close': '收起编辑面板',
   'drawer.aria': '编辑这一张',
+  'drawer.stepPrev': '上一{unit}',
+  'drawer.stepNext': '下一{unit}',
+  'drawer.stepPrevTitle': '改完这处，回到相邻的{unit}（抽屉跟着换）',
+  'drawer.stepNextTitle': '改完这处，接着改相邻的{unit}（抽屉跟着换）',
 
   'connect.dragHint': '拖到另一张卡上连线；松手在空白处会新建一张接上',
   'connect.branchHint': '按住 ⌥ 拖出的是支线（虚线）',
@@ -239,6 +284,33 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'port.outTitle': '从这一张拖出一条线',
   'lane.unplaced': '还没归到任何一条横道',
   'lane.collapsedCount': '{n} {unit}（已收起）',
+  'lane.memberCount': '挂着 {n} 张',
+  'lane.unsettled': '这一条还没落到盘上，等它落定再勾成员',
+  'lane.pin': '钉住这一条：松手鼠标之后仍然只把它的成员画亮',
+  'lane.unpin': '松开这一条（恢复整张都按正常亮度看）',
+  'lane.pinnedHint': '钉住中：只把这一条的成员画亮',
+  'lane.emptyGroup': '这一条还一场都没挂',
+
+  'toolbar.unassigned': '只看待归组的',
+  'lanes.unassigned': '{n} 场还没归组',
+  'lanes.unassignedTitle': '点一下把已归组的淡掉，只看还一条都没挂的场戏（再点取消）',
+  'lanes.unassignedNone': '每一场都归好组了',
+
+  'toolbar.lanes': '标签栏：分组与线都在这儿起名字、勾成员',
+  'lanes.title': '分组与线',
+  'lanes.new': '新建{noun}',
+  'lanes.empty': '还没有任何一条标签。新建一条，再把卡片勾进去。',
+  'lanes.pick': '勾选哪些卡片归到它',
+  'lanes.noCards': '画布上还没有可勾的卡片',
+  'lanes.noMembers': '还没勾进任何一张卡片',
+  'lanes.showMembers': '展开卡片清单来勾成员',
+  'lanes.hideMembers': '收起卡片清单',
+  'lanes.focusTitle': '指针停在这一条上时，只把它的成员画亮（看聚类最快的办法）',
+
+  'selection.assignGroup': '归到分组',
+  'selection.assignThread': '归到线',
+  'selection.assignTitle': '把选中的 {n} 张归到「{lane}」（已经全归进去的，再点一次是整体摘掉）',
+  'selection.assignNone': '还没有可归的标签：先新建一条',
 
   'empty.title': '这里还什么都没有',
   'empty.hint': '从下面两个起点开始',

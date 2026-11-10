@@ -81,7 +81,7 @@ describe('存不下不许拦住任何一次编辑', () => {
       '布局是**可丢**的那一半（内容才是不能丢的那一半）')
   })
 
-  test('只写视图态那四格：别的东西不跟着进存储', () => {
+  test('只写视图态那五格：别的东西不跟着进存储', () => {
     const holder = fakeStorage()
     saveViewState('/tmp/book', {
       viewport: { x: 0, y: 0, scale: 1 }, positions: {}, collapsed: {},
@@ -89,7 +89,7 @@ describe('存不下不许拦住任何一次编辑', () => {
       contents: [{ id: 'ev_001' }],
     }, holder)
     const raw = JSON.parse(holder.data.get(viewKey('/tmp/book'))!)
-    assert.deepEqual(Object.keys(raw).sort(), ['collapsed', 'grid', 'positions', 'viewport'])
+    assert.deepEqual(Object.keys(raw).sort(), ['collapsed', 'grid', 'positions', 'unassignedOnly', 'viewport'])
   })
 
   test('网格开关跟着视图态一起存（纯视觉，但下次打开该还是开的）', () => {
@@ -98,5 +98,20 @@ describe('存不下不许拦住任何一次编辑', () => {
       viewport: { x: 0, y: 0, scale: 1 }, positions: {}, collapsed: {}, grid: true,
     }, holder)
     assert.equal(loadViewState('/tmp/book', holder).grid, true)
+  })
+
+  test('「只看待归组的」也一起存，且**只认真 boolean**（`"yes"` 会被读成开着 ⇒ 整张图自己淡一半）', () => {
+    const holder = fakeStorage()
+    saveViewState('/tmp/book', {
+      viewport: { x: 0, y: 0, scale: 1 }, positions: {}, collapsed: {}, unassignedOnly: true,
+    }, holder)
+    assert.equal(loadViewState('/tmp/book', holder).unassignedOnly, true)
+    assert.equal(
+      loadViewState('/tmp/book', fakeStorage({
+        [viewKey('/tmp/book')]: JSON.stringify({ unassignedOnly: 'yes' }),
+      })).unassignedOnly,
+      false,
+      '坏读数回落成关着：这一档开着时会淡掉一批卡，"自己开着"比底纹自己开着更难被察觉'
+    )
   })
 })

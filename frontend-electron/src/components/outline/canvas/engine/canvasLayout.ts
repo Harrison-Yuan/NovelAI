@@ -34,14 +34,33 @@ export const ROW_H = NODE_MAX_H + 24
 export const ORIGIN_X = 32
 export const ORIGIN_Y = 32
 
-/** 卡头的固定高度。 */
+/* ── 卡面的版面尺寸（与 `styles/outline-canvas.css` 里那几条**同源**，改一边要改另一边）──
+   这张卡现在只有四层：抬头 → 归属标签 → 一句正文 → 一行读数 + 底行。
+   ⚠️ 估高的规矩换了：以前是把**九格全加起来**（一格一行），所以稍微填了点东西就顶到
+   `NODE_MAX_H`；现在卡面只画一格，其余压成一行读数 —— 再按旧式加就会算出一堆空卡。
+   真正要紧的是**别算矮**：卡是 `overflow: hidden`，算矮一格，底行那句「待批」就被裁掉了
+   （控件被裁比正文被裁严重得多：正文在抽屉里还看得见，控件裁了就等于功能没了）。 */
+/** 抬头那一行（17px 的卡名 + 上下内边距）。 */
 const HEAD_H = 44
-/** 一行文字的高度。 */
-const LINE_H = 18
-/** 格与格之间。 */
-const CELL_GAP = 4
-/** 一格大约放得下几个汉字（500px 宽、11px 字号，约 40 个；取 38 留一点余量）。 */
-const CHARS_PER_LINE = 38
+/** 归属标签那一行（一条 24 高 + 上边距）。 */
+const LANES_H = 28
+/** 正文一行：15px × 1.6。 */
+const LINE_H = 24
+/* 卡面上最多画几行正文，超出用省略号截断（与 CSS 那条 `-webkit-line-clamp` **同一个数**）。
+   5 不是随手取的：它是"挂满标签的卡仍然不超过 `NODE_MAX_H`"的上界 ——
+   44 + 28 + 5×24 + 26 + 34 = 252 ≤ 260。再多一行就要顶破标称高度（268），
+   少一行则卡面上那句话被截得太短，作者看不出这一场讲的是什么。 */
+const LEAD_MAX_LINES = 5
+/** 那行读数（「已填 3/9 格」，它同时是打开抽屉的按钮）。 */
+const META_H = 26
+/** 底行：调用方那句状态（采纳态那一类）+ 就近动作。 */
+const FOOT_H = 34
+/** **不许低于这一格**：抬头 + 读数 + 底行 —— 一格正文都不画也得把控件装下。 */
+export const NODE_MIN_H = HEAD_H + META_H + FOOT_H
+/** 收起的那张卡：只剩抬头 + 读数 + 底行（正文不画，标签也不画）。 */
+const COLLAPSED_H = NODE_MIN_H
+/** 一行放得下几个汉字：卡宽 500 减掉两条把手区（左右各 34）再除以 15px。 */
+const CHARS_PER_LINE = 26
 
 export interface LayoutNode {
   id: string
@@ -73,20 +92,42 @@ interface LayoutInput {
   collapsed: Record<string, boolean>
   /** 用户手动摆过的（覆盖投影）；**只在前端这一侧**。 */
   manual?: Record<string, CanvasPoint>
+  /**
+   * 卡面上那一句正文是哪一格（`leadKeyOf(schema.event.cells, nameKey)` 的结果）。
+   * 估高要数的就是这一格的字数 —— 与卡片渲染同一个家，不许两边各猜一次。
+   */
+  leadKey?: string
 }
 
-/** 一格大约几行：换行按段算，段内按字数折行（至少一行）。 */
+/**
+ * 卡面上画的那一句正文取**哪一格**：第一格不是卡片名的内容。
+ *
+ * ⚠️ 这条规矩只有一个家：布局估高与卡片渲染必须数同一格的字数，
+ * 否则估的是「写」那一格、画的是另一格，卡面高度就跟着内容瞎跳。
+ * 为什么不直接照调用方点名的 `headline`：分组与线的 `headline` 就是它们的名字那一格。
+ */
+export function leadKeyOf(keys: string[], nameKey?: string): string | undefined {
+  return keys.find((key) => key !== nameKey)
+}
+
+/** 一段文大约几行：换行按段算，段内按字数折行（至少一行）。 */
 function wrappedLines(text: string): number {
   if (!text) return 1
   return text.split('\n').reduce((n, para) => n + Math.max(1, Math.ceil([...para].length / CHARS_PER_LINE)), 0)
 }
 
-/** 一张卡的高度：按内容估，**封顶 `NODE_MAX_H`**（估高只是留白，估矮才会叠）。 */
-function nodeHeight(node: CanvasNodeData): number {
-  const texts = Object.values(node.cells)
-  const lines = texts.length ? texts.reduce((n, text) => n + wrappedLines(text), 0) : 1
-  const gaps = Math.max(0, texts.length - 1) * CELL_GAP
-  return Math.min(NODE_MAX_H, HEAD_H + lines * LINE_H + gaps)
+/**
+ * 一张卡的高度：抬头 +（挂了标签才有）那一行标签 + 一句正文（**最多 `LEAD_MAX_LINES` 行**，
+ * 再多就截断）+ 读数 + 底行。封顶 `NODE_MAX_H`，**封底 `MIN_H`**。
+ *
+ * 封顶是为了不把画布撑成一条条长条；封底是为了那句「待批」不被裁掉。
+ * `leadKey` 缺席（调用方没点名的读数）时按"正文零行"估，仍然保底 `MIN_H` —— 那是宁可留白也不裁控件。
+ */
+function nodeHeight(node: CanvasNodeData, leadKey?: string): number {
+  const lead = leadKey ? node.cells[leadKey] ?? '' : ''
+  const lines = lead ? Math.min(LEAD_MAX_LINES, wrappedLines(lead)) : 0
+  const lanes = node.groupIds?.length || node.threadIds?.length ? LANES_H : 0
+  return Math.min(NODE_MAX_H, Math.max(NODE_MIN_H, HEAD_H + lanes + lines * LINE_H + META_H + FOOT_H))
 }
 
 /** 拓扑排序（Kahn），同时给每个节点算"最长路径层级"。 */
@@ -215,7 +256,7 @@ function orderRows(
  * 算一遍布局。**纯函数**：同样的输入必给同样的坐标。
  */
 export function layoutOutline(input: LayoutInput): Layout {
-  const { events, edges, collapsed, manual = {} } = input
+  const { events, edges, collapsed, manual = {}, leadKey } = input
   const byId = new Map(events.map((event) => [event.id, event]))
   const mainNodes = new Set<string>()
   for (const edge of edges) {
@@ -242,7 +283,7 @@ export function layoutOutline(input: LayoutInput): Layout {
   for (const [l, ordered] of [...rows.entries()].sort((a, b) => a[0] - b[0])) {
     ordered.forEach((id, row) => {
       const node = byId.get(id)!
-      const height = collapsed[id] ? 34 : nodeHeight(node)
+      const height = collapsed[id] ? COLLAPSED_H : nodeHeight(node, leadKey)
       const hand = manual[id]
       nodes.push({
         id,
