@@ -40,7 +40,7 @@ export function RightToolbar({ onToolSelect, activeTool }: RightToolbarProps) {
   ]
 
   return (
-    <div className="w-16 bg-white dark:bg-[#1c1c1e] border-l border-line-1 flex flex-col items-center py-4 gap-2">
+    <div className="w-16 bg-paper-card border-l border-line-1 flex flex-col items-center py-4 gap-2">
       {tools.map((tool) => (
         <button
           key={tool.id}

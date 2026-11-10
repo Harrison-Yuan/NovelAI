@@ -399,9 +399,9 @@ function App() {
           ) : currentChapter ? (
             <NovelEditor />
           ) : currentNovel ? (
-            <div className="flex-1 flex items-center justify-center bg-[#f5f5f5]">
+            <div className="flex-1 flex items-center justify-center bg-paper-page">
               <div className="text-center space-y-4">
-                <FileText className="w-16 h-16 text-gray-400 mx-auto" />
+                <FileText className="w-16 h-16 text-ink-secondary mx-auto" />
                 <h2 className="text-2xl font-semibold">欢迎使用 AINovel Editor</h2>
                 <p className="text-muted-foreground">请从左侧选择一个章节开始编辑</p>
               </div>

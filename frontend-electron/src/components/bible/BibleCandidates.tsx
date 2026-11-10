@@ -136,7 +136,7 @@ export function BibleCandidates({ kind, onAdopted }: BibleCandidatesProps) {
               <div
                 key={item.key}
                 className={cn(
-                  'rounded-md border bg-white dark:bg-[#1c1c1e] px-2.5 py-2',
+                  'rounded-md border bg-paper-raised px-2.5 py-2',
                   item.adopted ? 'border-line-1 opacity-70' : 'border-line-1'
                 )}
               >

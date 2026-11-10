@@ -57,7 +57,7 @@ export function FloatPanel({
       // Resizer 拖动时只 setProperty，零 React 渲染；松手由 commitWidth 写回同一个值
       style={{ '--fp-w': `${width}px`, width: 'var(--fp-w)' } as React.CSSProperties}
       className={cn(
-        'absolute top-0 bottom-0 right-16 z-30 flex flex-col bg-[#fafafa] dark:bg-[#0d0d0f]',
+        'absolute top-0 bottom-0 right-16 z-30 flex flex-col bg-paper-card',
         'border-l border-line-1 shadow-appleLg animate-fade-in',
         className
       )}

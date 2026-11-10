@@ -169,7 +169,7 @@ export function JobsStrip() {
           return (
             <div
               key={job.task_id}
-              className="rounded-lg px-2 py-1.5 hover:bg-surface-2/60 transition-colors"
+              className="rounded-lg px-2 py-1.5 hover:bg-surface-2 transition-colors"
             >
               <div className="flex items-center gap-2 text-[12px]">
                 <StatusMark status={job.status} />
@@ -181,7 +181,7 @@ export function JobsStrip() {
                   <button
                     onClick={() => handleCancel(job)}
                     disabled={cancelling === job.task_id}
-                    className="shrink-0 text-[11px] text-ink-secondary hover:text-red-500 transition-colors disabled:opacity-50"
+                    className="shrink-0 text-[11px] text-ink-secondary hover:text-error transition-colors disabled:opacity-50"
                   >
                     {cancelling === job.task_id ? '取消中' : '取消'}
                   </button>
@@ -201,11 +201,11 @@ export function JobsStrip() {
                     className={cn(
                       'h-full rounded-full transition-all duration-500',
                       job.status === 'failed'
-                        ? 'bg-red-500'
+                        ? 'bg-error'
                         : job.status === 'cancelled'
                           ? 'bg-warning'
                           : job.status === 'completed'
-                            ? 'bg-emerald-500'
+                            ? 'bg-success'
                             : 'bg-brand'
                     )}
                     style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }}
@@ -237,9 +237,8 @@ function StatusMark({ status }: { status: Job['status'] }) {
   if (status === 'running')
     return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
   if (status === 'pending') return <Clock className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
-  if (status === 'completed')
-    return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-  if (status === 'failed') return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+  if (status === 'completed') return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
+  if (status === 'failed') return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-error" />
   return <XCircle className="h-3.5 w-3.5 shrink-0 text-warning" />
 }
 

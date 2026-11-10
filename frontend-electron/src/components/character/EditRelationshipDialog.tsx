@@ -90,7 +90,7 @@ export function EditRelationshipDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay/60 backdrop-blur-[2px]">
       <div className="max-h-[90vh] w-[500px] overflow-y-auto rounded-xl border border-line-1 bg-surface-1 p-5 shadow-apple">
         {/* 头部 */}
         <div className="mb-4 flex items-center justify-between">

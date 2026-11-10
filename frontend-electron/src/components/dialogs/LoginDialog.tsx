@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { X, MonitorSmartphone, RefreshCw, Loader2, AlertCircle, CheckCircle2, Clock } from 'lucide-react'
+import {
+  X,
+  MonitorSmartphone,
+  RefreshCw,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+} from 'lucide-react'
 import { authApi, type AuthData } from '@/api/auth.api'
 import { useAuthStore } from '@/stores/auth.store'
 
@@ -118,23 +126,26 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
     [loadWxLoginScript]
   )
 
-  const startWechatPolling = useCallback((sessionId: string) => {
-    pollRef.current = setInterval(async () => {
-      try {
-        const result = await authApi.pollWechatLoginStatus(sessionId)
-        if ('access_token' in result) {
-          stopAllTimers()
-          finishAuth(result as AuthData)
-        } else if (result.status === 'expired') {
-          stopAllTimers()
-          setWechatStatus('expired')
-          setWechatMsg('二维码已过期，请刷新')
+  const startWechatPolling = useCallback(
+    (sessionId: string) => {
+      pollRef.current = setInterval(async () => {
+        try {
+          const result = await authApi.pollWechatLoginStatus(sessionId)
+          if ('access_token' in result) {
+            stopAllTimers()
+            finishAuth(result as AuthData)
+          } else if (result.status === 'expired') {
+            stopAllTimers()
+            setWechatStatus('expired')
+            setWechatMsg('二维码已过期，请刷新')
+          }
+        } catch {
+          // 轮询失败不中断，下次继续
         }
-      } catch {
-        // 轮询失败不中断，下次继续
-      }
-    }, WECHAT_POLL_INTERVAL)
-  }, [stopAllTimers])
+      }, WECHAT_POLL_INTERVAL)
+    },
+    [stopAllTimers]
+  )
 
   const startWechatCountdown = useCallback(
     (seconds: number) => {
@@ -237,7 +248,6 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
       if (qrContainerRef.current) qrContainerRef.current.innerHTML = ''
     }
     return stopAllTimers
-     
   }, [open])
 
   if (!open) return null
@@ -249,11 +259,13 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay/60 backdrop-blur-[2px]">
       <div className="mx-4 flex w-full max-w-md flex-col rounded-xl border border-line-1 bg-surface-1 shadow-apple">
         {/* 头部 */}
         <div className="flex items-center justify-between border-b border-line-1 px-5 py-4">
-          <h2 className="flex-1 text-center text-[15px] font-semibold tracking-tight text-ink-primary">登录</h2>
+          <h2 className="flex-1 text-center text-[15px] font-semibold tracking-tight text-ink-primary">
+            登录
+          </h2>
           <button
             onClick={() => onOpenChange(false)}
             className="rounded-md p-1 text-ink-tertiary transition-colors hover:bg-surface-2 hover:text-ink-primary"
@@ -273,8 +285,6 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
           {/* ============ 微信扫码（推荐） ============ */}
           {mode === 'wechat' && (
             <>
-              
-
               <div className="flex flex-col items-center">
                 {/* 二维码容器：iframe 直接展示，不带包裹样式（微信官方渲染内容不可配置） */}
                 <div className="relative overflow-hidden">
@@ -284,17 +294,17 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
                     className="min-h-[400px] w-[300px] shrink-0"
                   />
                   {wechatStatus === 'loading' && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-surface-2/90 backdrop-blur-sm">
+                    <div className="absolute inset-0 flex items-center justify-center bg-paper-card/90 backdrop-blur-sm">
                       <div className="flex flex-col items-center gap-2.5">
-                        <Loader2 className="h-7 w-7 animate-spin text-[#07C160]" />
+                        <Loader2 className="h-7 w-7 animate-spin text-oauth-wechat" />
                         <span className="text-xs text-ink-tertiary">正在生成二维码...</span>
                       </div>
                     </div>
                   )}
                   {wechatStatus === 'error' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-surface-2/95 backdrop-blur-sm">
-                      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10">
-                        <AlertCircle className="h-6 w-6 text-red-400" />
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-paper-card/95 backdrop-blur-sm">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-error/10">
+                        <AlertCircle className="h-6 w-6 text-error" />
                       </div>
                       <p className="max-w-[220px] px-4 text-center text-xs leading-relaxed text-ink-secondary">
                         {wechatMsg}
@@ -302,17 +312,17 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
                     </div>
                   )}
                   {wechatStatus === 'expired' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/65 backdrop-blur-sm">
-                      <AlertCircle className="h-10 w-10 text-white/90" />
-                      <p className="text-sm font-medium text-white">二维码已过期</p>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-overlay/65 backdrop-blur-sm">
+                      <AlertCircle className="h-10 w-10 text-on-overlay/90" />
+                      <p className="text-sm font-medium text-on-overlay">二维码已过期</p>
                     </div>
                   )}
                   {wechatStatus === 'success' && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/45 backdrop-blur-[2px]">
-                      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#07C160] shadow-lg shadow-[#07C160]/30">
-                        <CheckCircle2 className="h-7 w-7 text-white" />
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-overlay/45 backdrop-blur-[2px]">
+                      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-oauth-wechat shadow-lg shadow-oauth-wechat/30">
+                        <CheckCircle2 className="h-7 w-7 text-on-overlay" />
                       </div>
-                      <p className="text-sm font-medium text-white">登录成功</p>
+                      <p className="text-sm font-medium text-on-overlay">登录成功</p>
                     </div>
                   )}
                 </div>
@@ -332,7 +342,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
               <div className="flex items-center justify-center gap-6 border-t border-line-1 pt-3">
                 <button
                   onClick={createWechatQRCode}
-                  className="inline-flex items-center text-sm text-[#07C160] transition-colors hover:text-[#059652]"
+                  className="inline-flex items-center text-sm text-oauth-wechat transition-colors hover:text-oauth-wechat-hover"
                 >
                   <RefreshCw className="mr-1.5 h-4 w-4" />
                   刷新
@@ -375,7 +385,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
                 <Button
                   onClick={() => openBrowser()}
                   disabled={!userCode || deviceExpired}
-                  className="w-full bg-brand-gradient py-2.5 text-base font-medium text-white"
+                  className="w-full bg-brand-gradient py-2.5 text-base font-medium text-on-brand"
                 >
                   <MonitorSmartphone className="mr-2 h-5 w-5" />
                   打开浏览器授权
@@ -421,19 +431,19 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
           >
             <svg viewBox="0 0 24 24" className="mr-2 h-4 w-4" aria-hidden="true">
               <path
-                fill="#4285F4"
+                className="fill-oauth-google-blue"
                 d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"
               />
               <path
-                fill="#34A853"
+                className="fill-oauth-google-green"
                 d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
               />
               <path
-                fill="#FBBC05"
+                className="fill-oauth-google-yellow"
                 d="M5.84 14.1c-.22-.66-.35-1.36-.35-2.1s.13-1.44.35-2.1V7.06H2.18A10.97 10.97 0 0 0 1 12c0 1.77.43 3.45 1.18 4.94l3.66-2.84z"
               />
               <path
-                fill="#EA4335"
+                className="fill-oauth-google-red"
                 d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
               />
             </svg>

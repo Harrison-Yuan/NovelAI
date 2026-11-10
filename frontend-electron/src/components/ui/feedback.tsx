@@ -189,7 +189,7 @@ function FeedbackDialogItem({ dialog }: { dialog: FeedbackDialog }) {
           )}
           <Button
             variant={danger ? 'destructive' : 'default'}
-            className={danger ? undefined : 'bg-brand-gradient text-white hover:opacity-90 border-0 shadow-apple'}
+            className={danger ? undefined : 'bg-brand-gradient text-on-brand hover:opacity-90 border-0 shadow-apple'}
             onClick={confirm}
           >
             {dialog.confirmText || (dialog.kind === 'message' ? '知道了' : '确定')}

@@ -206,8 +206,8 @@ export function Sidebar() {
       >
         {/* 顶部：作品徽标（iOS App 图标风格渐变） */}
         <div className="flex items-center justify-center py-3 border-b border-border/60 flex-shrink-0">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-600 flex items-center justify-center shadow-sm shadow-indigo-500/25 ring-1 ring-white/25">
-            <span className="text-sm font-semibold text-white leading-none tracking-tight">
+          <div className="w-9 h-9 rounded-xl bg-brand-gradient flex items-center justify-center shadow-sm shadow-brand-500/25 ring-1 ring-white/25">
+            <span className="text-sm font-semibold text-on-brand leading-none tracking-tight">
               {extractLogoChar(currentNovel?.work_name || '')}
             </span>
           </div>
@@ -251,7 +251,7 @@ export function Sidebar() {
                     {/* 选中指示条：章节号下方横条，从中心向两边展开（scaleX + origin-center） */}
                     <span
                       className={cn(
-                        'absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-full bg-blue-500 origin-center transition-transform duration-300 ease-out',
+                        'absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-full bg-brand-500 origin-center transition-transform duration-300 ease-out',
                         active ? 'scale-x-100' : 'scale-x-0'
                       )}
                     />
@@ -342,8 +342,7 @@ export function Sidebar() {
                     .slice(0, 8)
                     .map((p) => `第${p.order}章 ${p.title}`)
                     .join('\n')
-                  const more =
-                    cov.pending.length > 8 ? `\n…等共 ${cov.pending.length} 章` : ''
+                  const more = cov.pending.length > 8 ? `\n…等共 ${cov.pending.length} 章` : ''
                   const confirmed = await confirmDialog({
                     title: '构建全局索引',
                     message: `共 ${cov.total} 章，${parts.join('，')}：\n\n${shown}${more}`,
@@ -384,10 +383,10 @@ export function Sidebar() {
                   : '全局索引已完成'
             }
           >
-            <Database className={`h-4 w-4 ${isBuilding ? 'animate-pulse text-blue-500' : ''}`} />
+            <Database className={`h-4 w-4 ${isBuilding ? 'animate-pulse text-brand-500' : ''}`} />
             {/* 琥珀角标：只在有缺口时出现，数字即待索引章数 */}
             {pendingCount > 0 && !isBuilding && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-[10px] leading-4 text-white text-center tabular-nums">
+              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-warning text-[10px] leading-4 text-on-brand text-center tabular-nums">
                 {pendingCount > 99 ? '99+' : pendingCount}
               </span>
             )}
@@ -500,12 +499,12 @@ export function Sidebar() {
                         className="flex-1 px-1 text-sm border rounded"
                       />
                     ) : (
-                        <span className="truncate text-sm">{chapter.title}</span>
+                      <span className="truncate text-sm">{chapter.title}</span>
                     )}
                     {/* 未落盘的编辑：真源是 store 的脏账目。此前读的是 chapter.pending，
                         而那个字段从头到尾没人写过，标记永远不亮 */}
                     {dirtyChapterIds[chapter.id] && (
-                      <Clock className="h-3 w-3 text-yellow-500 animate-spin flex-shrink-0" />
+                      <Clock className="h-3 w-3 text-warning animate-spin flex-shrink-0" />
                     )}
                   </div>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">

@@ -1,4 +1,10 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Badge } from '@/components/ui/badge'
@@ -35,16 +41,16 @@ export function PreviewDialog() {
     switch (operation.type) {
       case 'create_volumes_and_chapters':
         return <VolumeChapterPreviewContent data={operation.previewData} />
-      
+
       case 'create_volume':
         return <SingleVolumePreviewContent data={operation.previewData} />
-      
+
       case 'create_chapter':
         return <SingleChapterPreviewContent data={operation.previewData} />
-      
+
       case 'update_chapter_content':
         return <ContentUpdatePreviewContent data={operation.previewData} />
-      
+
       default:
         return <DefaultPreviewContent data={operation.previewData} />
     }
@@ -64,10 +70,8 @@ export function PreviewDialog() {
         <ScrollArea className="max-h-[60vh] pr-4">
           <div className="space-y-4">
             {/* 操作描述 */}
-            <div className="bg-brand/10 dark:bg-brand/10 p-4 rounded-lg">
-              <p className="text-[13px] text-brand dark:text-brand-300">
-                {operation.description}
-              </p>
+            <div className="bg-brand/10 p-4 rounded-lg">
+              <p className="text-[13px] text-brand">{operation.description}</p>
             </div>
 
             {/* 预览内容 */}
@@ -79,9 +83,7 @@ export function PreviewDialog() {
           <Button variant="outline" onClick={rejectPreview}>
             拒绝
           </Button>
-          <Button onClick={confirmPreview}>
-            确认并应用
-          </Button>
+          <Button onClick={confirmPreview}>确认并应用</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -94,7 +96,7 @@ function VolumeChapterPreviewContent({ data }: { data: VolumeChapterPreview }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4 text-[13px] text-ink-secondary dark:text-ink-tertiary">
+      <div className="flex items-center gap-4 text-[13px] text-ink-secondary">
         <span className="flex items-center gap-1">
           <BookOpen className="h-4 w-4" />
           {data.volumes.length} 个卷
@@ -158,15 +160,13 @@ function SingleChapterPreviewContent({ data }: { data: any }) {
         <FileText className="w-5 h-5 text-ink-secondary" />
         <span className="font-semibold">{data.title}</span>
       </div>
-      
+
       {data.volume_title && (
-        <div className="text-[13px] text-ink-secondary">
-          所属卷：{data.volume_title}
-        </div>
+        <div className="text-[13px] text-ink-secondary">所属卷：{data.volume_title}</div>
       )}
 
       {data.content && (
-        <div className="bg-surface-2 dark:bg-surface-2 p-3 rounded text-[13px]">
+        <div className="bg-surface-2 p-3 rounded text-[13px]">
           <div className="text-ink-secondary mb-1">初始内容：</div>
           <div className="line-clamp-3">{data.content}</div>
         </div>
@@ -196,10 +196,8 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
               <Minus className="w-4 h-4" />
               <span>原内容</span>
             </div>
-            <div className="bg-error/10 dark:bg-error/10 p-3 rounded text-[13px] max-h-60 overflow-y-auto">
-              <pre className="whitespace-pre-wrap font-mono text-xs">
-                {data.old_content}
-              </pre>
+            <div className="bg-error/10 p-3 rounded text-[13px] max-h-60 overflow-y-auto">
+              <pre className="whitespace-pre-wrap font-mono text-xs">{data.old_content}</pre>
             </div>
           </div>
         )}
@@ -210,10 +208,8 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
             <Plus className="w-4 h-4" />
             <span>{data.mode === 'replace' ? '新内容' : '追加内容'}</span>
           </div>
-          <div className="bg-success/10 dark:bg-success/10 p-3 rounded text-[13px] max-h-60 overflow-y-auto">
-            <pre className="whitespace-pre-wrap font-mono text-xs">
-              {data.new_content}
-            </pre>
+          <div className="bg-success/10 p-3 rounded text-[13px] max-h-60 overflow-y-auto">
+            <pre className="whitespace-pre-wrap font-mono text-xs">{data.new_content}</pre>
           </div>
         </div>
       </div>
@@ -235,10 +231,8 @@ function ContentUpdatePreviewContent({ data }: { data: ContentUpdatePreview }) {
 // 默认预览
 function DefaultPreviewContent({ data }: { data: any }) {
   return (
-    <div className="bg-surface-2 dark:bg-surface-2 p-4 rounded">
-      <pre className="text-[13px] whitespace-pre-wrap">
-        {JSON.stringify(data, null, 2)}
-      </pre>
+    <div className="bg-surface-2 p-4 rounded">
+      <pre className="text-[13px] whitespace-pre-wrap">{JSON.stringify(data, null, 2)}</pre>
     </div>
   )
 }
@@ -253,7 +247,7 @@ function getOperationLabel(type: string): string {
     delete_volume: '删除卷',
     delete_chapter: '删除章节',
     rename_volume: '重命名卷',
-    rename_chapter: '重命名章节'
+    rename_chapter: '重命名章节',
   }
   return labels[type] || type
 }

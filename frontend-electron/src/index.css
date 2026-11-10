@@ -3,79 +3,317 @@
 @tailwind utilities;
 
 @layer base {
+  /* ==========================================================================
+   * 全站唯一的颜色产地：纸色（warm paper）
+   *
+   * ⚠️ 这一族是从**大纲画布那块底**定下来的，不是从别处抄的：写作工具一坐一小时，
+   * 眼睛对着的是整屏面积，冷白（#fff / #f5f5f7）铺满就是一面反光墙。
+   * 所以浅色整档挪到同一族暖纸上，深浅两档都只在这里改一次。
+   *
+   * ⚠️ 三条封条，它们各自挡的是一类已经发生过的事故：
+   * · **组件里不许出现颜色字面量**（`bg-white`、`#1c1c1e`、`gray-200`、`rgba(0,0,0,.16)` 都算）：
+   *   写了就不跟随这一族，换档时那一处会被落下 —— 本仓的深色曾经就是这么半接线的。
+   * · **暖就得整套暖**：只换底、留着冷黑的字与细线，出来是"暖底上飘冷灰"的两张皮
+   *   （线发青、字发蓝）。底、面、线、字、阴影、滚动条六样一起走同一族。
+   * · **品牌与语义色不跟着底色跑**（下面那两组照旧）：身份色换一档就不是同一个产品，
+   *   而冷蓝紫压在米黄上本来就是最靠得住的一对对比。
+   *
+   * `--paper-*` 是**唯一的字面量**那一层；其余（含 shadcn 那套 HSL、tailwind 的
+   * ink/surface/line、画布的 `--oc-*`）全部由它派生。
+   * ========================================================================== */
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
+    /* ── 纸色四级：从最深处（画布场地）到最亮处（卡与面板）──
+       ⚠️ 四级只从 L* 93 起，**不许往下探**：再深一档（原来那格 #eae7e0，L*≈91）在卡上撑着
+       还行，铺到画布外面（整窗、页面）就读成"脏灰"而不是"纸"—— 底一旦暗过卡与面的差，
+       层次靠阴影也拉不回来，只会让整个界面像蒙了灰。护眼靠的是**没有纯白 + 色温偏暖**，
+       不是靠把底压暗；压暗是另一件事，代价是"看着旧"。 */
+    /* ⚠️ 每一格都写成「RGB 三元组 + 一个派生式」，而不是直接写 hex：
+       Tailwind 的 `bg-warning/10`、`border-brand/30` 那一类**透明度写法**只能作用在
+       `<alpha-value>` 模板上（它要往颜色里塞一个透明度），颜色若是一个 `var(--x)` 或 hex 就塞不进去。
+       所以三元组是给 Tailwind 用的那一头，`rgb(var(--…-rgb))` 那一头是给纯 CSS 用的，
+       两边同一个数字，不存在"改了一处忘了另一处"。 */
+    --paper-field-rgb: 242 239 232; /* L*≈93：大面积底 —— 画布场地、整窗背景 */
+    --paper-page-rgb: 246 244 238; /* L*≈96：页面底（有内容区的界面） */
+    --paper-card-rgb: 251 250 246; /* L*≈98：卡 / 面板 / 抽屉 / 弹窗（奶白，不是冷白） */
+    --paper-raised-rgb: 254 253 251; /* L*≈99.4：浮在卡上的那一层（菜单、提示条） */
+    /* 压在纸上的"墨"：暖黑而不是纯黑（纯黑 #000 在米黄上是冷的，笔画边缘发虚） */
+    --paper-ink-rgb: 40 35 24;
+    --paper-ink-2-rgb: 92 85 68;
+    --paper-ink-3-rgb: 131 122 102;
+    /* 细线与叠层的**基色**：那三级只是它的三个透明度，所以三色共用一个数字 */
+    --paper-edge-rgb: 84 68 44;
+    /* 阴影基色：暖棕而不是纯黑 —— 黑投影压在米黄上会发青，那是"两张皮"里最显眼的一处 */
+    --paper-shadow-rgb: 66 48 26;
+    --on-brand-rgb: 255 255 255; /* 压在品牌底上的字 */
+    /* 遮罩（模态、抽屉、二维码背后那层暗）：**暖墨的深色档**而不是纯黑 ——
+       `rgba(0,0,0,.6)` 压在米黄纸上会发青，那是"两张皮"里最容易看见的一处。
+       ⚠️ 这一档**不跟随浅色/暗色换**：遮罩的职责就是压暗背景，两档都得是深的。
+       压在它上面的字因此永远是近白，不能复用 `--on-brand`（暗档那个是近黑）。 */
+    --overlay-rgb: 26 22 16;
+    --on-overlay-rgb: 250 248 242;
 
-    /* ==================== 设计标准 tokens（DESIGN_STANDARD.md 浅色值） ==================== */
-    --ink-primary: #1d1d1f;
-    --ink-secondary: #6e6e73;
-    --ink-tertiary: #86868b;
-    /* 🔥 surface-1 改为不透明：弹窗/下拉/浮层压在深色遮罩上不再透底
-       浅色下取 Apple 浅灰（视觉等价原 2% 黑叠白），深色下取 #1c1c1e */
-    --surface-1: #f5f5f7;
-    --surface-2: rgba(0, 0, 0, 0.045);
-    --surface-3: rgba(0, 0, 0, 0.07);
-    --line-1: rgba(0, 0, 0, 0.06);
-    --line-2: rgba(0, 0, 0, 0.1);
-    --line-3: rgba(0, 0, 0, 0.16);
-    /* 滚动条（统一标准：极细半透明） */
-    --scrollbar-thumb: rgba(0, 0, 0, 0.18);
-    --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
+    --paper-field: rgb(var(--paper-field-rgb));
+    --paper-page: rgb(var(--paper-page-rgb));
+    --paper-card: rgb(var(--paper-card-rgb));
+    --paper-raised: rgb(var(--paper-raised-rgb));
+    --paper-ink: rgb(var(--paper-ink-rgb));
+    --paper-ink-2: rgb(var(--paper-ink-2-rgb));
+    --paper-ink-3: rgb(var(--paper-ink-3-rgb));
+    --on-brand: rgb(var(--on-brand-rgb));
+    --overlay: rgb(var(--overlay-rgb));
+    --on-overlay: rgb(var(--on-overlay-rgb));
+
+    /* ==================== 设计标准 tokens（由纸色派生，不再各写一份字面量） ==================== */
+    --ink-primary: var(--paper-ink);
+    --ink-secondary: var(--paper-ink-2);
+    --ink-tertiary: var(--paper-ink-3);
+    /* surface-1 是不透明的页面底（弹窗/下拉压在深色遮罩上不许透底）；
+       2/3 是**叠层**（hover、选中），所以是 alpha，压在谁身上都像那一档纸 */
+    --surface-1: var(--paper-page);
+    --surface-2: rgb(var(--paper-edge-rgb) / 0.05);
+    --surface-3: rgb(var(--paper-edge-rgb) / 0.085);
+    --line-1: rgb(var(--paper-edge-rgb) / 0.11);
+    --line-2: rgb(var(--paper-edge-rgb) / 0.17);
+    --line-3: rgb(var(--paper-edge-rgb) / 0.26);
+    /* 滚动条（统一标准：极细半透明；颜色同族，冷黑滚动条在纸上是一根深蓝线） */
+    --scrollbar-thumb: rgb(var(--paper-edge-rgb) / 0.2);
+    --scrollbar-thumb-hover: rgb(var(--paper-edge-rgb) / 0.34);
+    /* ⚠️ 底提亮之后层次只剩约 5 个 L*，全靠这三层阴影与细边读，透明度不许再往下减。 */
+    --shadow-1: 0 1px 2px rgb(var(--paper-shadow-rgb) / 0.05), 0 2px 6px rgb(var(--paper-shadow-rgb) / 0.05);
+    --shadow-2: 0 1px 2px rgb(var(--paper-shadow-rgb) / 0.05), 0 4px 12px rgb(var(--paper-shadow-rgb) / 0.08);
+    --shadow-3: 0 2px 8px rgb(var(--paper-shadow-rgb) / 0.07), 0 8px 24px rgb(var(--paper-shadow-rgb) / 0.1);
+
+    /* ==================== 强调色：**墨调**（不荧光、不粉彩）==================
+       上一档用的是 Apple 系统色（`#6366f1 / #ff9500 / #34c759 / #5ac8fa`）—— 那是给**深色玻璃背景**
+       设计的：高饱和 + 高明度，铺在黑上很好看，铺在暖纸上就是四处发亮的荧光笔，而且——
+       · 白字压在 `#ff9500` 上只有 **2.2:1**，`#5ac8fa` 是 **1.9:1**（那枚琥珀角标根本读不清）；
+       · `#6366f1` 当小字压在卡上只有 **4.28:1**，卡在 AA 线下。
+       这一族按 **OKLCH L\*≈0.52–0.56 / C 0.085–0.145** 重定（色相一个都不改，身份还是靛蓝），
+       定的是同一个判据：**每个强调色既能当文字（纸面 ≥4.5）又能当实心底承载白字（≥4.5）**。
+       以前这两件事要两个色值办（"亮色当图标、深色当字"），压到同一档之后一个值走天下，
+       再没有"这个底色上该写白字还是黑字"这种判断。数字都标在下面，改的人不必重新算。 */
+    --brand-300-rgb: 154 171 229; /* 选中态底色，不承载文字（白字 2.25 / 深字 7.94 → 配深字用） */
+    --brand-400-rgb: 101 122 203; /* 图形描边 / 选中描边：纸面 3.87（图形级 ≥3 够用，别拿来写小字） */
+    --brand-500-rgb: 75 96 187;   /* 主品牌：纸面 5.45 / 场 4.96 / 白字 5.69 —— 三头都过 AA */
+    --brand-600-rgb: 57 75 164;   /* hover：纸面 7.4 / 白字 7.73 */
+    --brand-blue-rgb: 44 122 179;   /* 渐变的"蓝"那一端（收进双色后它是**承载白字的那一档**：
+                                       纸面 4.43 / 白字 4.62。原先的 #60a5fa / #51a1d5 白字只有
+                                       2.83 —— 渐变按钮右半截上的字一直在 AA 线下，只是被"渐变
+                                       本来就该亮"糊过去了。） */
+    /* brand-purple 这一档在桌面端**删掉了**：主按钮收成双色（靛蓝→蓝）之后它没有消费者，
+       而留着就是一格"文档里说渐变有三段、代码里只画两段"的对不上号。
+       官网（frontend-web）那套还是三段，它有自己的 tailwind 配置，不受这一格影响。 */
+    --success-rgb: 52 121 77;     /* 苔绿：纸 5.04 / 白字 5.27 */
+    --warning-rgb: 155 100 36;    /* 赭琥珀：纸 4.74 / 白字 4.95（原 #ff9500 白字 2.2） */
+    --error-rgb: 171 65 58;       /* 砖红：纸 5.67 / 白字 5.92 */
+    --info-rgb: 52 115 150;       /* 黛青：纸 4.98 / 白字 5.2 */
+    --brand-300: rgb(var(--brand-300-rgb));
+    --brand-400: rgb(var(--brand-400-rgb));
+    --brand-500: rgb(var(--brand-500-rgb));
+    --brand-600: rgb(var(--brand-600-rgb));
+    --brand-blue: rgb(var(--brand-blue-rgb));
+    --success: rgb(var(--success-rgb));
+    --warning: rgb(var(--warning-rgb));
+    --error: rgb(var(--error-rgb));
+    --info: rgb(var(--info-rgb));
+
+    /* ==================== 分类色板八档：**同一族矿物色** ====================
+       以前这类色散在各处（画布八档是 Open Color 的 `#ff922b/#38d9a9/#ffd43b`，关系图是 Tailwind 的
+       `#3B82F6/#8B5CF6/#10B981`，都是 500 系荧光）—— 一堆"贴纸色"贴在暖纸上，是廉价感的主要来源。
+       这一族的规矩是**等明度（L\*≈55）等彩度、只靠色相分**：分类色里谁也不该比谁"更显眼"，
+       一旦某档更亮更艳，读图的人就会以为那一类更重要（那是假层次）。
+       用途是色条、描边、6–14% 的淡底；**文字一律走 ink 三级**，所以纸面 3.3–3.6 正好
+       （满足 WCAG 1.4.11 非文字对比 ≥3，又不跟正文抢）。 */
+    --chart-0-rgb: 184 112 98;  /* 陶土赭 h=32  —— 事件 / 敌对 */
+    --chart-1-rgb: 166 127 62;  /* 芥黄   h=78  —— 物品 / 师徒 */
+    --chart-2-rgb: 113 146 85;  /* 苔绿   h=132 —— 地点 / 家人 */
+    --chart-3-rgb: 55 153 134;  /* 松青   h=178 */
+    --chart-4-rgb: 66 144 182;  /* 湖蓝   h=232 —— 人物 / 协作 */
+    --chart-5-rgb: 121 128 191; /* 靛紫   h=278 —— 组织 / 从属 */
+    --chart-6-rgb: 165 113 163; /* 藕荷   h=328 —— 爱恋 */
+    --chart-7-rgb: 141 132 125; /* 石墨   h=60，彩度压到 0.015 —— "其余/未分类"专用 */
+    --chart-0: rgb(var(--chart-0-rgb));
+    --chart-1: rgb(var(--chart-1-rgb));
+    --chart-2: rgb(var(--chart-2-rgb));
+    --chart-3: rgb(var(--chart-3-rgb));
+    --chart-4: rgb(var(--chart-4-rgb));
+    --chart-5: rgb(var(--chart-5-rgb));
+    --chart-6: rgb(var(--chart-6-rgb));
+    --chart-7: rgb(var(--chart-7-rgb));
+
+    /* ==================== 编辑器里的"标注色"（不是语义，是排版用途）====================
+       查找高亮和 AI 改稿的增删标记以前直接抄了 Tailwind 的 `#fde68a / #f97316` 与 Apple 的
+       `rgba(52,199,89,…) / rgba(255,59,48,…)`：黄得刺眼、绿得发荧光，一篇稿子里全是彩色块。
+       这三格走同一个判据——**底色要退到字后面**（彩度压到 0.03–0.06，只当"这里有东西"的提示），
+       文字本身永远是墨色。 */
+    --mark-find-rgb: 232 216 158;      /* 命中词底：暖沙（原 #fde68a 太亮，长时间盯行会晃眼） */
+    --mark-find-current-rgb: 201 158 74; /* 当前命中：焦糖，配白字 4.6 */
+    --mark-add-rgb: var(--success-rgb);  /* 新增：跟着语义绿走，不再自配一档 */
+    --mark-del-rgb: var(--error-rgb);    /* 删除：跟着语义红走 */
+
+    /* ==================== 第三方登录的品牌色：**不许跟着纸色走** ====================
+       微信绿、Google 四色是对方的**识别色**，改了就等于用户认不出这是哪个入口（各家的品牌规范
+       也明确要求不得改色）。所以它们全站唯一合法的硬编码就留在这里，且标成"外来色"——
+       组件里仍然只准写 `bg-oauth-wechat`，不准再出现 `text-[#07C160]` 那种散装字面量。 */
+    --oauth-wechat-rgb: 7 193 96;
+    --oauth-wechat-hover-rgb: 5 150 82;
+    --oauth-google-blue-rgb: 66 133 244;
+    --oauth-google-green-rgb: 52 168 83;
+    --oauth-google-yellow-rgb: 251 188 5;
+    --oauth-google-red-rgb: 234 67 53;
+    --oauth-wechat: rgb(var(--oauth-wechat-rgb));
+    --oauth-wechat-hover: rgb(var(--oauth-wechat-hover-rgb));
+    --oauth-google-blue: rgb(var(--oauth-google-blue-rgb));
+    --oauth-google-green: rgb(var(--oauth-google-green-rgb));
+    --oauth-google-yellow: rgb(var(--oauth-google-yellow-rgb));
+    --oauth-google-red: rgb(var(--oauth-google-red-rgb));
+
+
+    /* ---- shadcn/ui 那一套（HSL 三元组）：与上面那四级纸色**同一族同一处**（换成 hex 就漂）----
+       45/31/95 = #f6f4ee（页面）、48/38/97 = #fbfaf6（卡面）、42/28/93 = #f2efe8（场/淡底）、
+       41/25/13 = 暖墨。`--background` 以前是 `0 0% 100%`（纯白）—— 那是"白花花"那处投诉的本体。 */
+    --background: 45 31% 95%;
+    --foreground: 41 25% 13%;
+    --card: 48 38% 97%;
+    --card-foreground: 41 25% 13%;
+    --popover: 45 40% 99%;
+    --popover-foreground: 41 25% 13%;
+    --primary: 41 25% 13%;
+    --primary-foreground: 45 40% 99%;
+    --secondary: 42 28% 93%;
+    --secondary-foreground: 41 25% 13%;
+    --muted: 42 28% 93%;
+    --muted-foreground: 41 12% 45%;
+    --accent: 42 28% 93%;
+    --accent-foreground: 41 25% 13%;
+    /* destructive 就是 error 那一格（HSL 写法是因为 shadcn 用 `hsl(var(--x))`）：
+       以前它是 `3 100% 59%` ≈ #ff4d47 —— 近白字压在上面只有约 3.4:1，
+       而且和 §2.5 的 error 不是同一个红，"危险"在两处看起来是两种程度。 */
+    --destructive: 4 49% 45%;
+    --destructive-foreground: 45 40% 99%;
+    --border: 40 24% 80%;
+    --input: 40 24% 80%;
+    /* ring 就是品牌那一格（原 239/84/67 = #6366f1 的荧光靛蓝，跟着品牌一起墨化） */
+    --ring: 229 45% 51%;
+    --radius: 0.5rem;
   }
 
+  /* 深色那一档：**同一族的暗纸**，不是蓝黑。
+     ⚠️ 这里只换纸色那几格 + 品牌提亮一档，其余（ink/surface/line/shadow 的定义式）
+     在 `:root` 里已经是 `var(--paper-…)`，会自动跟下来 —— 这就是把字面量收在一处的回报：
+     上一版深色只接了一半变量，另一半留着浅色的值，暗档里 hover 看不见、辅助文字糊成一片。 */
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    /* 暗纸四级（L* 约 6 / 9 / 12 / 15）：暗档靠"更亮的边 + 更深的底"分层，不靠阴影。
+       ⚠️ 线、叠层、阴影、滚动条的**基色**在暗档是"亮墨"而不是"暖黑"（`--paper-edge-rgb`），
+       所以那几格下面要按同一套定义式再写一遍：`var()` 在声明它的那个元素上就定值了，
+       `.dark` 万一不挂在 `<html>` 上，只改基色是不会带动 `:root` 里那些定义式的。 */
+    --paper-field-rgb: 19 17 16;
+    --paper-page-rgb: 27 25 21;
+    --paper-card-rgb: 35 32 25;
+    --paper-raised-rgb: 42 38 31;
+    --paper-ink-rgb: 242 237 225;
+    --paper-ink-2-rgb: 179 168 148;
+    --paper-ink-3-rgb: 139 130 113;
+    --paper-edge-rgb: 242 237 225;
+    --paper-shadow-rgb: 0 0 0;
+    --on-brand-rgb: 26 23 18; /* 暗档品牌底偏亮，底上的字反过来用近黑（白字只有约 2.6:1） */
 
-    /* 设计标准 tokens 深色值（DESIGN_STANDARD.md） */
-    --ink-primary: #f5f5f7;
-    --ink-secondary: #86868b;
-    --ink-tertiary: #6e6e73;
-    --surface-1: #1c1c1e;
-    --surface-2: rgba(255, 255, 255, 0.05);
-    --surface-3: rgba(255, 255, 255, 0.08);
-    --line-1: rgba(255, 255, 255, 0.05);
-    --line-2: rgba(255, 255, 255, 0.1);
-    --line-3: rgba(255, 255, 255, 0.16);
-    /* 滚动条（统一标准：极细半透明） */
-    --scrollbar-thumb: rgba(255, 255, 255, 0.16);
-    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.3);
+    --paper-field: rgb(var(--paper-field-rgb));
+    --paper-page: rgb(var(--paper-page-rgb));
+    --paper-card: rgb(var(--paper-card-rgb));
+    --paper-raised: rgb(var(--paper-raised-rgb));
+    --paper-ink: rgb(var(--paper-ink-rgb));
+    --paper-ink-2: rgb(var(--paper-ink-2-rgb));
+    --paper-ink-3: rgb(var(--paper-ink-3-rgb));
+    --on-brand: rgb(var(--on-brand-rgb));
+
+    --ink-primary: var(--paper-ink);
+    --ink-secondary: var(--paper-ink-2);
+    --ink-tertiary: var(--paper-ink-3);
+    --surface-1: var(--paper-page);
+    /* 暗档的线比浅档**更细一档的透明度**：亮墨在暗底上比暖黑在亮底上显眼得多，照抄会成白框 */
+    --surface-2: rgb(var(--paper-edge-rgb) / 0.055);
+    --surface-3: rgb(var(--paper-edge-rgb) / 0.085);
+    --line-1: rgb(var(--paper-edge-rgb) / 0.07);
+    --line-2: rgb(var(--paper-edge-rgb) / 0.12);
+    --line-3: rgb(var(--paper-edge-rgb) / 0.19);
+    --scrollbar-thumb: rgb(var(--paper-edge-rgb) / 0.16);
+    --scrollbar-thumb-hover: rgb(var(--paper-edge-rgb) / 0.3);
+    /* 阴影在暗档里几乎看不见：给的是加深一档的值（同一形状，换个透明度） */
+    --shadow-1: 0 1px 2px rgb(var(--paper-shadow-rgb) / 0.5), 0 2px 6px rgb(var(--paper-shadow-rgb) / 0.4);
+    --shadow-2: 0 1px 2px rgb(var(--paper-shadow-rgb) / 0.55), 0 4px 12px rgb(var(--paper-shadow-rgb) / 0.5);
+    --shadow-3: 0 2px 8px rgb(var(--paper-shadow-rgb) / 0.6), 0 8px 24px rgb(var(--paper-shadow-rgb) / 0.55);
+
+    /* 暗档的强调色：**同色相提亮一档**（浅档那几格压到 L\*≈45–48，压在暗纸上只有 2.5–3.4:1，
+       等于把上一版"暗底上看不见"的毛病换个方向再犯一次）。提亮判据与浅档对称：
+       **既能当文字（暗纸 ≥4.5）又能承载近黑字（`--on-brand` 在暗档是近黑，≥4.5）**。
+       ⚠️ 派生式在这里**再写一遍**：`var()` 在声明它的那个元素上就定值了，`.dark` 万一不挂在
+       `<html>` 上，只改 `-rgb` 基色是不会带动 `:root` 里那些定义式的。 */
+    --brand-300-rgb: 157 179 254;
+    --brand-400-rgb: 132 161 240;
+    --brand-500-rgb: 132 161 240; /* 暗纸 6.45 / 近黑字 7.09 */
+    --brand-600-rgb: 107 138 228;
+    --brand-blue-rgb: 116 183 223; /* 暗档渐变只承载近黑字（8.15），所以这一格可以比浅档那一格亮 */
+    --success-rgb: 116 194 141; /* 暗纸 7.62 / 近黑字 8.38 */
+    --warning-rgb: 235 172 107; /* 暗纸 8.24 / 近黑字 9.06 */
+    --error-rgb: 232 121 110;   /* 暗纸 5.72 / 近黑字 6.29 */
+    --info-rgb: 116 183 223;    /* 暗纸 7.42 / 近黑字 8.15 */
+    --brand-300: rgb(var(--brand-300-rgb));
+    --brand-400: rgb(var(--brand-400-rgb));
+    --brand-500: rgb(var(--brand-500-rgb));
+    --brand-600: rgb(var(--brand-600-rgb));
+    --brand-blue: rgb(var(--brand-blue-rgb));
+    --success: rgb(var(--success-rgb));
+    --warning: rgb(var(--warning-rgb));
+    --error: rgb(var(--error-rgb));
+    --info: rgb(var(--info-rgb));
+
+    /* 分类色板在暗档整体提到 L\*≈69–71（暗底上"深彩"不是低调、是看不见），
+       但**仍然等明度等彩度** —— 八档之间的相对关系不能因为换档就变。 */
+    --chart-0-rgb: 222 150 135;
+    --chart-1-rgb: 202 164 104;
+    --chart-2-rgb: 150 183 123;
+    --chart-3-rgb: 102 190 171;
+    --chart-4-rgb: 109 181 218;
+    --chart-5-rgb: 157 166 227;
+    --chart-6-rgb: 202 151 200;
+    --chart-7-rgb: 178 169 162;
+    --chart-0: rgb(var(--chart-0-rgb));
+    --chart-1: rgb(var(--chart-1-rgb));
+    --chart-2: rgb(var(--chart-2-rgb));
+    --chart-3: rgb(var(--chart-3-rgb));
+    --chart-4: rgb(var(--chart-4-rgb));
+    --chart-5: rgb(var(--chart-5-rgb));
+    --chart-6: rgb(var(--chart-6-rgb));
+    --chart-7: rgb(var(--chart-7-rgb));
+    /* 暗档的查找高亮要反过来：**字是亮的，底是暗的**，所以取低彩度的暖棕而不是浅档那种暖沙 */
+    --mark-find-rgb: 96 78 34;
+    --mark-find-current-rgb: 155 112 40;
+    --mark-add-rgb: var(--success-rgb);
+    --mark-del-rgb: var(--error-rgb);
+
+    /* shadcn 那一套跟着暗纸走（HSL：38/19/12 ≈ #232019、38/16/10 ≈ #1b1915、42/40/92 = 亮墨） */
+    --background: 38 16% 10%;
+    --foreground: 42 40% 92%;
+    --card: 38 19% 12%;
+    --card-foreground: 42 40% 92%;
+    --popover: 38 19% 14%;
+    --popover-foreground: 42 40% 92%;
+    --primary: 42 40% 92%;
+    --primary-foreground: 38 19% 12%;
+    --secondary: 38 14% 20%;
+    --secondary-foreground: 42 40% 92%;
+    --muted: 38 14% 20%;
+    --muted-foreground: 39 17% 64%;
+    --accent: 38 14% 20%;
+    --accent-foreground: 42 40% 92%;
+    /* 暗档的 destructive 与品牌同一处理：**提亮一档，字反过来用近黑**
+       （`#e8796e` 上压亮墨只有约 1.9:1，压近黑 6.3:1；照抄浅档那格深红在暗卡上又闷成 2.2:1） */
+    --destructive: 5 73% 67%;
+    --destructive-foreground: 38 19% 12%;
+    --border: 38 14% 24%;
+    --input: 38 14% 24%;
+    --ring: 224 78% 73%;
   }
 }
 
@@ -116,7 +354,7 @@ body.is-resizing {
    变量在 wrapper 上定义、在这里消费，既保住 CSS 里的兜底默认值，又不依赖继承链。 */
 .novel-editor-content .ProseMirror {
   @apply outline-none min-h-[500px];
-  color: #333;
+  color: var(--ink-primary);
   font-family: var(--editor-font, system-ui, -apple-system, sans-serif);
   font-size: var(--editor-font-size, 15px);
   line-height: var(--editor-line-height, 1.8);
@@ -126,57 +364,69 @@ body.is-resizing {
    - search-highlight：普通匹配（浅黄）
    - search-highlight-current：当前定位匹配（橙色），与其余区分 */
 .search-highlight {
-  background-color: #fde68a;
+  background-color: rgb(var(--mark-find-rgb));
   border-radius: 2px;
   padding: 0 1px;
 }
 .search-highlight-current {
-  background-color: #f97316;
-  color: #fff;
+  background-color: rgb(var(--mark-find-current-rgb));
+  color: var(--on-brand);
   border-radius: 2px;
   padding: 0 1px;
 }
 .search-highlight::selection {
-  background-color: #f97316;
-  color: #fff;
+  background-color: rgb(var(--mark-find-current-rgb));
+  color: var(--on-brand);
 }
 
-/* 🔥 AI 改稿的内联审阅（proposalDecorations 基于 ProseMirror Decoration 渲染）
-   - proposal-old：提案要改掉的原文。仍在磁盘上、尚未生效，所以是"划掉"而不是"消失"。
-   - proposal-new：保留后会换成的新文。它是 widget，不在文档里 —— 因此字数统计、
-     复制、自动保存看到的都还是原文；在用户点头之前，改动确实还不存在于文件中。
+/* 🔥 AI 改动的编辑器内联审阅（proposalDecorations 基于 ProseMirror Decoration 渲染）
+   - proposal-landed：AI 改成的那几个字 —— **此刻正文里就是它**。它是"留在这儿的这一版"，
+     所以吃新增档底色，而且**不许划线**：划掉等于告诉作者"这段马上要没了"，
+     而那只有他点「退回」之后才会发生。它就是正文本尊，不能假装是被删的旧稿。
+   - proposal-original：改前的原文。它已经不在文档里了，是 widget —— 因此字数统计、
+     复制、自动保存看到的都是正文那份（这是对的：旧文确实已经被 AI 换掉了）。
+     它是"已经不在了、点退回才回得来"的那一版，所以吃删除档底色 + 划线。
      排版必须和正文一模一样（见下面那条"不许出现会挪动文字的声明"）。
-   - proposal-diff-add：新文里真正变了的那几个字。字色沿用正文，只加底色与下划线，
-     所以一整段读下来是"文章本身"，眼睛先落在改动上，而不是先看到一块绿。
-   配色刻意与查找高亮（黄/橙）区分：那是"找到的词"，这是"待决的改动"。
-   语义色取 DESIGN_STANDARD 的 Apple 定义（success #34c759 / error #ff3b30）。 */
-.proposal-old {
-  background-color: rgba(255, 59, 48, 0.13);
-  text-decoration: line-through;
-  text-decoration-color: rgba(255, 59, 48, 0.6);
-  text-decoration-thickness: 1px;
+   - proposal-diff-add：landed 里真正变了的那几个字。字色沿用正文，只加底色与下划线，
+     所以一整段读下来是"文章本身"，眼睛先落在改动上，而不是先看到一块色。
+     `+` 只可能落在 landed 上 —— original 里没有作者新看到的字，给它加下划线
+     就是"指着没变的字说这里变了"。
+   配色刻意与查找高亮（黄/橙）区分：那是"找到的词"，这是"还没处置的改动"。
+   取值一律来自本仓的标注档（`--mark-add-rgb` / `--mark-del-rgb`，都派生自语义
+   success/error），DESIGN_STANDARD.md §2：这里不许出现写死的 hex/rgba。
+   ⚠️ 上一版这两个类的名字与角色恰好相反（`proposal-old` 吃删除档、`proposal-new` 吃
+   新增档），那是旧语义"提案要改掉的原文=红 / 将要换成的新文=绿"的形状。账本翻面之后
+   两边指的东西换了边，名字与角色必须一起换 —— 只改名不换色，或只换色留着骗人的名字，
+   下一个人都会照着字面读错。 */
+.proposal-landed {
+  background-color: rgb(var(--mark-add-rgb) / 0.1);
   border-radius: 2px;
 }
-.proposal-old-current {
-  background-color: rgba(255, 59, 48, 0.24);
+.proposal-landed-current {
+  background-color: rgb(var(--mark-add-rgb) / 0.2);
 }
 
 .proposal-widget {
-  /* 上边距 0：划红的原文和这块预览是同一处改动的两面，挨在一起才读得出是一组；
+  /* 上边距 0：正文里那一处高亮和这块"改前的原文"是同一处改动的两面，挨在一起才读得出是一组；
      下边距把整组与下一段分开。 */
   margin: 0 0 10px;
 }
-.proposal-widget-current .proposal-new {
-  box-shadow: 0 0 0 1px rgba(52, 199, 89, 0.55);
+.proposal-widget-current .proposal-original {
+  box-shadow: 0 0 0 1px rgb(var(--mark-del-rgb) / 0.5);
 }
 
 /* 预览块里一律不许出现会挪动文字的声明：padding / border / margin 都不写，
    外框靠 box-shadow（不参与布局）画。之前 padding:3px 10px 加 border-left:2px
    把整块右推 12px，首行缩进成了"2em + 12px"，与正文对不齐 —— 那一块看着就像补丁。 */
-.proposal-new {
-  background-color: rgba(52, 199, 89, 0.11);
+.proposal-original {
+  background-color: rgb(var(--mark-del-rgb) / 0.1);
 }
-.proposal-new-para {
+.proposal-original-para {
+  /* 划掉说的是"这一版已经不在了"，不是"别读它"：线要细、要半透明，
+     否则作者想看清退回之后会得到什么的时候，被线打断的正是他要读的那句话。 */
+  text-decoration: line-through;
+  text-decoration-color: rgb(var(--mark-del-rgb) / 0.45);
+  text-decoration-thickness: 1px;
   /* 字体、字号、行距、颜色、首行缩进全部沿用正文：这里一个字都不声明，
      让它直接命中 .novel-editor-content .ProseMirror 与 ... p 那两条规则。
      唯一必须写回的是 white-space —— TipTap 注入的
@@ -185,42 +435,40 @@ body.is-resizing {
      空格会被折叠、换行会被吃掉。取值必须和正文那条一致。 */
   white-space: break-spaces;
 }
-/* 纯新增的那一处没有红色可看，光靠绿块会被读成"红色丢了"。这一行就是回答
-   "红色去哪了"的：这里原本就没有文字。放在绿字**上面**，因为它是这块绿字的说明。 */
-.proposal-kind {
+/* widget 顶上那行说明：这块不在正文里的字是什么、点退回会怎样。
+   摆在旧文**上面**，因为它是那块旧文的标题。AI 新增的那一处没有旧文可看，
+   不写清楚作者读到的就是"该出现的原文不见了"，第一反应是渲染丢了东西。
+   默认吃新增档（那一处是作者多出来的几段字）；delete / replace 两种带
+   `.proposal-note-del` —— 它们解释的是已经不在了的旧文，角色是删除档。
+   字色直接用 success / error 本身（浅档对比度都在 AA 上），所以不需要 `.dark` 补丁。 */
+.proposal-note {
   display: inline-block;
   margin-bottom: 2px;
   padding: 0 7px;
   border-radius: 999px;
   font-size: 11px;
   line-height: 18px;
-  background-color: rgba(52, 199, 89, 0.18);
-  color: #1d7a34;
+  background-color: rgb(var(--mark-add-rgb) / 0.14);
+  color: var(--success);
 }
-.dark .proposal-kind {
-  color: #7ce39a;
+.proposal-note-del {
+  background-color: rgb(var(--mark-del-rgb) / 0.14);
+  color: var(--error);
 }
 /* 只把真正变了的那几个字标出来：字色与正文相同，靠底色 + 下划线做增量。
-   整段染绿等于一整片都是"改动的形状"，反而看不出改在哪。
-   只在"一段换一段"时用；整段新写的没有增量可言（见 proposalDecorations 的 paired）。 */
+   整段染色等于一整片都是"改动的形状"，反而看不出改在哪。
+   只在"一段对一块"对得准时才画（见 proposalDecorations 的 resolveHunk）：
+   段落配对靠猜时，下划线就会指着作者自己写的字说"这里变了"。 */
 .proposal-diff-add {
-  background-color: rgba(52, 199, 89, 0.22);
+  background-color: rgb(var(--mark-add-rgb) / 0.18);
   border-radius: 2px;
   text-decoration: underline;
-  text-decoration-color: rgba(52, 199, 89, 0.9);
+  text-decoration-color: rgb(var(--mark-add-rgb) / 0.8);
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
 }
 .dark .proposal-diff-add {
-  background-color: rgba(52, 199, 89, 0.28);
-}
-.proposal-delete-note {
-  color: #b2504a;
-  font-size: 12px;
-  font-style: italic;
-}
-.dark .proposal-delete-note {
-  color: #ff9f99;
+  background-color: rgb(var(--mark-add-rgb) / 0.26);
 }
 
 .proposal-bar {
@@ -239,7 +487,7 @@ body.is-resizing {
   flex: 1 1 auto;
 }
 /* 图标按钮：默认不出现，鼠标移入这一处改动才浮出（移入按钮再靠 title 出文案）。
-   一排绿块上到处摆着"保留/撤回"四个字，比两个图标更难读，而且每处都在重复同一句话。 */
+   一排高亮上到处摆着"收下/退回"四个字，比两个图标更难读，而且每处都在重复同一句话。 */
 .proposal-btn {
   display: inline-flex;
   align-items: center;
@@ -270,22 +518,24 @@ body.is-resizing {
 .proposal-btn:focus-visible {
   opacity: 1;
   pointer-events: auto;
-  outline: 2px solid rgba(52, 199, 89, 0.6);
+  outline: 2px solid rgb(var(--mark-add-rgb) / 0.6);
   outline-offset: 1px;
 }
-.proposal-btn-accept {
-  background-color: #34c759;
-  color: #fff;
+/* 收下 = 认可，正文一个字不动（实心语义绿：这一处留下来了） */
+.proposal-btn-settle {
+  background-color: var(--success);
+  color: var(--on-brand);
 }
-.proposal-btn-accept:hover {
+.proposal-btn-settle:hover {
   filter: brightness(0.94);
 }
-.proposal-btn-reject {
+/* 退回 = 把那几处换回原文（会写盘，但不危险：退回去的是作者自己写的那一版） */
+.proposal-btn-revert {
   background-color: var(--surface-2);
   border-color: var(--line-2);
   color: var(--ink-secondary);
 }
-.proposal-btn-reject:hover {
+.proposal-btn-revert:hover {
   background-color: var(--surface-3);
   color: var(--ink-primary);
 }
@@ -301,12 +551,36 @@ body.is-resizing {
 
 /* 空段落占位符 */
 .novel-editor-content .ProseMirror p.is-editor-empty:first-child::before {
-  color: #adb5bd;
+  color: var(--ink-tertiary);
   content: attr(data-placeholder);
   float: left;
   height: 0;
   pointer-events: none;
   text-indent: 0;
+}
+
+/* Markdown 排版（Agent 回复、提案说明都走 @tailwindcss/typography）。
+   以前这两处挂的是 `dark:prose-invert` —— 那是插件自带的一整套**冷灰**反色档，两个毛病：
+   浅档时插件用的是 Tailwind 默认 gray（中性冷灰，压在暖纸上就是"两张皮"里的一种），
+   暗档时整套换成 gray-200 系，跟本仓的亮墨也不是一个色温。
+   现在只覆盖插件那一组 `--tw-prose-*` 变量：一次声明，深浅两档自动跟（这些值本身就是变量）。 */
+.prose {
+  --tw-prose-body: var(--ink-secondary);
+  --tw-prose-headings: var(--ink-primary);
+  --tw-prose-lead: var(--ink-secondary);
+  --tw-prose-links: var(--brand-500);
+  --tw-prose-bold: var(--ink-primary);
+  --tw-prose-counters: var(--ink-tertiary);
+  --tw-prose-bullets: var(--line-3);
+  --tw-prose-hr: var(--line-1);
+  --tw-prose-quotes: var(--ink-primary);
+  --tw-prose-quote-borders: var(--line-2);
+  --tw-prose-captions: var(--ink-tertiary);
+  --tw-prose-code: var(--ink-primary);
+  --tw-prose-pre-code: var(--ink-primary);
+  --tw-prose-pre-bg: var(--surface-2);
+  --tw-prose-th-borders: var(--line-2);
+  --tw-prose-td-borders: var(--line-1);
 }
 
 /* 加粗 */
@@ -368,28 +642,66 @@ body.is-resizing {
  * 想让它跟着本仓的设计标准走，就在这里**由项目这一头**把变量接上：
  * 接法写在这边、不写进组件，组件才能被整只目录搬走。
  *
+ * ⚠️ 这一段**一个颜色字面量都不许有**：每一格都指向上面那一族纸
+ * （`--paper-*` / `--ink-*` / `--line-*` / `--shadow-*` / `--brand-*` / 四个语义色）。
+ * 画布以前在这里抄过一份 hex，于是全站换色时它不动、外面暗里面亮；现在深浅两档
+ * 都自动跟着 `:root` / `.dark` 走，唯一留在这里的私有编码是**那八档标签色**
+ * （它是画布自己的聚类色板，全站没有对应 token，也不该有）。
+ *
  * ⚠️ 只接 `.oc-root` 这一个作用域：那些变量长在根上，里面每一处都吃得到，
  * 而别人引这块画布时不接这一段也只是回到它的缺省外观，不是坏掉。
  * ========================================================================== */
-.oc-root {
-  --oc-bg: var(--surface-1);
-  --oc-surface: #ffffff;
+/* ⚠️ 选择器写成 `html .oc-root`，不是 `.oc-root`：这一段和组件那份缺省值**同权重**，
+   谁生效取决于两份 CSS 在打包结果里谁排后面 —— 那是 import 顺序说了算，而 import 顺序是
+   谁都会顺手调换的。多挂一个元素选择器，把项目这一头钉成必胜，接线不该靠运气。
+   深色那档用 `.dark .oc-root`（两个类）压过这里，仍然照常生效。 */
+html .oc-root {
+  /* 底与面：场地用 `--paper-field`，卡与抽屉用 `--paper-card`。
+     ⚠️ 这里**不接** `hsl(var(--accent))` 那一族：shadcn 的 `--accent` 是"淡灰底"、
+     `--accent-foreground` 是近黑，接过来的结果是一整块画布的主色其实是黑色。 */
+  --oc-bg: var(--paper-field);
+  --oc-surface: var(--paper-card);
   --oc-surface-2: var(--surface-2);
+  --oc-surface-3: var(--surface-3);
   --oc-line: var(--line-1);
   --oc-line-strong: var(--line-2);
+  --oc-line-emphasis: var(--line-3);
   --oc-ink-1: var(--ink-primary);
   --oc-ink-2: var(--ink-secondary);
   --oc-ink-3: var(--ink-tertiary);
-  --oc-accent: hsl(var(--accent-foreground));
-  --oc-warning: #ff9500;
-}
+  --oc-elev-1: var(--shadow-1);
+  --oc-elev-2: var(--shadow-2);
+  --oc-elev-3: var(--shadow-3);
 
-/* 深色那一档：本仓用 `.dark` 换 token（`tailwind.config.js` 里 `darkMode: ['class']`），
-   这块画布跟着换 —— 组件那边**不认识** `.dark`，它只认变量。 */
-.dark .oc-root {
-  --oc-bg: #151516;
-  --oc-surface: #1c1c1e;
-  --oc-line: rgba(255, 255, 255, 0.08);
-  --oc-line-strong: rgba(255, 255, 255, 0.16);
+  /* 品牌与语义色：身份色不跟着底色跑（标准 §2.1 / §2.5），但值也从 token 拿，
+     不在这里重抄一遍 hex —— 暗档那一提亮已经在 `.dark` 的 `--brand-*` 里做了，
+     画布自动跟着亮，不需要在这里再配一套。 */
+  --oc-accent: var(--brand-500);
+  --oc-accent-strong: var(--brand-600);
+  --oc-on-accent: var(--on-brand);
+  --oc-success: var(--success);
+  --oc-warning: var(--warning);
+  --oc-error: var(--error);
+  --oc-info: var(--info);
+  /* 组件那份 CSS 给语义色配了个"文字档"（往墨色压 45%）—— 那是**因为它的缺省值是荧光色**
+     （`#ff9500` 当 11px 小字在纸上只有 2.1:1，不压就没法读）。
+     接到全站这一族墨调之后，基色本身已经在 4.7–5.7:1，再压 45% 就把色相压没了
+     （赭琥珀会变成"脏黑"），所以文字档直接等于基色。 */
+  --oc-success-text: var(--oc-success);
+  --oc-warning-text: var(--oc-warning);
+  --oc-error-text: var(--oc-error);
+  --oc-info-text: var(--oc-info);
+  /* 那八档标签色以前**不在这里**（理由是全站没有对应 token，只能画布自己配）。
+     现在有了：`--chart-0…7` 是全站唯一的分类色板，关系图/泳道图/Markmap/画布共用一族。
+     ⚠️ 画布以前用的是 Open Color 的 `#ff922b/#38d9a9/#ffd43b`（L\* 70–86 的荧光），
+     和外面图表的 Tailwind 500 系不是同一族 —— 同一张图里两套贴纸色，就是"不耐看"的来源。 */
+  --oc-tone-0: var(--chart-0);
+  --oc-tone-1: var(--chart-1);
+  --oc-tone-2: var(--chart-2);
+  --oc-tone-3: var(--chart-3);
+  --oc-tone-4: var(--chart-4);
+  --oc-tone-5: var(--chart-5);
+  --oc-tone-6: var(--chart-6);
+  --oc-tone-7: var(--chart-7);
 }
 

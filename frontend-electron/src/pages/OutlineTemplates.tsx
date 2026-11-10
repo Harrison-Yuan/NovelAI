@@ -142,7 +142,7 @@ export function OutlineTemplates() {
               className={cn(
                 'px-2.5 py-1 rounded-full text-xs transition-colors',
                 selectedCategory === category.id
-                  ? 'bg-brand-500 text-white'
+                  ? 'bg-brand-500 text-on-brand'
                   : 'bg-surface-2 text-ink-secondary hover:bg-surface-3'
               )}
             >

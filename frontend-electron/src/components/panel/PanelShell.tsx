@@ -51,7 +51,7 @@ export function PanelShell({
 }: PanelShellProps) {
   const close = useRightPanelStore((s) => s.close)
   return (
-    <div className={cn('h-full w-full flex flex-col bg-[#fafafa] dark:bg-[#0d0d0f]', className)}>
+    <div className={cn('h-full w-full flex flex-col bg-paper-card', className)}>
       {/* Header */}
       <div className="h-12 px-4 flex items-center justify-between shrink-0 border-b border-line-1">
         <h3 className="text-[13px] font-semibold text-ink-primary flex items-center gap-1.5 truncate">

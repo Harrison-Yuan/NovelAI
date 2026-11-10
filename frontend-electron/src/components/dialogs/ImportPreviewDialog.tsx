@@ -177,7 +177,7 @@ export function ImportPreviewDialog({
           ) : (
             <div className="divide-y">
               {/* 表头 */}
-              <div className="flex items-center px-3 py-1.5 text-[10px] text-ink-tertiary bg-surface-2/60 font-medium">
+              <div className="flex items-center px-3 py-1.5 text-[10px] text-ink-tertiary bg-surface-2 font-medium">
                 <span className="w-10 text-center">#</span>
                 <span className="flex-1">标题</span>
                 <span className="w-20 text-right">字数</span>
@@ -195,7 +195,7 @@ export function ImportPreviewDialog({
                 return (
                   <div
                     key={`${cand.position}-${i}`}
-                    className="group hover:bg-surface-2/60 transition-colors"
+                    className="group hover:bg-surface-2 transition-colors"
                   >
                     <div className="flex items-center px-3 py-2 gap-2">
                       <span className="w-6 text-center text-xs text-ink-tertiary font-mono">

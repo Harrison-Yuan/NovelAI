@@ -45,7 +45,7 @@ function SliderRow({
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
         className={cn(
-          'w-full h-1.5 bg-muted rounded-full appearance-none accent-blue-500',
+          'w-full h-1.5 bg-muted rounded-full appearance-none accent-brand-500',
           disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
         )}
       />
@@ -60,8 +60,15 @@ function SliderRow({
  */
 export function EditorSettingsFloating({ availableWidth }: { availableWidth: number }) {
   const {
-    fontFamily, fontSize, lineHeight, lineWidth,
-    setFontFamily, setFontSize, setLineHeight, setLineWidth, resetSettings,
+    fontFamily,
+    fontSize,
+    lineHeight,
+    lineWidth,
+    setFontFamily,
+    setFontSize,
+    setLineHeight,
+    setLineWidth,
+    resetSettings,
   } = useEditorSettingsStore()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -107,8 +114,8 @@ export function EditorSettingsFloating({ availableWidth }: { availableWidth: num
       {/* 展开面板：毛玻璃卡片，从右向左滑入 */}
       <div
         className={cn(
-          'mr-3 w-60 rounded-2xl border border-white/50 dark:border-white/10',
-          'bg-white/85 dark:bg-gray-900/85 backdrop-blur-2xl',
+          'mr-3 w-60 rounded-2xl border border-line-1',
+          'bg-paper-card/85 backdrop-blur-2xl',
           'shadow-xl shadow-black/10 p-4 space-y-3',
           'transition-all duration-200 ease-out origin-right',
           open
@@ -118,7 +125,9 @@ export function EditorSettingsFloating({ availableWidth }: { availableWidth: num
         style={{ transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
       >
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold tracking-wide text-muted-foreground">排版设置</span>
+          <span className="text-xs font-semibold tracking-wide text-muted-foreground">
+            排版设置
+          </span>
           <div className="flex items-center gap-1">
             <button
               onClick={resetSettings}
@@ -150,8 +159,23 @@ export function EditorSettingsFloating({ availableWidth }: { availableWidth: num
           </select>
         </div>
 
-        <SliderRow label="字号" value={fontSize} min={12} max={24} step={1} unit="px" onChange={setFontSize} />
-        <SliderRow label="行距" value={lineHeight} min={1.2} max={2.5} step={0.1} onChange={setLineHeight} />
+        <SliderRow
+          label="字号"
+          value={fontSize}
+          min={12}
+          max={24}
+          step={1}
+          unit="px"
+          onChange={setFontSize}
+        />
+        <SliderRow
+          label="行距"
+          value={lineHeight}
+          min={1.2}
+          max={2.5}
+          step={0.1}
+          onChange={setLineHeight}
+        />
         <SliderRow
           label="行宽"
           value={Math.min(lineWidth, widthCap)}
@@ -172,12 +196,12 @@ export function EditorSettingsFloating({ availableWidth }: { availableWidth: num
         className={cn(
           // 🔥 容器是 pointer-events-none（见上方注释），可点的后代必须自己打开
           'pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0',
-          'bg-white/70 dark:bg-white/10 backdrop-blur-xl',
-          'border border-white/60 dark:border-white/15',
+          'bg-paper-card/70 backdrop-blur-xl',
+          'border border-line-1',
           'shadow-lg shadow-black/10',
           'transition-all duration-200 ease-out cursor-pointer',
           open
-            ? 'text-blue-500 scale-105 ring-2 ring-blue-500/30'
+            ? 'text-brand-500 scale-105 ring-2 ring-brand-500/30'
             : 'text-foreground/60 hover:text-foreground hover:scale-105 active:scale-95'
         )}
       >

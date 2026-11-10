@@ -7,75 +7,125 @@ module.exports = {
   ],
   theme: {
     extend: {
+      /* ⚠️ `<alpha-value>` 这一套不是装饰：它是 `bg-warning/10`、`border-brand/30`、
+         `bg-card/85` 这类**带透明度的写法**唯一能生效的形式（Tailwind 要把透明度塞进颜色里）。
+         所以对应的那格 CSS 变量存的是「R G B 三个数」而不是一个 hex —— 见 `index.css` 的注释。
+         反过来，`line-1/2/3`、`surface-2/3` 本身**就是透明度**，不能走这个模板，
+         只能整格引用（`bg-surface-2/60` 那种写法对它们无效，别指望它叠第二层透明度）。 */
       colors: {
-        border: 'hsl(var(--border))',
-        input: 'hsl(var(--input))',
-        ring: 'hsl(var(--ring))',
-        background: 'hsl(var(--background))',
-        foreground: 'hsl(var(--foreground))',
+        border: 'hsl(var(--border) / <alpha-value>)',
+        input: 'hsl(var(--input) / <alpha-value>)',
+        ring: 'hsl(var(--ring) / <alpha-value>)',
+        background: 'hsl(var(--background) / <alpha-value>)',
+        foreground: 'hsl(var(--foreground) / <alpha-value>)',
         primary: {
-          DEFAULT: 'hsl(var(--primary))',
-          foreground: 'hsl(var(--primary-foreground))',
+          DEFAULT: 'hsl(var(--primary) / <alpha-value>)',
+          foreground: 'hsl(var(--primary-foreground) / <alpha-value>)',
         },
         secondary: {
-          DEFAULT: 'hsl(var(--secondary))',
-          foreground: 'hsl(var(--secondary-foreground))',
+          DEFAULT: 'hsl(var(--secondary) / <alpha-value>)',
+          foreground: 'hsl(var(--secondary-foreground) / <alpha-value>)',
         },
         destructive: {
-          DEFAULT: 'hsl(var(--destructive))',
-          foreground: 'hsl(var(--destructive-foreground))',
+          DEFAULT: 'hsl(var(--destructive) / <alpha-value>)',
+          foreground: 'hsl(var(--destructive-foreground) / <alpha-value>)',
         },
         muted: {
-          DEFAULT: 'hsl(var(--muted))',
-          foreground: 'hsl(var(--muted-foreground))',
+          DEFAULT: 'hsl(var(--muted) / <alpha-value>)',
+          foreground: 'hsl(var(--muted-foreground) / <alpha-value>)',
         },
         accent: {
-          DEFAULT: 'hsl(var(--accent))',
-          foreground: 'hsl(var(--accent-foreground))',
+          DEFAULT: 'hsl(var(--accent) / <alpha-value>)',
+          foreground: 'hsl(var(--accent-foreground) / <alpha-value>)',
         },
         popover: {
-          DEFAULT: 'hsl(var(--popover))',
-          foreground: 'hsl(var(--popover-foreground))',
+          DEFAULT: 'hsl(var(--popover) / <alpha-value>)',
+          foreground: 'hsl(var(--popover-foreground) / <alpha-value>)',
         },
         card: {
-          DEFAULT: 'hsl(var(--card))',
-          foreground: 'hsl(var(--card-foreground))',
+          DEFAULT: 'hsl(var(--card) / <alpha-value>)',
+          foreground: 'hsl(var(--card-foreground) / <alpha-value>)',
         },
 
-        /* ==================== 官网统一设计 tokens（Apple 风格，桌面浅色版） ==================== */
-        // 品牌渐变主色（靛蓝→蓝→紫，与官网一致）
+        /* ==================== 全站设计 tokens（值一律来自 `src/index.css` 的那族纸） =========
+           ⚠️ 这里**不写颜色字面量**：色值只在 `index.css` 的 `:root` / `.dark` 定一次，
+           这个文件只做"名字 → 变量"的映射。写了 hex 的那一处就不跟随换档（本仓深色
+           曾经半接线就是这么来的），也不许再出现 `bg-white` / `dark:bg-[#1c1c1e]` 那种绕过 token 的写法。
+           品牌与语义色**不随底色走**（DESIGN_STANDARD §2.1 / §2.5），所以它们也是一格变量。 */
+        // 纸色四级（全站唯一的底色家族：field < page < card < raised）
+        paper: {
+          field: 'rgb(var(--paper-field-rgb) / <alpha-value>)', // 大面积底：画布场地、整窗
+          page: 'rgb(var(--paper-page-rgb) / <alpha-value>)', // 页面底
+          card: 'rgb(var(--paper-card-rgb) / <alpha-value>)', // 卡 / 面板 / 抽屉 / 弹窗
+          raised: 'rgb(var(--paper-raised-rgb) / <alpha-value>)', // 浮在卡上的那一层
+        },
+        // 品牌（靛蓝一族；暗档那一提亮在 `.dark` 里做，这里不跟随底色）
         brand: {
-          DEFAULT: '#818cf8', // indigo-400（主品牌色，bg-brand/text-brand 等默认值）
-          300: '#a5b4fc', // indigo-300
-          400: '#818cf8', // indigo-400（主品牌色）
-          500: '#6366f1', // indigo-500
-          600: '#4f46e5', // indigo-600
-          blue: '#60a5fa', // blue-400
-          purple: '#c084fc', // purple-400
+          DEFAULT: 'rgb(var(--brand-400-rgb) / <alpha-value>)',
+          300: 'rgb(var(--brand-300-rgb) / <alpha-value>)',
+          400: 'rgb(var(--brand-400-rgb) / <alpha-value>)',
+          500: 'rgb(var(--brand-500-rgb) / <alpha-value>)',
+          600: 'rgb(var(--brand-600-rgb) / <alpha-value>)',
+          blue: 'rgb(var(--brand-blue-rgb) / <alpha-value>)',
         },
-        // 文字层级（对齐官网 Apple HIG；值来自 DESIGN_STANDARD.md，CSS 变量支持明暗双模式）
+        // 品牌底上的字（暗档反过来是近黑：这一格**必须**跟着品牌一起换，白字会糊成一片）
+        'on-brand': 'rgb(var(--on-brand-rgb) / <alpha-value>)',
+        // 遮罩与遮罩上的字：`bg-overlay/60` 取代散落的 `bg-black/60`（纯黑压在暖纸上会发青）。
+        // 这一档**不随深浅换**——遮罩的职责就是压暗，所以它两档都是深的，字两档都是近的白。
+        overlay: 'rgb(var(--overlay-rgb) / <alpha-value>)',
+        'on-overlay': 'rgb(var(--on-overlay-rgb) / <alpha-value>)',
+        // 文字三级（DESIGN_STANDARD §2.2：同一族纸上的暖墨）
         ink: {
-          primary: 'var(--ink-primary)',
-          secondary: 'var(--ink-secondary)',
-          tertiary: 'var(--ink-tertiary)',
+          primary: 'rgb(var(--paper-ink-rgb) / <alpha-value>)',
+          secondary: 'rgb(var(--paper-ink-2-rgb) / <alpha-value>)',
+          tertiary: 'rgb(var(--paper-ink-3-rgb) / <alpha-value>)',
         },
-        // 表面层级（玻璃卡片；CSS 变量明暗双模式）
+        // 表面层级：1 是不透明的页面底（可带透明度），2/3 本身就是叠层，只能整格引用
         surface: {
-          1: 'var(--surface-1)',
+          1: 'rgb(var(--paper-page-rgb) / <alpha-value>)',
           2: 'var(--surface-2)',
           3: 'var(--surface-3)',
         },
-        // 边框层级（细腻细线；CSS 变量明暗双模式）
+        // 细线三级：它们**就是透明度**，所以同样不套 `<alpha-value>`
         line: {
           1: 'var(--line-1)',
           2: 'var(--line-2)',
           3: 'var(--line-3)',
         },
-        // 语义色（DESIGN_STANDARD.md §2.5，明暗一致 Apple 语义）
-        success: '#34c759',
-        warning: '#ff9500',
-        error: '#ff3b30',
-        info: '#5ac8fa',
+        // 语义色（DESIGN_STANDARD §2.5；**墨调档**——浅档压深到能承载白字，暗档在 `.dark` 里提亮）
+        success: 'rgb(var(--success-rgb) / <alpha-value>)',
+        warning: 'rgb(var(--warning-rgb) / <alpha-value>)',
+        error: 'rgb(var(--error-rgb) / <alpha-value>)',
+        info: 'rgb(var(--info-rgb) / <alpha-value>)',
+        /* 分类色板八档：图表（关系图/泳道图/Markmap）与画布标签**共用这一族**（等明度等彩度，
+           只靠色相分）。以前它们是各自一套荧光色，两张图放一起就不是同一个产品。 */
+        chart: {
+          0: 'rgb(var(--chart-0-rgb) / <alpha-value>)',
+          1: 'rgb(var(--chart-1-rgb) / <alpha-value>)',
+          2: 'rgb(var(--chart-2-rgb) / <alpha-value>)',
+          3: 'rgb(var(--chart-3-rgb) / <alpha-value>)',
+          4: 'rgb(var(--chart-4-rgb) / <alpha-value>)',
+          5: 'rgb(var(--chart-5-rgb) / <alpha-value>)',
+          6: 'rgb(var(--chart-6-rgb) / <alpha-value>)',
+          7: 'rgb(var(--chart-7-rgb) / <alpha-value>)',
+        },
+        // 编辑器里的标注底色（查找命中 / AI 改稿的增删）：低彩度，字永远是墨色
+        mark: {
+          find: 'rgb(var(--mark-find-rgb) / <alpha-value>)',
+          'find-current': 'rgb(var(--mark-find-current-rgb) / <alpha-value>)',
+          add: 'rgb(var(--mark-add-rgb) / <alpha-value>)',
+          del: 'rgb(var(--mark-del-rgb) / <alpha-value>)',
+        },
+        /* 第三方登录的品牌色：**外来识别色，不许跟着纸色走**（改了就认不出是哪个入口）。
+           它们也是全站唯一"合法写死"的一族，产地在 `index.css`，组件里只准引这个名字。 */
+        oauth: {
+          wechat: 'rgb(var(--oauth-wechat-rgb) / <alpha-value>)',
+          'wechat-hover': 'rgb(var(--oauth-wechat-hover-rgb) / <alpha-value>)',
+          'google-blue': 'rgb(var(--oauth-google-blue-rgb) / <alpha-value>)',
+          'google-green': 'rgb(var(--oauth-google-green-rgb) / <alpha-value>)',
+          'google-yellow': 'rgb(var(--oauth-google-yellow-rgb) / <alpha-value>)',
+          'google-red': 'rgb(var(--oauth-google-red-rgb) / <alpha-value>)',
+        },
       },
       borderRadius: {
         lg: 'var(--radius)',
@@ -85,14 +135,20 @@ module.exports = {
         apple: '1rem',
         appleLg: '1.25rem',
       },
+      // 阴影三层与 `index.css` 的 `--shadow-1/2/3` 同一处（暖棕、暗档自动加深）
       boxShadow: {
-        // Apple 柔和多层阴影（浅色版）
-        apple: '0 1px 2px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.06)',
-        appleLg: '0 8px 24px rgba(0,0,0,0.08), 0 2px 8px rgba(0,0,0,0.06)',
+        apple: 'var(--shadow-2)',
+        appleLg: 'var(--shadow-3)',
+        'apple-sm': 'var(--shadow-1)',
       },
       backgroundImage: {
-        // 品牌渐变（全站统一，与官网一致）
-        'brand-gradient': 'linear-gradient(to right, #818cf8, #60a5fa, #c084fc)',
+        /* 品牌渐变：**双色，靛蓝 → 蓝**（原来是三段 `靛蓝→蓝→紫`）。
+           三段那套的毛病不是颜色而是"花"：一个按钮底上跑过三种色相，眼睛先看见渐变、
+           后看见按钮上的字，而它只是个"新建"按钮。收成两段并落在同一明度带上
+           （500 → blue，白字 5.69 → 4.62，全程过 AA），它就退成一件家具。
+           ⚠️ 起点必须是承载白字的那一档（brand-500），不是图形档（brand-400，白字只有 4.04）。 */
+        'brand-gradient':
+          'linear-gradient(135deg, rgb(var(--brand-500-rgb)) 0%, rgb(var(--brand-blue-rgb)) 100%)',
       },
       keyframes: {
         'accordion-down': {

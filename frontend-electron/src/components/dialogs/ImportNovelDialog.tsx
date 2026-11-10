@@ -208,14 +208,14 @@ export function ImportNovelDialog({ open, onOpenChange, onImportSuccess }: Impor
           {importing && !importResult && (
             <div className="space-y-3 py-2">
               <div className="flex items-center justify-between text-[13px]">
-                <span className="text-ink-secondary dark:text-ink-tertiary">
+                <span className="text-ink-secondary">
                   {importMessage || '导入中...'}
                 </span>
                 <span className="font-medium text-brand">{importProgress}%</span>
               </div>
               <div className="w-full h-2 bg-surface-2 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-brand to-brand-purple rounded-full transition-all duration-300 ease-out"
+                  className="h-full bg-brand-gradient rounded-full transition-all duration-300 ease-out"
                   style={{ width: `${importProgress}%` }}
                 />
               </div>

@@ -121,7 +121,8 @@
 
 .tool-badge:hover {
   transform: translateY(-1px);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  /* 冷黑投影压在暖纸上会发青（"两张皮"里最显眼的一处）：阴影一律走 tokens 那三档暖棕 */
+  box-shadow: var(--shadow-1);
 }
 
 /* 编辑操作卡片悬停效果 */
@@ -131,7 +132,7 @@
 
 .edit-card:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--shadow-2);
 }
 
 /* 按钮悬停效果 */

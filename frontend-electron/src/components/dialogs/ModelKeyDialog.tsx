@@ -111,7 +111,7 @@ function ProviderCardBlock({
   const tone = ui.verification ? verificationTone(ui.verification) : null
 
   return (
-    <div className="rounded-lg border border-line-1 bg-surface-2/50 p-4 space-y-3">
+    <div className="rounded-lg border border-line-1 bg-surface-2 p-4 space-y-3">
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-[13px] font-semibold text-ink-primary">{card.display_name}</span>
         {card.key_page_url && (
@@ -180,7 +180,7 @@ function ProviderCardBlock({
           <div className="flex items-center gap-2">
             <Button
               size="sm"
-              className="h-7 bg-brand-gradient px-3 text-[12px] text-white"
+              className="h-7 bg-brand-gradient px-3 text-[12px] text-on-brand"
               disabled={ui.busy}
               onClick={() => onSave(card.provider)}
             >
@@ -360,14 +360,14 @@ export function ModelKeyDialog() {
         <DialogHeader>
           <DialogTitle>配置模型 key</DialogTitle>
           <DialogDescription>
-            模型能力要用一把你自己的 DeepSeek API key：应用不代付，也不把它传到哪里去。
-            没配 key 之前，本地稿子照常能写能看。
+            模型能力要用一把你自己的 DeepSeek API key：应用不代付，也不把它传到哪里去。 没配 key
+            之前，本地稿子照常能写能看。
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3 max-h-[60vh] overflow-y-auto">
           {problemText && (
-            <div className="flex items-start gap-1.5 rounded-md border border-amber-300/60 bg-amber-50/60 p-2.5 text-[12px] leading-snug text-amber-700">
+            <div className="flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 p-2.5 text-[12px] leading-snug text-warning">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{problemText}</span>
             </div>

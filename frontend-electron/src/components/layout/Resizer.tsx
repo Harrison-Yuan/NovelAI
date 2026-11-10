@@ -175,8 +175,8 @@ export function Resizer({
         className={cn(
           'pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-[2px]',
           'bg-transparent transition-colors',
-          'group-hover:bg-blue-400/40 group-active:bg-blue-500/50',
-          'group-focus-visible:bg-blue-500/60'
+          'group-hover:bg-brand-400/40 group-active:bg-brand-500/50',
+          'group-focus-visible:bg-brand-500/60'
         )}
       />
     </div>

@@ -75,7 +75,7 @@ export function CommandPalette({
         id: `work-${w.workId}`,
         label: w.title,
         hint: '切换作品',
-        icon: <BookOpen className="w-4 h-4 text-blue-500" />,
+        icon: <BookOpen className="w-4 h-4 text-brand-500" />,
         group: '切换作品',
         keywords: w.title,
         run: () => onSwitchWork(w),
@@ -88,7 +88,7 @@ export function CommandPalette({
         id: `chapter-${ch.id}`,
         label: ch.title,
         hint: '跳转章节',
-        icon: <FileText className="w-4 h-4 text-gray-400" />,
+        icon: <FileText className="w-4 h-4 text-ink-secondary" />,
         group: '跳转章节',
         keywords: `${ch.title} 章节`,
         run: () => {
@@ -106,7 +106,7 @@ export function CommandPalette({
         id: 'cmd-new',
         label: '新建作品',
         hint: '空白作品',
-        icon: <FilePlus2 className="w-4 h-4 text-green-500" />,
+        icon: <FilePlus2 className="w-4 h-4 text-success" />,
         group: '命令',
         keywords: '新建 创建 空白',
         run: onNewWork,
@@ -115,7 +115,7 @@ export function CommandPalette({
         id: 'cmd-import',
         label: '导入作品',
         hint: 'TXT 文件',
-        icon: <Upload className="w-4 h-4 text-sky-500" />,
+        icon: <Upload className="w-4 h-4 text-info" />,
         group: '命令',
         keywords: '导入 txt 已有小说',
         run: onImportWork,
@@ -124,7 +124,7 @@ export function CommandPalette({
         id: 'cmd-open',
         label: '入库 / 找回已有作品',
         hint: '收进作品库',
-        icon: <FolderOpen className="w-4 h-4 text-amber-500" />,
+        icon: <FolderOpen className="w-4 h-4 text-warning" />,
         group: '命令',
         keywords: '入库 找回 打开 本地 目录 迁移 备份',
         run: onOpenWork,
@@ -133,7 +133,7 @@ export function CommandPalette({
         id: 'cmd-templates',
         label: '大纲模板库',
         hint: '',
-        icon: <Sparkles className="w-4 h-4 text-pink-500" />,
+        icon: <Sparkles className="w-4 h-4 text-brand-500" />,
         group: '命令',
         keywords: '模版 大纲 模板',
         run: onOpenTemplates,
@@ -141,7 +141,6 @@ export function CommandPalette({
     )
 
     return list
-     
   }, [works, currentNovel, query])
 
   const filtered = useMemo(() => {
@@ -193,16 +192,16 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-start justify-center pt-[15vh] bg-black/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex items-start justify-center pt-[15vh] bg-overlay/60 backdrop-blur-[2px]"
       onMouseDown={onClose}
     >
       <div
-        className="w-[560px] max-w-[92vw] bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden"
+        className="w-[560px] max-w-[92vw] bg-paper-card rounded-2xl shadow-2xl border border-line-1 overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* 搜索输入 */}
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-gray-100">
-          <Search className="w-[18px] h-[18px] text-gray-400" />
+        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-line-1">
+          <Search className="w-[18px] h-[18px] text-ink-secondary" />
           <input
             ref={inputRef}
             value={query}
@@ -211,19 +210,21 @@ export function CommandPalette({
               setSelected(0)
             }}
             placeholder="输入关键词搜索作品 / 章节 / 命令..."
-            className="flex-1 text-sm outline-none placeholder:text-gray-400"
+            className="flex-1 text-sm outline-none placeholder:text-ink-secondary"
           />
-          <kbd className="px-1.5 py-0.5 rounded bg-gray-100 text-[11px] text-gray-500">ESC</kbd>
+          <kbd className="px-1.5 py-0.5 rounded bg-paper-field text-[11px] text-ink-secondary">
+            ESC
+          </kbd>
         </div>
 
         {/* 结果列表 */}
         <div className="max-h-[48vh] overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
-            <div className="px-4 py-10 text-center text-sm text-gray-400">没有匹配的结果</div>
+            <div className="px-4 py-10 text-center text-sm text-ink-secondary">没有匹配的结果</div>
           ) : (
             grouped.map((g) => (
               <div key={g.group}>
-                <div className="px-4 pt-2 pb-1 text-[11px] font-medium text-gray-400 uppercase tracking-wide">
+                <div className="px-4 pt-2 pb-1 text-[11px] font-medium text-ink-secondary uppercase tracking-wide">
                   {g.group}
                 </div>
                 {g.items.map((item) => {
@@ -235,17 +236,17 @@ export function CommandPalette({
                       onMouseEnter={() => setSelected(index)}
                       onClick={() => execute(item)}
                       className={`w-full flex items-center gap-3 px-4 py-2 text-left text-sm transition-colors ${
-                        active ? 'bg-blue-50' : 'hover:bg-gray-50'
+                        active ? 'bg-brand-300/10' : 'hover:bg-surface-2'
                       }`}
                     >
                       <span className="flex-shrink-0">{item.icon}</span>
                       <span
-                        className={`flex-1 truncate ${active ? 'text-blue-700' : 'text-gray-800'}`}
+                        className={`flex-1 truncate ${active ? 'text-brand-600' : 'text-ink-primary'}`}
                       >
                         {item.label}
                       </span>
                       {item.hint && (
-                        <span className="text-xs text-gray-400 flex items-center gap-0.5">
+                        <span className="text-xs text-ink-secondary flex items-center gap-0.5">
                           {item.hint}
                           <ChevronRight className="w-3 h-3" />
                         </span>

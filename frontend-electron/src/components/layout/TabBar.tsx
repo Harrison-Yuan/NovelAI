@@ -37,18 +37,18 @@ export function TabBar({
   // 保存状态指示
   let status: { text: string; cls: string; dot: string } | null = null
   if (isSaving) {
-    status = { text: '保存中…', cls: 'text-amber-600', dot: 'bg-amber-500 animate-pulse' }
+    status = { text: '保存中…', cls: 'text-warning', dot: 'bg-warning animate-pulse' }
   } else if (isDirty) {
-    status = { text: '未保存', cls: 'text-orange-600', dot: 'bg-orange-500' }
+    status = { text: '未保存', cls: 'text-warning', dot: 'bg-warning' }
   } else if (lastSaved) {
     const time = lastSaved.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    status = { text: `已保存 ${time}`, cls: 'text-green-600', dot: 'bg-green-500' }
+    status = { text: `已保存 ${time}`, cls: 'text-success', dot: 'bg-success' }
   }
 
   return (
     <>
       <div
-        className="h-10 bg-[#e5e5e5] border-b border-gray-300 flex items-center justify-between"
+        className="h-10 bg-paper-field border-b border-line-2 flex items-center justify-between"
         style={
           {
             WebkitAppRegion: 'drag',

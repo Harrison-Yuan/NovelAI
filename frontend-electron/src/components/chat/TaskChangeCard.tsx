@@ -252,7 +252,7 @@ export function TaskChangeCard({ sessionId, turn, settled, hydrate }: TaskChange
                     {opened && (
                       <div className="px-2 pb-2 space-y-1">
                         {note && (
-                          <p className="text-[11px] text-amber-600 dark:text-amber-400">{note}</p>
+                          <p className="text-[11px] text-warning">{note}</p>
                         )}
                         {c.kind === 'new_chapter' ? (
                           <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-surface-1 p-2 text-[11px] font-mono text-ink-secondary">

@@ -37,16 +37,16 @@ export function TokensDisplay() {
     }
 
     return (
-        <div className="flex items-center gap-2 text-xs text-gray-500">
+        <div className="flex items-center gap-2 text-xs text-ink-secondary">
             <span>L1:</span>
-            <span className="font-medium text-gray-700">
+            <span className="font-medium text-ink-primary">
                 {formatTokens(tokensUsed)} tokens
             </span>
-            <span className="text-orange-600 font-medium">
+            <span className="text-warning font-medium">
                 ≈¥{formatCost(costRmb)}
             </span>
             {progress.status === 'building' && (
-                <span className="text-blue-500 animate-pulse">●</span>
+                <span className="text-brand-500 animate-pulse">●</span>
             )}
         </div>
     )

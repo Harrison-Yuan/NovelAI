@@ -39,18 +39,18 @@ export function KeyboardShortcutsDialog({ open, onClose }: KeyboardShortcutsDial
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/25 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-overlay/25 backdrop-blur-sm"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
       <div
-        className="w-[460px] max-h-[70vh] overflow-y-auto rounded-2xl border border-white/60 dark:border-white/10 bg-white/85 dark:bg-[#1c1c1e]/85 backdrop-blur-xl shadow-apple"
+        className="w-[460px] max-h-[70vh] overflow-y-auto rounded-2xl border border-line-1 bg-paper-card/85 backdrop-blur-xl shadow-apple"
         style={{ animation: 'shortcut-in 160ms cubic-bezier(0.16, 1, 0.3, 1)' }}
       >
         {/* 头部 */}
         <div className="flex items-center gap-2.5 px-5 pt-4 pb-3 border-b border-line-1">
-          <span className="flex items-center justify-center w-8 h-8 rounded-lg bg-gradient-to-br from-purple-500 to-indigo-600 text-white">
+          <span className="flex items-center justify-center w-8 h-8 rounded-lg bg-brand-gradient text-on-brand">
             <Keyboard className="w-4 h-4" />
           </span>
           <div>
@@ -77,7 +77,7 @@ export function KeyboardShortcutsDialog({ open, onClose }: KeyboardShortcutsDial
                       {item.keys.map((k, i) => (
                         <kbd
                           key={i}
-                          className="min-w-[22px] h-[22px] px-1.5 inline-flex items-center justify-center rounded-md border border-line-2 bg-surface-1 text-[11px] font-medium text-ink-primary shadow-[0_1px_0_rgba(0,0,0,0.06)]"
+                          className="min-w-[22px] h-[22px] px-1.5 inline-flex items-center justify-center rounded-md border border-line-2 bg-paper-field text-[11px] font-medium text-ink-primary shadow-[0_1px_0_var(--line-2)]"
                         >
                           {k}
                         </kbd>

@@ -112,7 +112,7 @@ export function AssetChangeCard({ sessionId, turn, settled }: AssetChangeCardPro
           {rows === null || busy ? (
             <p className="text-[11px] text-ink-tertiary">正在数这一轮动了哪几份…</p>
           ) : failed ? (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+            <p className="text-[11px] text-warning">
               清单没拉到。这不是"没有改动"——上面的计数说这一轮确实动过作者资产，
               刷新一下再看，或去那份文件自己的面板里核对内容。
             </p>

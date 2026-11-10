@@ -46,15 +46,15 @@ const CATEGORY_TABS: { value: CommunityCategory | 'all'; label: string }[] = [
 
 // 分类徽章样式（官网品牌色系）
 const CATEGORY_BADGE: Record<CommunityCategory, { label: string; className: string }> = {
-  chat: { label: '交流', className: 'bg-indigo-50 text-indigo-500' },
-  feedback: { label: '反馈', className: 'bg-amber-50 text-amber-600' },
-  suggestion: { label: '建议', className: 'bg-sky-50 text-sky-600' },
+  chat: { label: '交流', className: 'bg-brand-300/10 text-brand-500' },
+  feedback: { label: '反馈', className: 'bg-warning/10 text-warning' },
+  suggestion: { label: '建议', className: 'bg-info/10 text-info' },
 }
 
 const STATUS_BADGE: Record<CommunityStatus, { label: string; className: string }> = {
-  pending: { label: '待处理', className: 'bg-amber-50 text-amber-600' },
-  adopted: { label: '已采纳', className: 'bg-sky-50 text-sky-600' },
-  fixed: { label: '已修复', className: 'bg-emerald-50 text-emerald-600' },
+  pending: { label: '待处理', className: 'bg-warning/10 text-warning' },
+  adopted: { label: '已采纳', className: 'bg-info/10 text-info' },
+  fixed: { label: '已修复', className: 'bg-success/10 text-success' },
 }
 
 function formatTime(ts: string | null): string {
@@ -69,7 +69,7 @@ function formatTime(ts: string | null): string {
 function Avatar({ name, id }: { name: string; id: number }) {
   const initial = (name || `用户${id}`).trim().charAt(0).toUpperCase() || '?'
   return (
-    <span className="w-6 h-6 shrink-0 rounded-full bg-brand-gradient text-white text-[10px] font-semibold flex items-center justify-center select-none">
+    <span className="w-6 h-6 shrink-0 rounded-full bg-brand-gradient text-on-brand text-[10px] font-semibold flex items-center justify-center select-none">
       {initial}
     </span>
   )
@@ -211,7 +211,7 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
     isAdmin && (category === 'feedback' || category === 'suggestion' || category === 'all')
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#fafafa] dark:bg-[#0d0d0f]">
+    <div className="h-full w-full flex flex-col bg-paper-card">
       {/* 头部 */}
       <div className="px-3 pt-3 pb-2 flex items-center justify-between">
         <h3 className="text-[13px] font-semibold text-ink-primary">圈子</h3>
@@ -252,7 +252,7 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
             className={cn(
               'px-2 py-1 text-xs rounded-full transition-colors',
               category === tab.value
-                ? 'bg-ink-primary text-white font-medium'
+                ? 'bg-ink-primary text-paper-card font-medium'
                 : 'text-ink-secondary hover:bg-surface-2'
             )}
           >
@@ -266,7 +266,9 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
               onClick={() => setSort(s)}
               className={cn(
                 'px-2 py-1 text-[11px] rounded-md transition-colors',
-                sort === s ? 'text-brand-500 bg-brand-300/20 font-medium' : 'text-ink-tertiary hover:text-ink-secondary'
+                sort === s
+                  ? 'text-brand-500 bg-brand-300/20 font-medium'
+                  : 'text-ink-tertiary hover:text-ink-secondary'
               )}
             >
               {s === 'latest' ? '最新' : '最热'}
@@ -279,7 +281,7 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
         <div className="px-3 py-2.5 space-y-2">
           {/* 发帖表单 */}
           {showComposer && (
-            <div className="bg-white dark:bg-[#1c1c1e] rounded-xl border border-line-1 shadow-apple p-3 space-y-2 animate-fade-in">
+            <div className="bg-paper-card rounded-xl border border-line-1 shadow-apple p-3 space-y-2 animate-fade-in">
               <div className="flex items-center gap-1.5">
                 {(['chat', 'feedback', 'suggestion'] as CommunityCategory[]).map((c) => (
                   <button
@@ -403,22 +405,34 @@ function PostCard({
   const needClamp = post.content.length > 140
 
   return (
-    <div className="bg-white dark:bg-[#1c1c1e] rounded-xl border border-line-1 shadow-sm hover:shadow-apple hover:border-line-2 transition-all px-3 py-2.5 space-y-1.5 animate-fade-in">
+    <div className="bg-paper-card rounded-xl border border-line-1 shadow-sm hover:shadow-apple hover:border-line-2 transition-all px-3 py-2.5 space-y-1.5 animate-fade-in">
       {/* 头部一行：头像 + 作者 + 分类 + 状态 + 时间 */}
       <div className="flex items-center gap-1.5 min-w-0">
         <Avatar name={post.author.name} id={post.author.id} />
         <span className="text-xs font-medium text-ink-primary truncate">
           {post.author.name || `用户${post.author.id}`}
         </span>
-        <span className={cn('px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0', categoryBadge.className)}>
+        <span
+          className={cn(
+            'px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0',
+            categoryBadge.className
+          )}
+        >
           {categoryBadge.label}
         </span>
         {statusBadge && (
-          <span className={cn('px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0', statusBadge.className)}>
+          <span
+            className={cn(
+              'px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0',
+              statusBadge.className
+            )}
+          >
             {statusBadge.label}
           </span>
         )}
-        <span className="ml-auto text-[10px] text-ink-tertiary shrink-0">{formatTime(post.created_at)}</span>
+        <span className="ml-auto text-[10px] text-ink-tertiary shrink-0">
+          {formatTime(post.created_at)}
+        </span>
       </div>
 
       {/* 标题 + 内容（默认最多两行，点击展开） */}
@@ -442,7 +456,9 @@ function PostCard({
           onClick={onToggleLike}
           className={cn(
             'flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] transition-colors',
-            post.liked ? 'text-brand-500' : 'text-ink-tertiary hover:text-brand-500 hover:bg-brand-300/10'
+            post.liked
+              ? 'text-brand-500'
+              : 'text-ink-tertiary hover:text-brand-500 hover:bg-brand-300/10'
           )}
         >
           <ThumbsUp className={cn('w-3.5 h-3.5', post.liked && 'fill-current')} />
@@ -452,7 +468,9 @@ function PostCard({
           onClick={onToggleComments}
           className={cn(
             'flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] transition-colors',
-            expanded ? 'text-brand-500' : 'text-ink-tertiary hover:text-brand-500 hover:bg-brand-300/10'
+            expanded
+              ? 'text-brand-500'
+              : 'text-ink-tertiary hover:text-brand-500 hover:bg-brand-300/10'
           )}
         >
           <MessageSquare className="w-3.5 h-3.5" />

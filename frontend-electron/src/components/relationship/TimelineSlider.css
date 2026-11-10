@@ -48,10 +48,14 @@
     background: var(--surface-2);
 }
 
+/* ⚠️ 这个文件以前通篇写的是 `var(--brand, #818cf8)` —— 而 `--brand` **从来没有被定义过**
+   （token 叫 `--brand-500`），所以每一处吃到的都是那个兜底的荧光靛蓝：换档、改色板都带动不了它。
+   这类"变量名拼错 → 永远走 fallback"的写法比硬编码更难发现，因为它看起来是接了 token 的。
+   现在一律写真实 token 名，并且**不留兜底值**：拼错了会得到透明，一眼就能看见，而不是悄悄用错色。 */
 .timeline-scope.is-active {
-    border-color: var(--brand, #818cf8);
-    color: var(--brand, #818cf8);
-    background: rgba(129, 140, 248, 0.12);
+    border-color: var(--brand-500);
+    color: var(--brand-500);
+    background: rgb(var(--brand-500-rgb) / 0.1);
     font-weight: 500;
 }
 
@@ -88,7 +92,7 @@
 .current-chapter {
     font-size: 13px;
     font-weight: 500;
-    color: var(--brand, #818cf8);
+    color: var(--brand-500);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -118,7 +122,7 @@
 }
 
 .timeline-slider .ant-slider-track {
-    background: linear-gradient(90deg, #818cf8 0%, #60a5fa 100%);
+    background: linear-gradient(90deg, rgb(var(--brand-400-rgb)) 0%, rgb(var(--brand-blue-rgb)) 100%);
     height: 6px;
 }
 
@@ -126,15 +130,15 @@
     width: 16px;
     height: 16px;
     margin-top: -5px;
-    background: #fff;
-    border: 3px solid #818cf8;
-    box-shadow: 0 2px 8px rgba(129, 140, 248, 0.3);
+    background: var(--paper-card);
+    border: 3px solid var(--brand-500);
+    box-shadow: 0 2px 8px rgb(var(--brand-500-rgb) / 0.28);
 }
 
 .timeline-slider .ant-slider-handle:hover,
 .timeline-slider .ant-slider-handle:focus {
-    border-color: #6366f1;
-    box-shadow: 0 2px 12px rgba(129, 140, 248, 0.5);
+    border-color: var(--brand-600);
+    box-shadow: 0 2px 12px rgb(var(--brand-500-rgb) / 0.45);
 }
 
 .timeline-slider .ant-slider-mark-text {
@@ -143,7 +147,7 @@
 }
 
 .timeline-slider .ant-slider-mark-text-active {
-    color: var(--brand, #818cf8);
+    color: var(--brand-500);
     font-weight: 500;
 }
 
@@ -177,11 +181,11 @@
 }
 
 .timeline-chapter-row.is-active {
-    background: rgba(129, 140, 248, 0.12);
+    background: rgb(var(--brand-500-rgb) / 0.1);
 }
 
 .timeline-chapter-row.is-active .timeline-row-title {
-    color: var(--brand, #818cf8);
+    color: var(--brand-500);
     font-weight: 500;
 }
 
@@ -219,7 +223,7 @@
     padding: 6px;
     background: var(--surface-2);
     border-radius: 6px;
-    color: var(--brand, #818cf8);
+    color: var(--brand-500);
     font-size: 12px;
 }
 
