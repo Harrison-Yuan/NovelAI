@@ -2805,3 +2805,106 @@ async def repair_paragraphs():
     except Exception as e:
         logger.error(f"段落修复失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/normalize-punctuation")
+async def normalize_punctuation():
+    """
+    一键统一标点形状（目前只做半角双引号 → 中文弯引号）
+
+    作者定形（2026-11-11）：「我更希望 agent 不要用来处理标点符号这种浪费资源的事情，
+    标点符号的格式交给编辑器来」。这一条是那句话的另一半 —— agent 那一侧由
+    `file_tools._punctuation_only_guard` 拒收，作者这一侧由这里做，做的是同一件事：
+    **一次确定性遍历**，不是让模型逐行去猜哪个引号该弯。
+
+    逐章走 `ChapterStore.save_content`（与 `/repair-paragraphs` 同一个理由：
+    自己 open('w') 会绕过版本备份，一次批量处理能把作者的撤销余地整个抹掉）。
+
+    三件事必须说清楚，都不静默：
+
+    1. **有未处置改动的章跳过**，并把章号交回界面。任何改到"已高亮那一段字形"的整章变换，
+       都会让对应 hunk 被 `prune_unapplicable` 判成"退不回去"而回收（判据见
+       `chapter_proposal.hunk_is_applicable`）—— 拿标点规范化冲掉作者还没看的真改动，
+       是这本账最不能犯的错误。先清账，再统一。
+    2. **判不准就不动**（一段里引号数不成对、同段已混用弯引号、空引号对、对内没有中文）。
+       每一种都在回执里给数与位置；宁可留着一个不统一的引号，也不要一次语义错误的静默覆盖。
+    3. **归属是作者按的按钮**，不是 AI 动了稿子：`save_content` 不给 `version_source` 与
+       归属 ⇒ 落成 `user_edit`，**不记改动账**（这本账记的是"AI 改了、作者可退回"，
+       作者自己的手没有"退回 AI"这一说）。字形变了 ⇒ `text_hash` 变 ⇒ 那一章的索引
+       判 stale，与手改同等待遇，读侧自己跟上。
+    """
+    try:
+        project_path = _require_project_path()
+
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_proposal import ChapterProposalStore
+        from app.services.chapter.chapter_text import body_of
+        from app.services.chapter.punctuation import normalize_quotes
+
+        store = _store(project_path)
+        pending_store = ChapterProposalStore(project_path)
+        chapters = chapter_utils.list_chapters(project_path)
+
+        fixed = 0
+        skipped = 0
+        blocked = []
+        changed = []
+        errors = []
+        converted = 0
+        uncertain = 0
+        spots: list = []
+
+        for chapter in chapters:
+            try:
+                if pending_store.list_pending(chapter.chapter_no):
+                    blocked.append(chapter.chapter_no)
+                    continue
+
+                text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
+                if text is None:
+                    skipped += 1
+                    continue
+
+                body = body_of(text)
+                new_body, report = normalize_quotes(body)
+                uncertain += report.uncertain_count()
+                spots.extend(f"第{chapter.chapter_no}章 {s}" for s in report.spots[:8])
+                if new_body == body:
+                    skipped += 1
+                    continue
+
+                store.save_content(chapter.chapter_no, new_body)
+                converted += report.converted
+                fixed += 1
+                changed.append(chapter.chapter_no)
+                logger.info(
+                    f"  ✅ 已统一标点: {chapter.path.name}（{report.converted} 对）"
+                )
+
+            except Exception as e:
+                logger.warning(f"  ⚠️  标点规范化失败: {chapter.chapter_id}: {e}")
+                errors.append(chapter.chapter_no)
+
+        logger.info(
+            f"✅ 标点规范化完成: 总计{len(chapters)}章, 改写{fixed}章, "
+            f"一字未动{skipped}章, 有账跳过{len(blocked)}章, 错误{len(errors)}"
+        )
+
+        return {
+            "success": True,
+            "total": len(chapters),
+            "fixed": fixed,
+            "skipped": skipped,
+            "changed_chapters": changed,
+            "converted_pairs": converted,
+            "uncertain": uncertain,
+            "uncertain_spots": spots[:24],
+            "blocked_by_pending": blocked,
+            "errors": errors,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"标点规范化失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))

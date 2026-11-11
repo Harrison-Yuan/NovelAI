@@ -256,6 +256,46 @@ def _note_nonchapter_change(
     note_nonchapter_write(project_path, target, source_tool, baseline=baseline)
 
 
+def _punctuation_only_guard(
+    chapter_no: Optional[int],
+    existed: bool,
+    old_content: str,
+    new_content: str,
+) -> Optional[str]:
+    """整次改动只是在换标点形状 ⇒ 交回拒写的那句话；否则 None（放行）。
+
+    作者定形（2026-11-11）：「我更希望 agent 不要用来处理标点符号这种浪费资源的事情，
+    标点符号的格式交给编辑器来」。取证见 `punctuation.py` 模块头 —— 一轮里 agent 先用弯引号
+    插入一段对话，十六秒后自己发现"与本章不一致"，再发一次 `edit_file` 把十行改回直引号：
+    两次落盘加一段推理，换来 10 处"只差引号"的未处置改动。那是拿模型做一次确定性遍历。
+
+    **射程与记账完全一致**：章节文件、已存在、两侧都过 `body_of`。三处判据只要有一处
+    与 `_note_chapter_change` 漂开，就会出现"这道闸门管的文件那本账不管"（或反过来）
+    这类没人能解释的组合。
+
+    **判在留底之前** —— 与 v1.27 那道粒度闸门同一条纪律：被拒的这次写入不该在
+    `chapter_versions/` 里多出一份"改前那一版"，也不该进账本、不该进事件流。
+    留了底就等于宣布"有一次改动发生过"，而盘上什么都没有。
+
+    **只拒"整次都在换标点"**：混合改动照落。闸门不许去"替模型把标点还原"—— 那是机器
+    替作者决定模型写了什么，顺带把"落盘的差异精确等于它盖掉的那几段"这条不变量弄坏
+    （记账单位见 `chapter_proposal.record_landed_change`）。
+    """
+    if chapter_no is None or not existed:
+        return None
+
+    from app.services.chapter.chapter_text import body_of
+    from app.services.chapter.punctuation import (
+        PUNCTUATION_ONLY_REFUSAL,
+        change_is_punctuation_only,
+    )
+
+    if not change_is_punctuation_only(body_of(old_content), body_of(new_content)):
+        return None
+    logger.info(f"🚫 {chapter_no} 这一次只是换标点形状，闸门拒写（标点归编辑器管）")
+    return PUNCTUATION_ONLY_REFUSAL
+
+
 def _backup_before_landing(
     project_path: Path, chapter_no: int, old_content: str, source: str
 ) -> None:
@@ -1134,6 +1174,11 @@ async def _write_file_fn(
 
         old_content = resolved.read_text(encoding="utf-8") if existed else ""
 
+        # 🔥 标点闸门：整次改动只是在换标点形状 ⇒ 拒写。判在留底之前（理由见函数 docstring）。
+        punct_refusal = _punctuation_only_guard(chapter_no, existed, old_content, content)
+        if punct_refusal is not None:
+            return ToolResult(success=False, error=punct_refusal)
+
         # 审阅闸门在这里取消了：整章重写照常落盘，改动由下面的 `_note_chapter_change`
         # 记进账本（作者逐处「收下」或「退回原文」）。翻面的理由见 chapter_proposal 模块头。
         # 顺序规矩不变：**改前的那一版必须先落成快照**，账本才能只存差异、不存第二份真相。
@@ -1494,6 +1539,13 @@ async def _apply_edit(
 
     # 🔥 写入边界净化：剥离 read_file 输出的 ¶N 段落坐标（防 LLM 回写污染正文）
     new_content = _strip_paragraph_markers(new_content)
+
+    # 🔥 标点闸门：整次改动只是在换标点形状 ⇒ 拒写。判在留底之前，
+    #    也判在 `_strip_paragraph_markers` 之后 —— 剥掉的 ¶N 前缀不是内容，
+    #    拿剥之前的文本比较会把"净化后其实一字未动"的调用误判成一次改动。
+    punct_refusal = _punctuation_only_guard(chapter_no, True, original_content, new_content)
+    if punct_refusal is not None:
+        return ToolResult(success=False, error=punct_refusal)
 
     # 审阅闸门在这里取消了：局部编辑照常落盘，改动由下面的 `_note_chapter_change`
     # 记进账本。改前的那一版仍必须先落成快照 —— 顺序规矩与 `write_file` 一致。

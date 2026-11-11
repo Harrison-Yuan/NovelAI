@@ -323,6 +323,40 @@ export interface AssetDiffResult {
     reason?: '' | 'no_baselines' | 'baseline_missing' | 'current_missing' | 'unchanged'
 }
 
+/**
+ * 「统一标点（整本书）」跑完一次的回执（后端 `project.py::normalize_punctuation`）。
+ *
+ * ⚠️ 键名逐字对后端那个字典（`punctuationNotice.test.ts` 拿后端源码文本对账）。
+ * 这里的数**互不重叠**也别去相加求"总共几章"：`total` 是书里一共几章，而一章只落在
+ * 一种下落里（改写 / 一字未动 / 有账跳过 / 失败），跳过与失败都不是"没做完"。
+ *
+ * 三个数组都是"接下来该做什么"的清单，不是统计装饰：
+ * - `changed_chapters` 被改写过的那些章的**章号**（`chapter_no`，不是显示序号 `order`）
+ *   —— 屏幕上正开着的那一章在不在里面，决定要不要从磁盘重读；
+ * - `uncertain_spots` 判不准、一个字没动的位置（后端原句，形如
+ *   `第12章 ¶3（引号 3 个，不成对）`）—— 界面必须把它念出来，不许只报"成功"；
+ * - `blocked_by_pending` 因为有未处置改动而整章跳过的章号 —— 那些章**盘上一个字节都没动**，
+ *   作者清完账要能再来一次。
+ */
+export interface PunctuationReceipt {
+    success: boolean
+    /** 书里一共几章 */
+    total: number
+    /** 真的被改写的章数 */
+    fixed: number
+    /** 一字未动的章数（本来就统一） */
+    skipped: number
+    changed_chapters: number[]
+    /** 转掉的引号对数 */
+    converted_pairs: number
+    /** 判不准、没动的处数 */
+    uncertain: number
+    uncertain_spots: string[]
+    blocked_by_pending: number[]
+    /** 处理失败的章号 */
+    errors: number[]
+}
+
 export const projectApi = {
     /**
      * 列出当前账号绑定的本地项目
@@ -823,6 +857,28 @@ export const projectApi = {
             confirm_overlap: confirmOverlap
         })
         return response.data as TaskRollbackResult
+    },
+
+    // ==================== 统一标点（编辑器侧的确定性动作） ====================
+
+    /**
+     * 把全书的引号形状统一一次（作者侧命令「统一标点（整本书）」）。
+     *
+     * 无请求体：射程天生是"当前打开的这一本书的全部章"，没有可以收窄的参数 ——
+     * 半本半本地转，转完那一半就是另一套形状，而这一动作要解决的正是"两套形状并存"。
+     *
+     * 这是 `/api/project/normalize-punctuation` 在全仓唯一的构造点：命令面板只调这里，
+     * 别处再拼一遍这个路径，就等于给同一件事开第二扇门（后端闸门拒写时点名的是
+     * **这一枚命令**，不是某一个 URL）。
+     *
+     * ⚠️ 返回的是**回执**，不是"成功/失败"一个布尔：判不准的位置（`uncertain_spots`）
+     * 与跳过的章（`blocked_by_pending`）都在里面，说话的一侧（`lib/punctuationNotice.ts`）
+     * 必须把它们念出来。这里不预先判"有没有事发生" —— 一次什么都没转的跑也是一次成功的跑。
+     * 失败由响应拦截器把后端原文 toast 出去，调用方只 console，不再叠一句。
+     */
+    normalizePunctuation: async (): Promise<PunctuationReceipt> => {
+        const response = await apiClient.post('/api/project/normalize-punctuation')
+        return response.data as PunctuationReceipt
     },
 
     // ==================== 全局索引 ====================
