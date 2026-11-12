@@ -6,13 +6,20 @@
  *   采纳 → 写进圣经（同名条目只补出处章节，不会覆盖用户手填的内容）
  *   忽略 → 记进忽略名单，以后不再出现
  * 出处章节（origin_chapters）就是"这条是从哪几章提取出来的"，点一下能看懂。
+ * 那一串是**身份号**（`chapter_no`），念给作者读的换算只走 `lib/chapterRef.formatChapters`。
  */
 
 import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, Sparkles, Check, X, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { formatChapters } from '@/lib/chapterRef'
 import { toast } from '@/stores/toast.store'
-import { bibleCandidateApi, type BibleCandidate, type BibleCandidateKind } from '@/api/bible-candidate.api'
+import {
+  bibleCandidateApi,
+  type BibleCandidate,
+  type BibleCandidateKind,
+} from '@/api/bible-candidate.api'
+import { useNovelStore } from '@/stores/novel.store'
 import { cn } from '@/lib/utils'
 
 const KIND_LABEL: Record<BibleCandidateKind, string> = {
@@ -22,18 +29,14 @@ const KIND_LABEL: Record<BibleCandidateKind, string> = {
   foreshadowing: '伏笔',
 }
 
-function formatChapters(chapters: number[]): string {
-  if (!chapters.length) return '暂无出处'
-  const shown = chapters.slice(0, 4).join('、')
-  return chapters.length > 4 ? `第 ${shown} 等 ${chapters.length} 章` : `第 ${shown} 章`
-}
-
 function metaLine(item: BibleCandidate): string {
   const parts: string[] = []
   if (item.kind === 'concepts' && item.category) parts.push(item.category)
   if (item.kind === 'concepts' && item.importance) parts.push(`重要性 ${item.importance}`)
-  if (item.kind === 'characters' && item.aliases.length) parts.push(`别名 ${item.aliases.join('、')}`)
-  if (item.kind === 'conflicts' && item.participants.length) parts.push(item.participants.join(' × '))
+  if (item.kind === 'characters' && item.aliases.length)
+    parts.push(`别名 ${item.aliases.join('、')}`)
+  if (item.kind === 'conflicts' && item.participants.length)
+    parts.push(item.participants.join(' × '))
   return parts.join(' · ')
 }
 
@@ -48,6 +51,8 @@ export function BibleCandidates({ kind, onAdopted }: BibleCandidatesProps) {
   const [expanded, setExpanded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // 出处那串是身份号：换算成"第几章"要的清单从 store 现取，不为此新发一次请求
+  const chapters = useNovelStore((s) => s.currentNovel?.chapters)
 
   const load = useCallback(async () => {
     try {
@@ -123,14 +128,17 @@ export function BibleCandidates({ kind, onAdopted }: BibleCandidatesProps) {
         <Sparkles className="w-3.5 h-3.5 text-brand-500 shrink-0" />
         <span className="text-[11px] font-medium text-ink-primary shrink-0">L1 提取候选</span>
         <span className="text-[11px] text-ink-secondary truncate">
-          {pending} 条待确认{items.length - pending > 0 ? ` · ${items.length - pending} 条已收录` : ''}
+          {pending} 条待确认
+          {items.length - pending > 0 ? ` · ${items.length - pending} 条已收录` : ''}
         </span>
       </button>
 
       {expanded && (
         <div className="px-2 pb-2 space-y-1">
           {items.length === 0 ? (
-            <div className="px-2 py-3 text-center text-[11px] text-ink-tertiary">没有待确认的候选</div>
+            <div className="px-2 py-3 text-center text-[11px] text-ink-tertiary">
+              没有待确认的候选
+            </div>
           ) : (
             items.map((item) => (
               <div
@@ -158,7 +166,7 @@ export function BibleCandidates({ kind, onAdopted }: BibleCandidatesProps) {
                       </p>
                     )}
                     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-ink-tertiary">
-                      <span>{formatChapters(item.origin_chapters)}</span>
+                      <span>{formatChapters(item.origin_chapters, chapters)}</span>
                       {metaLine(item) && <span className="truncate">{metaLine(item)}</span>}
                     </div>
                   </div>
@@ -187,7 +195,9 @@ export function BibleCandidates({ kind, onAdopted }: BibleCandidatesProps) {
             ))
           )}
           <div className="flex items-center justify-between px-1 pt-1">
-            <span className="text-[10px] text-ink-tertiary">候选来自章节索引，采纳后才写进圣经</span>
+            <span className="text-[10px] text-ink-tertiary">
+              候选来自章节索引，采纳后才写进圣经
+            </span>
             <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={load}>
               刷新
             </Button>

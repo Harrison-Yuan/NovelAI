@@ -333,6 +333,48 @@ def test_a_chapter_with_unresolved_accounts_is_skipped_and_named(book):
     assert len(accounts(book)) == 1, "跳过的那一章，作者那几条账一处都不许少"
 
 
+def test_the_named_chapters_are_ordinals_not_identities(book):
+    """🔴 念给作者的那一串是**章位**（`order`），拿来寻址的那一串才是身份号。
+
+    这一本删过章 ⇒ 两套号当场错开（实测《第九条》`chapter_nos: [12, 13, 14]` =
+    作者的第 1/2/3 章）。事故就是这么来的：作者让 agent 改第 3 章，屏幕上写着"第13章"。
+    回执里 `blocked_by_pending` 是"去清哪几章的账"，作者按侧栏上那个数去找稿子 ——
+    念身份号等于指一个这本里不存在的章号；`changed_chapters` 相反，它比对的是
+    当前打开那一章的身份，念出来就错了，所以它留 `chapter_no` 且一个字都不进句子。
+    """
+    store = ChapterStore(book)
+    store.create("第二条", AUTHOR_BODY)
+    store.create("第三条", AUTHOR_BODY)
+    assert store.delete(1) is True
+    listed = ChapterStore(book).index.entries()
+    assert [e.chapter_no for e in listed] == [2, 3], listed
+    assert [e.order for e in listed] == [1, 2], listed
+
+    ChapterProposalStore(book).record_landed_change(
+        3, prev_body=AUTHOR_BODY,
+        landed_body=AUTHOR_BODY.replace("拍了两张照片", "拍了三张照片"),
+        source_tool="edit_file", session_id=SESS, turn_seq=1,
+    )
+    result = call(project_endpoints.normalize_punctuation())
+    assert result["blocked_by_pending"] == [2], result
+    assert 3 not in result["blocked_by_pending"], "把身份号念成了第几章"
+    assert result["changed_chapters"] == [2], result
+
+
+def test_the_untouched_spots_are_located_by_ordinal_too(book):
+    """判不准的位置那句 `第N章 ¶3` 同样只许念章位（它是给作者去翻稿子的路标）。"""
+    store = ChapterStore(book)
+    store.create("第二条", '程让说"复印一份。"\n\n他又补了一句："没别的。"\n')
+    # 不成对的一段（引号数为奇数）⇒ 算法判不准、不动、报位置
+    store.create("第三条", '吴把笔尖抬起来。"签收栏签了，指令就生效。\n')
+    assert store.delete(1) is True
+
+    result = call(project_endpoints.normalize_punctuation())
+    assert result["uncertain"] >= 1, result
+    assert any(s.startswith("第2章") for s in result["uncertain_spots"]), result
+    assert not any(s.startswith("第3章") for s in result["uncertain_spots"]), result
+
+
 def test_the_normalization_is_the_authors_own_hand_not_the_agents(book):
     """归属这一格不能含糊：按按钮的是作者 ⇒ 落成编辑器的版本档，**且不记改动账**。
 

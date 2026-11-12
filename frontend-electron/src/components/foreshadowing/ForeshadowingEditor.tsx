@@ -20,7 +20,9 @@ import {
   AdoptionStateLine,
   ProposalDecision,
 } from '@/components/bible/AdoptionMark'
+import { chapterRef } from '@/lib/chapterRef'
 import type { EntryAdoption } from '@/lib/entryAdoption'
+import { useNovelStore } from '@/stores/novel.store'
 
 interface ForeshadowingEditorProps {
   foreshadowing: Foreshadowing
@@ -43,6 +45,9 @@ export function ForeshadowingEditor({
   onAdoptionFlipped,
   onProposalResolved,
 }: ForeshadowingEditorProps) {
+  // 提示行与下面那三格存的都是身份号（`chapter_no`）：念给作者听要换算成 order，
+  // 换算不到就念身份原样。清单从 store 现取，不为此新发一次请求。
+  const chapters = useNovelStore((s) => s.currentNovel?.chapters)
   const [editedForeshadowing, setEditedForeshadowing] = useState<Foreshadowing>(foreshadowing)
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [activeTab, setActiveTab] = useState<'info' | 'hints' | 'resolution'>('info')
@@ -239,13 +244,20 @@ export function ForeshadowingEditor({
 
             {/* 埋下章节 */}
             <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">埋下章节</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">
+                埋下章节（章节编号，不是第几章）
+              </label>
               <Input
                 type="number"
                 value={editedForeshadowing.planted_at}
                 onChange={(e) => handleFieldChange('planted_at', parseInt(e.target.value) || 1)}
                 onBlur={(e) => handleFieldBlur('planted_at', parseInt(e.target.value) || 1)}
+                placeholder="填那一章的编号"
               />
+              {/* 「章节号」三个字自解释不了：删过章的书里身份号与侧栏那个"第几章"不连续 */}
+              <p className="text-[11px] mt-1.5 text-ink-tertiary">
+                填的是那一章的编号（永不复用，删过章就有空洞），不是侧栏显示的第几章
+              </p>
             </div>
 
             {/* 埋下上下文 */}
@@ -320,7 +332,7 @@ export function ForeshadowingEditor({
                       <div className="flex items-start justify-between mb-2">
                         <div className="flex-1">
                           <div className="text-xs font-medium text-brand-500 mb-1">
-                            第{hint.chapter}章
+                            {chapterRef(hint.chapter, chapters)}
                           </div>
                           <div className="text-[13px] text-ink-primary">{hint.content}</div>
                         </div>
@@ -345,7 +357,7 @@ export function ForeshadowingEditor({
               <div className="space-y-2">
                 <Input
                   type="number"
-                  placeholder="章节"
+                  placeholder="章节编号（不是第几章）"
                   value={newHint.chapter}
                   onChange={(e) =>
                     setNewHint({ ...newHint, chapter: parseInt(e.target.value) || 1 })
@@ -375,7 +387,9 @@ export function ForeshadowingEditor({
           <div className="space-y-4">
             {/* 解决章节 */}
             <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">解决章节</label>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">
+                解决章节（章节编号，不是第几章）
+              </label>
               <Input
                 type="number"
                 value={editedForeshadowing.resolved_at || ''}
@@ -391,7 +405,7 @@ export function ForeshadowingEditor({
                     e.target.value ? parseInt(e.target.value) : undefined
                   )
                 }
-                placeholder="伏笔解决的章节"
+                placeholder="伏笔解决那一章的编号"
               />
             </div>
 

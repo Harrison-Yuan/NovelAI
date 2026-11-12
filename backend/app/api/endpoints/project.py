@@ -14,6 +14,7 @@ from app.services.project.project_manager import ProjectManager
 from app.services.project.project_context import project_context
 from app.core.clock import is_at_or_after
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import chapter_ref
 from app.services.chapter.chapter_store import VersionBackupFailed
 from app.services.summary.storage_config import StorageConfig
 from app.api.deps import get_db, get_current_user, get_optional_current_user
@@ -1344,7 +1345,7 @@ async def get_chapter_proposals(chapter_id: str):
             # 留着还占着读侧计数，作者对着一个反复点击、永远没反应的工具条只会以为界面坏了。
             # 回收是系统的活，不该做成按钮让作者去清理自己看不见的东西。
             logger.info(
-                f"🧹 第{chapter_no}章回收 {pruned} 处已退不回去的改动"
+                f"🧹 {chapter_ref(chapter_no)} 回收 {pruned} 处已退不回去的改动"
                 f"（{dropped} 份账随之清空）"
             )
         proposals = [
@@ -1536,7 +1537,7 @@ async def post_chapter_proposal_drop_hunk(request: ProposalDropHunkRequest):
 
         logger.info(
             f"👍 已收下 {len(proposal.hunks) - len(kept)} 处改动（正文一字未动）: "
-            f"第{chapter_no}章 {request.proposal_id}[{request.hunk_id}]，"
+            f"{chapter_ref(chapter_no)} {request.proposal_id}[{request.hunk_id}]，"
             f"该章还剩 {remaining} 份未处置"
         )
         return {"success": True, "remaining": remaining}
@@ -1597,7 +1598,7 @@ async def post_chapter_proposal_reject(request: ProposalRejectRequest):
             note_rejection(project_path, chapter_no, landing.applied)
 
         logger.info(
-            f"↩️ 整份改动已退回原文: 第{chapter_no}章 {request.proposal_id}"
+            f"↩️ 整份改动已退回原文: {chapter_ref(chapter_no)} {request.proposal_id}"
             f"（{landing.applied} 处已记为退回），该章还剩 {landing.remaining} 份未处置"
         )
         return {
@@ -1683,7 +1684,7 @@ async def post_chapter_proposals_reject_all(request: ChapterScopeRequest):
             message = f"已把 {reverted} 处改动退回原文（{cleared} 份账）。"
 
         logger.info(
-            f"↩️ 本章未处置改动已退回: 第{chapter_no}章"
+            f"↩️ 本章未处置改动已退回: {chapter_ref(chapter_no)}"
             f"（{cleared} 份 / {reverted} 处已退回原文，{blocked} 份退不回去）"
         )
         return {
@@ -2822,7 +2823,7 @@ async def normalize_punctuation():
 
     三件事必须说清楚，都不静默：
 
-    1. **有未处置改动的章跳过**，并把章号交回界面。任何改到"已高亮那一段字形"的整章变换，
+    1. **有未处置改动的章跳过**，并把**显示序号**（`order`，侧栏上那个数）交回界面。任何改到"已高亮那一段字形"的整章变换，
        都会让对应 hunk 被 `prune_unapplicable` 判成"退不回去"而回收（判据见
        `chapter_proposal.hunk_is_applicable`）—— 拿标点规范化冲掉作者还没看的真改动，
        是这本账最不能犯的错误。先清账，再统一。
@@ -2857,7 +2858,10 @@ async def normalize_punctuation():
         for chapter in chapters:
             try:
                 if pending_store.list_pending(chapter.chapter_no):
-                    blocked.append(chapter.chapter_no)
+                    # 这两串是**念给作者读**的（界面把它们拼成「第1、2章」），所以交 order。
+                    # `changed_chapters` 相反，它是拿来**寻址**的（比对当前打开的那一章），
+                    # 所以留身份号 —— 判据：test_chapter_numbering.py。
+                    blocked.append(chapter.order)
                     continue
 
                 text = chapter_utils.read_chapter(project_path, chapter.chapter_no)
@@ -2868,7 +2872,10 @@ async def normalize_punctuation():
                 body = body_of(text)
                 new_body, report = normalize_quotes(body)
                 uncertain += report.uncertain_count()
-                spots.extend(f"第{chapter.chapter_no}章 {s}" for s in report.spots[:8])
+                # 念给作者的位置用**顺序**（`chapter.order`，侧栏上显示的那个数），
+                # 不是 `chapter_no` —— 那本删过章的书里作者的第3章是 chapter_00014，
+                # 回执念"第14章"等于指一个不存在的章号（判据：test_chapter_numbering.py）。
+                spots.extend(f"第{chapter.order}章 {s}" for s in report.spots[:8])
                 if new_body == body:
                     skipped += 1
                     continue
@@ -2883,7 +2890,7 @@ async def normalize_punctuation():
 
             except Exception as e:
                 logger.warning(f"  ⚠️  标点规范化失败: {chapter.chapter_id}: {e}")
-                errors.append(chapter.chapter_no)
+                errors.append(chapter.order)
 
         logger.info(
             f"✅ 标点规范化完成: 总计{len(chapters)}章, 改写{fixed}章, "

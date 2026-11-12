@@ -344,6 +344,19 @@ def character_state_section(state: dict) -> str:
         picked = picked[:CHARACTER_STATE_MAX]
 
         lines = ["## 角色当前状态"]
+        # 账本里的 `last_seen_chapter` 是**身份号**（L1 的 unit_id 投影出来的，永不复用），
+        # 而这一句是念给模型听的"第几章"。删过章的书里两套号必然错开（实测《第九条》：
+        # 身份号 12/13/14 = 作者嘴里的第 1/2/3 章），以前这里直接 `〔第{chapter}章〕`，
+        # 于是模型每轮都读到"〔第14章〕"这种这本里不存在的章号，并照着它说话与定位。
+        # 换算一次拿整本的表（`ordinal_map`），别按角色一条条去 `by_no`（那是一条八次扫书）。
+        from app.services.chapter.chapter_identity import format_id, to_chapter_no
+        from app.services.chapter.chapter_index import ChapterIndex
+
+        try:
+            ordinals = ChapterIndex(project_path).ordinal_map()
+        except Exception as e:  # 索引读不出来就不念序数：一句笨话比一个错号便宜
+            logger.debug(f"角色状态：章节顺序表读不出来，改念身份号: {e}")
+            ordinals = {}
         for c in picked:
             name = str(c.get("name") or "").strip()
             if not name:
@@ -353,7 +366,13 @@ def character_state_section(state: dict) -> str:
             shown = name + (f"（别名：{'、'.join(aliases)}）" if aliases else "")
             tail = f"：{status}" if status else ""
             chapter = c.get("last_seen_chapter")
-            where = f"〔第{chapter}章〕" if chapter else ""
+            where = ""
+            # 归一走身份层那个口（`to_chapter_no`）：账本这一格历史上流通过裸整数与
+            # `chapter_00014` 两种形态，`int()` 只接得住前一种，而这一句每轮都喂给模型
+            no = to_chapter_no(chapter)
+            if no is not None:
+                order = ordinals.get(no)
+                where = f"〔第{order}章〕" if order else f"〔{format_id(no)}〕"
             lines.append(f"- {shown}{tail}{where}")
         if len(lines) == 1:
             return ""

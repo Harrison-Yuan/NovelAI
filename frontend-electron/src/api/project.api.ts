@@ -330,13 +330,18 @@ export interface AssetDiffResult {
  * 这里的数**互不重叠**也别去相加求"总共几章"：`total` 是书里一共几章，而一章只落在
  * 一种下落里（改写 / 一字未动 / 有账跳过 / 失败），跳过与失败都不是"没做完"。
  *
- * 三个数组都是"接下来该做什么"的清单，不是统计装饰：
- * - `changed_chapters` 被改写过的那些章的**章号**（`chapter_no`，不是显示序号 `order`）
- *   —— 屏幕上正开着的那一章在不在里面，决定要不要从磁盘重读；
+ * 三个数组都是"接下来该做什么"的清单，不是统计装饰，而且它们是**两套不同的数**：
+ * - `changed_chapters` 被改写过的那些章的**身份号**（`chapter_no`，不是显示序号）——
+ *   它是拿来**寻址**的（比对当前打开的那一章，决定要不要从磁盘重读），所以不念给作者听；
  * - `uncertain_spots` 判不准、一个字没动的位置（后端原句，形如
- *   `第12章 ¶3（引号 3 个，不成对）`）—— 界面必须把它念出来，不许只报"成功"；
- * - `blocked_by_pending` 因为有未处置改动而整章跳过的章号 —— 那些章**盘上一个字节都没动**，
- *   作者清完账要能再来一次。
+ *   `第12章 ¶3（引号 3 个，不成对）`，那个"第12章"是**显示序号**）—— 界面必须把它念出来，
+ *   不许只报"成功"；
+ * - `blocked_by_pending` 因为有未处置改动而整章跳过的**显示序号**（`order`，侧栏上那个数）——
+ *   那些章**盘上一个字节都没动**，作者清完账要能再来一次，所以这一串是念给人读的。
+ *
+ * ⚠️ `blocked_by_pending` / `errors` 交 order 而不是 chapter_no：删过章的书里两套号必然错开
+ * （实测《第九条》身份号 12/13/14 = 作者的第 1/2/3 章），拿身份号拼「第N章」等于指一个
+ * 这本里不存在的章号。判据：`src/lib/chapterRef.test.ts` 与 `tests/test_chapter_numbering.py`。
  */
 export interface PunctuationReceipt {
     success: boolean
@@ -346,14 +351,16 @@ export interface PunctuationReceipt {
     fixed: number
     /** 一字未动的章数（本来就统一） */
     skipped: number
+    /** 被改写过的章**身份号**（chapter_no）：只用来寻址，不进任何句子 */
     changed_chapters: number[]
     /** 转掉的引号对数 */
     converted_pairs: number
     /** 判不准、没动的处数 */
     uncertain: number
     uncertain_spots: string[]
+    /** 有账整章跳过的章位（显示序号 order）：念给作者读的那一串 */
     blocked_by_pending: number[]
-    /** 处理失败的章号 */
+    /** 处理失败的章位（显示序号 order） */
     errors: number[]
 }
 

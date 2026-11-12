@@ -27,6 +27,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from app.services.chapter.chapter_identity import chapter_ref
+
 #: 四种下落。**互斥且穷尽**——一格只落一个态。
 STATE_ABSENT = "absent"          # 盘上没这份文件（真的没有）
 STATE_UNREADABLE = "unreadable"  # 文件在，模型读不懂（≠ 没有；v5.7 的那个事实）
@@ -407,11 +409,21 @@ def _level_text(lv: Any) -> str:
 
 
 def _timeline_text(t: Any) -> str:
-    chapter = _text(getattr(t, "chapter", ""))
+    """资产时间线里那一格念成人话：`chapter` 存的是**身份号**，按身份原样念。
+
+    为什么这里不换算成"第N章"：这一格是作者/模型写进资产的字段的投影，`read_foundations`
+    是只读的，为一句措辞去扫一遍全书顺序表不值；而删过章的书里身份号与顺序必然错开
+    （实测《第九条》：身份号 12/13/14 = 作者的第 1/2/3 章），把身份号套进"第…章"这个句式
+    就是在报一个这本里不存在的章号。
+    判据：`tests/test_chapter_numbering.py`（「第N章」只许念 order）。
+    """
     event = _text(getattr(t, "event", ""))
-    if chapter and event:
-        return f"第{chapter}章{event}"
-    return event or chapter
+    # 空读数就是"没有落在任何一章上"：那种时候只念事件，不许拿"（未知章节）"去填空
+    raw = _text(getattr(t, "chapter", ""))
+    ref = chapter_ref(raw) if raw else ""
+    if ref and event:
+        return f"{ref} {event}"
+    return event or ref
 
 
 #: 列表型格子的元素怎么念（只在这些列被 `extras` 点名时才有意义）。

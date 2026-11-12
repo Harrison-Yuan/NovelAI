@@ -20,7 +20,7 @@ from app.api.deps import get_current_user, TokenUser
 from app.core.entitlements import require_feature
 from app.core.logging_config import get_logger
 from app.novel_services import chapter_utils
-from app.services.chapter.chapter_identity import format_id, parse_id
+from app.services.chapter.chapter_identity import chapter_ref, format_id, parse_id
 from app.services.graph.projection import (
     Projection,
     RelationshipEdge,
@@ -164,7 +164,9 @@ class _Assembler:
     def chapter_label(self, chapter_no: int) -> str:
         if chapter_no not in self._labels:
             entry = chapter_utils.get_chapter(self.project_path, chapter_no)
-            self._labels[chapter_no] = entry.display_label if entry else f"第{chapter_no}章"
+            # 兜底念身份原样：`chapter_no` 是身份号不是位置，删过章的书里直接套
+            # 「第…章」会报出一个这本里不存在的章号（判据：`tests/test_chapter_numbering.py`）。
+            self._labels[chapter_no] = entry.display_label if entry else chapter_ref(chapter_no)
         return self._labels[chapter_no]
 
     def entity_node(self, name: str) -> Dict[str, Any]:

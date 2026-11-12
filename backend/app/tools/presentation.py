@@ -20,6 +20,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from app.services.chapter.chapter_identity import format_id
+
 # 动作意图（借 harness ToolCallKind 的分法，收敛成本项目用得上的 7 档）
 KIND_READ = "read"        # 读作品内的东西
 KIND_SEARCH = "search"    # 在全书找东西
@@ -67,8 +69,20 @@ def _subject(args: Dict[str, Any]) -> Tuple[str, Tuple[str, ...]]:
     """把一次调用指向的**作品对象**说成中文短语，并给出可跳转的位置。
 
     依次认 `file_path` / `chapter_id` / `chapter_no` / `path`。
-    返回的短语要么是"第5章《雨夜》"，要么退回文件名 —— 后者说明文件名不合规范，
-    宁缺不造：猜错章号比显示文件名糟糕得多。
+    返回的短语要么是"《雨夜》（chapter_00005）"，要么退回文件名。
+
+    ⚠️ 这里**不念"第N章"**，一条坐标系的规矩（判据：`tests/test_chapter_numbering.py`）：
+    文件名里那五位数字是**身份号**（`chapters.json` 单调发放、永不复用），而"第N章"在作者
+    那里是**顺序**（侧栏与页签显示的那个数）。删过章的两套号必然错开 —— 实测《第九条》
+    身份号 12/13/14 对应作者的第 1/2/3 章，作者让 agent 改第3章、agent 找对了章，
+    面板却因为这一句报成"读了 第13章《四人份》"。
+    曾经这里就是拿 `chapter_from_path` 抠出的数字直接拼"第{}章"，读起来完全正常、
+    没有任何一处会报错，代价由作者付（他照着一个不存在的章号去找稿子）。
+
+    为什么不在这里换算成真序数：呈现层是纯函数，换算要读章节索引 —— 那会让每一次
+    fold 增量都带上磁盘 I/O（`chapter_from_path` 的 docstring 早写过这条理由）。
+    真序数在侧栏、页签、改动卡上都有（那些拿的是 `order`），这一格给**身份号 + 标题**
+    已经足够认出是哪一章，而且不会说谎。
     """
     locs: Tuple[str, ...] = ()
 
@@ -83,17 +97,17 @@ def _subject(args: Dict[str, Any]) -> Tuple[str, Tuple[str, ...]]:
         parsed = chapter_from_path(raw)
         if parsed:
             no, title = parsed
-            return f"第{no}章《{title}》", (str(raw),)
+            return f"《{title}》（{format_id(no)}）", (str(raw),)
         if key == "chapter_id":
-            return f"章节 {raw}", (str(raw),)
+            return str(raw), (str(raw),)
         return f"`{raw}`", (str(raw),)
     return "（未指明对象）", locs
 
 
 def _subject_from_chapter_no(no: Any) -> Optional[str]:
-    """只有章号没有标题时的说法：宁可写"第5章"也不编标题。"""
+    """只有身份号时念身份号本身 —— 没有标题就不编标题，更没有真序数就不编序数。"""
     if isinstance(no, int):
-        return f"第{no}章"
+        return format_id(no)
     return None
 
 

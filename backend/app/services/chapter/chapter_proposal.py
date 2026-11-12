@@ -94,7 +94,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.core.logging_config import get_logger
-from app.services.chapter.chapter_identity import format_id, parse_id
+from app.services.chapter.chapter_identity import chapter_ref, format_id, parse_id
 from app.services.chapter.chapter_text import body_of, collapse_ws, split_paragraphs
 from app.tools.diff import compute_unified_diff, diff_stats
 
@@ -923,7 +923,7 @@ def note_rejection(project_path: Path, chapter_no: int, count: int) -> None:
         relpath = (
             str(entry.path.relative_to(project_path))
             if entry
-            else f"第{chapter_no}章（文件已不在盘上）"
+            else f"{chapter_ref(chapter_no)}（文件已不在盘上）"
         )
         # `op="rejected"` 是既有的事件键名（前端与投影按它分拣），本轮不改名：
         # 它现在说的是"作者退回了这些处"，与 `rej_` 前缀同属一笔命名债务。
@@ -934,7 +934,7 @@ def note_rejection(project_path: Path, chapter_no: int, count: int) -> None:
             summary=f"作者已退回 {count} 处改动（正文已换回原文）。不要再把它们改回去。",
         )
     except Exception as e:  # noqa: BLE001
-        logger.warning(f"⚠️ 拒绝回告投递失败（不影响本次拒绝）: 第{chapter_no}章 ({e})")
+        logger.warning(f"⚠️ 拒绝回告投递失败（不影响本次拒绝）: {chapter_ref(chapter_no)} ({e})")
 
 
 def pending_review_summary(

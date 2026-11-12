@@ -59,7 +59,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.logging_config import get_logger
 from app.core.model_config import MissingModelKey
-from app.services.chapter.chapter_identity import parse_id
+from app.services.chapter.chapter_identity import to_chapter_no as _to_chapter_no
 
 logger = get_logger(__name__)
 
@@ -88,25 +88,14 @@ _TYPE_TO_ENTITY_KEY = {
 # ═══════════════════════════════════════════════════════════
 
 def to_chapter_no(value: Any) -> Optional[int]:
-    """把章节引用归一成不可变编号；归一不出来就返回 None，绝不编一个"""
-    from app.services.chapter.chapter_identity import (
-        chapter_no_from_file_name,
-    )
+    """把章节引用归一成不可变编号 —— 判据本体在身份层，这里只是**同一个函数**的名字。
 
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value if value >= 1 else None
-    if not isinstance(value, str):
-        return None
-
-    text = value.strip()
-    if not text:
-        return None
-    chapter_no = parse_id(text)
-    if chapter_no is not None:
-        return chapter_no
-    return chapter_no_from_file_name(Path(text).name)
+    `chapter_identity.to_chapter_no` 才是定义处："章节引用长什么样"只有身份层有资格回答。
+    账本这一格历史上自己写过一份归一（int / `chapter_00035` / 带 slug 的文件名各判一遍），
+    两处各写一份的迟早表现是一边认文件名、另一边不认 —— 所以搬下去之后**不留第二份实现**，
+    只把这个名字转出去给已有调用方（本模块、`reverse_import_tool`、投影与测试）用。
+    """
+    return _to_chapter_no(value)
 
 
 def _norm(name: str) -> str:

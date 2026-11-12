@@ -155,11 +155,12 @@ def test_adding_the_branch_did_not_reshuffle_the_main_prompt():
     rules = default_text.split("[核心准则]")[1].split("[思考]")[0].strip()
     assert rules.startswith("- 确认即执行"), "作者第一条准则被分支挤走了位置"
     assert "\n\n" not in rules, "条件块在主支的准则之间留下了空行 —— 前缀已经不是原来那份"
-    assert rules.count("\n- ") == 7, (
-        "准则应是 4 条作者 + 4 条共用，共 8 条"
+    assert rules.count("\n- ") == 8, (
+        "准则应是 4 条作者 + 5 条共用，共 9 条"
         "（第 4 条共用的是 v1.29 加的「标点形状不归 agent 处理」——"
         "它住在 {% endif %} 之后，主与子拿到的都是同一条，这正是想要的："
-        "闸门对两支一视同仁，准则也就不该分两支说）"
+        "闸门对两支一视同仁，准则也就不该分两支说；"
+        "第 5 条是 v1.30 加的「章号有两套坐标系」，同一个理由：念法对两支是一样管的）"
     )
 
 

@@ -8,7 +8,10 @@
 
 import re
 from typing import Optional, Dict, Any
-from app.tools.base import Tool, ToolParameter, ToolResult, ToolCategory, ParameterType, ErrorCode
+from app.tools.base import (
+    Tool, ToolParameter, ToolResult, ToolCategory, ParameterType, ErrorCode,
+    CHAPTER_ID_PARAM_DESC, CHAPTER_NO_PARAM_DESC,
+)
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -336,12 +339,10 @@ deslop_chapter_tool = Tool(
     category=ToolCategory.INSPECT,
     parameters=[
         ToolParameter(name="chapter_id", type=ParameterType.STRING,
-                      description="规范章节标识（形如 chapter_00055，5 位零填充）。"
-                                  "从 index_status / 章节列表 / 其它工具返回里取，不要自己拼。",
+                      description=CHAPTER_ID_PARAM_DESC,
                       required=False),
         ToolParameter(name="chapter_no", type=ParameterType.INTEGER,
-                      description="章节编号（正整数，与 chapter_id 同一个身份的另一种写法），"
-                                  "与 chapter_id 二选一",
+                      description=CHAPTER_NO_PARAM_DESC,
                       required=False),
         ToolParameter(name="text", type=ParameterType.STRING,
                       description="直接传入待检测文本（提供时跳过文件读取）", required=False),

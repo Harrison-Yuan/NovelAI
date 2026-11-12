@@ -133,15 +133,17 @@ describe('三种读数各说一句不同的话', () => {
     assert.ok(!text.includes(spots[5]), '七条全念完 = 一行读不完的那一种')
   })
 
-  test('有账跳过的章：念章号、说清是"没处置的改动"、给下一步', () => {
+  test('有账跳过的章：念第几章、说清是"没处置的改动"、给下一步', () => {
+    // `blocked_by_pending` 装的是**显示序号** order（后端 `project.py` 交的就是它），
+    // 不是身份号 chapter_no —— 那一串只出现在 `changed_chapters`，且不进任何句子。
     const text = punctuationNotice(receipt({ converted_pairs: 12, blocked_by_pending: [12, 14] }))
-    assert.match(text, /第12、14章/, '章号没念出来，作者不知道该去清哪几章的账')
+    assert.match(text, /第12、14章/, '章位没念出来，作者不知道该去清哪几章的账')
     assert.match(text, /没处置/)
     assert.match(text, /跳过/)
     assert.match(text, /清账/)
   })
 
-  test('章号很长不铺满一句：给前几个与总数', () => {
+  test('章位很长不铺满一句：给前几个与总数', () => {
     const nos = Array.from({ length: 9 }, (_, i) => i + 1)
     const text = punctuationNotice(receipt({ blocked_by_pending: nos }))
     assert.match(text, /9 章因为你还有没处置的 AI 改动/)

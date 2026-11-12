@@ -104,6 +104,54 @@ def starts_with_chapter_marker(title: str) -> bool:
     return bool(_CHAPTER_PREFIX_RE.match((title or "").strip()))
 
 
+def to_chapter_no(value: object) -> Optional[int]:
+    """把任何形态的章节引用归一成**身份号**；归一不出来返回 None，绝不编一个。
+
+    历史上流通过的形态就是这四种：裸 int、`chapter_00035`、`chapters/chapter_00035.md`、
+    带标题 slug 的真文件名。判据住在这里（不在 `story_state`）的理由：它只用到本模块的
+    两个原语（`parse_id`、`chapter_no_from_file_name`），而"章节引用长什么样"这件事
+    本来就只有身份层有资格回答 —— 住在账本模块里时，任何想归一的人都得绕过账本来拿它。
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= MIN_CHAPTER_NO else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    chapter_no = parse_id(text)
+    if chapter_no is not None:
+        return chapter_no
+    return chapter_no_from_file_name(Path(text).name)
+
+
+def chapter_ref(value: object) -> str:
+    """把一个章节引用念成**身份原样**：`chapter_00013`。念不出来就交回它自己，绝不编号。
+
+    为什么需要"念法"这一个口，而不是各处直接写 `f"第{chapter_no}章"`：
+
+    这一层有两套号。`chapter_no`（以及它的字符串形态 `chapter_00013`）是**身份号**，
+    由 `chapters.json` 单调发放、**永不复用**，所以删过章的书里编号有空洞；而"第N章"
+    在作者那里是**顺序**（`order`，顺序表里的位置），也就是侧栏与页签上显示的那个数。
+    两者只在"从没删过章的书"里数值相等 —— 实测《第九条》`chapter_nos: [12, 13, 14]`，
+    作者嘴里的"第3章"是 `chapter_00014`。拿身份号套"第…章"这个句式，报出来的是一个
+    **这本里不存在的章号**，而它读起来完全正常、没有任何一处会报错，代价由付钱的人拿：
+    作者照着一个不存在的号去找稿子，模型照着它继续说话与定位。
+    规矩本身由 `tests/test_chapter_numbering.py` 钉住：「第N章」这个句式只许配 `order`；
+    手上只有身份号的地方（纯格式化层、拿不到章节索引）一律走这里念成身份原样。
+
+    `story_state.chapter_label` 是它的兄弟：那一支**有**索引，所以能念真序数与标题。
+    """
+    chapter_no = to_chapter_no(value)
+    if chapter_no is not None:
+        return format_id(chapter_no)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return "（未知章节）"
+
+
 def slugify_title(title: str) -> str:
     """标题 -> 文件名里那段可读 slug（纯函数，同一输入永远得到同一输出）。
 

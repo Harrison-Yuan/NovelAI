@@ -140,7 +140,7 @@ def scan_chapter_candidates(content: str) -> List[Dict[str, Any]]:
         if max_gap > avg_gap * 20:
             max_idx = gaps.index(max_gap)
             logger.warning(
-                f"🚨 章节间隔异常: 第{max_idx+1}章和第{max_idx+2}章之间 "
+                f"🚨 章节间隔异常: 第{max_idx+1}个候选与第{max_idx+2}个候选之间 "
                 f"间隔 {max_gap} 字（平均 {avg_gap:.0f} 字），"
                 f"可能在以下位置{deduped[max_idx]['position']}附近遗漏了大段章节"
             )

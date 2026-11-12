@@ -346,7 +346,10 @@ def _analyze_entity_frequency(chapters: List[Dict]) -> str:
     从 entities 数据聚合：哪些角色出现最多、最近出场在哪章。
     """
     from collections import defaultdict
-    char_stats = defaultdict(lambda: {"count": 0, "last_chapter": 0, "types": set()})
+    # 键名写清楚是**章位**（order）不是身份号：整张表里流过的只有 `ch["order"]`，
+    # 而"最近出场"是要念给模型听的第几章 —— 叫 `last_chapter` 会让下一个读代码的人
+    # 以为它和账本/LN 里那个 `last_chapter`（身份号）是同一个东西。
+    char_stats = defaultdict(lambda: {"count": 0, "last_order": 0, "types": set()})
     
     for ch in chapters:
         order = ch["order"]
@@ -355,7 +358,7 @@ def _analyze_entity_frequency(chapters: List[Dict]) -> str:
             if not name:
                 continue
             char_stats[name]["count"] += 1
-            char_stats[name]["last_chapter"] = max(char_stats[name]["last_chapter"], order)
+            char_stats[name]["last_order"] = max(char_stats[name]["last_order"], order)
             typ = ent.get("type", "")
             if typ:
                 char_stats[name]["types"].add(typ)
@@ -370,7 +373,7 @@ def _analyze_entity_frequency(chapters: List[Dict]) -> str:
     sorted_chars = sorted(char_stats.items(), key=lambda x: -x[1]["count"])
     for name, data in sorted_chars[:20]:
         types = ", ".join(data["types"])[:20] or "—"
-        lines.append(f"| {name} | {types} | {data['count']} | 第{data['last_chapter']}章 |")
+        lines.append(f"| {name} | {types} | {data['count']} | 第{data['last_order']}章 |")
     
     return "\n".join(lines)
 
@@ -420,8 +423,8 @@ async def analyze_structure(
         if chapter_range:
             range_label = f"第 {chapter_range} 章分析"
         else:
-            first, last = chapters[0]["order"], chapters[-1]["order"]
-            range_label = f"第 {first}-{last} 章分析"
+            first_order, last_order = chapters[0]["order"], chapters[-1]["order"]
+            range_label = f"第 {first_order}-{last_order} 章分析"
         
         # 2. 节奏分析
         rhythm = _analyze_rhythm(chapters)

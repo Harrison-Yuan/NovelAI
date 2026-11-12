@@ -86,9 +86,15 @@ def test_tools_pair_by_call_id_not_by_position():
 
 
 def test_headline_is_work_language_not_tool_language():
-    """作者读到的是「读了 第5章《雨夜》」，不是 `read_file chapter_00005_雨夜.md`。"""
+    """作者读到的是「读了 《雨夜》（chapter_00005）」，不是 `read_file chapter_00005_雨夜.md`。
+
+    括号里念的是**身份原样**而不是「第5章」：呈现层是纯函数（fold 每帧都调它，不许带磁盘 I/O），
+    拿不到顺序表就换算不出章位，而 `chapter_00005` 套进「第…章」在删过章的书上会念出一个
+    这本里不存在的章号（v1.30 的规矩与判据见 `chapter_identity.chapter_ref` 与
+    `tests/test_chapter_numbering.py`）。序数由侧栏/页签/改动卡那些本来就拿着 `order` 的面提供。
+    """
     tools = {n.call_id: n for n in _tools(fold(_tool_events()).turns[0])}
-    assert tools["c1"].headline == "读了 第5章《雨夜》"
+    assert tools["c1"].headline == "读了 《雨夜》（chapter_00005）"
     assert tools["c1"].kind == "read"
     assert tools["c1"].locations == ("chapters/chapter_00005_雨夜.md",)
     assert "星纹" in tools["c2"].headline
@@ -517,7 +523,7 @@ def test_fold_survives_a_real_event_log(tmp_path=None):
     assert len(tools) == 1
     assert tools[0].state == "ok"
     assert tools[0].turn == 1 and tools[0].step == 1
-    assert tools[0].headline == "读了 第5章《雨夜》"
+    assert tools[0].headline == "读了 《雨夜》（chapter_00005）"
     assert any(isinstance(n, NoticeNode) for n in t.nodes)
     assert t.answer == "第5章已续写"
     assert t.user_text == "续写第5章，节奏快一点"

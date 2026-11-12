@@ -17,8 +17,15 @@
  *   只报"成功"等于把一个没做完的动作说成做完了。
  * · **有账的章整章跳过**：任何改到"已高亮那一段字形"的整章变换，都会让对应那处改动
  *   被判成"退不回去"而回收 —— 拿标点规范化冲掉作者还没看的真改动，是这本账最不能
- *   犯的错误。所以那些章一个字节都没动，界面必须给出**章号**并说清为什么，
+ *   犯的错误。所以那些章一个字节都没动，界面必须给出**第几章**并说清为什么，
  *   否则作者会以为全书都已经统一了。
+ *
+ * ⚠️ 两套章号（判据 `src/lib/chapterRef.test.ts` 与后端 `tests/test_chapter_numbering.py`）：
+ * 这一层同时拿到两种数，**别把它们混成一种**：
+ * `blocked_by_pending` / `errors` 是念给作者读的那一串，后端交的是**显示序号** `order`
+ * （侧栏上那个数），所以它们可以直接进「第N章」这个句式；
+ * `changed_chapters` 是拿来**寻址**的（比对当前打开的那一章），后端交的是**身份号**
+ * `chapter_no`，它一个字的句子都不进 —— 拿身份号拼"第N章"会念出一个这本里不存在的章号。
  */
 
 import type { PunctuationReceipt } from '@/api/project.api'
@@ -36,14 +43,20 @@ export const PUNCTUATE_COMMAND_LABEL = '统一标点（整本书）'
 /** 判不准的位置最多念几处：toast 是横幅不是报告，念不完的那部分给出总数即可。 */
 const MAX_SPOTS_IN_NOTICE = 3
 
-/** 章号最多念几个，超出只说"N 章"（几十个章号念完，作者一行都读不完）。 */
-const MAX_CHAPTER_NOS_IN_NOTICE = 6
+/** 序号最多念几个，超出只说"N 章"（几十个念完，作者一行都读不完）。 */
+const MAX_ORDINALS_IN_NOTICE = 6
 
-/** 章号列表 → `第12、14章`；太长则 `第12、14、17、18、20、21等 9 章`。 */
-function chapterNoList(nos: number[]): string {
-  const shown = nos.slice(0, MAX_CHAPTER_NOS_IN_NOTICE)
-  if (nos.length > shown.length) return `第${shown.join('、')}等 ${nos.length} 章`
-  return `第${shown.join('、')}章`
+/**
+ * 显示序号列表 → `第1、3章`；太长则 `第1、3、5、6、8、9等 9 章`。
+ *
+ * 入参必须是 `order`（后端那两个列表交的就是它），**不是身份号 `chapter_no`** ——
+ * 「第N章」这个句式只许配 order。
+ */
+function chapterOrderList(orders: number[]): string {
+  const head = orders.slice(0, MAX_ORDINALS_IN_NOTICE)
+  const ordinals = head.join('、')
+  if (orders.length > head.length) return `第${ordinals}等 ${orders.length} 章`
+  return `第${ordinals}章`
 }
 
 function nonEmptySpots(spots: string[]): string[] {
@@ -94,7 +107,7 @@ export function punctuationNotice(receipt: PunctuationReceipt): string {
   if (receipt.blocked_by_pending.length > 0) {
     const n = receipt.blocked_by_pending.length
     parts.push(
-      `${n} 章因为你还有没处置的 AI 改动，跳过了（${chapterNoList(
+      `${n} 章因为你还有没处置的 AI 改动，跳过了（${chapterOrderList(
         receipt.blocked_by_pending
       )}），先清账再来一次`
     )
@@ -102,7 +115,7 @@ export function punctuationNotice(receipt: PunctuationReceipt): string {
 
   if (receipt.errors.length > 0) {
     const n = receipt.errors.length
-    parts.push(`${n} 章没处理成（${chapterNoList(receipt.errors)}）`)
+    parts.push(`${n} 章没处理成（${chapterOrderList(receipt.errors)}）`)
   }
 
   return parts.join('；')

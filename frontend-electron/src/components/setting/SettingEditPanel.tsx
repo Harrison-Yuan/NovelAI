@@ -12,13 +12,16 @@ import {
   AdoptionStateLine,
   ProposalDecision,
 } from '@/components/bible/AdoptionMark'
+import { formatChapters } from '@/lib/chapterRef'
 import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption'
+import { useNovelStore } from '@/stores/novel.store'
 
 export interface Setting {
   id: string
   name: string
   categoryId: string
   content?: string
+  // 出处那一串**身份号**（`chapter_no`）：念给作者看一律走 `lib/chapterRef.formatChapters`
   source_chapters?: number[]
   importance?: number
   // 采纳态。⚠️ 这个 `Setting` 与 `SettingPanel.tsx` 里那个同名接口是**两处各写一遍的同一形状**
@@ -51,6 +54,8 @@ export function SettingEditPanel({
 }: SettingEditPanelProps) {
   const [editedSetting, setEditedSetting] = useState<Setting>(setting)
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  // 出处那串身份号要换算成作者看到的"第几章"：清单从 store 现取，不为此新发一次请求
+  const chapters = useNovelStore((s) => s.currentNovel?.chapters)
 
   // 当传入的 setting 变化时更新本地状态
   useEffect(() => {
@@ -79,17 +84,6 @@ export function SettingEditPanel({
       Object.values(debounceTimers.current).forEach((timer) => clearTimeout(timer))
     }
   }, [])
-
-  // 格式化章节列表
-  const formatChapters = (chapters: number[] | undefined) => {
-    if (!chapters || chapters.length === 0) return '暂无'
-    // 只显示前10个，如果超过10个显示"等x章"
-    const display = chapters.slice(0, 10).join(', ')
-    if (chapters.length > 10) {
-      return `${display} 等${chapters.length}章`
-    }
-    return display
-  }
 
   return (
     <div className="flex-1 min-w-0 bg-paper-card flex flex-col h-full">
@@ -163,7 +157,7 @@ export function SettingEditPanel({
               出现章节
             </label>
             <div className="text-xs text-ink-secondary bg-surface-2 rounded-md p-2">
-              第 {formatChapters(editedSetting.source_chapters)} 章
+              {formatChapters(editedSetting.source_chapters, chapters)}
             </div>
           </div>
 

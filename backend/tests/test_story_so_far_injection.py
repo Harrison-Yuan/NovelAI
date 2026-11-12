@@ -235,10 +235,16 @@ def test_fallback_orders_by_recency_and_caps_at_eight(monkeypatch, tmp_path):
     monkeypatch.setattr(story_state, "get_state", lambda p: _ledger(*rows))
 
     text = character_state_section({})
-    lines = [l for l in text.split("\n") if "〔第" in l]
+    # 数的是"带章号的那几行"，不是"念成章位的行数"：夹具只落了 1–3 章，
+    # 兜底取到的 8 行里只有 `角色03` 换算得到章位，其余 7 行的章早就不在这本里了 ——
+    # 按 v1.30 的规矩它们念身份原样（下面两条就是钉这个分界的）。
+    lines = [l for l in text.split("\n") if "〔" in l]
     assert len(lines) == 8, "上限 8，多一个都不许占预算"
     assert lines[0].startswith("- 角色10"), "兜底必须最近出场的排最前"
     assert "角色01" not in text and "角色02" not in text
+    assert "〔第3章〕" in text, "换算得到章位的那一行该念「第3章」"
+    assert "〔chapter_00010〕" in text, "换算不到的那一行念身份原样，绝不造序数"
+    assert "〔第10章〕" not in text, "这本里没有第10章，念出来就是一个不存在的章号"
 
 
 # ==================== D：六段同轮注入 ====================

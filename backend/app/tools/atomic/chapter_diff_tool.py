@@ -5,6 +5,7 @@ Agent 对话内查看某版本相对上一版本的变化（unified diff）。
 统一走 ChapterVersionManager.read_diff（两版快照现算，差异不落盘）。
 """
 from app.tools.base import (
+    CHAPTER_ID_PARAM_DESC,
     Tool, ToolParameter, ToolResult, ParameterType,
     ToolCategory, RiskLevel, ok, fail, ErrorCode,
 )
@@ -88,7 +89,7 @@ read_chapter_version_diff_tool = Tool(
     parameters=[
         ToolParameter(
             name="chapter_id", type=ParameterType.STRING,
-            description="章节 ID（如 chapter_00202）", required=True,
+            description=CHAPTER_ID_PARAM_DESC, required=True,
         ),
         ToolParameter(
             name="version", type=ParameterType.INTEGER,

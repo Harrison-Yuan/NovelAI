@@ -33,15 +33,23 @@ def test_presentation_table_has_no_orphan():
 
 
 def test_chapter_paths_read_as_work_language():
-    """工具语言 → 作品语言：文件名里的章号与标题要变成"第5章《雨夜》"。"""
+    """工具语言 → 作品语言：念**标题 + 身份号**，不念"第N章"。
+
+    ⚠️ 这条断言以前钉的是「第5章《雨夜》」，而那个 5 是从文件名抠出来的**身份号**。
+    `chapter_no` 与作者眼里的"第几章"（`order`）是两套号：编号单调发放、永不复用，
+    删过章就一定错开（实测《第九条》：身份号 12/13/14 就是作者的第 1/2/3 章）。
+    作者让 agent 改第3章、agent 找对了章，面板却报"读了 第13章《四人份》"。
+    这里不换算真序数（呈现层是纯函数，换算要读索引），所以只许说不会说谎的那两件。
+    """
     p = present("read_file", {"file_path": "chapters/chapter_00005_雨夜.md"}, None)
     assert p.kind == KIND_READ
-    assert p.headline == "读了 第5章《雨夜》"
+    assert p.headline == "读了 《雨夜》（chapter_00005）"
     assert p.locations == ("chapters/chapter_00005_雨夜.md",)
 
     e = present("edit_file", {"file_path": "chapters/chapter_00012_归途.md"}, None)
     assert e.kind == KIND_EDIT
-    assert e.headline == "改了 第12章《归途》"
+    assert e.headline == "改了 《归途》（chapter_00012）"
+    assert "第12章" not in e.headline, "身份号不许穿序数的衣服"
 
 
 def test_non_chapter_path_falls_back_loudly_not_wrongly():
@@ -52,9 +60,14 @@ def test_non_chapter_path_falls_back_loudly_not_wrongly():
 
 
 def test_chapter_no_without_title_does_not_invent_a_title():
+    """只有身份号时念身份号本身。
+
+    这条以前断的是「自检了 第7章 的水位」—— 一个可能是假的序数，读起来却完全正常。
+    """
     p = present("deslop_chapter", {"chapter_no": 7}, None)
-    assert p.headline == "自检了 第7章 的水位"
+    assert p.headline == "自检了 chapter_00007 的水位"
     assert "《" not in p.headline
+    assert "第" not in p.headline
 
 
 def test_goal_tools_are_plan_kind():

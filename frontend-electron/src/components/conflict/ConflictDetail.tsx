@@ -15,7 +15,9 @@ import {
   AdoptionStateLine,
   ProposalDecision,
 } from '@/components/bible/AdoptionMark'
+import { chapterRef } from '@/lib/chapterRef'
 import type { EntryAdoption } from '@/lib/entryAdoption'
+import { useNovelStore } from '@/stores/novel.store'
 import type { Conflict } from '@/types/conflict.types'
 
 interface ConflictDetailProps {
@@ -41,6 +43,10 @@ export function ConflictDetail({
   onAdoptionFlipped,
   onProposalResolved,
 }: ConflictDetailProps) {
+  // 时间线里的 `chapter` 是身份号（`chapter_no`），换算成作者看到的"第几章"要靠章节清单；
+  // 清单从 store 现取，这里不为此新发一次请求。
+  const chapters = useNovelStore((s) => s.currentNovel?.chapters)
+
   const getTypeLabel = (type: string) => {
     const labels: Record<string, string> = {
       internal: '内在矛盾',
@@ -191,7 +197,7 @@ export function ConflictDetail({
                     key={index}
                     className="flex items-center gap-2 text-[13px] text-ink-secondary"
                   >
-                    <span className="text-ink-tertiary">第{t.chapter}章</span>
+                    <span className="text-ink-tertiary">{chapterRef(t.chapter, chapters)}</span>
                     <span>{t.event}</span>
                     <span className="text-xs text-ink-tertiary">
                       (

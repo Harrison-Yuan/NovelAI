@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import chapter_ref
 
 logger = get_logger(__name__)
 
@@ -170,7 +171,9 @@ def land_proposal(
             chapter_no=chapter_no,
             proposal_id=proposal.id,
             remaining=len(store.list_pending(chapter_no)),
-            message=f"第 {chapter_no} 章的正文读不出来，一字未写。",
+            # 念身份原样，不造序数：这一章连正文都读不出来，`chapter_no` 到 `order`
+            # 的换算在这里尤其不可信（文件不在盘上时顺序表位置本身就可能已经变了）。
+            message=f"{chapter_ref(chapter_no)} 的正文读不出来，一字未写。",
         )
 
     try:

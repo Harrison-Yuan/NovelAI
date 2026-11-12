@@ -32,7 +32,9 @@ import { BibleCandidates } from '@/components/bible/BibleCandidates'
 import { foreshadowingApi } from '@/api/world-bible.api'
 import { ForeshadowingEditor } from './ForeshadowingEditor'
 import { AdoptionRowMark, ProposalRowBadge } from '@/components/bible/AdoptionMark'
+import { chapterRef } from '@/lib/chapterRef'
 import type { EntryAdoption, ProposalSlot } from '@/lib/entryAdoption'
+import { useNovelStore } from '@/stores/novel.store'
 import { cn } from '@/lib/utils'
 import { toast } from '@/stores/toast.store'
 import { confirmDialog } from '@/components/ui/feedback'
@@ -43,6 +45,8 @@ export interface Foreshadowing {
   id: string
   title: string
   description: string
+  // 埋下那一章的**身份号**（`chapter_no`，删过章就有空洞），不是作者眼里的"第几章"。
+  // 要念给作者看一律走 `lib/chapterRef`，不许就地拼"第N章"
   planted_at: number
   planted_context: string
   status: 'active' | 'resolved' | 'abandoned'
@@ -117,6 +121,8 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('')
   const [loading, setLoading] = useState(true)
+  // 行上那句"第几章"要把身份号换算成 order，清单从 store 现取（不为此新发请求）
+  const chapters = useNovelStore((s) => s.currentNovel?.chapters)
 
   // 加载伏笔列表（交回那一份读数：处置完一条改法之后要靠它把选中的那一条换成新的那份）
   const loadForeshadowing = async (): Promise<Foreshadowing[]> => {
@@ -328,7 +334,9 @@ export function ForeshadowingPanel({ projectPath }: ForeshadowingPanelProps) {
                   >
                     {getStatusLabel(item.status)}
                   </span>
-                  <span className="text-[11px] text-ink-secondary">第{item.planted_at}章</span>
+                  <span className="text-[11px] text-ink-secondary">
+                    {chapterRef(item.planted_at, chapters)}
+                  </span>
                   <div className="ml-auto flex items-center gap-1.5">
                     {/* 行上只画徽标：这一行放不下"改哪一格、改成什么"，
                         定夺的动作住在详情里那一块（`ProposalDecision`） */}

@@ -8,6 +8,7 @@
 from typing import Dict, List
 
 from app.core.logging_config import get_logger
+from app.services.chapter.chapter_identity import format_id
 
 logger = get_logger(__name__)
 
@@ -58,13 +59,19 @@ class InfoCompressor:
         for unit in ln_list:
             # 元数据里的章节引用：L1 是单个 chapter_no；Ln 是 first/last 区间。
             # 两者都是不可变编号，不是"第几章"的显示位置——显示位置由章节索引现算。
+            # 现算不了（这一层拿不到索引）就**按身份原样念**：`chapter_00013`。
+            # 以前这里存裸数字、下游四行各自套上"第…章"的外衣，等于把身份号包装成序数 ——
+            # 删过章的书里那是一个这本里不存在的章号（判据：tests/test_chapter_numbering.py）。
             metadata = unit.get("metadata", {})
             first_ch = metadata.get("first_chapter")
             last_ch = metadata.get("last_chapter")
             if first_ch is not None and last_ch is not None:
-                chapter_num = str(first_ch) if first_ch == last_ch else f"{first_ch}-{last_ch}"
+                chapter_num = (format_id(first_ch) if first_ch == last_ch
+                               else f"{format_id(first_ch)}~{format_id(last_ch)}")
+            elif metadata.get("chapter_no") is not None:
+                chapter_num = format_id(metadata.get("chapter_no"))
             else:
-                chapter_num = str(metadata.get("chapter_no", "?"))
+                chapter_num = InfoCompressor._get_unit_id(unit)
             chapter_title = metadata.get("chapter_title", "")
 
             tree_data = unit.get("tree_data", {})
@@ -187,12 +194,21 @@ class InfoCompressor:
     
     @staticmethod
     def _format_summaries(summaries: List[Dict]) -> str:
-        """格式化摘要"""
+        """格式化摘要。
+
+        ⚠️ 这里念的是 `chapter_000NN` 这种**身份号原样**，不是"第N章"：`chapter` 这一格
+        装的是 `metadata.first_chapter/last_chapter/chapter_no`（见上面的取值处），
+        那是单调发放、永不复用的身份号。而"第N章"在作者那里是顺序表位置 ——
+        删过章的书里两套号必然错开（实测《第九条》：身份号 12/13/14 = 作者的第 1/2/3 章），
+        念成"第13章"就报出一个这本里不存在的章号。
+        这一层是纯格式化（拿不到章节索引），所以按"拿不到就不念序数"办：
+        身份号原样交给模型，它照样能拿去定位；序数必须由 `chapter_index.ordinal_of` 换算才有资格说。
+        """
         if not summaries:
             return ""
         lines = [f"\n## 章节摘要 ({len(summaries)}个)\n"]
         for s in summaries:
-            lines.append(f"- **第{s['chapter']}章 {s.get('title', '')}**: {s['summary']}")
+            lines.append(f"- **{s['chapter']} {s.get('title', '')}**: {s['summary']}")
         return "\n".join(lines)
     
     @staticmethod
@@ -210,7 +226,7 @@ class InfoCompressor:
             importance = e.get("importance", 0)
             participants = ", ".join(e.get("participants", []))
             source = e.get("source_chapter", "?")
-            lines.append(f"{i}. [{importance}分] {summary} (第{source}章)")
+            lines.append(f"{i}. [{importance}分] {summary} ({source})")
             if participants:
                 lines.append(f"   - 参与者: {participants}")
         return "\n".join(lines)
@@ -248,7 +264,7 @@ class InfoCompressor:
             ctype = c.get("type", "")
             status = c.get("status", "")
             source = c.get("source_chapter", "?")
-            lines.append(f"- [{ctype}] {desc} ({status}, 第{source}章)")
+            lines.append(f"- [{ctype}] {desc} ({status}, {source})")
         return "\n".join(lines)
     
     @staticmethod
@@ -261,7 +277,7 @@ class InfoCompressor:
             desc = loop.get("desc", loop.get("description", ""))
             status = loop.get("status", "Active")
             source = loop.get("source_chapter", "?")
-            lines.append(f"- {desc} ({status}, 第{source}章)")
+            lines.append(f"- {desc} ({status}, {source})")
         return "\n".join(lines)
     
     @staticmethod

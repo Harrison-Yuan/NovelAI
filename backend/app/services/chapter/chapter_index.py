@@ -326,6 +326,26 @@ class ChapterIndex:
         paths, _, _ = self._scan()
         return len(paths)
 
+    def ordinal_of(self, chapter_no: int) -> Optional[int]:
+        """身份号 → 作者眼里的"第几章"（顺序表位置）。查不到返回 None，**不猜**。
+
+        为什么要专门留这一个口：`chapter_no` 与 `order` 是两套号，而删过章的书里它们
+        **必然错开**（编号单调发放、永不复用，位置却随删除前移）。实测《第九条》
+        （`chapters.json` 的 `chapter_nos: [12, 13, 14]`）：作者嘴里的"第3章"是
+        `chapter_00014`。任何一处自己写"第{chapter_no}章"，念出来的就是这本里不存在的章号。
+        """
+        entry = self.by_no(chapter_no)
+        return entry.order if entry else None
+
+    def ordinal_map(self) -> Dict[int, int]:
+        """`{身份号: 顺序}` 整本一份 —— 要逐条换算的人用它，别每条扫一遍书。
+
+        `ordinal_of` 一次一章（走 `by_no`，那里"只读这一章"是对的）；把整本摊平的
+        消费方（常驻段一次列八个角色、改动卡一次列几十处）各拿一次 `by_no` 就是把全书
+        重扫 N 遍。两个口都只认这一份顺序表，判据不分叉。
+        """
+        return {e.chapter_no: e.order for e in self.entries()}
+
     def chapter_nos(self) -> List[int]:
         return [e.chapter_no for e in self.entries()]
 
@@ -389,3 +409,4 @@ class ChapterIndex:
 
     def public_list(self) -> List[Dict]:
         return [e.public() for e in self.entries()]
+
