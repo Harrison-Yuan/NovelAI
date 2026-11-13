@@ -23,7 +23,6 @@
     "eslint:frontend-electron/src/components/dialogs/LoginDialog.tsx|@typescript-eslint/no-explicit-any": 6,
     "eslint:frontend-electron/src/components/editor/NovelEditor.tsx|@typescript-eslint/no-explicit-any": 1,
     "eslint:frontend-electron/src/components/editor/SearchBar.tsx|@typescript-eslint/no-explicit-any": 2,
-    "eslint:frontend-electron/src/components/foreshadowing/ForeshadowingEditor.tsx|@typescript-eslint/no-explicit-any": 2,
     "eslint:frontend-electron/src/components/foreshadowing/ForeshadowingPanel.tsx|@typescript-eslint/no-explicit-any": 1,
     "eslint:frontend-electron/src/components/layout/TabBar.tsx|@typescript-eslint/no-explicit-any": 2,
     "eslint:frontend-electron/src/components/layout/WorkSwitcher.tsx|@typescript-eslint/no-explicit-any": 2,

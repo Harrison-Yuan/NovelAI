@@ -88,6 +88,30 @@ def is_adopted(entry: object) -> bool:
     return getattr(entry, ADOPTION_FIELD, None) is not AdoptionState.PENDING
 
 
+def adopt_on_author_edit(entry: object) -> bool:
+    """作者亲手改了这一条 ⇒ 「手改即表态」：`pending` 翻成 `approved`（翻了才返回 True）。
+
+    为什么需要这一格（2026-11-12 作者定形）：面板上的编辑口只写内容那几格，而 `pending`
+    那一条 agent 读不到。作者改完名字离开 ⇒ 盘上多出一条**他刚亲手写过、agent 却看不见**的
+    条目，他还以为自己在跟 agent 说话。那一格原本要点「采纳」才翻，而他刚做的事比点按钮更强：
+    **字是他写的**。
+
+    只翻 `pending` 一种，另外两个态一个都不许动：
+    · `None`（没记过）不许写成 `approved` —— 那是把"我们没记过"改写成"作者点过采纳"，
+      契约 30 禁的那类冒充；`is_adopted` 本来就把 `None` 算已采纳，不需要多落一个值。
+    · 已经是 `approved` 不动：不重复表态，也不给一次编辑多找一个写盘的理由。
+
+    ⚠️ 只对**条目**调用（与 `is_adopted` 同一把尺子）。
+    ⚠️ 这里**只改内存**：落盘由调用方走 `save_module` 那一条通路（三道判据与影子都在那儿）。
+    ⚠️ 界面那句措辞因此不许说成"你点过采纳" —— 前端产地 `lib/entryAdoption.ts` 的
+    `adoptionStateSentence` 说的是"agent 读得到"那个结果，不猜它是哪只手动翻的。
+    """
+    if getattr(entry, ADOPTION_FIELD, None) is not AdoptionState.PENDING:
+        return False
+    setattr(entry, ADOPTION_FIELD, AdoptionState.APPROVED)
+    return True
+
+
 def proposal_with_patch(proposal: object) -> Optional["ProposedEdit"]:
     """这一份改法**真的改了格子**吗？是 → 交回它，否 → None（判据本体）。
 

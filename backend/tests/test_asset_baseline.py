@@ -20,10 +20,16 @@
   指纹（对不上先重读），保存的时候再对一次（对不上就 409）。
   这一格与基线管的是不同的事：基线让覆盖可复原，这一格让覆盖不发生。
 
-钉六层：J 判据（射程只圈五个模块，不做模糊匹配、不顺手建目录）、
+上面三道管的都是**盘**。还有一条规矩管的不是盘，是**内存**（下面 G 组，v1.32；
+`manager.py` 类注释里它叫"第三条规矩"）：闸门拦下一次写盘时，改动已经发生在缓存里了 ——
+它住在 `manager._pristine` + `_rollback`，一处实现，六个分区共用。
+
+钉七层（v1.32 之前是六层，多出来的那一组叫 G）：
+J 判据（射程只圈五个模块，不做模糊匹配、不顺手建目录）、
 W 三条工具链真调盘（每条都从工具入口走一遍 —— 没有测试走过的链就等于没有那条链）、
 E 事件坐标、C 陈旧副本、D 这次拒绝出得了端点（不被包装层换个码）、
-F 可达性封条（这一族再长出来时当场红）。
+**G 这次提交没落成时内存也不许留下改过的样子**（v1.32，见下面那一组的开头）、
+F 可达性封条（这一族再长出来时当场红）。（另有 M 组：那一层 `.md` 的射程，文件末尾自成一节。）
 """
 
 import asyncio
@@ -530,6 +536,369 @@ def test_a_normal_save_is_never_flagged_as_stale(work):
     assert titles == ["作者攒了三年的卷", "作者新加的一卷"], titles
 
 
+# ═══════════ G：这次提交没落成 ⇒ 内存里也不许留下改过的样子 ═══════════
+#
+# 起点是作者报「矛盾面板数据无法删除」（v1.31）。取证证明 DELETE 那条路本身是通的，
+# 顺着它挖出来的是另一件事，而且**六个分区共用**：写通路只有一种形状
+# （`getattr(wb, module)` 拿到内存 → 原地改 → `save_module`），而 `save_module` 写的
+# **就是手里这一份**（它没有"新内容"这个参数）—— 所以"改在内存里、拦在落盘前"是结构性的。
+# 缓存实例按项目长期活着，`conflicts` 这类 property 又只在**指纹变了**时才重读：
+# 写盘没成 ⇒ 指纹没变 ⇒ 它不重读 ⇒ 界面对着一份盘上没有的现实演下去，一路演到重启。
+#
+# 这一族钉的是**产地**（`WorldBible._pristine` 影子 + `_rollback`）。为什么不许各端点自己
+# `try/except` 恢复（2026-11-12 我第一版就是这么写的）：29 个调用点各包一层就是 29 份
+# "记得恢复"的纪律，而下面 `test_a_field_edit_that_never_landed_never_happened`
+# 那一类（`conflict.name = ...`）**连原值都没留下来**，端点层根本做不到 ——
+# "做不到"的端点不会报错，只会安静地留着那颗雷。
+#
+# 三种形状各钉一次（append / remove / 改字段）：只钉一种，另外两种就会长回端点层。
+
+
+def _author_conflicts(root) -> Path:
+    """两条作者手填的矛盾（一条用来摘、一条用来改），走真序列化落到盘上。"""
+    from app.services.world_bible.models import (
+        Conflict,
+        ConflictStatus,
+        ConflictType,
+        Conflicts,
+        DataSource,
+    )
+
+    WorldBibleStorage(root).save_conflicts(Conflicts(conflicts=[
+        Conflict(id="cf_a", name="核证权之争", type=ConflictType.PERSON_VS_PERSON,
+                 description="谁有权把事实定下来", status=ConflictStatus.PLANNING,
+                 source=DataSource.USER),
+        Conflict(id="cf_b", name="旧屋的账", type=ConflictType.PERSON_VS_SELF,
+                 description="季杳不肯承认的那一半", status=ConflictStatus.ONGOING,
+                 source=DataSource.USER),
+    ]))
+    return root / WB / "conflicts.json"
+
+
+def _names(collection):
+    return [c.name for c in collection.conflicts]
+
+
+def _the_disk_writes_a_different_version(root):
+    """另一条通路（AI / 另一块面板）落一版盘 —— 让产地的那道陈旧闸门有得响。"""
+    from app.services.world_bible.models import (
+        Conflict,
+        ConflictStatus,
+        ConflictType,
+        Conflicts,
+        DataSource,
+    )
+
+    WorldBibleStorage(root).save_conflicts(Conflicts(conflicts=[
+        Conflict(id="cf_a", name="核证权之争", type=ConflictType.PERSON_VS_PERSON,
+                 description="谁有权把事实定下来", status=ConflictStatus.PLANNING,
+                 source=DataSource.USER),
+        Conflict(id="cf_b", name="旧屋的账", type=ConflictType.PERSON_VS_SELF,
+                 description="季杳不肯承认的那一半", status=ConflictStatus.ONGOING,
+                 source=DataSource.USER),
+        Conflict(id="cf_c", name="AI 补的那一条", type=ConflictType.PERSON_VS_SOCIETY,
+                 description="不在我们手里那一份上", status=ConflictStatus.PLANNING,
+                 source=DataSource.USER),
+    ]))
+
+
+def _the_write_breaks(monkeypatch, bible):
+    """闸门全过，坏在落盘那一下（磁盘满 / 权限不足）—— 这一种**指纹没变**，
+    property 不会重读，所以"没有回滚"的假象能一直活到重启。"""
+    def boom(*a, **kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(bible.storage, "save_conflicts", boom)
+
+
+def test_an_append_that_never_landed_never_happened(work, monkeypatch):
+    """形状一 append（新建矛盾）：盘上没多，内存也不许多。"""
+    from app.services.world_bible.models import Conflict, ConflictStatus, ConflictType
+
+    target = _author_conflicts(work)
+    bible = WorldBibleManager.get_instance(work)
+    assert _names(bible.conflicts) == ["核证权之争", "旧屋的账"]
+    _the_write_breaks(monkeypatch, bible)
+
+    bible.conflicts.conflicts.append(Conflict(
+        id="cf_new", name="作者新起的一条", type=ConflictType.PERSON_VS_NATURE,
+        description="还差一次落盘", status=ConflictStatus.PLANNING))
+    with pytest.raises(OSError):
+        bible.save_module("conflicts")
+
+    assert _names(bible.conflicts) == ["核证权之争", "旧屋的账"], (
+        "这次新建没落成，读路就不该念出它 —— 作者会以为它已经存好了"
+    )
+    assert [c["id"] for c in json.loads(target.read_text("utf-8"))["conflicts"]] == ["cf_a", "cf_b"]
+
+
+def test_a_removal_that_never_landed_never_happened(work, monkeypatch):
+    """形状二 remove（删矛盾）：这一格是 v1.31 那句"无法删除"背后真正会咬人的形状。"""
+    target = _author_conflicts(work)
+    bible = WorldBibleManager.get_instance(work)
+    _the_write_breaks(monkeypatch, bible)
+
+    bible.conflicts.conflicts.pop(0)
+    with pytest.raises(OSError):
+        bible.save_module("conflicts")
+
+    assert _names(bible.conflicts) == ["核证权之争", "旧屋的账"], (
+        "写盘没成 ⇒ 指纹没变 ⇒ property 不重读：没有回滚，下一次 GET 会对着盘上活着的"
+        "那一条报「已经删掉了」，而重启之后它又回来了"
+    )
+    assert [c["id"] for c in json.loads(target.read_text("utf-8"))["conflicts"]] == ["cf_a", "cf_b"]
+
+
+def test_a_field_edit_that_never_landed_never_happened(work, monkeypatch):
+    """形状三 直接改字段 —— **这一格才是"必须住在产地"的理由**（端点层做不到）。
+
+    `update_conflict` 的手势是 `conflict.name = ...`：原值根本没被谁留下来过，
+    端点里再怎么写 `except` 也恢复不了。产地有影子，所以三种形状在这里是同一件事。
+    """
+    _author_conflicts(work)
+    bible = WorldBibleManager.get_instance(work)
+    _the_write_breaks(monkeypatch, bible)
+
+    bible.conflicts.conflicts[0].name = "作者改了的名"
+    with pytest.raises(OSError):
+        bible.save_module("conflicts")
+
+    assert _names(bible.conflicts) == ["核证权之争", "旧屋的账"], (
+        "改字段这一类连原值都没留下：只有影子里那份才是「改之前」的样子"
+    )
+
+
+def test_a_refused_edit_cannot_hitchhike_on_the_next_save(work, monkeypatch):
+    """G 组的第二层后果（比"界面演假象"更要命）：被拒的那次改动不许捎在作者下一次保存里。
+
+    真实时序：AI 经条目级入口改一格 → 那一次写盘坏了（磁盘抖 / 基线存不下）→ 改动留在缓存里
+    → 作者自己在面板改另一格、这次闸门放行 → **整份**写下去，把 AI 那次一起带走，
+    归属落成 `user_save` ⇒ 改动卡对作者说"你自己存过一次"。那正是 v1.28 明令禁止的
+    "凭空造出来的一次作者动作"（契约 30 的镜像面）。
+    """
+    _author_conflicts(work)
+    bible = WorldBibleManager.get_instance(work)
+    real = bible.storage.save_conflicts
+    attempts: list = []
+
+    def flaky(collection, create_version: bool = True):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError(28, "No space left on device")
+        return real(collection, create_version=create_version)
+
+    monkeypatch.setattr(bible.storage, "save_conflicts", flaky)
+
+    bible.conflicts.conflicts[0].description = "AI 抢答的一句"
+    with pytest.raises(OSError):
+        bible.save_module("conflicts", origin=ORIGIN_AGENT_WRITE)
+
+    bible.conflicts.conflicts[1].name = "作者自己改的名"      # 作者接着改**另一格**
+    bible.save_module("conflicts")                              # 这一次闸门放行、盘也写得动
+
+    saved = json.loads((work / WB / "conflicts.json").read_text("utf-8"))["conflicts"]
+    assert [c["name"] for c in saved] == ["核证权之争", "作者自己改的名"], "作者那一次要落成"
+    assert [c["description"] for c in saved] == ["谁有权把事实定下来", "季杳不肯承认的那一半"], (
+        f"AI 那次被拒的改动跟着作者的保存落了盘，归属还是 {ORIGIN_USER_SAVE}：{saved}"
+    )
+
+
+def test_a_refusal_at_the_stale_gate_rolls_the_cache_back(work):
+    """闸门（陈旧副本）拦下的那一次同样要退 —— 它才是天天走到的那一条。
+
+    ⚠️ 这里读的是 `bible._conflicts`（私有格），不是 property：盘已被人改过 ⇒
+    property 会重读盘，读路自己就对了，**看不见**缓存里那颗雷。而"留在缓存里"正是这一族
+    要拒绝对齐的那件事，所以只能直接问手里那一份。
+    """
+    from fastapi import HTTPException
+
+    _author_conflicts(work)
+    bible = WorldBibleManager.get_instance(work)
+    assert _names(bible.conflicts) == ["核证权之争", "旧屋的账"]      # 面板读过一次 ⇒ 登记来源
+
+    bible.conflicts.conflicts[0].name = "AI 抢在中间改的名"
+    _the_disk_writes_a_different_version(work)
+    with pytest.raises(HTTPException) as caught:
+        bible.save_module("conflicts", origin=ORIGIN_AGENT_WRITE)
+    assert caught.value.status_code == 409
+
+    assert _names(bible._conflicts) == ["核证权之争", "旧屋的账"], (
+        "闸门拒了这次落盘，手里那份却不许留着 AI 的改名等着下一次被捎走"
+    )
+    assert _names(bible.conflicts) == ["核证权之争", "旧屋的账", "AI 补的那一条"], (
+        "作者重新读到的必须是盘上那一版，不是我们手里没落成的那一版"
+    )
+
+
+def test_a_refusal_at_the_unreadable_gate_rolls_the_cache_back(work):
+    """另一道闸门（盘上那份读不懂）拦下的那次也要退 —— 判据与上一条同形，故障源不同。
+
+    这一道恰恰是"影子帮不上忙"的那一种现场的反面：盘坏了 ⇒ 下一次读会降级成空模型，
+    而**这一次**手里那份还是好版本，退回它才是不丢东西的那一边。
+    """
+    from fastapi import HTTPException
+
+    target = _author_conflicts(work)
+    bible = WorldBibleManager.get_instance(work)
+    bible.conflicts.conflicts[0].description = "作者补的一句"
+    target.write_text("{ 这不是 JSON", "utf-8")                 # 别的通路把文件写坏了
+
+    with pytest.raises(HTTPException) as caught:
+        bible.save_module("conflicts")
+    assert caught.value.status_code == 409
+    assert _names(bible._conflicts) == ["核证权之争", "旧屋的账"]
+    assert bible._conflicts.conflicts[0].description == "谁有权把事实定下来", (
+        "这次覆盖没换成，作者那句「补了一句」也不该在内存里冒充已经存好"
+    )
+
+
+def test_the_shadow_is_never_the_same_objects_as_the_working_copy(work, monkeypatch):
+    """影子与手里那份必须**各是各的对象**：共享一批对象 ⇒ 第一次改动把"依据"一起弄脏，
+    第二次回滚退回的是脏影子 —— 这条防线当场静默失效，而界面上什么都看不出来。
+    """
+    _author_conflicts(work)
+    bible = WorldBibleManager.get_instance(work)
+    assert _names(bible.conflicts)
+    assert bible.conflicts is not bible._pristine["conflicts"]
+    assert bible.conflicts.conflicts[0] is not bible._pristine["conflicts"].conflicts[0]
+
+    _the_write_breaks(monkeypatch, bible)
+    for attempt, label in enumerate(["第一轮改的名", "第二轮改的名"], start=1):
+        bible.conflicts.conflicts[0].name = label
+        with pytest.raises(OSError):
+            bible.save_module("conflicts")
+        assert _names(bible.conflicts) == ["核证权之争", "旧屋的账"], (
+            f"回滚第 {attempt} 次时退到的不是「作者那一版」—— 影子被上一轮的改动弄脏了"
+        )
+
+
+def test_a_partition_this_instance_never_read_rolls_back_to_nothing(work, monkeypatch):
+    """没有影子 ⇒ `_rollback` **什么都不做**：不许凭空造一份空模型退回去（那比留着更糟）。
+
+    整体 PUT 那份新文档正是这种情形（盘上内容从没进过内存，"退回哪一版"无从说起），
+    兜它的是基线那道防线。这一格钉的是"什么都不做"这一支：写成"退回空模型"就当场红。
+    """
+    from app.services.world_bible.models import Conflict, ConflictStatus, ConflictType, Conflicts
+
+    bible = WorldBibleManager.get_instance(work)                 # 一次都没碰过 conflicts
+    put_by_the_panel = Conflicts(conflicts=[Conflict(
+        id="cf_only_panel", name="面板 PUT 进来的一条", type=ConflictType.PERSON_VS_PERSON,
+        description="盘上从没进过内存", status=ConflictStatus.PLANNING)])
+    bible._conflicts = put_by_the_panel
+    assert "conflicts" not in bible._pristine
+
+    _the_write_breaks(monkeypatch, bible)
+    with pytest.raises(OSError):
+        bible.save_module("conflicts")
+    assert bible._conflicts is put_by_the_panel, "没影子时该什么都不做，而不是造一份空的"
+
+
+def test_the_rollback_covers_every_refusal_in_the_commit():
+    """机械封条：`save_module` 里那**一个** try 必须罩住这次提交的全部三步。
+
+    为什么不是只靠上面那几条行为判据：把闸门留在 try 外面，行为上只有"闸门那两种拒绝"会退化，
+    而那两种拒绝在**盘被改过**时会被 property 的重读遮掩（见上面两条为什么要读私有格）——
+    换句话说，"回滚只管落盘"这个形状最容易在改动中静默长回来，而没有人会再跑一次上面那两条。
+    所以这里直接问 AST：`read_error` 那一句、两处 409 的 `raise`、两个落盘分支，
+    必须在同一个 try 里；那个 handler 必须调 `self._rollback(module)` 并以**裸 `raise`** 收尾
+    （不许把这次拒绝换个码 —— 与 D 组那条 `passes_through` 是同一把尺子）。
+    """
+    import ast
+
+    CLASSES = {"unreadable_refusal", "AuthorAssetOutOfDate"}
+    tree = ast.parse((APP / "services/world_bible/manager.py").read_text(encoding="utf-8"))
+    fn = next(n for n in ast.walk(tree)
+              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "save_module")
+    tries = [n for n in ast.walk(fn) if isinstance(n, ast.Try)]
+
+    def enclosing_try(node):
+        for t in tries:
+            if t.lineno <= node.lineno <= t.body[-1].end_lineno:
+                return t
+        return None
+
+    probes = []
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "read_error":
+            probes.append(("闸门一：问盘读不读得出来", n))
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "save":
+            probes.append(("落盘", n))
+        elif isinstance(n, ast.Raise):
+            hit = {x.func.id for x in ast.walk(n)
+                   if isinstance(x, ast.Call) and isinstance(x.func, ast.Name)} & CLASSES
+            if hit:
+                probes.append((f"闸门拒绝：{sorted(hit)}", n))
+    # 5 = 1 次 `read_error` + 2 处闸门自己的 `raise` + 2 个落盘分支（agent / 作者）
+    assert len(probes) == 5, [(label, n.lineno) for label, n in probes]
+
+    hosts = []
+    for label, node in probes:
+        host = enclosing_try(node)
+        assert host is not None, f"{label} 根本没包在 try 里 ⇒ 这一步失败时缓存留着改过的样子"
+        hosts.append(host)
+    assert len({id(h) for h in hosts}) == 1, (
+        "闸门与落盘被两个 try 分别包住了：回滚罩不住整次提交，只剩「磁盘坏了」那一种"
+    )
+
+    handler = hosts[0].handlers[0]
+    rolled = [n for n in ast.walk(handler) if isinstance(n, ast.Call)
+              and isinstance(n.func, ast.Attribute) and n.func.attr == "_rollback"]
+    assert len(rolled) == 1, rolled
+    assert isinstance(handler.body[-1], ast.Raise) and handler.body[-1].exc is None, (
+        "回滚之后必须**原样上抛**，这次拒绝的码不许在这里换掉"
+    )
+
+
+def test_the_number_of_write_call_sites_in_the_prose_is_not_a_ghost():
+    """注释里那句「29 个调用点」必须还是 29 —— 现数，不是抄。
+
+    这句话在四份代码里重复出现（`manager.py` 的类注释、`delete_conflict` 的注释、
+    上面 G 组那段说明、`test_conflict_delete.py` 的文件头）。**写在注释里的数字没有人核对，
+    迟早是假的**（这一条本仓自己记过好几轮），所以这里让判据去读注释：
+    多一处调用点 ⇒ 当场红，并且点名那些还写着旧数字的地方。
+    """
+    import ast
+    import re
+
+    per_file: dict = {}
+    for py in sorted(APP.rglob("*.py")):
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "save_module"):
+                key = py.relative_to(APP).as_posix()
+                per_file[key] = per_file.get(key, 0) + 1
+    total = sum(per_file.values())
+    assert total == 29, f"写作者资产的调用点从 29 变成 {total}：{sorted(per_file.items())}"
+    # 分布也钉住：总数对得上而分布漂了 = 有人把一处的六条合并成一条（那是要重新说话的变化）
+    assert per_file == {
+        "api/endpoints/bible_adoption.py": 2,
+        "api/endpoints/characters_new.py": 9,
+        "api/endpoints/conflicts_new.py": 3,
+        "api/endpoints/foreshadowing.py": 4,
+        "api/endpoints/outline.py": 2,
+        "api/endpoints/settings.py": 4,
+        "api/endpoints/worldbuilding.py": 3,
+        "services/world_bible/candidates.py": 1,
+        "tools/atomic/bible_edit_tool.py": 1,
+    }, per_file
+
+    prose = [
+        APP / "services/world_bible/manager.py",
+        APP / "api/endpoints/conflicts_new.py",
+        Path(__file__),
+        Path(__file__).with_name("test_conflict_delete.py"),
+    ]
+    stale = []
+    for target in prose:
+        for said in re.findall(r"(\d+) 个调用点", target.read_text(encoding="utf-8")):
+            if int(said) != total:
+                stale.append(f"{target.name}:{said}")
+    assert stale == [], (
+        f"调用点现在实数 {total} 处，这些注释还写着旧数字：{stale} —— "
+        "改数字的时候请把那句话为什么成立一起改，别只换个数"
+    )
+
+
 # ═══════════════════ D：拒绝出了防线之后，不许在端点层被换个码 ═══════════════════
 
 AUTHOR_WB_DOC = {"power_systems": [{"id": "ps1", "name": "作者攒的体系", "type": "灵气"}]}
@@ -776,6 +1145,14 @@ def test_every_endpoint_that_can_hit_the_refusal_passes_it_through():
     # 数字变小**不是防线松了**：能整份盖写作者资产的路少六条，`PUT /api/outline` 那条仍在
     # （它就在上面那张表里，`('api/endpoints/outline.py', 'update_outline', …)`）。
     # 这张表的方向是"少一条也要红"，所以撤通路的人必须回来把账说明白 —— 不许顺手把数字改小。
+    # ⚠️ 25 → 24（2026-11-12，原子性搬回产地）：中间那一版我在 `delete_conflict` 里手工
+    # 记下原样、多包了一层 try 做回滚，这一计数因此被推到 25。那一层已经删掉 ——
+    # 「写盘没成不许在内存里留下改过的样子」这条现在住在 `WorldBible.save_module` 一处
+    # （判据就是下面那一族 **G 组**：append / remove / 改字段三种形状 + 两道闸门各验一次）。
+    # 这张表要的恰恰是"**端点里不许自己处理这次拒绝**"：各包一层 try 等于 29 份
+    # "记得恢复"的纪律，而 `update_conflict` 那种直接改字段的形状连原值都没留下来，
+    # 靠端点自己回滚根本做不到。数字回到 24 不是防线松了，是防线挪到了唯一对
+    # append / remove / 改字段三种形状都成立的那一层。
     assert len(rows) == 24, (
         f"能走到 save_module 的端点 try 容器从 24 变成 {len(rows)} —— "
         f"有人新开或关掉了一条能整份盖写作者资产的路，这条判据要重新确认："

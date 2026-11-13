@@ -558,7 +558,9 @@ def test_the_serializer_has_exactly_one_home():
         "services/world_bible/outline_view.py": 1,
     }, "改法的形状长第二个家了"
     assert calls("entry_to_api(", "def entry_to_api(") == {
-        "api/endpoints/conflicts_new.py": 4,           # 列表 / 详情 / 创建 / 更新
+        # v1.33 那一路把"一格都没变"也交回同一条读路（回执里那一条必须与盘上同一份），
+        # 所以矛盾这一格从 4 处变 5 处：**数字动了要说为什么**，不许顺手把数改大。
+        "api/endpoints/conflicts_new.py": 5,           # 列表 / 详情 / 创建 / 更新 / 无改动那一条
         "api/endpoints/foreshadowing.py": 4,
     }, "整条 .dict() 那两格各抄了一份改法形状"
     assert calls("pending_edit_on(", "def pending_edit_on(") == {

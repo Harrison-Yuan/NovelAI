@@ -72,11 +72,18 @@ export function adoptionReadable(adoption: EntryAdoption): boolean {
   return adoption !== undefined
 }
 
-/** 详情头部那句状态。三态三句话，历史那一格必须被单独说出来。 */
+/**
+ * 详情头部那句状态。三态三句话，历史那一格必须被单独说出来。
+ *
+ * ⚠️ `approved` 那句**不许写成"你点过采纳"**：v1.33 起这一格有两条进来的路 ——
+ * 点那枚「采纳」，或者作者亲手改了这条（后端 `models.adopt_on_author_edit`：手改即表态）。
+ * 界面说的是**结果**（agent 读得到读不到），不猜它是哪只手翻的；说了原因就是说了假话，
+ * 因为大多数情况下他没点过。
+ */
 export function adoptionStateSentence(adoption: EntryAdoption): string {
   if (adoption === undefined) return '采纳态读不到'
   if (adoption === 'pending') return '待批：agent 读不到这一条'
-  if (adoption === 'approved') return '已采纳：你点过采纳'
+  if (adoption === 'approved') return '已采纳：agent 读得到这一条'
   return '没记过：这条早于采纳标记，agent 读得到'
 }
 

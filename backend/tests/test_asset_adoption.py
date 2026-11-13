@@ -13,6 +13,9 @@
 条目都没有这一格，把它们判成"待批"会让他的面板一开就空掉（那是把"我们没记过"读成
 "作者没同意"）。写侧**不许有默认值**：默认 `pending` 同上，默认 `approved` 是系统替作者
 把每一条 agent 建议都批了。
+（v1.33 起这一格里还住着**第三处写这一格的地方**：`adopt_on_author_edit`「手改即表态」——
+作者亲手改过的一条 `pending` 就是他的表态。它为什么不算自批，由
+`test_only_the_agent_door_and_the_author_door_write_this_field` 连着那道"只翻 pending"的前门一起钉着。）
 
 **B 入口**（`world_bible/fill.py`）—— 刀 1 的 `edit_world_bible` 是 agent 唯一的条目写入口：
 它认不出 `adoption`（`SYSTEM_FIELDS`），`create` 一律落 `pending`；`fill`/`delete` 找**不到**
@@ -32,6 +35,7 @@
 否则"另有 N 条待打标"是一条谁也兑现不了的承诺（前端那个按钮是 2b，欠着）。
 """
 
+import ast
 import asyncio
 import json
 import re
@@ -626,13 +630,30 @@ def test_the_three_write_points_call_the_guard_before_any_side_effect():
 
 
 def test_only_the_agent_door_and_the_author_door_write_this_field():
-    """全仓只有两处**代码**落这一格：agent 入口（强制 pending）与作者那扇门。
+    """全仓只有三处**代码**落这一格：agent 入口（强制 pending）、作者那扇门（显式点采纳）、
+    以及 v1.33 那条「手改即表态」的判据本体。
 
     多一处出来就是多一个自批入口 —— 而它多半长成"顺手在这里补个默认值"那种样子。
     另一面：`AdoptionState.APPROVED` 这个常量只许出现在枚举本体与防线的比较里，
     任何一处代码拿它去赋值，都是程序替作者点了"采纳"。
+
+    ⚠️ 第三处（`models.adopt_on_author_edit`）是这一条**唯一的例外**，它合法只有一个理由：
+    它不替作者表态，它把作者**已经做的事**（亲手改了这一条的字）翻成那一格。
+    所以豁免不能是一句"models.py 允许"，必须带门槛 —— 这里连着验那道前门：
+    **只翻 `pending`**，`None` 与已采纳的一个都不许多写。没有那道前门，
+    `None` 就会被写成 `approved`，那是把"我们没记过"冒充成"作者点过采纳"（契约 30）。
     """
     writers, approvers = set(), set()
+    # 「赋值」与「比较」要分得开：`assets.py` 里那句 `state == AdoptionState.APPROVED` 是防线的
+    # 比较，不算写这一格；而 `adoption = AdoptionState.APPROVED` / `setattr(entry, ADOPTION_FIELD,
+    # AdoptionState.APPROVED)` / `["adoption"] = AdoptionState.APPROVED` 都是**写**。
+    # 原来只认第一种字面形状，v1.33 那处用 `setattr` 就漏了它 —— 漏的方向是"少报一个自批入口"，
+    # 正是这一条最不该漏的方向。
+    KEY = rf'(?:ADOPTION_FIELD|["\']{re.escape(ADOPTION_FIELD)}["\'])'
+    assigns_approved = re.compile(
+        rf'(?:{KEY}\s*=\s*|setattr\([^,]+,\s*{KEY}\s*,\s*|["\']{re.escape(ADOPTION_FIELD)}["\']\]\s*=\s*)'
+        r'AdoptionState\.APPROVED'
+    )
     for path in APP.rglob("*.py"):
         text = path.read_text("utf-8")
         if (re.search(rf"{re.escape(ADOPTION_FIELD)}\s*=\s*AdoptionState", text)
@@ -640,10 +661,26 @@ def test_only_the_agent_door_and_the_author_door_write_this_field():
                 or re.search(r'setattr\([^,]+,\s*(ADOPTION_FIELD|["\']adoption["\'])', text)
                 or re.search(rf'\["{re.escape(ADOPTION_FIELD)}"\]\s*=', text)):
             writers.add(path.name)
-        if re.search(rf"{re.escape(ADOPTION_FIELD)}\s*=\s*AdoptionState\.APPROVED", text):
+        if assigns_approved.search(text):
             approvers.add(path.name)
-    assert writers == {"fill.py", "bible_adoption.py"}, writers
-    assert approvers == set(), f"有代码替作者批了条目：{approvers}"
+    assert writers == {"fill.py", "bible_adoption.py", "models.py"}, writers
+    assert approvers == {"models.py"}, f"有代码替作者批了条目：{approvers}"
+
+    body = (APP / "services/world_bible/models.py").read_text("utf-8")
+    # 只看**代码**，不看 docstring（那里头写着"落盘由调用方走 `save_module`"，
+    # 拿文本去断"这一处不落盘"会被自己写的注释判红）。
+    fn = next(n for n in ast.walk(ast.parse(body))
+              if isinstance(n, ast.FunctionDef) and n.name == "adopt_on_author_edit")
+    only_code = ast.unparse(ast.Module(
+        body=[n for n in fn.body
+              if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))],
+        type_ignores=[]))
+    assert "is not AdoptionState.PENDING" in only_code and "return False" in only_code, (
+        f"「手改即表态」没有「只翻 pending」那道前门 ⇒ 它就在替作者表态："
+        f"上面那句豁免的理由当场不成立（不带门槛的豁免就是放宽判据）\n{only_code}"
+    )
+    assert "AdoptionState.APPROVED" in only_code, only_code
+    assert "save" not in only_code, f"那一处自己落盘了 ⇒ 绕开 `save_module` 那三道判据与影子：\n{only_code}"
 
 
 # ═══════════════════════ E：交付面（作者能定夺，面板看得见状态）═══════════════════════

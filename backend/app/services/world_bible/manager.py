@@ -4,8 +4,11 @@
 按项目路径持有世界圣经实例，保证多作品之间数据隔离。
 """
 
+from __future__ import annotations
+
+import copy
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from app.core.logging_config import get_logger
 from .assets import ORIGIN_AGENT_WRITE, ORIGIN_USER_SAVE
@@ -36,6 +39,37 @@ class WorldBible:
     第二条规矩管这条规矩看不见的那种：读不懂的分区**不带指纹**（见 `_load`），
     而任何一次覆盖之前先问盘（`save_module` 里的 `storage.read_error`）——
     盘上那一份我们读不出来，就不许拿任何东西去换它。
+
+    ## 第三条规矩：一次没落盘的修改，在内存里也不许发生过
+
+    写通路只有一条形状：`getattr(wb, module)` 拿到那份内存 → 改它 → `save_module`。
+    而 `save_module` 写的**就是手里这一份**（它没有"新内容"这个参数），所以"改在内存里、
+    拦在落盘前"是结构性的：闸门（读不懂 409 / 陈旧副本 409）拦下那次写盘时，改动已经
+    发生在缓存里了。后果有两层，第二层才要命：
+
+    · **界面演成一个盘上没有的事实**。`conflicts` 这类 property 只在**指纹变了**时才重读，
+      而写盘没成指纹当然没变 ⇒ 它不重读。下一次 GET 就对着盘上活得好好的那一条报
+      "已经删掉了"，或者把一条盘上根本没有的矛盾念给作者看。这份假象一路活到重启
+      或那文件被别的途径改动。
+    · **那颗雷会冒充作者的手**。agent 经 `edit_world_bible` 改一格被 409 拦下（改动留在缓存里）
+      → 作者随后在面板改另一格、这次闸门通过 → **整份**写下去，把 AI 那次一起带走，
+      归属落成 `user_save` ⇒ 改动卡对作者说"你自己存过一次"。那正是 v1.28 明令禁止的
+      "凭空造出来的一次作者动作"。
+
+    所以这里由产地留一份**影子**：`_pristine[module]` 是"我手里这一版依据的那个盘上版本"
+    的深拷贝，在 `_load` 交付时登记、在写盘成功后刷新。`save_module` 里**这次提交的全部三步**
+    （读不懂闸门 / 陈旧闸门 / 落盘）抛任何异常 ⇒ 把内存退回影子，这次修改就像没发生过一样。
+    把闸门也圈进来不是顺手：闸门才是天天走到的那一条（AI 被 409 拦下），只包 `save(...)`
+    等于回滚只管"磁盘坏了"那种少见的。
+
+    为什么是产地一处而不是各端点自己 `try/except` 回滚（2026-11-12 我一度这么做过一次，
+    在 `conflicts_new.delete_conflict` 里手工记下原样再放回）：
+    · `append` / `remove` 还能靠"记下原样"复原，**改字段那一类连原值都没留下来**
+      （`update_conflict` 直接 `conflict.name = ...`）—— 回滚对三种形状里的一种根本做不到，
+      而"做不到"的端点不会报错，只会安静地留着雷；
+    · 29 个调用点各包一层 try，就是 29 份"记得恢复"的纪律。这一族病从来不是某个人写错，
+      是**同一条规矩被复制了 29 遍**。判据也认不住：`test_asset_baseline.py` 那条
+      "包着 `save_module` 的 try 容器"计数会被这种补丁一路推高，越改越像在加防线。
     """
 
     def __init__(self, project_path: Path):
@@ -56,6 +90,11 @@ class WorldBible:
 
         #: 分区 → 读进来（或写出去）那一刻盘上的指纹。没有键 = 这个实例没见过那一版。
         self._loaded_from: Dict[str, Optional[tuple]] = {}
+
+        #: 分区 → **手里这一版所依据的那个盘上版本**的深拷贝（类注释里第三条规矩的影子）。
+        #: 只在两处变：`_load` 交付时登记、`save_module` 写盘成功后刷新。
+        #: 它必须与内存那份**不是同一批对象**，否则一次改动就把依据也弄脏了，恢复无从谈起。
+        self._pristine: Dict[str, Any] = {}
 
         logger.info(f"初始化世界圣经: {project_path}")
 
@@ -90,8 +129,13 @@ class WorldBible:
         except AuthorAssetUnreadable as e:
             logger.warning(f"作者资产读不懂，这一侧暂按空处理（写侧另有防线）: {e}")
             self._loaded_from.pop(module, None)
+            # 降级那一支**不登记影子**（与不登记指纹同一个理由）：这里交回的空模型不是
+            # 任何盘上版本的投影，把它当依据存起来，等于给一次失败的写盘准备了
+            # "退回到一份空资产"这条更坏的路。
+            self._pristine.pop(module, None)
             return self.storage.empty_partition(module)
         self._loaded_from[module] = self.storage.fingerprint(module)
+        self._pristine[module] = copy.deepcopy(loaded)
         return loaded
 
     # ==================== 懒加载 ====================
@@ -144,6 +188,29 @@ class WorldBible:
 
     # ==================== 保存 ====================
 
+    def _rollback(self, module: str) -> None:
+        """这次提交没落成 ⇒ 把手里那份退回**它依据的那个盘上版本**。
+
+        影子的不变式是：`_pristine` 里有 `module` 这个键 **⟺** `_loaded_from` 里登记过来源，
+        而且影子正是那一版盘上内容的深拷贝。两处登记（`_load`、`save_module` 成功后）
+        成对出现，一处退回（`_load` 的降级支）也只 pop 这两个键 —— 破坏这个不变式，
+        下面那句"什么都不做"就会变成"该退的没退"。
+
+        没有影子就**什么都不做**，两种情形都会走到这里，两种都轮不到这里说话：
+        · 这个实例从没读过该分区（端点整体 PUT 一份新文档那条路）：盘上那一份从没进过内存，
+          "退回哪里"无从说起，硬造一份空模型退回去比留着更糟 —— 兜它的是基线那道防线；
+        · 最近一次读是读不懂的降级（见 `_load`）：手里那份空模型不是任何盘上版本的投影，
+          把它当依据存起来等于给一次失败的写盘准备了"退回到一份空资产"这条更坏的路。
+        """
+        pristine = self._pristine.get(module)
+        if pristine is None:
+            return
+        setattr(self, f"_{module}", pristine)
+        # 影子交还内存之后必须另拷一份留着：否则两者共享同一批对象，下一次改动会连
+        # "依据"一起弄脏 —— 这条防线就在此刻静默失效，而且没有任何一条测试会红。
+        self._pristine[module] = copy.deepcopy(pristine)
+        logger.warning(f"作者资产这次写入没有落盘，内存已退回它所依据的那一版: {module}")
+
     def save_module(self, module: str, origin: str = ORIGIN_USER_SAVE):
         """保存指定模块（只认已加载的那份，没加载就是没改过，不写盘）。
 
@@ -189,27 +256,41 @@ class WorldBible:
         if data is None:
             logger.warning(f"模块未加载，跳过保存: {module}")
             return
-        unreadable = self.storage.read_error(module)
-        if unreadable is not None:
-            from app.core.exceptions import unreadable_refusal
-            from .assets import ASSET_LABELS
-
-            raise unreadable_refusal(ASSET_LABELS.get(module, module), unreadable)
-        if module in self._loaded_from and self._disk_changed(module):
-            from app.core.exceptions import AuthorAssetOutOfDate
-            from .assets import ASSET_LABELS
-
-            raise AuthorAssetOutOfDate(ASSET_LABELS.get(module, module))
         baseline: Optional[str] = None
-        if origin == ORIGIN_AGENT_WRITE:
-            if module == "meta":
-                raise ValueError("meta 不是作者素材，也没有 agent 写它这条路")
-            # 基线由这里按**真 origin** 落，storage 那一侧的重复动作关掉。
-            baseline = self.storage.baseline_before_overwrite(module, origin=origin)
-            save(data, create_version=False)
-        else:
-            save(data)
+        # 这道 try 罩住的是**这次提交的全部三步**（两道闸门 + 落盘），不只是落盘那一步。
+        # 理由在类注释第三条规矩的第二层：闸门拦下的那次写盘，改动**已经**发生在缓存里了 ——
+        # 而闸门恰恰是最常走到的那一条（agent 被 409 拦下、作者随后点保存）。只把 try 包在
+        # `save(...)` 外面等于回滚只管"磁盘坏了"这种少见的，把常见的那种留在缓存里当雷。
+        # 判据：`tests/test_asset_baseline.py::test_the_rollback_covers_every_refusal_in_the_commit`
+        try:
+            unreadable = self.storage.read_error(module)
+            if unreadable is not None:
+                from app.core.exceptions import unreadable_refusal
+                from .assets import ASSET_LABELS
+
+                raise unreadable_refusal(ASSET_LABELS.get(module, module), unreadable)
+            if module in self._loaded_from and self._disk_changed(module):
+                from app.core.exceptions import AuthorAssetOutOfDate
+                from .assets import ASSET_LABELS
+
+                raise AuthorAssetOutOfDate(ASSET_LABELS.get(module, module))
+            if origin == ORIGIN_AGENT_WRITE:
+                if module == "meta":
+                    raise ValueError("meta 不是作者素材，也没有 agent 写它这条路")
+                # 基线由这里按**真 origin** 落，storage 那一侧的重复动作关掉。
+                baseline = self.storage.baseline_before_overwrite(module, origin=origin)
+                save(data, create_version=False)
+            else:
+                save(data)
+        except Exception:
+            # 这次覆盖没换成，手里那份却不该留着改过的样子 —— 类注释里第三条规矩的落点，
+            # 也是"29 个调用点不需要各自记得回滚"那句话兑现的地方。
+            self._rollback(module)
+            raise
         self._loaded_from[module] = self.storage.fingerprint(module)
+        # 盘与内存此刻是同一版 ⇒ 影子跟着走。这里必须再拷一份：把 `data` 本身存进
+        # `_pristine` 等于影子与内存共享对象，下一次改动会连依据一起弄脏。
+        self._pristine[module] = copy.deepcopy(data)
         # 把基线名交给调用方：埋点里那个 `baseline` 就是改动卡的"改前那一版"坐标。
         # 不返回它，工具只能传空串，而空串在 `changes.py::_coordinate_of` 那一档说的是
         # **"没有改前可看"** —— 于是卡会在一份早就存在、刚刚被改过的资产上写一句

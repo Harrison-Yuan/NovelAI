@@ -7,9 +7,14 @@
  * 3. 重要性设置（1-10）
  * 4. 提示/线索管理
  * 5. 解决方式记录
+ *
+ * ⚠️ 「改一格就落一格」那套手势（防抖、失焦即存、卸载清计时器、保存中/已保存那句）
+ * 从 v1.33 起住在 `lib/useFieldAutosave` 一处 —— 矛盾编辑器用的是**同一处**。
+ * 这里以前自己写着那四十行；两处各写一遍的代价不是编译错误，是下一次改动只改一处，
+ * 于是两个面板的手感在某一天悄悄分开。
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -22,6 +27,7 @@ import {
 } from '@/components/bible/AdoptionMark'
 import { chapterRef } from '@/lib/chapterRef'
 import type { EntryAdoption } from '@/lib/entryAdoption'
+import { autosaveStatusClass, autosaveStatusLabel, useFieldAutosave } from '@/lib/useFieldAutosave'
 import { useNovelStore } from '@/stores/novel.store'
 
 interface ForeshadowingEditorProps {
@@ -48,8 +54,6 @@ export function ForeshadowingEditor({
   // 提示行与下面那三格存的都是身份号（`chapter_no`）：念给作者听要换算成 order，
   // 换算不到就念身份原样。清单从 store 现取，不为此新发一次请求。
   const chapters = useNovelStore((s) => s.currentNovel?.chapters)
-  const [editedForeshadowing, setEditedForeshadowing] = useState<Foreshadowing>(foreshadowing)
-  const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [activeTab, setActiveTab] = useState<'info' | 'hints' | 'resolution'>('info')
 
   // 新提示表单
@@ -58,73 +62,26 @@ export function ForeshadowingEditor({
     content: '',
   })
 
-  const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
-
-  // 当传入的foreshadowing变化时，更新本地状态
-  useEffect(() => {
-    setEditedForeshadowing(foreshadowing)
-  }, [foreshadowing])
-
-  // 清理定时器
-  useEffect(() => {
-    return () => {
-      Object.values(debounceTimers.current).forEach((timer) => clearTimeout(timer))
-    }
-  }, [])
-
-  // 实际保存函数
-  const saveField = useCallback(
-    async (updates: Partial<Foreshadowing>) => {
-      if (!onFieldChange || !foreshadowing.id) return
-
-      try {
-        setSavingStatus('saving')
-        await onFieldChange(foreshadowing.id, updates)
-        setSavingStatus('saved')
-
-        setTimeout(() => setSavingStatus('idle'), 2000)
-      } catch (error) {
-        console.error('保存失败:', error)
-        setSavingStatus('idle')
-      }
-    },
-    [foreshadowing.id, onFieldChange]
-  )
-
-  // 防抖保存函数
-  const handleFieldChange = useCallback(
-    (field: string, value: any) => {
-      setEditedForeshadowing((prev) => ({ ...prev, [field]: value }))
-
-      if (debounceTimers.current[field]) {
-        clearTimeout(debounceTimers.current[field])
-      }
-
-      debounceTimers.current[field] = setTimeout(() => {
-        saveField({ [field]: value })
-      }, 1500)
-    },
-    [saveField]
-  )
-
-  // 失焦保存函数
-  const handleFieldBlur = useCallback(
-    (field: string, value: any) => {
-      if (debounceTimers.current[field]) {
-        clearTimeout(debounceTimers.current[field])
-        delete debounceTimers.current[field]
-      }
-      saveField({ [field]: value })
-    },
-    [saveField]
-  )
+  const {
+    draft: editedForeshadowing,
+    status,
+    type,
+    commit,
+    saveNow,
+    merge,
+  } = useFieldAutosave<Foreshadowing>(foreshadowing, async (updates) => {
+    // 没有回调就没有落盘的手（面板没接上这条写口时，这里安静地只改本地读数）
+    if (!onFieldChange || !foreshadowing.id) return
+    await onFieldChange(foreshadowing.id, updates)
+  })
+  const saving = autosaveStatusLabel(status)
 
   // 添加提示
   const handleAddHint = () => {
     if (newHint.content.trim()) {
       const newHints = [...editedForeshadowing.hints, newHint]
-      setEditedForeshadowing((prev) => ({ ...prev, hints: newHints }))
-      saveField({ hints: newHints })
+      merge({ hints: newHints })
+      void saveNow({ hints: newHints })
       setNewHint({ chapter: 1, content: '' })
     }
   }
@@ -132,8 +89,8 @@ export function ForeshadowingEditor({
   // 删除提示
   const handleRemoveHint = (index: number) => {
     const newHints = editedForeshadowing.hints.filter((_, i) => i !== index)
-    setEditedForeshadowing((prev) => ({ ...prev, hints: newHints }))
-    saveField({ hints: newHints })
+    merge({ hints: newHints })
+    void saveNow({ hints: newHints })
   }
 
   return (
@@ -152,12 +109,8 @@ export function ForeshadowingEditor({
               </button>
             )}
             <h2 className="text-[13px] font-semibold text-ink-primary truncate">伏笔详情</h2>
-            {savingStatus === 'saving' && (
-              <span className="text-xs text-ink-secondary shrink-0">保存中...</span>
-            )}
-            {savingStatus === 'saved' && (
-              <span className="text-xs text-success shrink-0">已保存</span>
-            )}
+            {/* 那两句话与那两种颜色都住在 `lib/useFieldAutosave`（与矛盾详情同一处） */}
+            {saving && <span className={autosaveStatusClass(status)}>{saving}</span>}
           </div>
           <AdoptionFlipButton
             grid="foreshadowing"
@@ -213,8 +166,8 @@ export function ForeshadowingEditor({
               <label className="block text-xs font-medium text-ink-primary mb-1.5">标题</label>
               <Input
                 value={editedForeshadowing.title}
-                onChange={(e) => handleFieldChange('title', e.target.value)}
-                onBlur={(e) => handleFieldBlur('title', e.target.value)}
+                onChange={(e) => type('title', e.target.value)}
+                onBlur={(e) => commit('title', e.target.value)}
               />
               {/* 这一条现在 agent 读不读得到：判据与措辞在 lib/entryAdoption，这里只摆出来 */}
               <p className="text-[11px] mt-1.5">
@@ -236,8 +189,8 @@ export function ForeshadowingEditor({
               <label className="block text-xs font-medium text-ink-primary mb-1.5">描述</label>
               <Textarea
                 value={editedForeshadowing.description}
-                onChange={(e) => handleFieldChange('description', e.target.value)}
-                onBlur={(e) => handleFieldBlur('description', e.target.value)}
+                onChange={(e) => type('description', e.target.value)}
+                onBlur={(e) => commit('description', e.target.value)}
                 rows={4}
               />
             </div>
@@ -250,8 +203,8 @@ export function ForeshadowingEditor({
               <Input
                 type="number"
                 value={editedForeshadowing.planted_at}
-                onChange={(e) => handleFieldChange('planted_at', parseInt(e.target.value) || 1)}
-                onBlur={(e) => handleFieldBlur('planted_at', parseInt(e.target.value) || 1)}
+                onChange={(e) => type('planted_at', parseInt(e.target.value) || 1)}
+                onBlur={(e) => commit('planted_at', parseInt(e.target.value) || 1)}
                 placeholder="填那一章的编号"
               />
               {/* 「章节号」三个字自解释不了：删过章的书里身份号与侧栏那个"第几章"不连续 */}
@@ -267,8 +220,8 @@ export function ForeshadowingEditor({
               </label>
               <Textarea
                 value={editedForeshadowing.planted_context}
-                onChange={(e) => handleFieldChange('planted_context', e.target.value)}
-                onBlur={(e) => handleFieldBlur('planted_context', e.target.value)}
+                onChange={(e) => type('planted_context', e.target.value)}
+                onBlur={(e) => commit('planted_context', e.target.value)}
                 rows={3}
                 placeholder="描述伏笔埋下时的情节背景..."
               />
@@ -277,12 +230,13 @@ export function ForeshadowingEditor({
             {/* 状态 */}
             <div>
               <label className="block text-xs font-medium text-ink-primary mb-1.5">状态</label>
+              {/* ⚠️ 这一路把 `<select>` 的值**断言**成枚举（伏笔那张取值表今天仍在这个文件里、
+                  没有产地）。矛盾那一族已经改成 `choiceOf`：认不出来就什么都不做。
+                  把伏笔那三条 `<option>` 一起收进产地不在本轮范围，已登记在
+                  `docs/creation-scenarios.md` 的 v1.33 那条"没做"里。 */}
               <select
                 value={editedForeshadowing.status}
-                onChange={(e) => {
-                  handleFieldChange('status', e.target.value)
-                  handleFieldBlur('status', e.target.value)
-                }}
+                onChange={(e) => commit('status', e.target.value as Foreshadowing['status'])}
                 className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
               >
                 <option value="active">活跃</option>
@@ -302,11 +256,11 @@ export function ForeshadowingEditor({
                 max={10}
                 step={1}
                 value={editedForeshadowing.importance}
-                onChange={(e) => handleFieldChange('importance', parseInt(e.target.value))}
+                onChange={(e) => type('importance', parseInt(e.target.value))}
                 onPointerUp={(e) =>
-                  handleFieldBlur('importance', parseInt((e.target as HTMLInputElement).value))
+                  commit('importance', parseInt((e.target as HTMLInputElement).value))
                 }
-                onBlur={(e) => handleFieldBlur('importance', parseInt(e.target.value))}
+                onBlur={(e) => commit('importance', parseInt(e.target.value))}
                 className="w-full h-1.5 bg-surface-3 rounded-full appearance-none cursor-pointer accent-brand-500 mt-2"
               />
             </div>
@@ -394,16 +348,10 @@ export function ForeshadowingEditor({
                 type="number"
                 value={editedForeshadowing.resolved_at || ''}
                 onChange={(e) =>
-                  handleFieldChange(
-                    'resolved_at',
-                    e.target.value ? parseInt(e.target.value) : undefined
-                  )
+                  type('resolved_at', e.target.value ? parseInt(e.target.value) : undefined)
                 }
                 onBlur={(e) =>
-                  handleFieldBlur(
-                    'resolved_at',
-                    e.target.value ? parseInt(e.target.value) : undefined
-                  )
+                  commit('resolved_at', e.target.value ? parseInt(e.target.value) : undefined)
                 }
                 placeholder="伏笔解决那一章的编号"
               />
@@ -414,8 +362,8 @@ export function ForeshadowingEditor({
               <label className="block text-xs font-medium text-ink-primary mb-1.5">解决方式</label>
               <Textarea
                 value={editedForeshadowing.resolution || ''}
-                onChange={(e) => handleFieldChange('resolution', e.target.value)}
-                onBlur={(e) => handleFieldBlur('resolution', e.target.value)}
+                onChange={(e) => type('resolution', e.target.value)}
+                onBlur={(e) => commit('resolution', e.target.value)}
                 rows={8}
                 placeholder="描述伏笔如何解决..."
               />

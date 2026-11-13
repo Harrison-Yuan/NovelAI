@@ -350,6 +350,169 @@ def test_the_sealed_grids_are_exactly_the_five_the_panel_offers():
     )
 
 
+# ═══════════════ ③ 矛盾面板开的门与那两张取值表（v1.33）═══════════════
+#
+# 起点与上面两族同一个病：**两个仓各有一份清单，谁也不看着谁**。
+# 矛盾这一格今天开了新建与编辑两扇门，于是三份清单必须逐字对齐：
+# 面板上摆的格子（`lib/conflictFields.ts`）↔ 后端收的格子（`ConflictCreateRequest` /
+# `ConflictUpdateRequest`）↔ 那两个枚举（`ConflictType` / `ConflictStatus`）。
+# 漂了的代价全都不是编译错误：多一格 = 作者填了一格后端不吃（屏幕说存好了，盘上没有）；
+# 少一格 = 后端必填的格子没人填；取值漂了 = 一条脏值落到盘上，下一次读盘时
+# 那一条矛盾自己读不懂。
+
+CONFLICT_FIELDS_TS = "lib/conflictFields.ts"
+
+
+def _conflict_fields_src() -> str:
+    if not FRONTEND_SRC.exists():
+        pytest.skip(f"读不到前端 lib（{FRONTEND_SRC}）——这条 skip 不是通过")
+    target = FRONTEND_SRC / CONFLICT_FIELDS_TS
+    assert target.is_file(), (
+        f"读不到 {CONFLICT_FIELDS_TS}：矛盾面板的取值表与格子清单没有产地了"
+    )
+    return target.read_text(encoding="utf-8")
+
+
+def _ts_string_array(src: str, const: str) -> list[str]:
+    """读 `export const X = [ ... ]` 里那一串单引号字面量。读不到就红（不许静默交回空表）。"""
+    block = re.search(rf"export const {const}[^=]*=\s*\[([\s\S]*?)\n\]", src)
+    assert block, f"没读到 `export const {const}` —— 选择器失效了，这条封条就是摆设"
+    return re.findall(r"'([^']+)'", block.group(1))
+
+
+def _ts_choice_table(src: str, const: str) -> dict[str, str]:
+    """读 `Choice<T>[]` 那一张表：取值 → 对作者说的那句话。"""
+    block = re.search(rf"export const {const}[^=]*=\s*\[([\s\S]*?)\n\]", src)
+    assert block, f"没读到 `export const {const}` —— 选择器失效了，这条封条就是摆设"
+    found = re.findall(
+        r"\{\s*value:\s*'([^']+)'\s*,\s*label:\s*'([^']+)'", block.group(1)
+    )
+    assert found, f"`export const {const}` 里一张带 value 与 label 的对象都没读到"
+    return dict(found)
+
+
+def test_the_conflict_type_and_status_tables_are_the_backend_enums():
+    """面板那两张取值表的**键**必须与后端那两个枚举逐字同一份，一个不多一个不少。
+
+    中文标签后端没有产地（模型里只有 `description="类型"` 这种），所以这里只比取值；
+    标签是不是人话由前端那条判据看（`src/lib/conflictFields.test.ts`）。
+    """
+    from app.services.world_bible.models import ConflictStatus, ConflictType
+
+    src = _conflict_fields_src()
+    for const, enum, 中文 in (
+        ("CONFLICT_TYPE_OPTIONS", ConflictType, "类型"),
+        ("CONFLICT_STATUS_OPTIONS", ConflictStatus, "状态"),
+    ):
+        table = _ts_choice_table(src, const)
+        assert set(table) == {e.value for e in enum}, (
+            f"矛盾{中文}那一张表与后端枚举不是一份清单："
+            f"面板有而后端不认的={sorted(set(table) - {e.value for e in enum})}，"
+            f"后端有而面板摆不出来的={sorted({e.value for e in enum} - set(table))}"
+        )
+        for value, label in table.items():
+            assert label.strip(), f"{中文}「{value}」没有对作者说的话"
+
+
+def test_the_two_conflict_doors_take_exactly_the_cells_the_panel_offers():
+    """编辑那扇门收的格子 = 面板摆的那五格；新建那扇门收的 = 表单那四格。
+
+    ⚠️ 连**顺序**一起比：清单本身是给人读的，两份顺序不同就说明有人在中间插过一格而
+    没人对账过（`test_the_grid_names_the_panel_sends_are_the_ones_the_backend_recognises`
+    用的是集合，那一族不需要顺序；这里需要，因为格子就是表单的排版）。
+    """
+    from app.api.endpoints.conflicts_new import ConflictCreateRequest, ConflictUpdateRequest
+
+    src = _conflict_fields_src()
+    assert _ts_string_array(src, "CONFLICT_EDITABLE_FIELDS") == list(
+        ConflictUpdateRequest.model_fields
+    ), "面板开的编辑格与后端收的格子不是同一份清单"
+    assert _ts_string_array(src, "CONFLICT_CREATE_FIELDS") == list(
+        ConflictCreateRequest.model_fields
+    ), "新建表单摆的格子与后端收的格子不是同一份清单"
+
+
+def test_the_conflict_read_paths_still_hand_out_the_author_face_shape(client, work):
+    """新建之后走面板那条读路读回来：这一条的采纳态是「没记过」，不是待批。
+
+    这条与 ① 那一族同源，但 ① 用的是 `GRIDS` 里那份**封条自己造的** payload；
+    这一条要钉的是 v1.33 新开的表单真送得出去（四格、名字剪首尾、`type` 用枚举原值）。
+    """
+    made = client.post(
+        "/api/conflicts",
+        params={"project_path": str(work)},
+        json={"name": "  封条新建的矛盾  ", "type": "person_vs_self",
+              "description": "界面上填的那一句", "intensity": 7},
+    )
+    assert made.status_code == 200, made.text[:200]
+    entry_id = made.json()["data"]["id"]
+    assert made.json()["data"]["name"] == "封条新建的矛盾", "名字没剪首尾就落盘了"
+
+    read = client.get("/api/conflicts", params={"project_path": str(work)})
+    found = _find_by_id(read.json()["data"], entry_id)
+    assert found, f"新建的那一条读路念不出来：{entry_id}"
+    assert found["intensity"] == 7 and found["type"] == "person_vs_self"
+    assert found[ADOPTION_FIELD] is None, "作者手填的一条不该一建出来就背着待批或已采纳"
+    assert "proposed_edit" in found, "读路漏了这一格 ⇒ 面板连「读不到」都说不出"
+
+
+def test_the_panel_put_sends_one_cell_and_that_is_what_lands(client, work):
+    """面板那条 `PUT /api/conflicts/{id}` 走**真链**（FastAPI 解析 + 依赖层）落成一格。
+
+    为什么这条不能省成函数层：v1.33 把请求模型从裸 `str` 改成**收枚举**、给强度补了
+    `ge=1, le=10`，而那些判据今天全在 FastAPI 的解析层里 —— 直接调端点协程等于自己
+    `ConflictUpdateRequest(...)` 造一份已经解析好的对象，把要验的那一层整个绕过去
+    （与 `test_asset_baseline.py` 那句"没有测试走过的链就等于没有那条链"同一条立场）。
+    这条写路以前**零读者**，今天才第一次有人调它。
+    """
+    made = client.post(
+        "/api/conflicts",
+        params={"project_path": str(work)},
+        json={"name": "封条改名书", "type": "internal", "description": "作者写的那一版",
+              "intensity": 4},
+    )
+    assert made.status_code == 200, made.text[:200]
+    entry_id = made.json()["data"]["id"]
+    url = f"/api/conflicts/{entry_id}"
+
+    def read() -> dict:
+        got = client.get("/api/conflicts", params={"project_path": str(work)})
+        found = _find_by_id(got.json()["data"], entry_id)
+        assert found, f"读路念不出这一条：{entry_id}"
+        return found
+
+    # 一格一 PUT（界面上是失焦即存）：改了描述，别的格子一个字都不许多动
+    edited = client.put(url, params={"project_path": str(work)}, json={"description": "改后的那一版"})
+    assert edited.status_code == 200, edited.text[:200]
+    after = read()
+    assert after["description"] == "改后的那一版"
+    assert after["name"] == "封条改名书" and after["intensity"] == 4 and after["type"] == "internal"
+
+    # 边界在真链上也拦得住（不是只有函数层那道构造）。
+    # ⚠️ 这一条顺手纠正了我自己的一处**预期**：我原本断的是 FastAPI 默认的 422，
+    # 真链跑出来是 **400** —— 这仓把请求校验错误统一交给 `validation_exception_handler`
+    # （`core/exceptions.py:142`，`code: 400` + `errors[]`）。在函数层测永远看不见这一层，
+    # 而写下的"422"会变成一条只有真链能推翻的假话。
+    for body, 那一格 in (({"intensity": 99}, "intensity"), ({"status": "already_over"}, "status")):
+        refused = client.put(url, params={"project_path": str(work)}, json=body)
+        assert refused.status_code == 400, f"{那一格} 没被拦下：{refused.text[:200]}"
+        said = refused.json()["errors"]
+        assert said and said[0]["loc"] == f"body -> {那一格}", f"没点名是哪一格被拒：{said}"
+        assert said[0]["msg"], "拒了却不说什么原因（前端只会 toast 出一句空话）"
+    assert read()["intensity"] == 4 and read()["status"] == "planning", "说了 400 却照样落盘"
+
+    # 五格之外的那两格送上来：不报错，也不生效（后端没有它们的写入口）
+    ignored = client.put(url, params={"project_path": str(work)}, json={
+        "participants": [{"entity": "季杳", "role": "protagonist", "stance": "x"}],
+        "timeline": [{"chapter": 3, "event": "e", "action": "introduced"}],
+        "status": "resolved",
+    })
+    assert ignored.status_code == 200, ignored.text[:200]
+    after = read()
+    assert after["participants"] == [] and after["timeline"] == []
+    assert after["status"] == "resolved", "门内那一格（status）必须落，否则上面两句就都是空话"
+
+
 def test_the_frontend_only_calls_routes_the_backend_mounts():
     """全量对账：前端 api 层每一条调用都要在后端挂得上，多一条死的就红。"""
     calls = _frontend_calls()

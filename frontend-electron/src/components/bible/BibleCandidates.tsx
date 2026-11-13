@@ -9,7 +9,7 @@
  * 那一串是**身份号**（`chapter_no`），念给作者读的换算只走 `lib/chapterRef.formatChapters`。
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Sparkles, Check, X, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatChapters } from '@/lib/chapterRef'
@@ -44,9 +44,17 @@ interface BibleCandidatesProps {
   kind: BibleCandidateKind
   /** 采纳成功后父面板重新拉取自己的列表 */
   onAdopted?: () => void
+  /**
+   * 父面板**改动了圣经条目**之后递增它，这一区跟着重拉一次。
+   *
+   * 为什么需要这一格：候选的「已收录」是按"圣经里有没有同名条目"现算的（候选本身不落盘），
+   * 所以删掉一条采纳来的矛盾，这一区那句话当场就过期了 —— 对着一个空位说「已收录」，
+   * 作者读到的是"我没删掉"。不传就维持原行为（只在挂载与 kind 变化时拉一次）。
+   */
+  reloadKey?: number
 }
 
-export function BibleCandidates({ kind, onAdopted }: BibleCandidatesProps) {
+export function BibleCandidates({ kind, onAdopted, reloadKey }: BibleCandidatesProps) {
   const [items, setItems] = useState<BibleCandidate[]>([])
   const [expanded, setExpanded] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -70,6 +78,28 @@ export function BibleCandidates({ kind, onAdopted }: BibleCandidatesProps) {
   useEffect(() => {
     load()
   }, [load])
+
+  /**
+   * 响应 `reloadKey` 的变化重拉一次（首次不拉 —— 上面那个 effect 已经拉过了，
+   * 这里再补一次就是白跑一趟请求）。
+   *
+   * 为什么绕一层 `useRef` 而不是直接 `useEffect(..., [load, reloadKey])`：那样 `load` 的
+   * 身份一变（父面板换 onAdopted、kind 变）就会**多**触发一次重拉，而这一区要跟着的只有
+   * "作者改了圣经条目"那一个时刻。ref 里的函数不是响应式值，依赖数组里只留 `reloadKey`
+   * 既不动别的时机，也不用把 lint 的判据按下去。
+   */
+  const loadRef = useRef(load)
+  const mounted = useRef(false)
+  useEffect(() => {
+    loadRef.current = load
+  }, [load])
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true
+      return
+    }
+    void loadRef.current()
+  }, [reloadKey])
 
   if (error) {
     return (
