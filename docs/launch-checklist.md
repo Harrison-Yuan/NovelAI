@@ -128,16 +128,32 @@ v5.0–v5.9 落在 10-22（同一自然日内的连续轮次），v6.0 落在 10
   `--remote` 必填，**不许有默认远端**；内容清单来自 git，不自带第二套 `--exclude`；顺序是**先造 commit 再预检**，
   预检对象是**将要推出去的那棵树**（对本仓 index 核等于没核——"摘出跟踪"恰恰只改了 index），且**空清单不算通过**。
   ⚠️ 本口撞出的新一条：搬运取的是**工作区**（`rsync ./`），既不是 `git archive HEAD` 也不是 index 快照。
-  今天实测 **24 个文件已改未 commit + 12 个未跟踪的新文件**会一并推出去，而 HEAD 是 `9b1f28314`。
+  当时实测 **24 个文件已改未 commit + 12 个未跟踪的新文件**会一并推出去，而 HEAD 是 `9b1f28314`。
   ⇒ 只写「单 commit 镜像：源仓 9b1f283」的那颗 commit **是假的**（照着它 checkout 拿不到构建用的那棵树），
   所以脚本必须数出这两个差、把它们**写进 commit 说明**（镜像没有历史，那句话是它唯一的出处）。
   这也是 v3.3 那笔老债（"产物对应哪个 commit，今天没有任何地方写着"）在镜像这一侧的现在式。
+  真推之前作者选了"先把这两笔差补成 commit 再推"，所以推出去的那棵树与源仓 HEAD 逐字节相同；
+  **判据留下的意义不变**：下一次有人带着脏工作区推，它必须把差念出来，而不是假装等于 HEAD。
 
-判据：新增 `backend/tests/test_windows_delivery.py` **W 组 14 条**（吞字正反、真树全清 + 扫描面、win32 换读数、
+判据：新增 `backend/tests/test_windows_delivery.py` **W 组 15 条**（吞字正反、真树全清 + 扫描面、win32 换读数、
 缺 venv 当场红、yml 三种假路各一条、注释不是违规、中间键不造幻影 job、镜像预检、镜像清单是 HEAD 的超集、
-commit 说明带源 HEAD 与两处差）。
+commit 说明带源 HEAD 与两处差、**推完回读远端 ref**）。
 
-本口四次变异（对最终代码重跑）：
+**镜像已经推出去了（本口的最后一步，作者点头之后）**：`git@github.com:Harrison-Yuan/NovelAI` 的
+`refs/heads/main = 96ce6f4d5`，那颗单 commit 的说明写着「源仓 fd2bc9c57」，而推之前工作区是干净的
+（先补了两个 commit：`2618e67cf` 矛盾面板那一刀、`43cfe7371` 交付通路这一口），
+所以这次镜像与源仓 HEAD **逐字节相同**——脚本自己念出来的那句「🧼 可以直接对上」。
+⚠️ **第一次 `--push` 是失败的**：`Read from remote host ssh.github.com: Connection reset by peer`
++ `send-pack: unexpected disconnect`，`ls-remote` 回读确认远端**一个 ref 都没有**。
+而当时我的调用写成 `... --push 2>&1 | tail -20` —— **管道把 shell 看到的退出码换成了 `tail` 的 0**，
+一次彻底失败在终端上长得和成功一模一样。⇒ 本仓那条「退出码 0 不等于真落了文件」第三次兑现，
+对象换成了远端：脚本现在自己核（记下刚造的那颗 → 推 → `git ls-remote` 回读 `refs/heads/main` → 对不上 exit 1），
+另加 `ServerAliveInterval` 让长连接别被中途掐；第二次就是这么推成功的。
+⚠️ **workflow 今天还没有跑过**：它触发于 `workflow_dispatch` 或 `v*` tag，而这次推的是 `main`
+⇒ 没有自动运行。要真产物，得由作者在 Actions 页面手动 dispatch 一次（或推一个 tag），
+而本机 `gh` 未登录，**我读不到那次运行的日志**——这条通路的"绿"今天仍然只能由作者那边确认。
+
+本口这几发变异（对最终代码重跑；不写条数）：
 
 | 变异 | 结果 |
 |---|---|
@@ -145,10 +161,11 @@ commit 说明带源 HEAD 与两处差）。
 | 吞字判据不跳注释行 | **1 红**（同一条 fixture 的 `comment.sh` 那一半）。⚠️ 真树那一条**没红**：今天本仓的 `.sh` 注释里恰好没有 `$name（` 这种写法 ⇒ 这一半只在 fixture 里活着 |
 | yml 切段退回"以冒号结尾的行" | **5 红**：幻影 job 那条、真 yml 三条读数、以及两条走 `main` 的（门禁红 ⇒ 退出码 1）⇒ 判据一旦报出不存在的东西，连带把"门禁必须能绿"拖红 |
 | `windows_workflow_gaps` 不跳注释行 | **第一次跑：0 红**——判据的洞。原因是我那条 fixture 把 `--win` 那句注释写在 `runs-on:` **之前**，而切段以 `runs-on:` 为界 ⇒ 那一行根本不在任何段里，等于没测。⇒ 已把注释挪进段内重跑，现在是 **1 红** |
+| 把「未跟踪而一并推出的 N 个文件」从 commit 说明里摘掉 | **1 红**：`test_the_mirror_commit_message_states_how_far_the_tree_is_from_head`（它先撞在"算完没念给任何人"那一半上）|
 
-**验证**（下半口之后）：`test_release_gate.py` 仍 **127 条绿**（改形 6 条，未增减条数），`test_windows_delivery.py` **14 条绿**，
-后端全量 **2421 passed**；ruff 对本次文件 0 条（新文件里清掉 3 条未用 import）；`release_gate --lint-only` 台账 **171 不变**；
-`mirror_to_github.sh` dry-run 走完预检并停在"没有推送任何东西"。
+**验证**（下半口之后）：`test_release_gate.py` 仍 **127 条绿**（改形 6 条，未增减条数），`test_windows_delivery.py` **15 条绿**，
+ 后端全量 **2422 passed**；ruff 对本次文件 0 条（新文件里清掉 3 条未用 import）；`release_gate --lint-only` 台账 **171 不变**；
+ `frontend-electron` 310 条纯函数测试绿 + 两个前端的 `build` 都出得了产物（提交前跑的那一条门禁命令）。
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
@@ -3168,9 +3185,12 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   ⚠️ 定形：**只推一份单 commit 镜像，不推 1199 个 commit 的历史**（`.git` 331M，历史里除
   `frontend/.env` 还躺着当年误提交的 `backend/venv/` 整棵树）；且**不许建 public 仓**——
   `SECRET_KEY` 那一份虽已摘出跟踪，HEAD 与历史里都还在（L0-6 同条）。
-  **现状（v6.2 下半口）**：脚本写好、**dry-run 走通**（806 个文件 / 15M，预检绿），
-  它还念出了这次会一并推出去的 **24 个已改未 commit 文件 + 12 个未跟踪新文件**（含 `backend/app/.secrets.toml`
-  的**删除**，那个 D 恰恰是摘出跟踪的形状）。⏳ **真推 `--push` 还没有做**：不可逆动作，等作者点头。
+  **现状（v6.2 下半口末尾）**：✅ **已推成**。`github.com/Harrison-Yuan/NovelAI` 的 `main = 96ce6f4d5`（单 commit，
+  说明写着源仓 `fd2bc9c57`；推之前工作区干净 ⇒ 那棵树与 HEAD 逐字节相同）。806 个文件 / 15M，预检绿。
+  ⚠️ 第一次 `--push` 失败在线路上（`Connection reset by peer`，远端一个 ref 都没有），而我当时用 `| tail` 看输出
+  ⇒ 管道把退出码换成 0，失败长得像成功。脚本现在推完**回读远端 ref** 自核（W 组有一条钉它）。
+  ⏳ **还差的不是推，是跑**：workflow 触发于 `workflow_dispatch` / `v*` tag，这次推的是 `main` ⇒ 没有自动运行；
+  要 Windows 产物得由作者手动 dispatch 一次，而本机 `gh` 未登录、**我读不到日志**（"通路存在"与"通路走通过"仍是两件事）。
 - [x] **Windows 那一侧的四处平台形状**（v6.2 实测逐条读过；**下半口已全部修掉**，封条在 `test_windows_delivery.py` W 组）：
   · ✅ `build-electron.sh:62` 要求 `backend/.venv/bin/python` **可执行** —— Windows 的 venv 是 `Scripts\python.exe`
     ⇒ 现在按 `uname -s` 选 `VENV_PYTHON`，缺 venv 时报的是**这台机器真正会去找的那个路径**；
