@@ -423,3 +423,26 @@ def test_the_mirror_script_uses_git_as_the_source_of_its_content_list() -> None:
     assert "--push" in script and "dry-run" in script, (
         "推一个仓给另一个云是不可逆动作：默认必须只看不动，显式批准才推"
     )
+
+
+def test_the_push_is_judged_by_reading_the_remote_back_not_by_its_exit_code() -> None:
+    """推完必须**回读远端那个 ref**；push 自己说什么都不算。
+
+    本口第一次真推实测：`Read from remote host ssh.github.com: Connection reset by peer`
+    + `send-pack: unexpected disconnect`，`ls-remote` 确认远端**一个 ref 都没有**（没推上）；
+    而我当时的调用写法是 `... --push 2>&1 | tail -20`，管道把 shell 看到的退出码换成了
+    `tail` 的 0 ⇒ 一次彻底的失败在终端上长得和成功一模一样。
+    ⇒ 与 P 组那条「退出码 0 不等于 target 真落了文件」同族，只不过对象换成了远端：
+    唯一的判据是再问一次远端"你的 main 是哪一颗"。
+    """
+    script = MIRROR_SCRIPT.read_text(encoding="utf-8")
+    push_at = script.index("push --force")
+    after = script[push_at:]
+    assert "git ls-remote" in after, "push 之后没有回读远端"
+    assert "mirror_rev" in after and "remote_rev" in after, "回读的必须是刚造的那颗 commit"
+    tail_lines = [ln for ln in after.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    compared = [i for i, ln in enumerate(tail_lines) if '!= "$mirror_rev"' in ln]
+    assert compared, "回读到了 remote_rev 却没有跟刚造的那颗比"
+    assert any("exit 1" in ln for ln in tail_lines[compared[0]:]), (
+        "对不上却没有红：回读做了而结果没人管"
+    )

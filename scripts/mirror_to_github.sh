@@ -139,7 +139,18 @@ if [ "$DO_PUSH" -ne 1 ]; then
     exit 0
 fi
 
-git -C "$staging/tree" push --force "$REMOTE_URL" HEAD:refs/heads/main
-echo "✅ 已推成单 commit 镜像：$REMOTE_URL"
+mirror_rev="$(git -C "$staging/tree" rev-parse HEAD)"
+# 长连接在部分线路上会被中途 reset（本轮第一次真推实测：`Read from remote host ssh.github.com:
+# Connection reset by peer`），而那时 `| tail` 把 shell 看到的退出码换成了 tail 的 0 ⇒ 看着像成功。
+# ⇒ 判据不许信 push 那句话：保持连接 + 推完**回读远端的 ref**，对不上就是没推上。
+GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o ServerAliveInterval=20 -o ServerAliveCountMax=6" \
+    git -C "$staging/tree" push --force "$REMOTE_URL" "HEAD:refs/heads/main"
+remote_rev="$(git ls-remote "$REMOTE_URL" refs/heads/main | cut -f1)"
+if [ "$remote_rev" != "$mirror_rev" ]; then
+    echo "❌ 推完回读：远端 refs/heads/main = ${remote_rev:-（没有这个 ref）}，而刚造的那颗是 ${mirror_rev}"
+    echo "   远端未被改动，或改动未知——先去远端核对，再决定重推。"
+    exit 1
+fi
+echo "✅ 已推成单 commit 镜像，且远端回读一致：$REMOTE_URL 的 main = ${remote_rev}"
 echo "   ⚠️ 这条通路今天仍然没被验证：本机能验的只有 yml 的形状（test_release_gate.py W 组），"
 echo "   真产物要等 Windows runner 跑完那次才算。"
