@@ -278,9 +278,10 @@ def test_declared_data_paths_land_where_the_runtime_reads_them() -> None:
 def test_no_shipped_directory_contains_a_dot_prefixed_file() -> None:
     """随包目录里不许出现点文件。
 
-    具体防的是 `backend/app/.secrets.toml`（已跟踪在库里、内含 API key，
-    文件自己第一行就写着"不应该提交到版本控制系统"）。
-    今天它恰好不在任何随包目录下——这条封条保证它**今后也不会**被"顺手加个目录"带进发布包。
+    具体防的是 `backend/app/.secrets.toml`（内含 API key，文件自己第一行就写着
+    "不应该提交到版本控制系统"）。v6.2 起它已摘出跟踪，但**盘上还在**（本地开发用），
+    所以这一格防的东西没有过期：随包目录里躺一个点文件，git 已经管不着它了。
+    这条封条保证它**今后也不会**被"顺手加个目录"带进发布包。
     """
     offenders: list[str] = []
     for src, _ in _spec_first_party_data():

@@ -53,17 +53,45 @@ check_command() {
 }
 
 # ─────────────────────────────────────────────────────────────
+# 这台机器的形状（v6.2，为 Windows CI 那一口先修）
+#
+# ⚠️ 两处硬编码原来都把 mac/unix 那一半当成唯一形状写死：
+#   · venv 解释器（下面门禁那一格）——Windows 的 venv 是 `.venv/Scripts/python.exe`；
+#   · 后端可执行文件名（build_backend / show_results）——PyInstaller 在 Windows 上产的是
+#     `novelai-backend.exe`，而 `electron/backend-manager.js:172-181` 在 win32 下找的正是这个名字。
+# 两处都不是"写错了"，是"只在一种机器上成立过"：今天在 mac 上照常绿，到 Windows runner 上
+# 一个恒假（门禁 exit 1）、一个恒假（判"本次没产出"）。都**响**，这是好事；但响在第一步会让人
+# 以为是 CI 配错了，所以在这里一次修掉。
+# 名字的唯一产地是下面这两行 + python 侧 `release_gate.py::venv_python`/`_BACKEND_BINARY_NAMES`，
+# 别处（含 yml）不许再拼第三份字面量——封条在 `backend/tests/test_release_gate.py` W 组。
+# ─────────────────────────────────────────────────────────────
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) HOST_OS="windows" ;;
+    Darwin)               HOST_OS="macos" ;;
+    *)                    HOST_OS="linux" ;;
+esac
+
+if [ "$HOST_OS" = "windows" ]; then
+    VENV_PYTHON="$PROJECT_ROOT/backend/.venv/Scripts/python.exe"
+    BACKEND_BINARY_NAME="novelai-backend.exe"
+else
+    VENV_PYTHON="$PROJECT_ROOT/backend/.venv/bin/python"
+    BACKEND_BINARY_NAME="novelai-backend"
+fi
+BACKEND_DIST="$PROJECT_ROOT/backend/dist/novelai-backend"
+
+# ─────────────────────────────────────────────────────────────
 # 发布门禁（上线清单 L0-4 第一格）
 #
 # 写成顶层语句而不是塞进某个函数、再放进 main：这样它在文件里和在执行顺序上都
 # 排在第一个打包动作之前（`set -e` 保证门禁红 = 一个安装包都不产出）。
 # 刻意**不提供任何跳过开关**——门禁的价值恰恰只在赶工的时候，有开关就等于没有。
 # ─────────────────────────────────────────────────────────────
-if [ ! -x "$PROJECT_ROOT/backend/.venv/bin/python" ]; then
-    echo -e "${RED}❌ 缺 backend/.venv：Python 只在本仓的虚拟环境里跑，先在 backend/ 执行 uv sync${NC}"
+if [ ! -x "$VENV_PYTHON" ]; then
+    echo -e "${RED}❌ 缺 backend/.venv（这台机器按 ${HOST_OS} 找的是 ${VENV_PYTHON}）：Python 只在本仓的虚拟环境里跑，先在 backend/ 执行 uv sync${NC}"
     exit 1
 fi
-"$PROJECT_ROOT/backend/.venv/bin/python" "$SCRIPT_DIR/release_gate.py"
+"$VENV_PYTHON" "$SCRIPT_DIR/release_gate.py"
 print_success "发布门禁通过"
 
 # ─────────────────────────────────────────────────────────────
@@ -208,11 +236,13 @@ build_backend() {
     # 成功判定 = **本次**产出了后端可执行文件，不是"目录存在"（目录是历次残留，永远在）。
     # 上一版这里是 `[ -d dist/novelai-backend ]`——与安装包报告同一种"存在即成功"的病，同一条
     # 通路上的两种口径要一起修，否则下一个人还是会把残留念成新产物。
-    local backend_bin="$PROJECT_ROOT/backend/dist/novelai-backend/novelai-backend"
+    # ⚠️ 文件名按这台机器算（`BACKEND_BINARY_NAME`，v6.2）：Windows 上是 `novelai-backend.exe`。
+    # 写死 unix 那一半的后果不是报错，是**判"本次没产出"**——而它读起来像"PyInstaller 失败了"。
+    local backend_bin="$BACKEND_DIST/$BACKEND_BINARY_NAME"
     if [ -f "$backend_bin" ] && [ "$backend_bin" -nt "$build_stamp" ]; then
-        local size=$(du -sh "$PROJECT_ROOT/backend/dist/novelai-backend" | cut -f1)
+        local size=$(du -sh "$BACKEND_DIST" | cut -f1)
         print_success "后端打包完成 (大小: $size)"
-        print_info "输出目录: backend/dist/novelai-backend/"
+        print_info "输出目录: backend/dist/novelai-backend/（可执行文件 ${BACKEND_BINARY_NAME}）"
     else
         print_error "后端构建脚本退出码 0，但 $backend_bin 不是本次产出的 ⇒ 判后端打包失败"
         exit 1
@@ -255,8 +285,8 @@ build_electron() {
     
     cd "$PROJECT_ROOT/frontend-electron"
     
-    # 检查后端是否已打包
-    if [ ! -d "$PROJECT_ROOT/backend/dist/novelai-backend" ]; then
+    # 检查后端是否已打包（目录名与文件名都从上面那一格读，不在这里再拼一遍字面量）
+    if [ ! -d "$BACKEND_DIST" ]; then
         print_error "后端未打包，请先执行后端打包"
         exit 1
     fi
@@ -264,7 +294,7 @@ build_electron() {
     # 打包 Electron
     local out_dir
     out_dir="$(electron_output_dir)"
-    print_info "执行 Electron 打包（产物目录: $out_dir）"
+    print_info "执行 Electron 打包（产物目录: ${out_dir}）"
     pnpm run build:electron
     
     cd "$PROJECT_ROOT"
@@ -298,10 +328,10 @@ show_results() {
     echo ""
     
     # 显示后端文件（同样只报本次产出的——判定在 build_backend，这里只做展示）
-    if [ -f "$PROJECT_ROOT/backend/dist/novelai-backend/novelai-backend" ]; then
-        local backend_size=$(du -sh "$PROJECT_ROOT/backend/dist/novelai-backend/novelai-backend" | cut -f1)
+    if [ -f "$BACKEND_DIST/$BACKEND_BINARY_NAME" ]; then
+        local backend_size=$(du -sh "$BACKEND_DIST/$BACKEND_BINARY_NAME" | cut -f1)
         echo "📦 后端可执行文件:"
-        echo "   路径: backend/dist/novelai-backend/novelai-backend"
+        echo "   路径: backend/dist/novelai-backend/$BACKEND_BINARY_NAME"
         echo "   大小: $backend_size"
         echo ""
     fi

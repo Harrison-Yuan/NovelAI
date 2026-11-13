@@ -16,6 +16,14 @@ MANIFEST
 # PyInstaller
 *.manifest
 *.spec
+# ⚠️ `build_backend.spec` 是这条模板规则的**例外**，而且是打包链的输入：
+# `build_backend.sh` 跑的正是 `pyinstaller build_backend.spec`，两条测试判据
+# （`test_frozen_build_inputs.py`）也直接读它——它不是 PyInstaller 生成的垃圾，是我们写的。
+# 模板那条 `*.spec` 挡的是"现场跑 `pyinstaller main.py` 时自动生成的 spec"，那个才该丢。
+# 不反选会怎样：它今天已经被跟踪所以照常工作，但任何人重加它（改名、拆第二个 spec、
+# 在别的机器上补一份）都会撞上一句一声不响的"这个文件不存在"——
+# 与本仓 `.gitignore` 吃掉 `src/lib/utils.ts` 与 `build/` 里的图标是同一族病。
+!build_backend.spec
 
 # Virtual environments
 venv/

@@ -5,9 +5,9 @@
 > **"这台机器能不能作为一门生意开起来"**。两件事的判据不同，完成度也不同——
 > 前者大体完成，后者接近零。**不要用前者的完成度推断后者**（这是本文存在的主要理由）。
 
-**版本**：v6.0 / 2026-10-23（v1.1–v1.4 落在 10-13，v1.5–v3.1 落在 10-14，v3.2–v3.5 落在 10-15，
+**版本**：v6.2 / 2026-11-13（v1.1–v1.4 落在 10-13，v1.5–v3.1 落在 10-14，v3.2–v3.5 落在 10-15，
 v3.6–v3.8 落在 10-16，v3.9 落在 10-19，v4.0–v4.4 落在 10-20，v4.5–v4.13 落在 10-21，
-v5.0–v5.9 落在 10-22（同一自然日内的连续轮次），v6.0 落在 10-23。
+v5.0–v5.9 落在 10-22（同一自然日内的连续轮次），v6.0 落在 10-23，v6.1–v6.2 落在 11-13。
 日期以 commit 上的为准：`ca6c40547`(v4.4)=10-20 17:47，`ec3e90089`(v4.5)=10-21 09:33 ⇒ 已过零点）。
 ⚠️ **头部之后正文里已有四处 `2026-11-03` 的就地批注，而头部没跟着升版**：L0-8 那条
  「刀 3 岔路 ① 已被作者推翻」的订正块（大纲本体那一口，N48 / v2.35）、同一块之后加的
@@ -18,8 +18,191 @@ v5.0–v5.9 落在 10-22（同一自然日内的连续轮次），v6.0 落在 10
  这正是 [data-sources.md](./data-sources.md) 头部自己批过的病（"一份规范的头部与自己的正文对不上账"）。
  这里**声明而不静默**：那几处都带日期与 N 账编号，读正文时按块上的日期为准；
  版本号等下一次成口施工再一并抬，不在本口顺手改（改了就要重排全文版本叙事）。
+ ⚠️ **v6.1 只把头部那一行抬了，上面这条债没有因此还掉**：那四处 `2026-11-03` 就地批注仍在原块里，
+ 全文版本叙事（v5.x 段里那些没跟着改口的句子）也照旧——抬头部只到"多加一行日期"这一格，
+ 重排叙事是另一件事，别把"版本行到 v6.1"读成"头部与正文已经对上账"。
 所有结论来自当日的三路只读调研 + 逐条读码复核，附文件与行号。
 标注「推论」的地方是代码读出来但未实测的判断，不当事实用。
+
+**v6.2 的变化**：作者选了 Windows 那条出路的形状（**mirror 到 GitHub，照 HGhub 的 job 写**）。这条路的第一步不是写 yml，
+是回答"**这棵树里有什么**"——因为推仓这个动作的不可逆程度比打不出包高。用 git 自己的口径量了一遍整份 index
+（`git ls-files | git check-ignore --no-index --stdin`），抓出两份"**规则说该挡、库里却躺着**"的文件。
+
+· `backend/app/.secrets.toml`：1135 字节，念出键名与长度（不念值）是 `SECRET_KEY(44位)`、`SMTP_PASSWORD(21位)`、
+  `DEEPSEEK_API_KEY(23位)`、`ALIPAY_APP_PRIVATE_KEY` / `WECHAT_APIV3_KEY` 等 **15 项**；文件第一行自己写着
+  "这个文件不应该提交到版本控制系统"；而 `app/` 里**没有任何代码读它**（真配置只有一个产地：
+  `core/settings.py` 在 import 时读 `backend/.env`，读的是 `AINOVEL_*` 前缀的名字——**连键名都对不上**）。
+  ⇒ 它既不是"开发必需"也不是"历史包袱"：一具还带着钥匙的尸体。
+· `backend/build_backend.spec`：**打包链的输入**（`pyinstaller build_backend.spec`）被
+  `backend/.gitignore:18` 那条 `*.spec` 命中。它不是凭据，是"模板规则吃掉源码"那一族——
+  与 v4.1 那两条（`lib/` 吃掉 `src/lib/utils.ts`、`build/` 吃掉图标）同根，只是这次吃掉的是发布链自己依赖的文件。
+  它今天照常工作，**只因为它是被跟踪的**（git 不对已跟踪文件应用忽略规则）；下一个人重加它（改名、
+  拆第二个 spec、在另一台机器上补一份）会撞上一句一声不响的"这个文件不存在"。
+
+**这一格为什么能"一直没被管"**：不是因为没人想到，是因为**两句注释互相指对方**——
+`ignored_source_gaps` 的 docstring 写着"已跟踪的那一半归 L0-6 处置，已有 `test_model_key_leak.py` 钉着"，
+而实测那一头只查 `backend/.env`（确实没被跟踪）与 `*model_config.json`（零命中），**根本不看这份**。
+⇒ 一条律的两半各自被声明由对方覆盖。本仓罚过无数次"两个家抢同一件事"，这次是它的反向形状：**不是重复，是缝**。
+两处假话都就地改了（`test_release_gate.py` 与 `test_model_key_leak.py` 的 docstring），没有另立一份规范。
+
+处置（三件，各有一条判据）：
+① `git rm --cached backend/app/.secrets.toml`（**盘上文件不删**，本地开发照常读；根 `.gitignore:295` 那条本来就在）；
+② `backend/.gitignore` 给 `build_backend.spec` 加**反选** `!build_backend.spec`——形状照本仓已有的正确写法
+   `frontend-web/.gitignore:33`（那里注释写着"不含密钥，提交以支持生产构建"，是同一条律的对口例子）；
+③ 新判据 `tracked_but_ignored_paths` + `tracked_ignore_gaps` 挂进门禁（第十一步之后，与"被吃掉的源码"成对）：
+   对**整份 index** 核一次，红 ⇒ 一个包都不产出、也不该推给任何远端。
+
+判据：`test_release_gate.py` **V 组 8 条**。三条口径是实测出来钉死的，各有一条专门判据：
+· **`--no-index`**：不带它时 git 对已跟踪文件一声不响 ⇒ 判据**恒绿**而绿的东西恰是它存在的理由（专门一条把两种问法并排跑）；
+· **`!` 反选不算命中**：`--verbose` 对被反选回来的文件**也**输出一行，不滤就会把 `frontend-web/.env.production`
+  那种正当例外念成违规——误报三次之后人关掉的是整条判据。所以判定**只认 git 的权威输出**（不带 `--verbose` 那次），
+  规则串只用来念给人听；
+· **豁免不许成口袋**：`.secrets.toml` 免，同一目录里被 `lib/` 吃掉的 `.py` 不免（一条 fixture 同时验正反）。
+外加一条"两条判据不许重叠也不许留缝"（同一 fixture 里两种形状各归一头）与一条 `main` 接线（红 ⇒ 1；摘出跟踪后 ⇒ 0）。
+
+⚠️ 顺手抓到的一处**我自己写的假口径**：`tracked_but_ignored_paths` 第一版按 `-z --verbose` 的输出
+解析"`规则串`\t`路径`"，实测 git 在 `-z` 下是把四个字段各用一个 NUL 分开，形状完全不同 ⇒ 那次解析恒空。
+按冒号切规则串在 Windows 上还会被全局忽略文件的盘符路径切错。现在是"两次调用、各取所需"，注释把这条写在了判据本体上。
+
+**没做（登记，不是遗漏）**：
+· **口令轮换仍然欠**：摘出跟踪只让它从此不再被推走，**已经在库里的这一份和 1199 个 commit 的历史都留着它**。
+  git 历史里删不干净这件事本条早写过；要真闭合得改那几把 key（尤其 `SECRET_KEY` 与 `SMTP_PASSWORD`），
+  那是用户自己在服务商后台的动作，我不能代做。今天 gitee 那份实测私有（未登录取到 403），所以现状是"在一个私有远端里"，
+  而不是"公开了"——这正是**不能顺手建一个 public 仓**的理由。
+· **mirror 当时还没发生**：`gh` 装了（2.103.3）但**未登录**；SSH 到 github.com 认证为 `Harrison-Yuan`（与 SuperHG 同账号）。
+  **这一口没有动任何远端**。（下半口：作者建好了仓，脚本写好并 **dry-run 走通**，真推仍欠一次点头。）
+· Windows 那一侧的四处平台形状（门禁/打包脚本硬编码 mac 布局、`npx` 在 Windows 上找不着、`_pick_python`
+  找不到 venv 时静默退回 `sys.executable`）与 `.github/workflows/*.yml` 当时**都还没写**，排在下一口
+  ⇒ 即下面的**下半口**，四处已全部修掉、yml 已写、封条在 W 组。
+
+**验证**：`test_release_gate.py` 全文件 **127 条绿**（既有 119 + V 组 8），
+后端全量 **2407 passed**；ruff 对本次三个文件 0 条；`release_gate --lint-only` 台账 **171 不变**。
+两条打脸判据在真树上**当场都绿**（①②修完之后）。
+
+四次变异（每一发都重跑过最终代码，不是设计时想象的数字）：
+
+| 变异 | 结果 |
+|---|---|
+| 摘掉判定那一次调用的 `--no-index` | **6 红，全部落在 V 组**：主判据、反选那条、口径封条（它自己念出「判据必须用后者那一种问法」）、两条判据互补那条、口径边界那条、`main` 接线 ⇒ **不加这个旗标，判据恒绿而绿的东西恰是它存在的理由** |
+| 把 `--verbose` 的输出当命中清单（正反面并集） | **4 红**：`test_a_negated_rule_is_not_a_hit`（把 `!.env.production` 念成违规）、真树那条（`*.spec` 又被算进去）、以及两条 `main`——误报会连带把"门禁必须能绿"拖红 |
+| 摘掉凭据豁免（`is_credential_shaped`） | **5 红**，其中一条是**既有**判据 `test_no_source_file_is_eaten_by_gitignore_right_now` ⇒ 我预判的那个碰撞是真的：不写豁免，摘出跟踪的下一步就会红在"别人 clone 出来就缺这个文件"这句**假话**上 |
+| `main` 里把那一步短路掉 | **恰好 1 红**：`test_main_refuses_a_tracked_credential_file` 的 `assert 0 == 1`——又是"假成功"那个形状 |
+
+**v6.2 的下半口（同一版本内，作者两次「继续」）**：Windows 那四处平台形状修完、`.github/workflows/build-windows.yml`
+与 `scripts/mirror_to_github.sh` 写好、镜像 **dry-run 走通**（真推仍等作者点头）。这一口长出的东西里有一条新律和一处
+我自己的判据盲区，都记在下面。
+
+· **bash 的"吞字"这一族**（本口新发现，判据 `_SHELL_SWALLOW_RE`）：`$name` 紧跟**任何非 ASCII 字符**时，那个字符会被
+  吃进变量名。本仓脚本的说明文字全是中文，于是 `echo "产物目录: $out（本次）"` 念出来是 `产物目录: `——
+  找的是名为 `x（` 的变量，而脚本**没开 `set -u`**，所以既不崩也不报错。实测全仓 **10 处**
+  （`build-electron.sh` 3、`deploy-auth.sh` 5、其余 2），其中一条正好落在 P 组"产物要有产地"自己念出来的那行上：
+  报告里那一格空白看起来完全正常。修法只有一个：写成 `${name}`。
+  ⚠️ 判据正则必须带**两个捕获组**：把整段匹配当变量名，念出来的"修法"是 `${x（}` 这种根本不存在的写法
+  （变异实测 1 红，红的正是这条 fixture）。
+  ⚠️ **这一族是判据自己现眼的地方**：`shell_variable_swallow_gaps` 第一版只扫**已跟踪**的 `*.sh`，
+  而带着这个 bug 的恰好是刚写完、还没 `git add` 的 `mirror_to_github.sh` ——它带着自己的 bug 跑了两轮，判据一声不响。
+  ⇒ 扫描面改成 `git ls-files --cached --others --exclude-standard`（也就是**镜像与打包真正交出去的那份清单**，同一个产地），
+  并专门加一条判据把"清单比 HEAD 的树大"这件事钉成显式事实（不是当成 bug 抹平）。
+· **平台形状四处**（v6.2 上半登记的那份清单，本轮逐条修）：`venv_python()`（win32 → `.venv/Scripts/python.exe`）、
+  `tool_command()`（win32 → `uv.cmd` / `npm.cmd`…，这是"npm 系工具在 Windows 上是 .cmd 垫片"那一族）、
+  `build-electron.sh` 顶部按 `uname -s` 的 `HOST_OS` / `VENV_PYTHON` / `BACKEND_BINARY_NAME` / `BACKEND_DIST` 四元组
+  （**名字的唯一产地**，后端二进制在 Windows 上叫 `novelai-backend.exe`，而 `backend-manager.js:172-181` 就找这个名）、
+  `_pick_python()` **不再退回 `sys.executable`**——venv 不在就当场红，并把这台机器真正会去找的那个路径念出来。
+  最后这一处原先是**静默**的：找不到 venv 时沿用当前解释器照样跑完、照样绿，而它对着的是作者那条"Python 只从 .venv 起"。
+  ⚠️ 改形之后**既有判据跟着改形**（不是判据坏了）：`_gate_checks_table` 的 AST 提取要**摊平** `tool_command("uv") + [...]`
+  这种拼接，且把 `tool_command('uv')` 保留成**表达式串**而不是念成 `uv`（念成 `uv` 等于把"这一格经过 tool_command"
+  那半条封条自己吃掉）；`build-electron.sh` 那两行调用也用同样的办法跟着变量回它**在同一份文件里的产地**核。
+  未改形前实测 7 红（其中 4 条是 `'BinOp' object has no attribute 'elts'`——判据读不到新形状的直接形状）。
+· **门禁第十二步之后加第十三步：交付通路形状**（`shell_variable_swallow_gaps` + `windows_workflow_gaps`）。
+  这一条不判"有没有 workflow"（那属"没人走的通路等于没有"那一族），它只判三种**看起来照样能出包**的假路：
+  非 Windows runner 上请求 `--win`、用 wine/mono 顶替那台机器、Windows job 绕开 `scripts/build-electron.sh` 另拼一套。
+  ⚠️ 两条口径是撞出来的：**yml 切段只在 `runs-on:` 处切**（按"以冒号结尾的行"切会被 `jobs:` / `steps:` / `with:`
+  这些中间键打死，报出一个**根本不存在的 job**，变异实测 5 红）；**注释行不进判据**（本仓的 yml 必须能在文件里解释
+  "为什么不用 wine"，把说明文字当命令扫，判据就会红在它自己写的道理上——那种红的下场是道理被删掉）。
+· `.github/workflows/build-windows.yml`：`runs-on: windows-latest`，setup-uv / setup-node(pnpm) / `uv sync --locked` /
+  `pnpm install --frozen-lockfile`，打包**只有一句 `bash scripts/build-electron.sh`**（不在 yml 里另拼一套 = 两个家），
+  收产物那段找不到 `*.exe` 就 `::error::` + exit 1，`upload-artifact` 带 `if-no-files-found: error`。
+  ⚠️ 诚实边界：**这条通路今天没有被验证过**——本机是 mac，`gh` 未登录，连 runner 的日志都读不到。
+  本口能验的只有 yml 的形状（W 组），真产物要等 Windows runner 真跑完那一次。
+· `scripts/mirror_to_github.sh`：默认 **dry-run**，`--push` 才推（把一个仓交给另一个云是不可逆动作）；
+  `--remote` 必填，**不许有默认远端**；内容清单来自 git，不自带第二套 `--exclude`；顺序是**先造 commit 再预检**，
+  预检对象是**将要推出去的那棵树**（对本仓 index 核等于没核——"摘出跟踪"恰恰只改了 index），且**空清单不算通过**。
+  ⚠️ 本口撞出的新一条：搬运取的是**工作区**（`rsync ./`），既不是 `git archive HEAD` 也不是 index 快照。
+  今天实测 **24 个文件已改未 commit + 12 个未跟踪的新文件**会一并推出去，而 HEAD 是 `9b1f28314`。
+  ⇒ 只写「单 commit 镜像：源仓 9b1f283」的那颗 commit **是假的**（照着它 checkout 拿不到构建用的那棵树），
+  所以脚本必须数出这两个差、把它们**写进 commit 说明**（镜像没有历史，那句话是它唯一的出处）。
+  这也是 v3.3 那笔老债（"产物对应哪个 commit，今天没有任何地方写着"）在镜像这一侧的现在式。
+
+判据：新增 `backend/tests/test_windows_delivery.py` **W 组 14 条**（吞字正反、真树全清 + 扫描面、win32 换读数、
+缺 venv 当场红、yml 三种假路各一条、注释不是违规、中间键不造幻影 job、镜像预检、镜像清单是 HEAD 的超集、
+commit 说明带源 HEAD 与两处差）。
+
+本口四次变异（对最终代码重跑）：
+
+| 变异 | 结果 |
+|---|---|
+| 吞字正则把整段匹配当变量名（摘掉两个捕获组的用意） | **1 红**：`test_the_shell_swallow_check_fires_on_the_real_shape`——它念出的"修法"是 `${x（}` 这种不存在的写法 |
+| 吞字判据不跳注释行 | **1 红**（同一条 fixture 的 `comment.sh` 那一半）。⚠️ 真树那一条**没红**：今天本仓的 `.sh` 注释里恰好没有 `$name（` 这种写法 ⇒ 这一半只在 fixture 里活着 |
+| yml 切段退回"以冒号结尾的行" | **5 红**：幻影 job 那条、真 yml 三条读数、以及两条走 `main` 的（门禁红 ⇒ 退出码 1）⇒ 判据一旦报出不存在的东西，连带把"门禁必须能绿"拖红 |
+| `windows_workflow_gaps` 不跳注释行 | **第一次跑：0 红**——判据的洞。原因是我那条 fixture 把 `--win` 那句注释写在 `runs-on:` **之前**，而切段以 `runs-on:` 为界 ⇒ 那一行根本不在任何段里，等于没测。⇒ 已把注释挪进段内重跑，现在是 **1 红** |
+
+**验证**（下半口之后）：`test_release_gate.py` 仍 **127 条绿**（改形 6 条，未增减条数），`test_windows_delivery.py` **14 条绿**，
+后端全量 **2421 passed**；ruff 对本次文件 0 条（新文件里清掉 3 条未用 import）；`release_gate --lint-only` 台账 **171 不变**；
+`mirror_to_github.sh` dry-run 走完预检并停在"没有推送任何东西"。
+
+**v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
+而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
+
+取证链四条读数（前两条本轮实测，后两条读码）：
+
+· `frontend-electron/package.json:110-116` 声明着 `win.target = ["nsis", "portable"]`，而 `:94-102` 的 `extraResources`
+  把 `../backend/dist/novelai-backend` **整个目录**塞进安装包——它按目录打包，**不看里面是谁的**；
+· 那个目录由 `backend/scripts/build_backend.sh:26-31` 的 PyInstaller 现场产出，而它打包的是"当前这台解释器"，
+  **不能交叉编译**（本轮 `file` 读数：`Mach-O 64-bit executable x86_64`；脚本里也没有任何平台/架构分支）；
+· `electron/backend-manager.js:172-181` 在 `win32` 下找的文件名是 `resources/backend/novelai-backend.exe`；
+· 本机 `which wine` 为空，docker 有但 mac 上只能起 Linux 容器 ⇒ 连"外壳"那一半今天也走不到。
+  ⚠️「nsis 这一步在 mac 上历来需要 wine/mono」是**推论**（本轮没走到那一步，所以不引官方原文当出处）。
+
+⇒ 最坏的形状不是"报错"，而是 **electron-builder 退出码 0、真的产出一个 `.exe`**，里面躺着 Mach-O 后端：
+**装得上、后端永远起不动**。这比"打不出"贵得多——作者会以为已经有了，而我们的对外那句话就这么变成假话。
+与本格已有的两条同族：P 组那条"退出码 0 不等于 target 真落了文件"，与"存在 ≠ 本次产出"。
+
+用户定形：**先补那条平台封条**（不动交付形状、不做 `build-electron.ps1`、不开 Windows CI）。落点 `scripts/release_gate.py`，
+挂在工作区检查之后、官网链接检查之前，四个函数各钉一次：
+
+· `binary_platform()` **认文件头四个字节不认名字**（MZ / `\x7fELF` / Mach-O 三种头）。名字与扩展名正是"造错的人也会
+  顺手改的那一格"：一个**叫** `novelai-backend.exe` 的 Mach-O 必须判成 macos；
+· `declared_build_targets()` 读 `build.<平台>.target` 那一格。⚠️ **第一版在这里读错过**：`build.mac` 是一个对象，
+  直接 `list(build["mac"])` 读出来是 `['category', 'target', 'icon']`——键名被当成打包目标，于是"这台机器产不出哪些平台"
+  那句话的来源是一堆垃圾，而它看起来完全正常、不会在任何一处报错。判据专门钉这一次事故（连 electron-builder 另一种
+  `[{target, arch}]` 写法与"读不懂的形状宁可崩"一起钉）；
+· `electron_output_dir()` 与 `build_backend.sh` 读同一个产地（`build.directories.output`），读不出**宁可崩**，
+  不可静默地扫错目录（扫错目录 = 一个安装包都不在射程内而门禁念"✅"）；
+· `delivery_platform_gaps()` 三个方向：**越界的安装包**（`.exe` 后端不是 Windows 二进制）/
+  **跨机器的后端**（后端平台 ≠ 这台机器，**哪怕这次根本不打包也红**——那份只能是拷来的或残留，而下一个人会当本次产物）/
+  **包里没有后端**。⚠️ 后端目录为空**既不算 gap 也不算通过**：门禁跑在 PyInstaller **之前**，此刻目录空是正常形状。
+  这条不许被读成"验过了"。
+
+**这台机器（Intel mac）今天的真实读数**：`host macos`、`declared {'macos': ['zip'], 'windows': ['nsis', 'portable']}`、
+`blocked ['windows']`、`gaps []` ⇒ 绿。绿的同时念一句 ⚠️「这台机器产不出 windows 的**可用**版本」——
+这一族最怕的是**没人说**，而不是说错；而它不红，因为默认构建不请求 windows。红的是"不知情的情况下产出一个装得上、
+后端起不动的包"。
+
+验证：**后端全量 2399 passed**（v1.33 那轮 2389 + U 组 10 条）。四次变异全杀，且每次都红在它该抓的那条：
+
+| 变异 | 结果 |
+|---|---|
+| 摘掉 `if platform in present: continue`（同平台不再放行） | **3 红**：`test_the_same_platform_installer_is_not_a_gap`（正向的一半）、`test_the_real_tree_is_not_in_that_state_right_now`（真路径）、**以及既有那条总闸** `test_green_gate_needs_both_the_ledger_and_the_suites` ⇒ 误报不会只红在它自己那一组，它会连带把"门禁必须能绿"那条拖红——这正是"误报会让机制被无视"的代价被既有判据钉住 |
+| 用文件名后缀代替 magic 判平台 | **2 红**：`test_binary_platform_reads_the_magic_not_the_name`（那个叫 `.exe` 的 Mach-O 被念成 windows）、`test_a_foreign_backend_binary_is_a_gap_whether_or_not_you_ship`（win 主机上那份 `.exe` 名的 Mach-O 不再报） |
+| `declared_build_targets` 退回第一版（键名当目标） | **恰好 1 红**，红的正是钉这次事故的那条 |
+| `main` 里把 `return 1` 换成 `pass` | **1 红**：`test_main_refuses_a_mismatched_bundle…` 的 `assert 0 == 1`——**正是"假成功"那个形状** |
+
+`ruff` 对本次两个文件 0 条；`release_gate --lint-only` 通过，台账 **171 不变**。
+☐ **本格新增一条外部前提（与"发布机必须是 Apple Silicon"同族）**：**Windows 交付需要一台 Windows 机器或 Windows CI**，
+不是在 mac 上加一个 `--win`、也不是把别处拷来的产物放进 `backend/dist`。明细见 L0-4 那一格。
+⚠️ **这条封条只管"哪个操作系统"，不管"哪个 CPU 架构"**：arm64 包里躺 x86_64 后端那条（v3.6 实测、L0-4 那条待办）
+今天仍只有散文，没有机器检查——`extraResources` 那一步认的是文件名，而 mac 上 `getBackendExecutable` 不带架构。
+登记为射程边界，不在本口顺手扩。
 
 **v6.0 的变化**：**L1-12 阶段 2 的前半（B｜三份地基内容进常驻上下文）落地——agent 第一次读到作者写的设计本身，而不只是"有几条"**。
 
@@ -2821,6 +3004,9 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
 ⇒ **v4.2 扫出的那一整条对外承诺（五项）今天全部闭合**；v4.5 撞出两条新的（LangSmith 本机处于开启态、
  api 层 9 个零读者 export），登记在本格末尾。
 **本机（Intel/x64）端到端已跑通**：打包 ⇒ 产物 ⇒ `.app` 起得来 ⇒ 包内后端应答 `/health`。
+⚠️ **这句话的射程到"这台机器"为止**（v6.1 补）：作者问「没有 Windows 电脑能不能打 Windows 包」⇒ **打不出可用的**，
+而"本机端到端跑通"从来不含别的平台。这一格今天长出的是**拦得住假成功的那一步**（门禁第十一步 + U 组 10 条判据），
+不是 Windows 交付本身。见文首 v6.1 段与下面"发布机必须是目标平台那一台机器"那一条。
 剩下的格都因决策⑤改了形状：**发布通道（产物名/目录/版本要有产地）☑（v4.10，见下文那一格）**、
 **依赖格（每个直接依赖声明要有读者）☑（v4.11，19 条声明撤掉、site-packages 630M→324M，见文首段）**、
 **dmg 已从通道撤出**——经本沙箱它从未跑通过一次（原文在上），要加回来须由用户在终端放开
@@ -2951,13 +3137,54 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   （`publish` 是 `null`，与上面那条 `electron-updater` 出现 0 次同因）。
   ⚠️ 诚实边界：这是**文档确证**，不是我这台机器上的端到端实测——本机连 `electron-updater` 都没装。
 
-由此新增三条待办（都在"能不能把成果交到用户手上"这条线上，按**卡得最死**排）：
+由此新增的待办（都在"能不能把成果交到用户手上"这条线上，按**卡得最死**排。
+⚠️ 这句原文写的是"三条"而下面列了四项——那个数字从来没有产地、也没人对过账，v6.1 起**改成不计数**，
+别再往这条列表里加一项却留着"三条"）：
 
-- [ ] **发布机必须是 Apple Silicon**（或给后端做 universal2）：这条**排在证书前面**——
-  现在这台是 Intel，交叉产出的 arm64 包里躺着一个 x86_64 后端，发出去要么靠 Rosetta 要么起不来。
-  需要的是一台 arm64 Mac 上重跑 `build_backend.sh` + `electron-builder`，不是在代码里改什么。
+- [ ] **发布机必须是"目标平台那一台机器"**（CPU 架构那一轴 + 操作系统那一轴，同一个根因）：
+  这条**排在证书前面**。两条轴不是两条待办——**Windows 那一轴是这同一条的另一半**
+  （写成两条就会有两处"发布机"要各改一遍，而这正是本仓反复罚过的那种形状）。
+  · **架构轴**：现在这台是 Intel，交叉产出的 arm64 包里躺着一个 x86_64 后端，发出去要么靠 Rosetta 要么起不来。
+    需要的是一台 arm64 Mac 上重跑 `build_backend.sh` + `electron-builder`，不是在代码里改什么。
+    ⚠️ 这一轴**今天仍只有散文、没有机器检查**（本机 `dist-electron/` 里那份 `arm64-mac.zip` 就是它登记的那个形状）。
+  · **操作系统轴（v6.1）**：作者问「我没有 Windows 电脑，让你打 windows 安装文件你能打出来吗」⇒ **打不出可用的**：
+    `backend/dist/novelai-backend` 由 PyInstaller 现场产、**不能交叉编译**，而 `extraResources` 按目录打包不看内容、
+    运行时 `backend-manager.js:172-181` 在 `win32` 下找 `novelai-backend.exe` ⇒ 在 mac 上产出的 `.exe`
+    **装得上、后端永远起不动**，而 electron-builder 退出码 0。这一轴**已经有机器检查拦着**：
+    `scripts/release_gate.py` 那一步（`delivery_platform_gaps` 三个方向 + 判平台认 magic 不认名字），
+    判据 `backend/tests/test_release_gate.py` U 组 10 条、四次变异全杀，明细见文首 v6.1 段。
+    ⇒ 要这条交付，得有一台 **Windows 机器或 Windows CI**；不是加一个 `--win`，也不是把别处拷来的产物放进 `backend/dist`
+    （后者正是那条封条专门拦的形状：跨机器的后端**哪怕这次不打包也红**）。
+- [ ] **把仓 mirror 到 GitHub 才能开 Windows CI**（v6.2 定形，作者选的路：**照 HGhub 的 job 形状**）：
+  HGhub 的答案是**根本不在 mac 上交叉编译**——`runs-on: windows-latest` 是一台真 Windows 机器，
+  原生 `tauri build --bundles nsis`；全仓 `wine`/`mingw`/`cross-compile` **零命中**。
+  我们能借的是**形状**（每平台一台 runner、产物缺文件就红、版本号有产地、未签名那句话说在下载页里），
+  借不来的是它的一次成型：Tauri 的 `.exe` 就是 Rust 编出来的那一个二进制，我们多一份 Python 后端。
+  前提两条，都不在代码里：
+  ① **建仓**：✅ 作者已建好 `github.com/Harrison-Yuan/NovelAI`（实测存在、**空**、**私有**：`ls-remote` 空输出 rc=0，
+    公开 API 取到 404）；`gh` 装了但**未登录**，SSH 认证为 `Harrison-Yuan` ⇒ 推走 SSH；
+  ② **推之前必须先过第十二步**（`tracked_but_ignored_paths`）：✅ `scripts/mirror_to_github.sh` 的预检就是它，
+    且核的是**将要推出去的那棵树**而不是本仓 index。
+  ⚠️ 定形：**只推一份单 commit 镜像，不推 1199 个 commit 的历史**（`.git` 331M，历史里除
+  `frontend/.env` 还躺着当年误提交的 `backend/venv/` 整棵树）；且**不许建 public 仓**——
+  `SECRET_KEY` 那一份虽已摘出跟踪，HEAD 与历史里都还在（L0-6 同条）。
+  **现状（v6.2 下半口）**：脚本写好、**dry-run 走通**（806 个文件 / 15M，预检绿），
+  它还念出了这次会一并推出去的 **24 个已改未 commit 文件 + 12 个未跟踪新文件**（含 `backend/app/.secrets.toml`
+  的**删除**，那个 D 恰恰是摘出跟踪的形状）。⏳ **真推 `--push` 还没有做**：不可逆动作，等作者点头。
+- [x] **Windows 那一侧的四处平台形状**（v6.2 实测逐条读过；**下半口已全部修掉**，封条在 `test_windows_delivery.py` W 组）：
+  · ✅ `build-electron.sh:62` 要求 `backend/.venv/bin/python` **可执行** —— Windows 的 venv 是 `Scripts\python.exe`
+    ⇒ 现在按 `uname -s` 选 `VENV_PYTHON`，缺 venv 时报的是**这台机器真正会去找的那个路径**；
+  · ✅ `build-electron.sh:211` 后端成功判定读的文件名**没有 `.exe`** ⇒ 改读 `BACKEND_BINARY_NAME`（名字的唯一产地）；
+  · ✅ `release_gate.py::_pick_python()` 找不到 venv 就退回 `sys.executable` —— 那半截**静默**已消除：
+    现在只点名不退回，`main()` 第一格就是"这台机器有没有那个 venv"，缺 ⇒ 当场红并念出人话；
+  · ✅ `release_gate.py` 用 `subprocess.run(["npx", ...])` 不带 `shell` —— 改走 `tool_command()`（win32 → `npx.cmd`）。
+  ⚠️ 这一处修形让**既有判据跟着改形**（6 条）：AST 提取要摊平 `tool_command("uv") + [...]` 并把头保留成表达式串，
+  shell 那两行要跟着变量回它在同一份文件里的产地。改形前实测 7 红（4 条 `'BinOp' object has no attribute 'elts'`）。
+  好消息一处：`build:electron` = `npm run build && electron-builder`，**不带 `--mac/--win`**
+  ⇒ electron-builder 默认打本机平台，Windows runner 上会自己出 nsis + portable，
+  不需要 `--win`，也就不需要 wine。
 - [ ] **签名 + 公证**：产物今天只有 Electron 自带的 adhoc 签名、`Sealed Resources=none`，
-  `spctl -a` 判死 ⇒ 下载后双击这条路走不通。要 Developer ID Application 证书 + `notarize`（Apple 账号是要花钱的，属外部前提）。
+   `spctl -a` 判死 ⇒ 下载后双击这条路走不通。要 Developer ID Application 证书 + `notarize`（Apple 账号是要花钱的，属外部前提）。
 - [x] **`dmg` 到底能不能出——不再阻塞通道（v4.10 定形）**：这条待办的答案是**把问题拆了**：
   交付通道改为 zip-only（`dmg` 撤出 `mac.target`），"能不能出 dmg"从"发布前必须回答的问题"
   降为"将来要加回时的前置验证"（用户终端跑一次，或放开沙箱 `/Volumes/**` 由我重跑）。
@@ -3084,8 +3311,10 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
 
 **验收**：~~一条 CI 跑 `pytest` + `ruff` + `tsc --noEmit` + 出签名产物~~ —— **v3.3 按实测改形**：
 本仓没有会执行 workflow 的远端，所以验收落在**同一条必经路径**上：
-`scripts/build-electron.sh` ⇒ 先过门禁（lint 台账对账 + **工作区干净** + **官网链接与静态资产有产地** +
-**站内地址有真路由** + **源码没被 .gitignore 吃掉** + 依赖锁 + 后端全套 + **前端产物构建** +
+`scripts/build-electron.sh` ⇒ 先过门禁（lint 台账对账 + **工作区干净** + **盘上的安装包与将被打进包里的后端二进制
+平台自洽** + **官网链接与静态资产有产地** +
+**站内地址有真路由** + **源码没被 .gitignore 吃掉** + **没有「规则说该挡、库里却躺着」的文件** +
+**交付通路形状自洽**（脚本变量插值读得出值、Windows 那一步落在真 Windows 机器上且走同一条命令） + 依赖锁 + 后端全套 + **前端产物构建** +
 **官网产物构建** + 前端纯函数测试），红则不产出任何文件。
 🔴 **v4.1 把门禁从五步长到九步**（四条新判据全部来自"这一步/这一格从来没被验过"：官网构建——补
 `src/lib/utils.ts` 之前是 23 条 TS2307、根本跑不出产物；下载链接产地对账；源码被 `.gitignore` 吃掉
@@ -3094,11 +3323,35 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
 而是 v4.1/v4.2 那两条链接判据**剩下的那一半射程**：指向文件的地址有产物判据管，
 指向页面的地址此前**谁也不管**——所以 `/terms`、`/privacy`、`/contact` 能一句红都没有地躺了很久。
 ⚠️ 两条判据的射程**按最后一段带不带扩展名分家**，不许重叠（重叠=同一个人收到两种相反的修法）。
+🔴 **v6.1 长出第十一步**：**交付形状自洽**（`delivery_platform_gaps`）。这一步管的不是"地址有没有落点"，
+是**"这个包交到用户手上以后能不能起来"**——而它是这一族里唯一一条 electron-builder **自己不会喊**的：
+它退出码 0 就是把整个 `backend/dist` 目录原样塞进包里，不看里面的二进制是谁的。
+起点是作者一句「我没有 Windows 电脑，让你打 windows 安装文件你能打出来吗」（明细见文首 v6.1 段）。
+它与 P 组那条同族（**退出码 0 不等于 target 真落了文件**），也与本仓那条**存在 ≠ 本次产出**同族。
+⚠️ 上面那句"新增的两条文件/仓库级判据放在测试套件之前"同样适用于这一步：它红的时候后面那几步再绿也没有意义——
+**测试套件绿不绿都不会让一个错平台的后端起得来**。
+🔴 **v6.2 长出第十二步**：**没有「规则说该挡、库里却躺着」的文件**（`tracked_but_ignored_paths`）。
+它与上一条（`ignored_source_gaps`，"规则挡住了本该提交的源码"）是同一枚硬币的两面，口径**故意相反**：
+那条只看未跟踪的，这条只看已跟踪的。V 组有一条专门钉这个分工——同一批文件不许两处都报
+（"同一处红两种病 = 下一个人修错那一个"），也不许两处都不报（那正是当年那条缝）。
+这一步的红不只是给打包用的：**把仓推给任何一个远端之前**，这里念出来的每一份凭据都跟着上去，
+而私有仓不等于加密。明细与那两份真货见文首 v6.2 段。
+🔴 **v6.2 又长出第十三步**：**交付通路形状自洽**（`shell_variable_swallow_gaps` + `windows_workflow_gaps`）。
+前十二步都在问"**这台机器**上对不对"，这一步一步问的是"**交给另一台机器去做的那条路**对不对"：
+`*.sh` 里 `$name` 紧跟非 ASCII 会被 bash 吃进变量名（**没开 `set -u` 就静默念空**，实测全仓 10 处），
+以及凡是要交 Windows 包的那一步必须落在 Windows runner 上、不借 wine/mono、不绕开 `scripts/build-electron.sh`。
+⚠️ 它的扫描面是 `git ls-files --cached --others --exclude-standard`——**与镜像、打包真正交出去的那份清单同一个产地**；
+只看 index 会漏掉"刚写完还没 add 的那个脚本"，而本口踩的正是这个（脚本带着自己的 bug 跑了两轮，判据一声不响）。
+明细、四处平台形状与本口四次变异见文首 v6.2 下半段。
 ⚠️ 新增的两条**文件/仓库级**判据刻意放在测试套件**之前**：它们红的时候，后面那五步绿不绿已经没有意义
 （答不出"打包的是哪棵树"、或"别人 clone 出来根本没有这棵树"）。`--lint-only` / `--update`
 两种开发动作不受"工作区干净"这条约束（理由与测试都写在 `test_the_two_ledger_modes_are_not_blocked_by_a_dirty_tree`）。
 ☐ **仍差的一半**：门禁只在**本机**跑过；发布机不急（决策⑤），但"第二个人 clone 出来跑同一条门禁"
 还没真做过——本轮的四条判据里有三条正是为那个场景写的，值得在下一次动交付面时补一次跨机实测。
+⚠️ **v6.1 之后这一条的形状变硬了一点**：新增那一步读的是**这台机器**（`sys.platform`），
+所以同一份门禁在 Windows 机器上会念出相反的读数（那边 `blocked=['macos']`、这边 `blocked=['windows']`）。
+这不是缺陷，正是它的用途；但它也意味着**本机那次绿灯不能替另一台机器担保**——
+跨机实测时要看的是"两边各自绿在自己的交付上"，不是"两边读数一样"。
 ✅ **已达成并实测（v3.6）**：门禁**五步全绿**，且整条打包路径在本机跑到底——
 `zip` 产出（193,957,953 字节）、`.app` 本机 `open` 得起、**包内后端**应答 `/health`、退出无孤儿。
 ✅ **"任何人 clone 能复现同一依赖树"（v3.4）**：锁在库里、镜像 `--locked` 用它、门禁核对它与声明同步。
@@ -3297,15 +3550,26 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   所以只要想让客户端验签，就等于把签发权发给客户端。要分开，得换非对称算法（云端私钥签、分发包只带公钥）。
 - [ ] **凭据已在版本库里**（当日实测确认）：`backend/app/.env.py:16` 的 `DATABASE_URL`
   含个人用户名与同名口令，`:19` 是默认 JWT 密钥；该文件的唯一用途是导入 `dynaconf`，
-  而 `dynaconf` **不在依赖里**（`grep -c dynaconf pyproject.toml` = 0）⇒ 整个文件不可导入、零读者。
+  而 `dynaconf` **不在依赖里**（`grep -c dynaconf pyproject.toml = 0`）⇒ 整个文件不可导入、零读者。
+  ⚠️ **v6.2 复核这一份的现状**：盘上不存在、`git ls-files` 零命中、`HEAD` 的树里也没有
+  （`git cat-file -e HEAD:backend/app/.env.py` 失败）⇒ **它已经从"当前树"里出去了，只剩历史**。
+  上面那句"当日实测确认"读的是当时那棵树，不是今天这棵——别按现在的事实读它。
   **同批实测新增第二份**：`backend/app/.secrets.toml` 同样**已被 git 跟踪**（`git ls-files` 命中），
   文件自己第一行就写着"这个文件不应该提交到版本控制系统"，内含 `OPENAI_API_KEY` / `SECRET_KEY`；
   全仓 grep 无任何代码读它 ⇒ 也是零读者的死文件，但口令是真的。
   处置：删两个文件 + **改掉那两个口令**（git 历史里删不干净）+ 若计划开源需单独评估历史清理。
   放在 L0 不是因为难，是因为**泄露不可逆**。
   ✅ 半边已做：`tests/test_frozen_build_inputs.py` 加了一条"随包目录里不许出现点文件"的封条，
-  并验过"顺手把整个 `app/` 随包"这条变异会被它杀掉——**发布包**不会再带上它，
-  但**版本库**里那份仍需要人来处置。
+  并验过"顺手把整个 `app/` 随包"这条变异会被它杀掉——**发布包**不会再带上它。
+  ✅ **v6.2 把"版本库里那份"这一半也闭掉了**（起因是作者选了 mirror 到 GitHub 这条 Windows 出路，
+  推仓之前必须先回答"这棵树里有什么"）：`git rm --cached backend/app/.secrets.toml`（盘上留着，
+  本地照常读；根 `.gitignore:295` 那条本来就在，所以从此 `git add -A` 带不走它），并且不再靠点名——
+  门禁多了一条对**整份 index** 的判据（`tracked_but_ignored_paths`，V 组 8 条），
+  同批还抓出 `backend/build_backend.spec` 被 `*.spec` 命中并已反选修好。
+  ⚠️ **仍然欠的两件，这条不许被读成已闭合**：① 那几把 key 的**轮换**（`SECRET_KEY`、`SMTP_PASSWORD`
+  是服务商后台的动作，我不能代做）；② 1199 个 commit 的历史里那份**还在**（git 历史删不干净是本条原话）。
+  今天实测 gitee 那份是私有的（未登录 403），所以现状是"在一个私有远端里"，不是"公开了"——
+  这正是**不能顺手把 mirror 建成 public 仓**的理由。
 
 **验收**：一条"超配额即 429 且网关留痕"的测试；上述三个入口在鉴权开启后返回 401/403；
 `grep` 在版本库工作区内不再有凭据字面量。

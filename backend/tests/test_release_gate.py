@@ -46,6 +46,12 @@
    东西上（时间戳），文件名/版本/目录必须在仓内声明并由脚本**从同一产地读**，
    报告的扩展名射程必须与配置声明的 target 对账（`dmg` 在 target 里躺了 11 个月、
    盘上 0 个实测产物，就是这条判据要拦的形状）。
+
+⑪ **规则与库不许互相打脸**（v6.2，V 组）：`.gitignore` 说该挡的东西**已经躺在库里**，与
+   "该提交的东西被规则挡住"是同一条律的两半。先前两处注释各写了一句"另一半归对方管"
+   （`ignored_source_gaps` 写着"归 L0-6、已有 `test_model_key_leak.py` 钉着"，而那一头实测
+   只看 `backend/.env` 与 `*model_config.json`）⇒ 两边都没管，实测攒出两份真货。
+   ⇒ 判据用 git 自己的口径核整份 index（`--no-index` 问"规则会不会命中"，`!` 反选不算命中）。
 """
 
 import ast
@@ -55,7 +61,7 @@ import re
 import subprocess
 import tomllib
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 import pytest
 
@@ -83,12 +89,27 @@ def _gate_checks_table() -> List[Tuple[str, List[str], str]]:
     "该跑哪几样"是两件事，后者是数据，从源码结构里取才对得上。命令里非字面量的部分
     （`_pick_python()`）用 `ast.unparse` 保留**表达式本身**，这样换成 `sys.executable`
     或 `uv run` 都会被抓到，而不是只看"有没有 python 这个词"。
+
+    v6.2 起命令头是 `tool_command("uv") + ["lock", "--check"]`（Windows 上 npm 系工具
+    其实是 `npm.cmd`，字面量同样只能覆盖一半平台），所以这里要**摊平**：`+` 拼接的两侧
+    各自展开，`tool_command("uv")` 保留成表达式串而不是念成 `uv`——
+    念成 `uv` 就等于把"这一格经过 tool_command"那半条封条自己吃掉了。
     """
     tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
     fns = [
         n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gate_test_suites"
     ]
     assert fns, "门禁里没有 gate_test_suites 这个函数（整条检查链不见了）"
+
+    def _tokens(node: ast.expr) -> List[str]:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return _tokens(node.left) + _tokens(node.right)
+        if isinstance(node, ast.List):
+            return [
+                ast.literal_eval(part) if isinstance(part, ast.Constant) else ast.unparse(part)
+                for part in node.elts
+            ]
+        return [ast.unparse(node)]
 
     def _bound_name(node: ast.stmt) -> str:
         if isinstance(node, ast.AnnAssign):
@@ -104,12 +125,22 @@ def _gate_checks_table() -> List[Tuple[str, List[str], str]]:
     rows: List[Tuple[str, List[str], str]] = []
     for item in value.elts:
         name = ast.literal_eval(item.elts[0])
-        cmd = [
-            ast.literal_eval(part) if isinstance(part, ast.Constant) else ast.unparse(part)
-            for part in item.elts[1].elts
-        ]
-        rows.append((name, cmd, ast.unparse(item.elts[2])))
+        rows.append((name, _tokens(item.elts[1]), ast.unparse(item.elts[2])))
     return rows
+
+
+def _tool_head(name: str) -> str:
+    """表里命令头该有的形状：`tool_command('uv')` 这个**表达式串**（不是 `uv`）。
+
+    平台分支本身（win32 → `uv.cmd`）由 W 组 ③ 钉，这里只认"这一格确实经过它"，
+    两处不重复定义同一件事。
+    """
+    return f"tool_command({name!r})"
+
+
+def _tool_cmd(name: str, *args: str) -> List[str]:
+    """表里一条命令该有的形状：头经 `tool_command`，参数照字面。"""
+    return [_tool_head(name), *list(args)]
 
 
 # ═══════════════════════════════════════════════════════════
@@ -227,6 +258,35 @@ def _code_lines(text: str) -> list[str]:
     return [ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
 
 
+def _interpreter_vars(lines: List[str]) -> set:
+    """脚本里哪些变量**在这一份文件内**被赋成了某个 python 解释器。
+
+    v6.2 起调用行写的是 `"$VENV_PYTHON"` 而不是字面量（Windows 的 venv 在 `Scripts/` 下，
+    字面量只能覆盖一半平台）。跟着变量回它的产地核，才既放行这种写法，
+    又不放行 `$ANYTHING release_gate.py` 这种"看着像在执行"的形状。
+    """
+    found = set()
+    for ln in lines:
+        stripped = ln.strip()
+        head, sep, value = stripped.partition("=")
+        if sep and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", head) and "python" in value.lower():
+            found.add(head)
+    return found
+
+
+def _gate_call_lines(lines: List[str]) -> List[str]:
+    """真正**在执行**门禁的那些行：首 token 必须是解释器（字面量、已核过产地的变量、或 `uv run`）。"""
+    interp_vars = _interpreter_vars(lines)
+    out = []
+    for ln in lines:
+        if "release_gate.py" not in ln:
+            continue
+        first = ln.strip().split(maxsplit=1)[0].strip('"').strip("'")
+        if first in interp_vars or "python" in first.lower() or first == "uv":
+            out.append(ln)
+    return out
+
+
 def test_build_electron_actually_calls_the_gate_before_packaging() -> None:
     """**打包必经**才是门禁。挂在没人执行的 workflow 文件上等于没挂（本仓远端只有 gitee）。
 
@@ -234,13 +294,10 @@ def test_build_electron_actually_calls_the_gate_before_packaging() -> None:
     既排除注释里的提及（"讲道理的那句话"永远是第一个命中），也不接受"名字出现但没在执行"。
     """
     lines = _code_lines(BUILD_SCRIPT.read_text(encoding="utf-8"))
-    gate_lines = [ln for ln in lines if "release_gate.py" in ln]
+    gate_lines = _gate_call_lines(lines)
     assert gate_lines, "build-electron.sh 里没有一行真的在执行门禁脚本"
-    assert any(
-        ("python" in ln or "uv run" in ln) and "release_gate.py" in ln for ln in gate_lines
-    ), f"门禁的名字出现了但不是在执行它：{gate_lines}"
 
-    idx_gate = next(i for i, ln in enumerate(lines) if "release_gate.py" in ln)
+    idx_gate = next(i for i, ln in enumerate(lines) if ln in gate_lines)
     idx_build = next(i for i, ln in enumerate(lines) if _is_packaging_action(ln))
     assert idx_gate < idx_build, "门禁排在打包动作之后——那它拦不住任何东西"
 
@@ -481,10 +538,20 @@ def test_the_venv_interpreter_is_named_not_inherited(monkeypatch: None) -> None:
 
 
 def test_the_gate_is_invoked_with_the_venv_interpreter() -> None:
-    """打包脚本那一行也必须点名 venv 解释器，否则门禁自己就违反了这条规矩。"""
+    """打包脚本那一行也必须点名 venv 解释器，否则门禁自己就违反了这条规矩。
+
+    v6.2 起调用行用的是变量（`"$VENV_PYTHON"`），所以这里跟着它回**同一份脚本里的产地**核：
+    两个分支各自都必须点名 `backend/.venv` 里的解释器，而且产地只能有这两个——
+    多出来的第三处赋值意味着调用行读的是哪一个说不清。
+    """
     lines = _code_lines(BUILD_SCRIPT.read_text(encoding="utf-8"))
-    call = next(ln for ln in lines if "release_gate.py" in ln)
-    assert "backend/.venv/bin/python" in call, call
+    call = next(ln for ln in _gate_call_lines(lines) if "release_gate.py" in ln)
+    assert "$VENV_PYTHON" in call or ".venv" in call, call
+    origins = [ln.strip() for ln in lines if ln.strip().startswith("VENV_PYTHON=")]
+    assert len(origins) == 2, f"VENV_PYTHON 的产地必须正好两个平台分支：{origins}"
+    assert any("/bin/python" in ln for ln in origins), origins
+    assert any("/Scripts/python.exe" in ln for ln in origins), origins
+    assert all(".venv" in ln for ln in origins), origins
 
 
 # ═══════════════════════════════════════════════════════════
@@ -539,7 +606,10 @@ def test_the_lock_is_not_an_empty_placeholder() -> None:
 def test_the_gate_checks_the_lock_against_the_declaration() -> None:
     """光把锁放进库里不够，还得有人**每次**核对它与 pyproject 是否同步（表从 AST 取，不执行）。"""
     table = _gate_checks_table()
-    lock_rows = [(name, cwd) for name, cmd, cwd in table if cmd == ["uv", "lock", "--check"]]
+    lock_rows = [
+        (name, cwd) for name, cmd, cwd in table
+        if cmd == _tool_cmd("uv", "lock", "--check")
+    ]
     assert lock_rows, f"门禁没核对依赖锁：{[c for _n, c, _w in table]}"
     assert lock_rows[0][1] == "BACKEND", lock_rows
 
@@ -565,11 +635,12 @@ def test_the_gate_builds_the_way_the_packaging_script_does() -> None:
     assert "pnpm run build" in packager_runs, f"打包脚本里前端构建那行变了：{packager_runs}"
 
     table = _gate_checks_table()
+    pnpm_build = _tool_cmd("pnpm", "run", "build")
     cmds = [cmd for _name, cmd, _cwd in table]
-    assert ["pnpm", "run", "build"] in cmds, (
+    assert pnpm_build in cmds, (
         f"门禁没有跑打包脚本用的那条前端构建（跑便宜子集会假绿）：{cmds}"
     )
-    frontend_rows = [(n, w) for n, c, w in table if c == ["pnpm", "run", "build"]]
+    frontend_rows = [(n, w) for n, c, w in table if c == pnpm_build]
     # 桌面端与官网**各有一条** `pnpm run build`（2026-10-19 起）：只钉"第一行的目录名"会在
     # 加上官网那一步之后悄悄变成"只查了桌面端"，而官网正是当时构建不出来的那一个。
     assert {w for _n, w in frontend_rows} >= {"FRONTEND", "FRONTEND_WEB"}, (
@@ -687,7 +758,9 @@ def test_the_gate_builds_the_website_too() -> None:
         f"官网镜像里构建那行不是 `RUN pnpm run build`（门禁要与它同一条）：{docker_lines}"
     )
     table = _gate_checks_table()
-    assert ("官网产物构建（Dockerfile 里跑的同一条）", ["pnpm", "run", "build"], "FRONTEND_WEB") in table, (
+    assert (
+        "官网产物构建（Dockerfile 里跑的同一条）", _tool_cmd("pnpm", "run", "build"), "FRONTEND_WEB"
+    ) in table, (
         f"门禁没有构建官网这一步：{[n for n, _c, _w in table]}"
     )
 
@@ -893,11 +966,13 @@ def test_generated_caches_inside_source_roots_are_allowed(tmp_path: Path) -> Non
 def test_a_file_already_committed_despite_the_rule_is_not_this_seals_business(
     tmp_path: Path,
 ) -> None:
-    """被忽略**但已经在库里**的不是这条管的事（那是误提交的凭据，归 L0-6）。
+    """被忽略**但已经在库里**的不是这条管的事——另一头在 V 组（`tracked_but_ignored_paths`）。
 
-    本仓真有两份：`backend/app/.secrets.toml` 与 `.env.py`（`.gitignore` 写着忽略，
-    文件却已被跟踪）。两种病共用一处红，下一个人就会去修错的那一个——
-    所以这里显式把它排除掉，并在 `tests/test_model_key_leak.py` 那头钉着另一面。
+    ⚠️ v6.2 之前这里写着"那是误提交的凭据，归 L0-6 处置，已有 `tests/test_model_key_leak.py`
+    钉着"，而实测那一头只查 `backend/.env`（没被跟踪）与 `*model_config.json`（零命中），
+    对本仓真实躺在 index 里的 `backend/app/.secrets.toml` 一声不响。⇒ **两句注释互相指对方，
+    两边都没管**，那条"归 L0-6"的话是假话。今天那一头补上了（V 组），这份 docstring 改成点名它。
+    两种病不共用一处红这条律本身没变——变的是"另一半有人管"这句话现在是真的了。
     """
     repo = _git_source_repo(
         tmp_path,
@@ -2750,3 +2825,479 @@ def test_no_component_subscribes_to_the_whole_chat_store() -> None:
         f"整份订阅 chat store 的组件又出现了：{offenders}。"
         "store 里最变得勤的是输入框那几个字，整份订阅等于把每一次按键广播给整个界面"
     )
+
+
+# ═══════════════════════════════════════════════════════════
+# U 组（launch-checklist v6.1）：交付形状——安装包声明的平台 ↔ 将被装进包里的那份后端二进制
+# ⚠️ 组号后面那个 vN 是 **launch-checklist** 那一套（P–T 组同理：v4.10 / v4.11 / v4.12 / v4.13 / v5.1），
+# 与 creation-scenarios 的 v1.x 是两条线 —— 本格讲的都是"这台机器能不能作为一门生意开起来"，
+# 不属创作场景那一套。写组号前先看上面那几组落在哪一天，不要凭印象造一个不存在的版本号。
+# ═══════════════════════════════════════════════════════════
+#
+# 起点是作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」。
+# 答案的关键不在 electron-builder 那半（wine / nsis 那些是可补的工具），在**后端那半**：
+# `frontend-electron/package.json` 的 `extraResources` 把 `backend/dist/novelai-backend`
+# 整个目录打进安装包，而那是 PyInstaller 的**本机**产物 —— 它不能交叉编译。
+# `electron/backend-manager.js::getBackendExecutable` 在 `win32` 下找
+# `resources/backend/novelai-backend.exe`。⇒ 在 mac 上产出的 `.exe` **装得上、后端永远起不动**，
+# 而 electron-builder 的退出码是 0。
+#
+# 这一组钉的是：那句"打不出"不许只留在一次对话里，它得在打包那条必经路上拦得住——
+# **产出一个假成功的包，比产不出包贵得多**（作者会以为已经有了）。
+# 与 P 组那条同族（"退出码 0 不等于 target 真落了文件"），也与本仓那条
+# "存在 ≠ 本次产出"同族。
+
+MACHO64_LE = b"\xcf\xfa\xed\xfe"
+MACHO64_BE = b"\xfe\xed\xfa\xcf"
+MACHO_FAT = b"\xca\xfe\xba\xbe"
+PE_HEADER = b"MZ\x90\x00"
+ELF_HEADER = b"\x7fELF"
+
+
+def _binary(directory: Path, name: str, header: bytes) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    target.write_bytes(header + b"\x00" * 24)
+    return target
+
+
+def test_binary_platform_reads_the_magic_not_the_name(tmp_path: Path) -> None:
+    """平台从文件头四个字节来。名字与扩展名是"造错的人也会顺手改的那一格"。"""
+    assert gate.binary_platform(_binary(tmp_path, "a", PE_HEADER)) == "windows"
+    assert gate.binary_platform(_binary(tmp_path, "b", ELF_HEADER)) == "linux"
+    for header in (MACHO64_LE, MACHO64_BE, MACHO_FAT):
+        assert gate.binary_platform(_binary(tmp_path, f"m{header[1]}", header)) == "macos"
+
+    # 这一格是本条判据的立足点：一个**叫** `novelai-backend.exe` 的 Mach-O 必须判成 macos。
+    # `extraResources` 按目录打包、不看里面是什么，运行时只按 `process.platform` 挑文件名——
+    # 名字骗得过文件系统，骗不过 magic。
+    assert gate.binary_platform(_binary(tmp_path, "novelai-backend.exe", MACHO64_LE)) == "macos"
+
+    assert gate.binary_platform(_binary(tmp_path, "空", b"")) is None
+    assert gate.binary_platform(_binary(tmp_path, "文本", b"#!/bin/sh\n")) is None
+    assert gate.binary_platform(tmp_path / "根本没有这个文件") is None
+
+
+def test_host_platform_is_named_the_way_the_bundle_looks_it_up() -> None:
+    """`host_platform` 必须与 `backend-manager.js` 那三个 `process.platform` 分支同一种读法。"""
+    assert gate.host_platform("darwin") == "macos"
+    assert gate.host_platform("win32") == "windows"
+    assert gate.host_platform("linux") == "linux"
+    # 认不出来的平台不许静默当成 linux：那会把一份不知道是什么的二进制念成有主
+    assert gate.host_platform("haiku") == "linux"      # 已知边界：非 mac/win 一律走 unix 那一支
+
+
+def _declared_from(tmp_path: Path, payload: dict) -> Dict[str, List[str]]:
+    target = tmp_path / "package.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    return gate.declared_build_targets(target)
+
+
+def test_declared_build_targets_reads_the_target_cell_not_the_platform_object(
+    tmp_path: Path,
+) -> None:
+    """⚠️ 这一格抓的是**我自己第一版**：`build.mac` 是一个对象，不是 target 列表。
+
+    第一版写 `list(build["mac"])`，读出来 `['category', 'target', 'icon']` ——
+    键名被当成打包目标念出来，于是"这台机器产不出哪些平台"那句话的来源是一堆垃圾，
+    而它看起来完全正常、不会在任何一处报错。读配置的人也要被配置反咬一次。
+    """
+    assert gate.declared_build_targets() == {
+        "macos": ["zip"],
+        "windows": ["nsis", "portable"],
+    }, "这份配置的 target 变了：门禁那句「这台机器产不出哪些平台」要跟着重说"
+
+    # electron-builder 允许的另一种写法：`[{target, arch}]` —— 不许把整个 dict 念成目标
+    assert _declared_from(tmp_path, {"build": {
+        "mac": {"target": [{"target": "dmg", "arch": ["arm64"]}]},
+        "win": {"target": "nsis"},          # 单个字符串也要接住
+    }}) == {"macos": ["dmg"], "windows": ["nsis"]}
+
+    # 没有 target 的平台不许出现在读数里（"配置里有这一段"不等于"要产这一族"）
+    assert _declared_from(tmp_path, {"build": {"mac": {"icon": "a.icns"}}}) == {}
+    # 读不懂的形状宁可崩，不可静默地把键名当目标念给作者
+    with pytest.raises(ValueError):
+        _declared_from(tmp_path, {"build": {"win": {"target": [{"arch": ["x64"]}]}}})
+
+
+def test_targets_this_host_cannot_build_is_symmetric() -> None:
+    """这台机器产不出**可用**安装包的平台：判据是"平台 ≠ 本机"，不是写死一个 windows。"""
+    declared = gate.declared_build_targets()
+    assert gate.targets_this_host_cannot_build("macos", declared) == ["windows"]
+    assert gate.targets_this_host_cannot_build("windows", declared) == ["macos"]
+    assert gate.targets_this_host_cannot_build("macos", {"macos": ["zip"]}) == []
+
+
+def test_a_windows_installer_over_a_mac_backend_is_a_gap(tmp_path: Path) -> None:
+    """🔴 本组的主判据：盘上有一个 `.exe`，而后端目录里只有 Mach-O ⇒ 必须红。
+
+    这就是"在 mac 上顺手打一个 Windows 包"的落点。它红在**门禁**而不是红在 electron-builder：
+    后者会正常产出文件、退出码 0，因为它只管把目录塞进包里，不认识包里的后端是谁的。
+    """
+    backend = tmp_path / "backend-dist"
+    _binary(backend, "novelai-backend", MACHO64_LE)
+    out = tmp_path / "dist-electron"
+    _binary(out, "AINovelEditor-1.0.0-x64.exe", PE_HEADER)      # 安装包本身不需要 magic
+
+    gaps = gate.delivery_platform_gaps(backend, out, "macos")
+    assert len(gaps) == 1, gaps
+    said = gaps[0]
+    assert "AINovelEditor-1.0.0-x64.exe" in said and "windows" in said
+    assert "起不动" in said, f"必须说清后果，不能只报一个平台名不一致：{said}"
+    assert "novelai-backend.exe" in said, "要点名运行时真正去找的那个文件（backend-manager.js）"
+    assert "不能交叉编译" in said, "要给出路，不是只给一堵墙"
+
+
+def test_the_same_platform_installer_is_not_a_gap(tmp_path: Path) -> None:
+    """反向的一半（误报会让机制被无视）：mac zip + mac 后端 ⇒ 一条都不报。"""
+    backend = tmp_path / "backend-dist"
+    _binary(backend, "novelai-backend", MACHO64_LE)
+    out = tmp_path / "dist-electron"
+    _binary(out, "AINovelEditor-1.0.0-mac.zip", b"PK\x03\x04")
+    assert gate.delivery_platform_gaps(backend, out, "macos") == []
+
+
+def test_a_foreign_backend_binary_is_a_gap_whether_or_not_you_ship(tmp_path: Path) -> None:
+    """后端产物的平台 ≠ 这台机器 ⇒ 红，哪怕这次根本不打包。
+
+    PyInstaller 只能产本机二进制，所以"盘上有一份 Windows 后端"只有一种解释：
+    它是**拷来的或另一台机器留下的残留**，而下一个人会把它当本次产物打进包里。
+    这一格与"安装包"那一格独立 —— 没有 .exe 时它也必须响。
+    """
+    backend = tmp_path / "backend-dist"
+    _binary(backend, "novelai-backend", PE_HEADER)
+    out = tmp_path / "dist-electron"
+    out.mkdir(parents=True)
+
+    gaps = gate.delivery_platform_gaps(backend, out, "macos")
+    assert len(gaps) == 1, gaps
+    assert "不能交叉编译" in gaps[0] and "novelai-backend" in gaps[0]
+
+    # 名字带着 `.exe` 而内容是 Mach-O：判据认 magic，这一格照样要点出来（host 是 windows 时）
+    other = tmp_path / "other"
+    _binary(other, "novelai-backend.exe", MACHO64_LE)
+    assert len(gate.delivery_platform_gaps(other, out, "windows")) == 1
+
+
+def test_an_empty_backend_dir_is_neither_a_gap_nor_a_pass(tmp_path: Path) -> None:
+    """⚠️ 门禁跑在 PyInstaller **之前**：此时后端目录为空是正常形状，不许红。
+
+    但也不许被读成"验过了" —— 它只说明这台机器现在没有后端产物可判。
+    真产物由 `build_backend.sh`（rm -rf 后重建）与 `build-electron.sh` 的
+    "本次产出"判定兜；而一旦有安装包却没后端，那一条 gap 必须响（下半格）。
+    """
+    empty = tmp_path / "还没有后端"
+    empty.mkdir()
+    out = tmp_path / "dist-electron"
+    out.mkdir()
+    assert gate.delivery_platform_gaps(empty, out, "macos") == []
+
+    _binary(out, "AINovelEditor-1.0.0-mac.zip", b"PK\x03\x04")
+    gaps = gate.delivery_platform_gaps(empty, out, "macos")
+    assert len(gaps) == 1 and "后端是空的" in gaps[0], gaps
+
+
+def test_the_real_tree_is_not_in_that_state_right_now() -> None:
+    """这条判据加进来那天必须绿（门禁的一贯前提），而且**绿的是真路径**。
+
+    它同时是"这台机器上现在没有跨平台的产物与安装包"的持续证据：哪天有人把一个 `.exe`
+    拷进 `dist-electron`，或从别的机器带回一份后端产物，这一条会红并说出为什么 ——
+    而不是等作者装上去之后才发现后端起不动。
+    """
+    host = gate.host_platform()
+    backend = gate.BACKEND / "dist" / "novelai-backend"
+    out = gate.electron_output_dir()
+
+    assert out == gate.FRONTEND / "dist-electron", "产物目录要与 bash 那份读的是同一个产地"
+    if (backend / "novelai-backend").is_file():
+        assert gate.binary_platform(backend / "novelai-backend") == host, (
+            "盘上已有一份跨机器的后端产物 —— 那正是本组要拦的形状，先处理它再谈别的"
+        )
+    assert gate.delivery_platform_gaps(backend, out, host) == []
+
+
+def _mkd(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_main_refuses_a_mismatched_bundle_and_ships_the_honest_note(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    """接线判据：这条检查真的挂在 `main` 上，而 `main` 是这台机器对外的嘴。
+
+    两半各钉一次：
+    · 平台不自洽 ⇒ 退出码 **1**（不许只是念一句）；
+    · 自洽而配置声明着别的平台 ⇒ 退出码 0，**但必须念出那句"这台机器产不出"**——
+      这一族最怕的是"没人说"，而不是"说错"。
+    """
+    _isolate_ledger(monkeypatch, tmp_path)
+    _stub_lint(monkeypatch, {})
+    _stub_worktree(monkeypatch)
+    monkeypatch.setattr(gate, "gate_test_suites", lambda: [])
+
+    backend = _mkd(tmp_path / "backend") / "dist" / "novelai-backend"
+    out = _mkd(tmp_path / "out")
+    monkeypatch.setattr(gate, "BACKEND", tmp_path / "backend")
+    monkeypatch.setattr(gate, "electron_output_dir", lambda *a: out)
+    # v6.2 起 `main` 的第一格是"这台机器上那个 venv 在不在"（不在 ⇒ 当场红，不再退回系统解释器），
+    # 所以这棵假树必须带上它——路径由 `venv_python()` 自己算，不在测试里重写一遍 mac 的落点。
+    fake_python = gate.venv_python(tmp_path / "backend")
+    fake_python.parent.mkdir(parents=True, exist_ok=True)
+    fake_python.write_text("")
+
+    _binary(backend, "novelai-backend", MACHO64_LE)
+    _binary(out, "AINovelEditor-1.0.0-x64.exe", PE_HEADER)
+    assert gate.main([]) == 1
+    said = capsys.readouterr().out
+    assert "交付形状不自洽" in said and "AINovelEditor-1.0.0-x64.exe" in said
+
+    for stale in out.glob("*.exe"):
+        stale.unlink()
+    assert gate.main([]) == 0, "mac zip + mac 后端不该红（误报会让这条机制被无视）"
+    said = capsys.readouterr().out
+    assert "交付平台对账" in said
+    assert "产不出" in said and "windows" in said, (
+        "配置声明着 Windows 目标而没人念出「这台机器产不出」⇒ 这句话只能在对话里活着，"
+        "而对话不留痕：下一次有人打 Windows 包时，没有任何东西挡他"
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# V 组（launch-checklist v6.2）：规则与库不许互相打脸
+# ═══════════════════════════════════════════════════════════
+#
+# 起点是作者选了"mirror 到 GitHub"这一条 Windows 出路。要把这棵树推给另一个云，第一个问题
+# 不是 yml 怎么写，是**这棵树里有什么**。实测（`git ls-files | git check-ignore --no-index --stdin`）
+# 抓出两份"规则说该挡、库里却躺着"的文件：
+# · `backend/app/.secrets.toml` —— 内含 `SECRET_KEY` 等 15 项，文件第一行自己写着
+#   "这个文件不应该提交到版本控制系统"，而 `app/` 里**没有任何代码读它**（真配置只有一个产地：
+#   `core/settings.py` 在 import 时读 `backend/.env`）。所以它既不是"开发必需"也不是"历史包袱"，
+#   它是一具还带着钥匙的尸体。
+# · `backend/build_backend.spec` —— **打包链的输入**（`pyinstaller build_backend.spec`），
+#   被 `backend/.gitignore:18` 那条模板规则 `*.spec` 命中。
+#
+# ⚠️ 这一格先前**不是没人想到，是被两句互相推诿的注释弄"交代过"了**：
+# `ignored_source_gaps` 的 docstring 写着"已跟踪的那一半归 L0-6，已有 `test_model_key_leak.py` 钉着"，
+# 而那一头实测只查 `backend/.env`（它确实没被跟踪）与 `*model_config.json`（零命中）。
+# ⇒ 一条律的两半各自被声明由对方覆盖，两边都没覆盖 —— 这正是本仓反复钉的"两个家抢一件事"的
+# 反向形状：**不是重复，是缝**。
+
+def _git_repo_with_source_roots(tmp_path: Path, gitignore: str, files: dict) -> Path:
+    """带齐 `SOURCE_ROOTS` 每一根的真 git 仓（`main` 那一头要跑到 V 组这一步，前面的判据必须先绿）。"""
+    full = {
+        "backend/app/main.py": "x = 1\n",
+        "backend/scripts/tool.py": "x = 1\n",
+        "scripts/tool.py": "x = 1\n",
+        "frontend-web/src/i.ts": "export const x = 1\n",
+        "frontend-electron/src/i.ts": "export const x = 1\n",
+        "frontend-electron/electron/m.js": "module.exports = 1\n",
+    }
+    full.update(files)
+    return _git_source_repo(tmp_path, gitignore, full)
+
+
+def test_a_tracked_file_hit_by_an_ignoring_rule_is_reported(tmp_path: Path) -> None:
+    """🔴 本组主判据（阳性对照）：规则命中 + 已被跟踪 ⇒ 必须报，而且要点名**是哪一条规则**。
+
+    点名规则不是修辞：修的人改的是那条规则或那个文件的跟踪状态，念"有矛盾"等于让他从头查。
+    """
+    repo = _git_source_repo(
+        tmp_path, ".secrets.toml\n",
+        {"backend/app/.secrets.toml": "SECRET_KEY = 'x'\n", "backend/app/main.py": "x = 1\n"},
+    )
+    _git_at(repo, "add", "-f", "backend/app/.secrets.toml", "backend/app/main.py")
+
+    hits = gate.tracked_but_ignored_paths(repo)
+    assert [path for path, _ in hits] == ["backend/app/.secrets.toml"], hits
+    assert ".gitignore" in hits[0][1] and ".secrets.toml" in hits[0][1], hits[0][1]
+
+
+def test_a_negated_rule_is_not_a_hit(tmp_path: Path) -> None:
+    """`!` 反选**不算命中**。这条是上一条的反面，而它防的是机制被无视。
+
+    `--verbose` 对被反选回来的文件**也**输出一行（那行的模式以 `!` 开头）。不滤掉它，
+    `frontend-web/.gitignore:33` 那条写了"不含密钥，提交以支持生产构建"的正当例外会被念成违规——
+    而误报三次之后，人关掉的是整条判据，不是那一次报警。
+    """
+    repo = _git_source_repo(
+        tmp_path, ".env.production\n!.env.production\n",
+        {"frontend-web/.env.production": "VITE_API_BASE_URL=https://example\n"},
+    )
+    _git_at(repo, "add", "frontend-web/.env.production")
+    assert gate.tracked_but_ignored_paths(repo) == []
+
+    # 同一条规则**没有**反选时它必须报（否则上面那个"绿"可能只是判据整个失灵）
+    _git_at(repo, "commit", "-q", "-m", "base")
+    (repo / ".gitignore").write_text(".env.production\n", encoding="utf-8")
+    assert [p for p, _ in gate.tracked_but_ignored_paths(repo)] == ["frontend-web/.env.production"]
+
+
+def test_the_question_is_about_the_rule_not_about_what_git_now_watches(tmp_path: Path) -> None:
+    """口径封条：这里问的是"**规则会不会命中**"（`--no-index`），不是"git 现在管不管它"。
+
+    差别不是学究：已跟踪的文件 git **本来就不管**，不带 `--no-index` 的问法对
+    `backend/app/.secrets.toml` 一声不响 —— 于是判据恒绿，而绿的那个东西恰恰是它存在的理由。
+    这里把两种问法同时跑一次，钉"漏掉 `--no-index` 就真的看不见"。
+    """
+    repo = _git_source_repo(
+        tmp_path, ".secrets.toml\n",
+        {"backend/app/.secrets.toml": "K = 'x'\n", "backend/app/main.py": "x = 1\n"},
+    )
+    _git_at(repo, "add", "-f", "backend/app/.secrets.toml", "backend/app/main.py")
+
+    blind = subprocess.run(
+        ["git", "check-ignore", "--stdin"], cwd=repo, capture_output=True, text=True,
+        input="backend/app/.secrets.toml\n",
+    )
+    asked = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"], cwd=repo, capture_output=True, text=True,
+        input="backend/app/.secrets.toml\n",
+    )
+    assert blind.stdout.strip() == "", "这台 git 的行为与实测不符：口径封条的前提要重测"
+    assert asked.stdout.strip() == "backend/app/.secrets.toml", asked.stdout
+    assert gate.tracked_but_ignored_paths(repo), "判据必须用后者那一种问法"
+
+
+def test_the_credential_shape_is_named_and_cannot_swallow_a_source_file(tmp_path: Path) -> None:
+    """豁免表必须点名：`.secrets.toml` 免，同一目录里被 `lib/` 吃掉的**真源码**不免。
+
+    这条是"例外表会被塞成口袋"那一族的又一格。只验豁免生效而不验豁免不吞别的东西，
+    判据会在某一次"顺手多加一个名字"之后静默失效。
+    """
+    assert set(gate.CREDENTIAL_FILE_NAMES) == {".secrets.toml", "secrets.toml"}
+    assert set(gate.CREDENTIAL_FILE_SUFFIXES) == {".pem", ".p12", ".pfx", ".keystore"}
+    assert not any(s in ".ts .tsx .py .js .json".split()
+                   for s in gate.CREDENTIAL_FILE_NAMES + gate.CREDENTIAL_FILE_SUFFIXES), (
+        "凭据形状里出现了源码后缀：那等于把「被吃掉的源码」判据关掉"
+    )
+    assert gate.is_credential_shaped("backend/app/.secrets.toml")
+    assert not gate.is_credential_shaped("backend/app/main.py")
+
+    repo = _git_source_repo(
+        tmp_path, ".secrets.toml\nlib/\n",
+        {"backend/app/.secrets.toml": "K = 'x'\n", "backend/app/lib/real.py": "x = 1\n"},
+    )
+    gaps = gate.ignored_source_gaps(repo, source_roots=("backend/app",))
+    assert [g for g in gaps if "secrets" in g] == [], gaps
+    assert len(gaps) == 1 and "backend/app/lib/real.py" in gaps[0], gaps
+
+
+def test_the_two_seals_cover_the_same_fact_from_opposite_sides(tmp_path: Path) -> None:
+    """两条判据**不许重叠、也不许留缝**：同一个 fixture 里两种形状各归一头。
+
+    这一格是本组的立项理由。先前缺的不是"没想到"，是两句注释互相指对方：
+    · 已跟踪 + 规则命中 ⇒ V 组这条报，`ignored_source_gaps` 必须闭嘴（那不是"被吃掉的源码"）；
+    · 未跟踪 + 规则命中 ⇒ 那条报（"别人 clone 出来就缺它"），这一条必须闭嘴（index 里根本没有它）。
+    两头各测一半，缝就没了。
+    """
+    repo = _git_source_repo(
+        tmp_path, ".secrets.toml\nlib/\n",
+        {"backend/app/.secrets.toml": "K = 'x'\n",
+         "backend/app/lib/real.py": "x = 1\n",
+         "backend/app/main.py": "x = 1\n"},
+    )
+    _git_at(repo, "add", "-f", "backend/app/.secrets.toml", "backend/app/main.py")
+
+    tracked_side = [p for p, _ in gate.tracked_but_ignored_paths(repo)]
+    eaten_side = [g.split(" ")[0] for g in gate.ignored_source_gaps(repo, source_roots=("backend/app",))]
+    assert tracked_side == ["backend/app/.secrets.toml"], tracked_side
+    assert eaten_side == ["backend/app/lib/real.py"], eaten_side
+    assert not (set(tracked_side) & set(eaten_side)), "同一处红两种病 = 下一个人修错那一个"
+
+
+def test_the_real_tree_has_no_rule_library_contradiction_right_now() -> None:
+    """**实测**那一半：本仓今天必须为空，而且钉住的正是那两份已经修掉的东西现在的状态。
+
+    它同时是"下一次谁再 `git add -A` 带走一份凭据"的持续拦截点：这一格绿不在今天，
+    在今天之后的任何一次推仓之前。
+    """
+    assert gate.tracked_but_ignored_paths(ROOT) == [], (
+        "「规则说该挡、库里却躺着」又攒出东西了：先分清是凭据（`git rm --cached`）"
+        "还是构建输入（修规则），别修错那一个"
+    )
+
+    # 凭据这一份：不在 index，而**忽略规则必须还在**（不然下一次 `git add -A` 又把它带回来）
+    rc, out = _git(["ls-files", "--", "backend/app/.secrets.toml"])
+    assert rc == 0 and out == "", "`.secrets.toml` 又回到跟踪清单里了"
+    probe = subprocess.run(
+        ["git", "check-ignore", "--no-index", "-q", "backend/app/.secrets.toml"],
+        cwd=str(ROOT), capture_output=True, text=True,
+    )
+    assert probe.returncode == 0, (
+        "根 `.gitignore` 里那条 `.secrets.toml` 不见了：文件不在库里但也没有规则挡它，"
+        "下一次 `git add -A` 就把它带回发布通路"
+    )
+
+    # 打包链输入这一份：在 index，而**没有任何规则命中它**（与 G 组那条"受害者规则不许复活"同一写法）
+    _git(["ls-tree", "HEAD", "--name-only", "backend/build_backend.spec"])
+    spec_probe = subprocess.run(
+        ["git", "check-ignore", "--no-index", "-q", "backend/build_backend.spec"],
+        cwd=str(ROOT), capture_output=True, text=True,
+    )
+    assert spec_probe.returncode != 0, (
+        "`*.spec` 又命中了打包链的输入：`backend/.gitignore` 那条反选被删掉了，"
+        "于是任何人在别的机器上重加这个文件时会撞上一句「这个文件不存在」"
+    )
+
+
+def test_the_index_scope_is_not_a_claim_that_the_history_is_clean(tmp_path: Path) -> None:
+    """口径边界：`git rm --cached` 让这条判据变绿，而**历史与 HEAD 里那一份还在**。
+
+    这一条钉的是最容易说错的一句话。判据问的是"下一次 `git add` / commit / push 会不会
+    **再**带走一份凭据"，那是索引的语义；它**不是**"库里已经没有它"——那种读法会把
+    L0-6 的"轮换口令 + 历史清理"两笔欠账当成已闭合。
+    与 G 组"锁必须在 commit 里不只在索引里"**故意用相反口径**：那条问 clone 能否复现（只有 commit 答得了），
+    这条问下一次会不会重犯（那是索引）。统一成一个口径，两条里必有一条变假。
+    """
+    repo = _git_source_repo(
+        tmp_path, ".secrets.toml\n",
+        {"backend/app/.secrets.toml": "SECRET_KEY = 'x'\n", "backend/app/main.py": "x = 1\n"},
+    )
+    _git_at(repo, "add", "-f", "backend/app/.secrets.toml", "backend/app/main.py")
+    _git_at(repo, "commit", "-q", "-m", "带着一份凭据的一次提交")
+    assert [p for p, _ in gate.tracked_but_ignored_paths(repo)] == ["backend/app/.secrets.toml"]
+
+    _git_at(repo, "rm", "--cached", "-q", "backend/app/.secrets.toml")
+    assert gate.tracked_but_ignored_paths(repo) == [], "摘出跟踪之后这条就该绿：它管的是『下一次』"
+
+    # 而上面那个绿**不等于**历史干净——这一次提交里那份仍然在
+    committed = _git_at(repo, "ls-tree", "-r", "--name-only", "HEAD").stdout
+    assert "backend/app/.secrets.toml" in committed, (
+        "夹具变了：这条测试的前提是『HEAD 里还留着那份』，前提没了它就该改写而不是继续绿着"
+    )
+    assert (repo / "backend" / "app" / ".secrets.toml").exists(), (
+        "`git rm --cached` 不该删盘上的文件：本地开发还要读它，删了就是把豁免做成了破坏"
+    )
+
+
+def test_main_refuses_a_tracked_credential_file(monkeypatch, tmp_path: Path, capsys) -> None:
+    """接线判据：这一条真的挂在 `main` 上，红 ⇒ 退出码 1（一个包都不许产出）。
+
+    放在 `ignored_source_gaps` 之后：两条是同一枚硬币的两面，读输出时必须能看见它们成对出现。
+    """
+    _isolate_ledger(monkeypatch, tmp_path)
+    _stub_lint(monkeypatch, {})
+    _stub_worktree(monkeypatch)
+    monkeypatch.setattr(gate, "gate_test_suites", lambda: [])
+
+    repo = _git_repo_with_source_roots(
+        tmp_path, ".secrets.toml\n",
+        {"backend/app/.secrets.toml": "SECRET_KEY = 'x'\n"},
+    )
+    _git_at(repo, "add", "-f", "backend/app/.secrets.toml")
+    _git_at(repo, "add", "--all")
+    _git_at(repo, "commit", "-q", "-m", "有凭据的一棵树")
+    monkeypatch.setattr(gate, "ROOT", repo)
+
+    assert gate.main([]) == 1
+    said = capsys.readouterr().out
+    assert "规则与库互相打脸" in said, said
+    assert "backend/app/.secrets.toml" in said and ".secrets.toml" in said
+    assert "git rm --cached" in said, "要给出路，而且要点名另一种病不是同一种修法"
+
+    # 摘掉跟踪 ⇒ 同一条 main 必须放行（误报会让这条机制被无视）
+    _git_at(repo, "rm", "--cached", "-q", "backend/app/.secrets.toml")
+    assert gate.main([]) == 0, "摘出跟踪之后就该绿：这一条管的正是『还在库里』那件事"
+    assert "规则说该挡、库里却躺着" in capsys.readouterr().out
+

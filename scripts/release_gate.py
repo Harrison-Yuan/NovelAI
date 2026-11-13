@@ -28,7 +28,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -140,10 +140,36 @@ def _run(cmd: List[str], cwd: Path) -> Tuple[int, str, str]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
+#: 这台机器上 venv 解释器的落点。Windows 的布局是 `Scripts\python.exe`，其余是 `bin/python`
+#: ——这不是修辞：v6.2 实测本仓四处硬编码里有两处就是把 mac/unix 那一半当成唯一形状写死的
+#: （`build-electron.sh:62` 与这里原来的 `_pick_python`）。判据的产地只在这一格，别处只许读它。
+def venv_python(backend_dir: Optional[Path] = None, system: Optional[str] = None) -> Path:
+    root = backend_dir if backend_dir is not None else BACKEND
+    if (system or sys.platform) == "win32":
+        return root / ".venv" / "Scripts" / "python.exe"
+    return root / ".venv" / "bin" / "python"
+
+
+def tool_command(name: str, system: Optional[str] = None) -> List[str]:
+    """把外部工具名折成这台机器上**真能 exec 的**那一个。
+
+    Windows 上 `npm` / `pnpm` / `npx` / `uv` 发的是 `.cmd` 垫片，而 `subprocess` 不带
+    `shell=True` 时不会补扩展名 ⇒ `FileNotFoundError`：报出来是"门禁自己崩了"，
+    而不是"哪一步没装 / 哪一层的名字写错了"。宁可现在多这一层，也不要下一次拿崩当结论。
+    """
+    return [f"{name}.cmd" if (system or sys.platform) == "win32" else name]
+
+
 def _pick_python() -> str:
-    """必须用 `backend/.venv` 里那个解释器（本仓规矩：Python 只在 .venv 里跑）。"""
-    venv_py = BACKEND / ".venv" / "bin" / "python"
-    return str(venv_py) if venv_py.exists() else sys.executable
+    """点名 `backend/.venv` 里那个解释器（本仓规矩：Python 只在 .venv 里跑）。
+
+    ⚠️ v6.2 改掉一处**静默降级**：这里原来写死 mac 布局 `bin/python`，探不到就
+    `return sys.executable`。在 Windows 上那是恒假（venv 明明装着，只是落在 `Scripts` 目录下），
+    于是门禁一路用外部解释器跑完，而它看起来完全正常——正对着作者那条"python 必须在 .venv 里启动"的规矩。
+    现在：路径按这台机器算（`venv_python`），探不到**不再退回**，由 `main` 那一步当场红并说人话
+    （`test_a_missing_venv_fails_loud_instead_of_borrowing_the_system_python`）。
+    """
+    return str(venv_python())
 
 
 def current_lint_counts() -> Tuple[Counts, int, str]:
@@ -161,7 +187,8 @@ def current_lint_counts() -> Tuple[Counts, int, str]:
     ruff = ruff_counts(out)
 
     rc2, out2, err2 = _run(
-        ["npx", "eslint", ".", "--ext", "ts,tsx", "--report-unused-disable-directives", "-f", "json"],
+        tool_command("npx") + ["eslint", ".", "--ext", "ts,tsx",
+                               "--report-unused-disable-directives", "-f", "json"],
         FRONTEND,
     )
     if not out2.strip():
@@ -210,19 +237,19 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
             "测试要验它的行为请 monkeypatch 掉它。"
         )
     checks: List[Tuple[str, List[str], Path]] = [
-        ("依赖锁与声明同步（uv lock --check）", ["uv", "lock", "--check"], BACKEND),
+        ("依赖锁与声明同步（uv lock --check）", tool_command("uv") + ["lock", "--check"], BACKEND),
         ("后端测试全套", [_pick_python(), "-m", "pytest", "-q", "-p", "no:randomly"], BACKEND),
         # 跑的是**打包脚本将要跑的那条命令**，不是它的一个子集。
         # 实测教训（2026-10-16）：这里原先是 `npx tsc --noEmit`，而 `build-electron.sh` 跑的是
         # `pnpm run build`——那条因为 pnpm-workspace.yaml 缺 `packages` 直接挂掉，而门禁五步全绿。
         # `pnpm run build` 是 `tsc && vite build`，类型检查一分不少，还顺手把"产物造得出来"覆盖了。
-        ("前端产物构建（打包脚本用的同一条）", ["pnpm", "run", "build"], FRONTEND),
+        ("前端产物构建（打包脚本用的同一条）", tool_command("pnpm") + ["run", "build"], FRONTEND),
         # 同一条律的第二次兑现，对象是**官网**（对外门面）：这一步之前完全没有，
         # 于是 23 个模块 import 一个不存在的 `@/lib/utils`、`tsc -b` 退出码 1、
         # `frontend-web/Dockerfile:21` 那条 `pnpm run build` 在镜像里必挂，而门禁五步全绿。
         # 这里跑的就是 Dockerfile 里那一条，不是它的子集。
-        ("官网产物构建（Dockerfile 里跑的同一条）", ["pnpm", "run", "build"], FRONTEND_WEB),
-        ("前端纯函数测试", ["npm", "run", "test:lib"], FRONTEND),
+        ("官网产物构建（Dockerfile 里跑的同一条）", tool_command("pnpm") + ["run", "build"], FRONTEND_WEB),
+        ("前端纯函数测试", tool_command("npm") + ["run", "test:lib"], FRONTEND),
     ]
     results: List[Tuple[str, int, str]] = []
     for name, cmd, cwd in checks:
@@ -281,6 +308,27 @@ IGNORED_OK_SUFFIXES = (".pyc", ".pyo")
 IGNORED_OK_DIR_NAMES = ("__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache")
 IGNORED_OK_NAMES = (".DS_Store",)
 
+#: 凭据落点的**文件名形状**（v6.2）。**只有一个读者**：`ignored_source_gaps` 用它答反面——
+#: 这种东西被忽略是**设计**，不是事故；"别人 clone 出来就缺这个文件"那句话对凭据不成立，
+#: 缺它才叫对。没有这条豁免，把 `backend/app/.secrets.toml` 摘出跟踪的**下一步**就会红在那句假话上
+#: （实测：临时仓里 `git rm --cached` 之后它当场报"被吃掉"）。
+#:
+#: ⚠️ 另一头（`tracked_but_ignored_paths`）**故意不读这张表**：那一头问的是"规则说该挡的东西
+#: 库里有没有"，oracle 是 git 自己；在这里再套一层名字表，等于把判据的射程缩成"我只认识这两种名字"，
+#: 而规则与库打脸的形状远不止凭据（本轮实测的第二条就是 `backend/build_backend.spec` 被 `*.spec` 命中——
+#: 它是打包链的输入，不是凭据，照样该红）。
+#:
+#: 为什么按名字而不是按"内容里有没有 key"：后者要开文件、要定什么叫"像 key"，那是第二套真相，
+#: 而且一份空模板和一份填了真凭据的同名文件在判据里会长得一样。
+CREDENTIAL_FILE_NAMES = (".secrets.toml", "secrets.toml")
+CREDENTIAL_FILE_SUFFIXES = (".pem", ".p12", ".pfx", ".keystore")
+
+
+def is_credential_shaped(relative_path: str) -> bool:
+    """这个**路径**长得像凭据落点吗？判据本体就是上面那两张表，别处不许再抄一份形状。"""
+    name = Path(relative_path).name
+    return name in CREDENTIAL_FILE_NAMES or name.endswith(CREDENTIAL_FILE_SUFFIXES)
+
 
 def ignored_source_gaps(repo_root: Path, source_roots=SOURCE_ROOTS) -> List[str]:
     """源码根里**不许存在被 git 忽略的文件**——除非它是上面那张例外表点名的产物。
@@ -304,10 +352,11 @@ def ignored_source_gaps(repo_root: Path, source_roots=SOURCE_ROOTS) -> List[str]
 
     ⚠️ 只报**被忽略且未被跟踪**的文件，两件事要分开：
     · 被忽略 + 没进库 + 住在源码根里 ⇒ 就是 `utils.ts` 那种"写了也交不上"的源码 ⇒ 本条管；
-    · 被忽略 + **已经在库里** ⇒ 问题反过来了（那是不该提交的东西提交进去了，比如
-      `backend/app/.secrets.toml` 与 `.env.py` 里躺着的历史凭据）⇒ 那是 L0-6 的射程，
-      已有 `tests/test_model_key_leak.py` 钉着，不该由这条判据冒充（同一处红两种病，
-      下一个人会去修错的那一个）。
+    · 被忽略 + **已经在库里** ⇒ 问题反过来了（那是不该提交的东西提交进去了）⇒ 那是
+      `tracked_but_ignored_paths` 那一头的射程（v6.2 之前这里写着"归 L0-6 处置、已有
+      `tests/test_model_key_leak.py` 钉着"——**那句是假的**：实测那个文件只查 `backend/.env`
+      （它没被跟踪）与 `*model_config.json`（零命中），对本仓真实躺在 index 里的
+      `backend/app/.secrets.toml` 一声不响。两个判据各自声明对方在管，而两边都没管）。
     """
     gaps: List[str] = []
     tracked = subprocess.run(
@@ -349,10 +398,93 @@ def ignored_source_gaps(repo_root: Path, source_roots=SOURCE_ROOTS) -> List[str]
                 Path(path).suffix in IGNORED_OK_SUFFIXES
                 or name in IGNORED_OK_NAMES
                 or any(d in IGNORED_OK_DIR_NAMES for d in parts)
+                or is_credential_shaped(path)
             )
             if not ok:
                 gaps.append(f"{path} 被 .gitignore 吃掉：别人 clone 出来就缺这个文件")
     return gaps
+
+
+def tracked_but_ignored_paths(repo_root: Path) -> List[Tuple[str, str]]:
+    """已被 git **跟踪**、却同时被某条忽略规则**正面命中**的文件 ⇒ `(路径, 命中它的规则)`。
+
+    这条补的是两条既有判据之间那个**谁的射程都不覆盖**的洞（v6.2 实测）：
+
+    · `ignored_source_gaps` 反过来只管"被忽略**且未被跟踪**"（那种是"写了也交不上"的源码），
+      而它**刻意**放过已跟踪的那一半——docstring 里写着"那是误提交的凭据，归 L0-6"；
+    · L0-6 那一头到今天也没把这一格钉成机器检查：`test_model_key_leak.py` 查的是
+      `backend/.env`（没被跟踪）与 `*model_config.json`（零命中），**根本不看这份**。
+
+    ⇒ 于是"规则说这是敏感文件、库里却躺着它"这件事，仓里有两个判据各自声明对方在管，
+    而两边都没管。实测抓出来的两份都不是假想：
+    `backend/app/.secrets.toml`（内含 `SECRET_KEY` 等，第一行自己写着"不应该提交到版本控制系统"，
+    而 `app/` 里**没有任何代码读它**）与 `backend/build_backend.spec`（**打包链的输入**被
+    `backend/.gitignore:18` 那条 `*.spec` 当成产物）。
+
+    ⚠️ 两条口径少一条这条判据就是错的，而两条都是实测出来的：
+    · **`--no-index`**：问的是"规则会不会命中"，不是"git 现在管不管它"——已跟踪的文件 git 本来就不管，
+      不带这个旗标时它对 `.secrets.toml` 一声不响，判据会恒绿。
+    · **判定只认 git 的权威输出，不认规则字符串**：`--verbose` 对被 `!` 反选回来的文件**也**输出一行，
+      所以拿它当"命中清单"会把 `frontend-web/.env.production` 那种正当例外
+      （`.gitignore:33` 写着 `!.env.production`，注释是"不含密钥，提交以支持生产构建"）念成违规。
+      这里因此跑两次：不带 `--verbose` 的那次给出"**真被忽略**"的集合（唯一判据），
+      带 `--verbose` 的那次只用来把规则串**念给人听**。
+      曾经在这里读过的第三种写法（`-z --verbose` 下按"规则串 + 制表符 + 路径"切）是**假的**：
+      实测 `-z` 下 git 是把四个字段各用一个 NUL 分开，解析形状完全不同——
+      而全局忽略文件那条的来源路径在 Windows 上还会带盘符冒号，任何按冒号切的写法都会漂。
+
+    ⚠️ **口径是 index，不是 HEAD，也不是历史**——这一条不许被读成"库里已经没有它"：
+    `git rm --cached` 之后，`HEAD` 里那一份与 1199 个 commit 的全部历史**都还带着它**，
+    本口不动历史（那是 L0-6 的"轮换口令 + 历史清理"两笔欠账，见 `launch-checklist.md` 同条）。
+    与 G 组"锁文件要在 commit 里不只在索引里"那条**故意用不同口径**，理由也不同：
+    那条问的是"别人 clone 下来能不能复现这棵树的依赖"（只有 commit 回答得了），
+    这条问的是"**下一次** `git add` / commit / push 会不会再带走一份凭据"——那是索引的语义。
+    把两条统一成一个口径，就会有一条变成假的：只看 HEAD 时，刚 `git add` 进来的凭据**看不见**；
+    只看索引时，"已经 commit 过的那一份"又**显得已经处理完了**。
+    """
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=str(repo_root), capture_output=True, text=True
+    )
+    if tracked.returncode != 0 or not tracked.stdout.strip():
+        return []
+    names = tracked.stdout
+
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        cwd=str(repo_root), input=names, capture_output=True, text=True,
+    )
+    if ignored.returncode not in (0, 1):  # 1 = 没有任何命中，那是正常的绿
+        return []
+    hit_paths = {line.strip() for line in ignored.stdout.splitlines() if line.strip()}
+    if not hit_paths:
+        return []
+
+    # 规则串只为"说出是哪一条"服务；读不出（比如这次调用崩了）不影响判定本身。
+    rules: Dict[str, str] = {}
+    verbose = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin", "--verbose"],
+        cwd=str(repo_root), input=names, capture_output=True, text=True,
+    )
+    if verbose.returncode in (0, 1):
+        for line in verbose.stdout.splitlines():
+            rule, _, path = line.partition("\t")
+            if path.strip() in hit_paths:
+                rules[path.strip()] = rule
+
+    return sorted((path, rules.get(path, "（规则串没读出来，但 git 判定它被忽略）"))
+                  for path in hit_paths)
+
+
+def tracked_ignore_gaps(repo_root: Path) -> List[str]:
+    """把上面那份读数念成**人话**：每一条都点名"是哪个文件的哪一条规则"，因为修的人要改的是那条规则。
+
+    为什么单独一层（而不是让 `main` 直接格式化）：判据要能拿临时仓测（`test_release_gate.py` V 组），
+    而临时仓里没有任何真凭据——被测的必须是"路径 + 规则"这两格都在话里，不然测不出它有没有念错人。
+    """
+    return [
+        f"{path} 已被跟踪，而 {rule} 说它该被忽略"
+        for path, rule in tracked_but_ignored_paths(repo_root)
+    ]
 
 
 def uncommitted_changes(repo_root: Path) -> List[str]:
@@ -589,11 +721,325 @@ def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
     return gaps
 
 
+# ═══════════════════════════════════════════════════════════
+# 交付形状：安装包声明的平台 ↔ 将被装进包里的那份后端二进制
+#
+# 起点是作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」。
+# 清点出来的事实是：这不是 Electron 那一半的事。`frontend-electron/package.json` 的
+# `extraResources` 把 `backend/dist/novelai-backend` 整个目录打进安装包，而那是
+# **PyInstaller 的本机产物 —— 它不能交叉编译**；`electron/backend-manager.js`
+# 的 `getBackendExecutable()` 在 `win32` 下找 `resources/backend/novelai-backend.exe`。
+# ⇒ 在 mac 上产出的 `.exe` 装得上，后端永远起不动，而 electron-builder 的退出码是 0。
+#
+# 所以这条把那句口头的"打不出"变成机器检查：**平台不匹配就红**，而不是产出一个看起来
+# 成功的安装包。与 P 组那条同族（"electron-builder 退出码 0 不等于 target 真落了文件"）。
+# ═══════════════════════════════════════════════════════════
+
+#: magic → 平台。**只认文件头四个字节，不认文件名也不认扩展名**：`novelai-backend.exe`
+#: 可以被 `cp` 进 mac 的产物目录，而 `extraResources` 只按目录打包、不看里面是什么 ——
+#: 名字与扩展名恰恰是"造错的人也会顺手改的那一格"。
+_BINARY_MAGICS: Tuple[Tuple[bytes, str], ...] = (
+    (b"MZ", "windows"),
+    (b"\x7fELF", "linux"),
+    (b"\xcf\xfa\xed\xfe", "macos"),   # Mach-O 64 位小头
+    (b"\xfe\xed\xfa\xcf", "macos"),   # Mach-O 64 位大头
+    (b"\xca\xfe\xba\xbe", "macos"),   # Mach-O fat —— 与 Java class 文件同 magic。
+    (b"\xbe\xba\xfe\xca", "macos"),   # 这里判的是后端可执行文件，够格；别拿它去判任意文件。
+)
+
+#: `package.json` 的 `build` 那一段里的平台键 → 这套判据用的平台名。
+_BUILD_KEY_TO_PLATFORM = {"mac": "macos", "win": "windows", "linux": "linux"}
+
+#: 安装包扩展名 → 它对外声明的平台。**本仓的射程**：mac 的 target 只有 `zip`、win 的是
+#: `nsis` + `portable`（两者都落 `.exe`），所以这里的 `zip → macos` 不是通用真理，
+#: 是这份配置的读数；有人给 win 加 zip 目标时这张表要跟着改（改的依据仍是配置）。
+#: `.blockmap` 是 electron-builder 的增量元数据，不是交付物，不在射程内。
+_INSTALLER_SUFFIX_TO_PLATFORM = {
+    ".exe": "windows",
+    ".zip": "macos",
+    ".dmg": "macos",
+    ".AppImage": "linux",
+    ".deb": "linux",
+    ".snap": "linux",
+}
+
+#: `extraResources` 里那份后端可执行文件的两个可能名字（Windows 带 `.exe`，其余不带）。
+_BACKEND_BINARY_NAMES = ("novelai-backend", "novelai-backend.exe")
+
+
+def binary_platform(path: Path) -> Optional[str]:
+    """这份文件是哪个平台的可执行文件？读不出来或不是已知格式 → None（**None 不是"随便"**）。
+
+    只读四个字节：那是一份二十多兆的后端二进制，整份读进门禁每跑一次就多一次无谓 IO。
+    """
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4)
+    except OSError:
+        return None
+    for magic, platform in _BINARY_MAGICS:
+        if head.startswith(magic):
+            return platform
+    return None
+
+
+def host_platform(system: Optional[str] = None) -> str:
+    """跑这次构建的这台机器是哪个平台 —— 后端产物**只能**是这个平台。"""
+    return {"darwin": "macos", "win32": "windows"}.get(system or sys.platform, "linux")
+
+
+def electron_output_dir(package_json: Path = FRONTEND / "package.json") -> Path:
+    """产物目录：产地是 `package.json` 的 `build.directories.output`（bash 那份读的也是它）。"""
+    raw = str(json.loads(package_json.read_text(encoding="utf-8"))
+              .get("build", {}).get("directories", {}).get("output", "")).strip()
+    if not raw:
+        raise ValueError(
+            f"读不出 {package_json} 的 build.directories.output —— 产物目录没有产地，"
+            "安装包射程无从谈起（这条宁可崩，不可静默地扫错目录）"
+        )
+    return Path(raw) if raw.startswith("/") else FRONTEND / raw
+
+
+def declared_build_targets(package_json: Path = FRONTEND / "package.json") -> Dict[str, List[str]]:
+    """配置声明了哪些平台的哪些 target：`{"macos": ["zip"], "windows": ["nsis", "portable"]}`。
+
+    ⚠️ target 藏在 `build.<平台>.target` 那一格里，不是 `build.<平台>` 本身 —— 后者是一个
+    **对象**（`{"category": ..., "target": [...], "icon": ...}`）。第一版在这里直接
+    `list(build["mac"])`，读出来的是 `['category', 'target', 'icon']`：键名被当成打包目标，
+    于是"这台机器产不出哪些平台"那句实话的来源是一堆垃圾。读配置的人也要被配置反咬一次，
+    所以这条的形状由 `test_release_gate.py` 的 U 组钉着。
+    electron-builder 还允许 `[{"target": "dmg", "arch": [...]}]` 这种写法，一并接住。
+    """
+    build = json.loads(package_json.read_text(encoding="utf-8")).get("build", {})
+    out: Dict[str, List[str]] = {}
+    for key, platform in _BUILD_KEY_TO_PLATFORM.items():
+        section = build.get(key)
+        if not section:
+            continue
+        raw = section.get("target") if isinstance(section, dict) else section
+        if isinstance(raw, str):
+            raw = [raw]
+        if raw is None:
+            continue
+        targets: List[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                targets.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("target"), str):
+                targets.append(item["target"])
+            else:
+                raise ValueError(
+                    f"{package_json} 的 build.{key}.target 里出现读不懂的形状：{item!r} —— "
+                    "宁可崩，不可把键名当目标念给作者"
+                )
+        if targets:
+            out[platform] = targets
+    return out
+
+
+def targets_this_host_cannot_build(host: str, declared: Dict[str, List[str]]) -> List[str]:
+    """这台机器产不出**可用**安装包的平台（注意：不是"electron-builder 不认这个 target"）。
+
+    差的只有后端那一半：`extraResources` 打的是 PyInstaller 的本机产物，而它不能交叉编译。
+    """
+    return sorted(platform for platform in declared if platform != host)
+
+
+def delivery_platform_gaps(backend_dist: Path, out_dir: Path, host: str) -> List[str]:
+    """盘上的安装包与将被打进包里的后端二进制，两边的平台必须自洽。三个方向各一条：
+
+    · **越界的安装包**：盘上躺着一个 `.exe`，而后端不是 Windows 二进制 ⇒ 这个包装得上、
+      后端起不动。这就是"在 mac 上顺手打个 Windows 包"的落点，而它**不会**在任何
+      electron-builder 的退出码里喊；
+    · **跨机器的后端**：后端二进制的平台 ≠ 这台机器 ⇒ PyInstaller 产不出跨平台产物，
+      这份只能是拷来的或另一台机器留下的残留，而下一个人会把它当本次产物；
+    · **包里没有后端**：盘上有安装包而后端目录里一个可执行文件都没有 ⇒ 交付是空壳。
+
+    ⚠️ 后端还没打（`backend/dist` 空）**不算 gap**，也不算通过：门禁跑在
+    `scripts/build-electron.sh` 的第一步，PyInstaller 还没动手，此时目录为空是正常形状。
+    这一格不许被读成"验过了"——它只说"这台机器现在没有后端产物可判"，
+    真产物由 `build_backend.sh` 与 `build-electron.sh` 各自的"本次产出"判定兜。
+    """
+    installers = sorted(
+        ((platform, str(path))
+         for suffix, platform in _INSTALLER_SUFFIX_TO_PLATFORM.items()
+         for path in out_dir.glob(f"*{suffix}")),
+        key=lambda item: item[1],
+    ) if out_dir.is_dir() else []
+    binaries = [
+        path for name in _BACKEND_BINARY_NAMES
+        if (path := backend_dist / name).is_file()
+    ] if backend_dist.is_dir() else []
+
+    if not binaries:
+        if installers:
+            return [
+                f"{out_dir} 里有 {len(installers)} 个安装包，而后端目录 {backend_dist} 里"
+                "一个可执行文件都没有 ⇒ 这些包里的后端是空的（作者装上后打不开作品）"
+            ]
+        return []
+
+    platforms = {path: binary_platform(path) for path in binaries}
+    gaps: List[str] = []
+    for path, platform in platforms.items():
+        if platform is None:
+            gaps.append(
+                f"{path} 读不出平台（文件头不是 MZ / ELF / Mach-O 任何一种）⇒ "
+                "不敢当成任何平台的后端，请重打而不是留着"
+            )
+            continue
+        if platform != host:
+            gaps.append(
+                f"{path.name} 是 {platform} 的二进制，而跑这次构建的机器是 {host} ⇒ "
+                "PyInstaller 不能交叉编译，这份不是本机产的（拷来的或残留）。"
+                "`extraResources` 按目录打包，不看里面是谁，会把它原样装进包里"
+            )
+
+    # 一个安装包能不能用，只看一件事实：**它要的那个平台的后端，在不在要被打进包里的那份目录里**。
+    # （`extraResources` 打的是整个目录，运行时按 `process.platform` 挑文件名 —— 目录里没有
+    #  对应平台的二进制，装上去就是"应用开着、后端起不动"。）
+    present = {platform for platform in platforms.values() if platform}
+    for platform, installer in installers:
+        if platform in present:
+            continue
+        gaps.append(
+            f"{Path(installer).name} 对外声明的是 {platform} 交付物，而后端目录里读得出的"
+            f"平台只有 {sorted(present) or '（一个都没有）'} ⇒ 装得上、后端永远起不动"
+            "（`backend-manager.js::getBackendExecutable` 在 win32 下找 "
+            "`resources/backend/novelai-backend.exe`）。后端不能交叉编译：这条交付要一台 "
+            f"{platform} 的机器或 CI 来产出，不是在这里加一个 --win"
+        )
+    return gaps
+
+
+#: `$name` 后面紧跟一个非 ASCII 字符时，bash 会把那个字符**吃进变量名**（实测：`echo "$x（a）"`
+#: 找的是名为 `x（a` 的变量）。打包脚本没有开 `set -u`，于是症状不是崩，是**那一格静默念出空白**
+#: ——而本仓的脚本注释、报告、面向作者的输出全是中文，这个坑几乎是必踩的。
+#: 修法只有一个：`${name}`。
+#: ⚠️ 判据就是下面这一个正则，别把它"改好"成"先抓所有 `$name` 再看后面"：
+#: 那种写法会把 `${name}（` 也判成违规（实测错过一次），而 `${}` 恰恰是唯一正确写法。
+#: 两个捕获组：`$name` 与被吃掉的那个字符——**出路要念的是前者**，
+#: 把整段匹配当变量名报（第一版就这么错）会念出 `${x（}` 这种根本不该存在的"修法"。
+_SHELL_SWALLOW_RE = re.compile(r"(\$[A-Za-z_][A-Za-z0-9_]*)([^\x00-\x7F])")
+
+
+def shell_variable_swallow_gaps(repo_root: Path) -> List[str]:
+    """**将要交付的那批** `*.sh` 里，有没有 `$name` 紧跟非 ASCII 字符。
+
+    清单是 `git ls-files --cached --others --exclude-standard`，不是 `--cached` 单独的：
+    只看 index 会漏掉"新写的、还没来得及 add 的那个脚本"——本口就是现眼例子，
+    `mirror_to_github.sh` 自己带着这个 bug 跑了两轮，判据一声不响，因为它当时只扫已跟踪的文件。
+    而这恰好也是镜像与打包实际交出去的内容（与 `scripts/mirror_to_github.sh` 同一份清单、同一个产地）。
+    被 `.gitignore` 挡住的仍然不在射程里：那些东西交不出去，也就伤不到别人。
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.sh"],
+        cwd=str(repo_root), capture_output=True,
+    )
+    if listed.returncode != 0:
+        return [f"git ls-files 没跑起来：{listed.stderr.decode(errors='replace').strip()}"]
+    gaps: List[str] = []
+    for raw in sorted(n for n in listed.stdout.split(b"\0") if n.strip()):
+        rel = raw.decode()
+        path = repo_root / rel
+        if not path.is_file():
+            gaps.append(f"{rel}: 在 index 里却不在盘上（扫描面与库不一致，先修这个）")
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue          # 注释里的 `$x（` 不会被 bash 念出来
+            for swallowed, eaten in _SHELL_SWALLOW_RE.findall(line):
+                gaps.append(
+                    f"{rel}:{lineno}: `{swallowed}{eaten}` 里 bash 把 `{eaten}` 吃进了变量名 ⇒ "
+                    f"这一格找的是名为 `{swallowed[1:]}{eaten}` 的变量，静默念出空值"
+                    f"（脚本没开 set -u，所以不报错）。改成 `${{{swallowed[1:]}}}`"
+                )
+    return gaps
+
+
+#: Windows 交付的正确形状只有一种（v6.2，照 HGhub）：**在一台真 Windows 机器上原生产出**。
+#: 这条判据不判"有没有 workflow"——那属"没人走的通路等于没有那条通路"那一族；
+#: 它判的是三种"看起来照样能出包"的假路，每一种都在 v6.1 那条封条的射程里（假成功比打不出贵）。
+#: ⚠️ `--win` 单独列出来处理：它既可能是假路（在 mac 上请求），也是"这个 job 要交 Windows 包"的
+#: 唯一另一个信号（`runs-on` 里带不带 `windows` 之外）。
+_FAKE_WINDOWS_PATHS = ("--win", "wine", "mono", "xwin")
+
+
+def windows_workflow_gaps(repo_root: Path) -> List[str]:
+    """`.github/workflows/*.yml` 里凡是要交 Windows 包的那一步，形状必须自洽。
+
+    不写 YAML 解析器：这里只需要三件事——这一步跑在哪台机器上、它的命令里有没有假路标记、
+    它有没有走**本机同一条**打包命令。
+    切法：**在每个 `runs-on:` 处切一刀**，那一刀之后到下一刀之前的所有行都算这台机器的。
+    ⚠️ 第一版在这里用"`^[\\w-]+:$` 就是一段"切，被真实 yml 当场打死：`jobs:` / `steps:` / `windows:`
+    这些**中间键**也是"以冒号结尾的一行"，于是每个 job 的头部被切成一个空块，报出"这一步没走
+    build-electron.sh"——一个不存在的 job。按 `runs-on:` 切才是"一个 job 一台机器"的形状。
+    代价：一个 job 里写多个 `runs-on:`（矩阵 include 之类）会被切成多段而**各自判**，
+    那是偏严的方向（多报不静默）；没有 `runs-on:` 的 job **不在射程里**（宁可少判，不可猜机器）。
+    """
+    wf_dir = repo_root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return []
+    gaps: List[str] = []
+    for yml in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+        runner: Optional[str] = None
+        segments: List[Tuple[str, List[str]]] = []
+        for line in yml.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("runs-on:"):
+                runner = stripped.split(":", 1)[1].strip().strip("\"'")
+                segments.append((runner, []))
+                continue
+            if runner is not None:
+                segments[-1][1].append(line)
+
+        for runner, block in segments:
+            # 注释行不进判据：本仓的 yml **必须**能在文件头解释"为什么不用 wine、不加 --win"，
+            # 把说明文字也当命令扫，判据就会红在它自己写的道理上——那种红的下场是被人删掉那句道理。
+            body = "\n".join(ln for ln in block if not ln.strip().startswith("#"))
+            wants_windows = "--win" in body or "windows" in runner
+            if not wants_windows:
+                continue
+            borrowed = [m for m in _FAKE_WINDOWS_PATHS if m != "--win" and m in body]
+            if "windows" in runner and borrowed:
+                gaps.append(
+                    f"{yml.name}（runner={runner}）：出现了 {borrowed[0]} —— wine/mono 救不了"
+                    "后端那一半：`backend/dist` 里那份是 PyInstaller 为**当前这台机器**产的，"
+                    "而它不能交叉编译。Windows 交付只有一条正路：在那台机器上原生产"
+                )
+            if "windows" not in runner and "--win" in body:
+                gaps.append(
+                    f"{yml.name}（runner={runner}）：在非 Windows 机器上请求 `--win` ⇒ "
+                    "electron-builder 退出码 0 也会产出一个「装得上、后端永远起不动」的包"
+                    "（v6.1 那条封条拦的就是这个形状）"
+                )
+            if "windows" in runner and "build-electron.sh" not in body:
+                gaps.append(
+                    f"{yml.name}：这一步没走 `scripts/build-electron.sh` ⇒ yml 里另拼一套打包命令"
+                    "就是两个家：CI 绿而本机打不出（或反过来），而下一个人只相信自己跑过的那一条；"
+                    "而且绕开那条脚本就等于绕开发布门禁"
+                )
+    return gaps
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="发布门禁（打包必经）")
     parser.add_argument("--lint-only", action="store_true", help="只比 lint 台账，不跑测试套件")
     parser.add_argument("--update", action="store_true", help="把当前 lint 计数写回台账（只许变少）")
     args = parser.parse_args(argv)
+
+    # 第一件事不是检查，是**能不能开始检查**：`_pick_python()` 现在只点名不退回，
+    # 所以 venv 不在时后面那次 `_run` 会直接抛 FileNotFoundError（崩，报的是 Python 的栈，不是人话）。
+    # 这一格红在 v6.2 之前是**静默**的（退回系统解释器照样跑完、照样绿），而它对着的是作者那条规矩。
+    if not venv_python().exists():
+        print(
+            f"❌ 没有这个虚拟环境：{venv_python()}\n"
+            "   本仓的规矩是 Python 只从 `backend/.venv` 起（不是「沿用当前解释器」）——"
+            "先在 backend/ 跑 `uv sync` 再打包。\n"
+            f"   这台机器是 {host_platform()}，venv 的落点按它算；若你觉得「路径明明是对的」，"
+            "别在调用处补一条 `.exists()` 退回，改的是 `venv_python()` 那一格。"
+        )
+        return 1
 
     counts, rc, note = current_lint_counts()
     if rc != 0:
@@ -646,6 +1092,31 @@ def main(argv: List[str] | None = None) -> int:
         return 1
     print("✅ 工作区干净（要打包的这棵树对应一次真实的 commit）")
 
+    host = host_platform()
+    platform_gaps = delivery_platform_gaps(
+        BACKEND / "dist" / "novelai-backend", electron_output_dir(), host
+    )
+    if platform_gaps:
+        print("❌ 交付形状不自洽（盘上的安装包与将被打进包里的后端二进制不是同一个平台）：")
+        for line in platform_gaps:
+            print("   " + line)
+        print(
+            "   后端那一半不能交叉编译（PyInstaller 按当前机器产当前机器的二进制）——\n"
+            "   要这条交付，得有一台该平台的机器或 CI；不是在这台机器上加一个 --win，"
+            "也不是把别处拷来的产物放进 backend/dist。"
+        )
+        return 1
+    print(f"✅ 交付平台对账（这台机器是 {host}，盘上的安装包没有越出它能产出的平台）")
+    blocked = targets_this_host_cannot_build(host, declared_build_targets())
+    if blocked:
+        print(
+            f"⚠️ 配置里声明着这些平台的安装包目标：{'、'.join(blocked)} —— "
+            f"而这台机器（{host}）产不出它们的**可用**版本（后端不能交叉编译）。"
+            "本条不红，因为默认构建不请求它们；红的是「不知情的情况下产出一个装得上、"
+            "后端起不动的包」。要真交付那一族，先决定：找一台该平台的机器 / 上 CI / "
+            "还是把这条声明从交付面撤掉。"
+        )
+
     gaps = web_artifact_link_gaps(FRONTEND_WEB / "src", FRONTEND_WEB / "public")
     if gaps:
         print("❌ 官网写给作者的下载链接或静态资产没有产地（点下去是 404、看起来是破图）：")
@@ -674,6 +1145,36 @@ def main(argv: List[str] | None = None) -> int:
         print("   修的是 .gitignore（把命中源码的那条锚到仓根或删掉），不是把文件挪走。")
         return 1
     print("✅ 源码没被 .gitignore 吃掉（backend/app、两个前端 src、scripts 全扫一遍）")
+
+    # 与上一条是同一枚硬币的两面：那条管"规则挡住了本该提交的源码"，这条管"规则说该挡的东西
+    # 已经躺在库里"。两条各查一半、口径相反（这条**只**看已跟踪的），合起来才覆盖整件事。
+    contradictions = tracked_ignore_gaps(ROOT)
+    if contradictions:
+        print("❌ 这些文件已被 git 跟踪，而 .gitignore 的规则说它们不该进库（规则与库互相打脸）：")
+        for line in contradictions:
+            print("   " + line)
+        print(
+            "   这一步红在打包之前，不只在打包之前：把仓推给任何一个远端之前，"
+            "这里念出来的每一份凭据都跟着上去，而私有仓不等于加密——任何有读权限的人都拿得到。\n"
+            "   两种病各自修法不同，别修错那一个：是凭据 ⇒ `git rm --cached <路径>`（文件留在盘上，"
+            "只是从此不再被跟踪）；是构建输入 ⇒ 修那条规则（锚定或反选 `!`，"
+            "现成的正确形状见 frontend-web/.gitignore:33），不是把文件挪走。"
+        )
+        return 1
+    print("✅ 没有「规则说该挡、库里却躺着」的文件（拿 git 自己的判定核对整份 index）")
+
+    # 第十三步：交付通路自己的形状（v6.2，为 Windows 那一口）。两件事同一枚硬币：
+    # 交给**另一台机器**去做打包时，"哪台机器、走哪条命令、念不念得出路径"都必须自洽。
+    channel_gaps = shell_variable_swallow_gaps(ROOT) + windows_workflow_gaps(ROOT)
+    if channel_gaps:
+        print("❌ 交付通路形状不自洽（打包脚本与 CI 的读数对不上）：")
+        for line in channel_gaps:
+            print("   " + line)
+        print("   这一格红的时候，后面那些绿只说明**这台机器**上没事；"
+              "Windows 那一口要的恰恰是另一台机器上的读数。")
+        return 1
+    print("✅ 交付通路形状自洽（*.sh 的变量插值读得出值；Windows 那一步落在真 Windows 机器上"
+          "且走同一条打包命令）")
 
     failed = False
     for name, code, tail in gate_test_suites():

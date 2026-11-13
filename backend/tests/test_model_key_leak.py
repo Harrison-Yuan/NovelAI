@@ -207,8 +207,11 @@ def test_no_credential_file_is_tracked_by_git() -> None:
 
     用 `git check-ignore` 问 git 自己，而不是去解析 `.gitignore`——后者会给出一个
     "看着对、其实那条规则被后面的反选吃掉"的答案（本仓 L0-4 那条 `build/` 吃掉图标就是同族）。
-    历史遗留在库里的两份凭据（`app/.env.py` / `app/.secrets.toml`）归 L0-6 处置，
-    这一条只保证**新落点**没有把暴露面扩大。
+    ⚠️ v6.2 校正一句假话：这里原来写着"历史遗留在库里的两份凭据（`app/.env.py` /
+    `app/.secrets.toml`）归 L0-6 处置，这一条只保证新落点没有把暴露面扩大"——**两头都没处置**：
+    这一条看不见 `.secrets.toml`（它只查 `.env` 与 `model_config.json`），而 V 组那条判据当时不存在。
+    今天 `.secrets.toml` 已摘出跟踪，"规则说该挡、库里却躺着"这一整族由
+    `test_release_gate.py` V 组对**整份 index** 核住，不再靠点名。
     """
     env_file = BACKEND_DIR / ".env"
     if env_file.exists():

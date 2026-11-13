@@ -189,7 +189,7 @@ wait_healthy() {
     # backend 异常时立即打印日志定位
     if [[ "$be_status" == "exited" || "$be_status" == "restarting" || "$be_status" == "unhealthy" ]]; then
       echo
-      print_err "backend 容器异常（$be_status），最近日志："
+      print_err "backend 容器异常（${be_status}），最近日志："
       docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=30 backend 2>/dev/null | tail -30
       return 1
     fi
@@ -197,7 +197,7 @@ wait_healthy() {
     # postgres 异常时立即提示
     if [[ "$pg_status" == "exited" || "$pg_status" == "restarting" || "$pg_status" == "unhealthy" ]]; then
       echo
-      print_err "postgres 容器异常（$pg_status），最近日志："
+      print_err "postgres 容器异常（${pg_status}），最近日志："
       docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=20 postgres 2>/dev/null | tail -20
       return 1
     fi
@@ -256,7 +256,7 @@ PY
   else
     printf '{\n  "registry-mirrors": ["%s"]\n}\n' "$mirror" > "$daemon_file"
   fi
-  print_ok "已写入 $daemon_file（原配置备份为 .bak）"
+  print_ok "已写入 ${daemon_file}（原配置备份为 .bak）"
 
   print_warn "重启 Docker 使配置生效..."
   systemctl restart docker 2>/dev/null || service docker restart 2>/dev/null || true
@@ -309,7 +309,7 @@ do_deploy() {
     print_ok "域名解析: $auth_domain → $resolved_ip"
     print_warn "请确认该 IP 是当前服务器公网 IP（不是旧服务器），否则请先在域名 DNS 处修改 A 记录"
   else
-    print_warn "无法解析 $auth_domain，请确认域名 DNS 已配置 A 记录指向当前服务器"
+    print_warn "无法解析 ${auth_domain}，请确认域名 DNS 已配置 A 记录指向当前服务器"
   fi
 
   local https_ok=""
@@ -335,7 +335,7 @@ do_deploy() {
 
 ======================================================
 部署完成！
-- HTTPS 反代已自动配置: https://$auth_domain（Caddy 自动申请/续期证书）
+- HTTPS 反代已自动配置: https://${auth_domain}（Caddy 自动申请/续期证书）
 - 微信扫码接口: https://$auth_domain/api/auth/wechat/qrcode
 
 还需一步外部配置（无法自动化）：

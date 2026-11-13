@@ -1,0 +1,94 @@
+name: Windows 交付（一台真 Windows 机器）
+
+# 为什么这个文件存在：这台开发机是 mac，而**后端不能交叉编译**
+# （`backend/dist/novelai-backend` 由 PyInstaller 现场产出，`electron/backend-manager.js:172-181`
+# 在 win32 下找的是 `resources/backend/novelai-backend.exe`）。
+# ⇒ 在 mac 上点出的 `.exe` 会是"装得上、后端永远起不动"的假成功，而 electron-builder 退出码 0。
+# 这条通路不是"想办法在 mac 上打出来"，是**把这一步挪到一台真 Windows 机器上**——
+# 形状照 HGhub：`runs-on: windows-latest` + 原生构建 + 全仓零 wine/零 `--win`。
+#
+# ⚠️ 这个文件**只在有东西执行它的远端上才有效**。本仓的 origin 是 gitee（实测 `git remote -v`），
+# gitee 不会跑 `.github/workflows`；跑它的是那个单 commit 镜像仓（launch-checklist L0-4 那一格）。
+# 封条在 `backend/tests/test_release_gate.py` W 组：不许出现 `--win` / `wine`，
+# 不许在这里另拼一套构建命令（必须与本机打包走同一条 `scripts/build-electron.sh`）。
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "true"
+
+jobs:
+  windows:
+    name: Windows（nsis 安装包 + 便携包）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Python 与 uv：后端那一半在这台机器上现产。`uv sync` 会按锁装齐（含 dev 组里的 pyinstaller——
+      # 它必须声明在 pyproject 里，理由写在 pyproject 那一行的注释上：手工 `uv pip install` 会被下次 sync 剪掉）。
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"        # backend/pyproject.toml: requires-python = ">=3.12"
+          cache: uv
+          cache-dependency-path: backend/uv.lock
+
+      - uses: pnpm/action-setup@v4       # 版本取自 frontend-electron/package.json 的 packageManager 字段
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend-electron/pnpm-lock.yaml
+
+      # 锁说了算：装出来的依赖树必须与 `backend/uv.lock` 逐包一致（门禁里还有一步 `uv lock --check`）。
+      - name: 装后端依赖（按锁，不现场解析）
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: 装前端依赖（按锁）
+        working-directory: frontend-electron
+        run: pnpm install --frozen-lockfile
+
+      # ⚠️ 这一行是本文件最重要的一条：**跑的是本机打包用的同一条脚本**，不是在这里另拼一套。
+      # 另拼一套 = 两个家：CI 绿而本机打不出（或反过来），而下一个人只会相信自己跑过的那一条。
+      # 脚本第一件事就是发布门禁（红 ⇒ `set -e` 让后面一个文件都不产出），
+      # 里面包含"这台机器的 venv 落点"与"后端可执行文件名"两处按平台算的读数（v6.2 修的）。
+      - name: 打包（与本机同一条命令，含发布门禁）
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/build-electron.sh
+
+      # 产物名不在这写死：`AINovel Editor-<version>-*.exe` 的产地是 package.json 的 build.win.target，
+      # 这里只按"这台机器上真产出了安装包"取证。找不到 = 红，不许静默上传一个空目录。
+      - name: 收产物（本次产出的安装包）
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(node -e 'process.stdout.write(require("./frontend-electron/package.json").build.directories.output)')"
+          mkdir -p artifacts
+          found=0
+          for f in "$out"/*.exe; do
+            [ -e "$f" ] || continue
+            cp "$f" artifacts/
+            found=1
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::$out 里没有 .exe 安装包——electron-builder 退出码 0 不等于 target 真落了文件"
+            exit 1
+          fi
+          ls -lh artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: artifacts/*
+          if-no-files-found: error
