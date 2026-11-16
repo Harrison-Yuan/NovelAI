@@ -149,9 +149,9 @@ commit 说明带源 HEAD 与两处差、**推完回读远端 ref**）。
 一次彻底失败在终端上长得和成功一模一样。⇒ 本仓那条「退出码 0 不等于真落了文件」第三次兑现，
 对象换成了远端：脚本现在自己核（记下刚造的那颗 → 推 → `git ls-remote` 回读 `refs/heads/main` → 对不上 exit 1），
 另加 `ServerAliveInterval` 让长连接别被中途掐；第二次就是这么推成功的。
-⚠️ **workflow 今天还没有跑过**：它触发于 `workflow_dispatch` 或 `v*` tag，而这次推的是 `main`
-⇒ 没有自动运行。要真产物，得由作者在 Actions 页面手动 dispatch 一次（或推一个 tag），
-而本机 `gh` 未登录，**我读不到那次运行的日志**——这条通路的"绿"今天仍然只能由作者那边确认。
+⚠️ **这一句写于推 `main` 之后、打 tag 之前**：当时 workflow 还没有被触发过，它只认
+`workflow_dispatch` 与 `v*` tag。已经补上 Release 那一步并**打了 `v1.0.0`**（见下面"扳机已经扣下去了"那一段）；
+这条通路的"绿"到今天为止仍然只能由作者那边确认——本机 `gh` 未登录，我读不到 runner 的日志。
 
 本口这几发变异（对最终代码重跑；不写条数）：
 
@@ -210,8 +210,25 @@ commit 说明带源 HEAD 与两处差、**推完回读远端 ref**）。
   而报出来的会是"缺 backend/.venv，先去跑 uv sync"——照着做的人白跑一趟。
 
 **验证**（最后一口之后）：`test_windows_delivery.py` **21 条**、`test_release_gate.py` **127 条**（合计 148 绿）、
-ruff 0 条。⚠️ 新加的"扫描面不许为空"那条把既有夹具照出了一处形：`_git_repo_with_source_roots` 那棵假树里
-**一个 `.sh` 也没有** ⇒ `main` 的第十三步红在它上面（红得对：看不见东西不等于没问题），已给假树补一个干净脚本。
+后端全量 **2428 passed**、ruff 0 条、台账 **171 不变**。⚠️ 新加的"扫描面不许为空"那条把既有夹具照出了一处形：
+`_git_repo_with_source_roots` 那棵假树里**一个 `.sh` 也没有** ⇒ `main` 的第十三步红在它上面
+（红得对：看不见东西不等于没问题），已给假树补一个干净脚本，判据口径没动。
+
+**扳机已经扣下去了（这一口最后的读数）**：`v1.0.0` 打在源仓 `2ea1d5bc5` 并推到 gitee（回读一致），
+同一个号推到 GitHub 镜像 ⇒ 镜像 `refs/heads/main` 与 `refs/tags/v1.0.0` 都 = `73e2c47`（那颗 commit 的
+说明写着源仓 `2ea1d5bc5`），Actions 应被这次 tag 触发。**红绿我今天读不到**（`gh` 未登录、私有仓的
+匿名 API 是 404），所以这一段留的是"下一次谁来读、读到什么算哪一种病"：
+
+| 红在哪一步 | 那是什么病 |
+|---|---|
+| 官网产物构建 | 我这一口补的 `frontend-web` 安装没生效（yml 形状问题，不是代码问题） |
+| 后端测试全套 | Windows 上撞出 mac-only 的测试/路径 ⇒ **一笔新债**，且是本口无法在本机预防的那一类 |
+| 收产物（数量对账） | `nsis` 与 `portable` 共用一个 artifactName 互相覆盖那个假设成立 ⇒ 修法是给 `build.nsis.artifactName` 单独一个模板，**不是把 target 删到一个** |
+| 建 Release（403） | `permissions: contents: write` 没生效 / Actions 未启用 |
+| 全绿 | Releases 页应出现 **两个** `.exe`（Setup 与 portable），正文第一句是"未签名、未公证" |
+
+⚠️ 无论哪一种，**"通路存在"到"通路跑过"之间今天仍然只多了一次触发**：产物能不能装、装得上以后后端起不起得来，
+都要等有人真的在 Windows 上双击一次才算。
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
@@ -3235,8 +3252,10 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   说明写着源仓 `fd2bc9c57`；推之前工作区干净 ⇒ 那棵树与 HEAD 逐字节相同）。806 个文件 / 15M，预检绿。
   ⚠️ 第一次 `--push` 失败在线路上（`Connection reset by peer`，远端一个 ref 都没有），而我当时用 `| tail` 看输出
   ⇒ 管道把退出码换成 0，失败长得像成功。脚本现在推完**回读远端 ref** 自核（W 组有一条钉它）。
-  ⏳ **还差的不是推，是跑**：workflow 触发于 `workflow_dispatch` / `v*` tag，这次推的是 `main` ⇒ 没有自动运行；
-  要 Windows 产物得由作者手动 dispatch 一次，而本机 `gh` 未登录、**我读不到日志**（"通路存在"与"通路走通过"仍是两件事）。
+  ⏳ **现在差的是"读到那一次跑的红绿"**：`v1.0.0` 已推到镜像（`refs/tags/v1.0.0` = `refs/heads/main` = `73e2c47`，
+  源仓那颗是 `2ea1d5bc5`，同一个号也推到了 gitee）⇒ Actions 已被触发。但本机 `gh` **未登录**、私有仓匿名 API 取到 404
+  ⇒ **我读不到日志**，只能由作者去 `github.com/Harrison-Yuan/NovelAI/actions` 看那一条，或先 `gh auth login` 让我读。
+  读到什么算哪一种病，对照表在文首 v6.2 最后一段。
 - [x] **Windows 那一侧的四处平台形状**（v6.2 实测逐条读过；**下半口已全部修掉**，封条在 `test_windows_delivery.py` W 组）：
   · ✅ `build-electron.sh:62` 要求 `backend/.venv/bin/python` **可执行** —— Windows 的 venv 是 `Scripts\python.exe`
     ⇒ 现在按 `uname -s` 选 `VENV_PYTHON`，缺 venv 时报的是**这台机器真正会去找的那个路径**；
