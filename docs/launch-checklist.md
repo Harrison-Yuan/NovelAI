@@ -164,8 +164,54 @@ commit 说明带源 HEAD 与两处差、**推完回读远端 ref**）。
 | 把「未跟踪而一并推出的 N 个文件」从 commit 说明里摘掉 | **1 红**：`test_the_mirror_commit_message_states_how_far_the_tree_is_from_head`（它先撞在"算完没念给任何人"那一半上）|
 
 **验证**（下半口之后）：`test_release_gate.py` 仍 **127 条绿**（改形 6 条，未增减条数），`test_windows_delivery.py` **15 条绿**，
- 后端全量 **2422 passed**；ruff 对本次文件 0 条（新文件里清掉 3 条未用 import）；`release_gate --lint-only` 台账 **171 不变**；
- `frontend-electron` 310 条纯函数测试绿 + 两个前端的 `build` 都出得了产物（提交前跑的那一条门禁命令）。
+后端全量 **2422 passed**；ruff 对本次文件 0 条（新文件里清掉 3 条未用 import）；`release_gate --lint-only` 台账 **171 不变**；
+`frontend-electron` 310 条纯函数测试绿 + 两个前端的 `build` 都出得了产物（提交前跑的那一条门禁命令）。
+
+**v6.2 的最后一口（作者问「GitHub 上怎么没看到打包成功的 release」之后）**：那句问话里其实叠着**两个不同的事实**，
+分开答才有意义——把它们混成"CI 失败了"就是又一次凭症状下结论。
+
+· **① 从未触发**（实测读数：远端只有 `refs/heads/main` 一个 ref，`git tag` 本地也是空的）。
+  这个 workflow 只认两种扳机：手动 `workflow_dispatch` 与 **`v*` tag**。推 `main` 不是扳机。
+  ⇒ 所以今天 Actions 里既没有红的也没有绿的，是**空的**。
+· **② 就算跑绿也不会出现在 Releases**：那一版 yml 的收尾只有 `upload-artifact`（带时效的 zip），
+  **没有任何建 Release 的步骤**。HGhub 的 Release 是另一条 `release.yml` 在做的事，
+  我照抄的是它的 **Windows job 形状**，没抄它的发布形状——而我说"通路建好了"的时候，
+  没有说清"通路建好"与"你在 Releases 里能看到东西"是两句话。这条是我的边界没交代，不是配置坏了。
+
+作者定形：**跑一次 + 把 Release 补上**（一次 tag 触发同时验两件事，省一半 Windows 分钟）。动手之前先静态读，
+读出**一条会让这次跑必红的缺步**：`build-electron.sh` 第一件事是门禁，而门禁检查表里有**两条**前端构建
+（桌面端与官网各一条 `pnpm run build`），yml 却只装了桌面端那份依赖 ⇒ runner 会在"官网产物构建"撞
+`node_modules` 不存在 ⇒ 门禁红 ⇒ 一个安装包都不产出，**而红的原因是 CI 少一行安装，不是代码坏了**。
+⇒ 补 `frontend-web` 的 `pnpm install --frozen-lockfile`，并把它加进 pnpm 的 `cache-dependency-path`；
+判据不写死目录名：它从 `gate_test_suites` 的表里读出"要在哪些前端目录跑命令"，再问 yml 装没装那些目录。
+
+这一口新登记的东西：
+· **Release 那一步的四个形状**（`test_the_release_step_only_fires_on_a_tag_and_says_it_is_unsigned`）：
+  只在 tag 上跑（手动 dispatch 是"看看红不红"，每次点都挂出一个带版本号的对外 release 等于把验证说成发布）/
+  必须有 `permissions: contents: write`（默认 GITHUB_TOKEN 只读 ⇒ 那一步只会 403，而前面每步都绿，
+  看起来像"打包成功、发布失败"）/ 正文必须写**未签名**（这台 runner 上没有代码签名证书，
+  产物必然撞 SmartScreen；不写这句，release 页面本身就是"下载即可用"那句假话——
+  与 mac 侧 `spctl -a` 判死是**同一条债的两个方向**）/ 版本号只有一个产地（标题里的号取自 tag 名，
+  tag 名取自 `package.json` 的 `version`，与产物名里那个号同源）。
+· **`--release` 模式**：tag 名从 `VERSION_SOURCE` 读，**拒绝脏树**——tag 说的比分支 push 硬一级
+  （"这一棵树就是 v1.0.0"），带着未提交改动打 tag，别人按 tag checkout 到的是另一棵树，
+  而产物名里写的还是这个号 ⇒ v3.3 那笔"包对应哪次 commit"的债换个远端重签一张。tag 推完也回读远端。
+· **吞字判据的射程扩到 workflow**：yml 里的 `run:` 跑的是真 bash（`shell: bash`），同一个坑一字不差照用；
+  `${{ }}` 那种 GitHub 表达式不会被命中（`$` 后面是 `{`）。反面一起钉：改成 `run: >-` 之类**切不出正文**
+  不算通过。另加一条本机唯一能执行的 yml 判据：那两段 inline bash 必须过 `bash -n`。
+· **一条我今天无法证伪、因此换成可观察的形状**：`build.win.target = ["nsis", "portable"]` 两个目标，
+  而 `build.artifactName` 是**一个全局模板** `AINovelEditor-${version}-${arch}.${ext}` ⇒ 两个 target
+  有可能落到**同一个文件名**上，后写的把前写的覆盖掉。读了 electron-builder 的取名代码
+  （`NsisTarget.installerFilenamePattern`：默认模板里 `portable` 才带 "Setup "）却没有决定性结论，
+  而本机是 mac、产不出这两个文件 ⇒ **不猜**：收产物那一步改成按 `win.target.length` 做**数量对账**，
+  少一个就红并把怀疑的形状念出来。与 P 组那条同族（`dmg` 在 target 里躺了 11 个月那次）。
+· **`mirror_to_github.sh` 里也修掉一处 mac 写死**：`PY=...backend/.venv/bin/python` → 按 `uname -s` 分支。
+  这一处原先的症状不是崩，是那句**假话**：Windows 上真正该找的是 `Scripts/python.exe`，
+  而报出来的会是"缺 backend/.venv，先去跑 uv sync"——照着做的人白跑一趟。
+
+**验证**（最后一口之后）：`test_windows_delivery.py` **21 条**、`test_release_gate.py` **127 条**（合计 148 绿）、
+ruff 0 条。⚠️ 新加的"扫描面不许为空"那条把既有夹具照出了一处形：`_git_repo_with_source_roots` 那棵假树里
+**一个 `.sh` 也没有** ⇒ `main` 的第十三步红在它上面（红得对：看不见东西不等于没问题），已给假树补一个干净脚本。
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。

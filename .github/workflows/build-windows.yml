@@ -17,6 +17,11 @@ on:
   push:
     tags: ["v*"]
 
+# 建 Release 需要写权限；默认的 GITHUB_TOKEN 是只读的，不给就是 403。
+# 只给这一个 job，不给整条 workflow（射程收窄：官网那一半用不到它）。
+permissions:
+  contents: write
+
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
@@ -47,7 +52,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: frontend-electron/pnpm-lock.yaml
+          cache-dependency-path: |
+            frontend-electron/pnpm-lock.yaml
+            frontend-web/pnpm-lock.yaml
 
       # 锁说了算：装出来的依赖树必须与 `backend/uv.lock` 逐包一致（门禁里还有一步 `uv lock --check`）。
       - name: 装后端依赖（按锁，不现场解析）
@@ -56,6 +63,15 @@ jobs:
 
       - name: 装前端依赖（按锁）
         working-directory: frontend-electron
+        run: pnpm install --frozen-lockfile
+
+      # ⚠️ 官网这一份**也必须装**：`build-electron.sh` 的第一件事是发布门禁，而门禁的检查表里有
+      # **两条**前端构建（`frontend-electron` 与 `frontend-web` 各一条 `pnpm run build`）。
+      # 只装桌面端 = 门禁在"官网产物构建"那一步红 = 一个安装包都不产出，
+      # 而红的原因是 CI 少一行安装，不是代码坏了。封条：`test_windows_delivery.py`
+      # 直接拿门禁表里"要在某个前端目录跑"的每一行来问 yml 装没装那个目录。
+      - name: 装官网依赖（按锁）
+        working-directory: frontend-web
         run: pnpm install --frozen-lockfile
 
       # ⚠️ 这一行是本文件最重要的一条：**跑的是本机打包用的同一条脚本**，不是在这里另拼一套。
@@ -67,22 +83,37 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash scripts/build-electron.sh
 
-      # 产物名不在这写死：`AINovel Editor-<version>-*.exe` 的产地是 package.json 的 build.win.target，
-      # 这里只按"这台机器上真产出了安装包"取证。找不到 = 红，不许静默上传一个空目录。
+      # 产物名不在这写死：`AINovelEditor-<version>-x64.exe` 的产地是 package.json 的 build.win.target，
+      # 这里只按"这台机器上真产出了**声明的那几个**包"取证。找不到 = 红，不许静默上传一个空目录。
+      #
+      # ⚠️ 为什么是**数对账**而不是"有没有 .exe"：`win.target = ["nsis", "portable"]` 两个目标在
+      # `build.artifactName` 是全局模板（`AINovelEditor-${version}-${arch}.${ext}`）时**可能落到同一个文件名**上。
+      # 本机是 mac，产不出这两个文件，所以"electron-builder 会不会替我们分开"这件事今天**不可知**——
+      # 而不可知的东西不许靠猜：把它换成一次可观察的对账。少一个 ⇒ 红，且红话直接把怀疑的形状念出来，
+      # 下一个人不必从"release 里只有一个包"倒推。
+      # 这条与本仓 P 组那条同族（报告的射程必须与配置声明的 target 对账；`dmg` 在 target 里躺了 11 个月那次）。
       - name: 收产物（本次产出的安装包）
         shell: bash
         run: |
           set -euo pipefail
           out="$(node -e 'process.stdout.write(require("./frontend-electron/package.json").build.directories.output)')"
+          declared="$(node -e 'process.stdout.write(String(require("./frontend-electron/package.json").build.win.target.length))')"
           mkdir -p artifacts
           found=0
           for f in "$out"/*.exe; do
             [ -e "$f" ] || continue
             cp "$f" artifacts/
-            found=1
+            found=$((found + 1))
           done
           if [ "$found" -eq 0 ]; then
             echo "::error::$out 里没有 .exe 安装包——electron-builder 退出码 0 不等于 target 真落了文件"
+            exit 1
+          fi
+          if [ "$found" != "$declared" ]; then
+            echo "::error::声明了 ${declared} 个 win.target，本次只落出 ${found} 个 .exe。"
+            echo "::error::最可能的形状：两个 target 共用同一个 artifactName 模板，后写的那个把前一个覆盖了。"
+            echo "::error::修法是把名字分开（给 build.nsis.artifactName 单独一个模板），不是把 target 删到一个。"
+            ls -l "$out"
             exit 1
           fi
           ls -lh artifacts
@@ -92,3 +123,41 @@ jobs:
           name: windows
           path: artifacts/*
           if-no-files-found: error
+
+      # ⚠️ 只有 **tag 触发**才建 Release。`workflow_dispatch` 那一发是"我要看看这条通路红不红"，
+      # 把每一次手动点击都变成一个挂着版本号的对外 release，等于让"验一次"顺手说了一句发布的话。
+      #
+      # 正文里那句**未签名**不许省：这台 runner 上没有代码签名证书（Developer ID / EV 都没有），
+      # 所以产物到用户手里必然撞 SmartScreen「未知发布者」。不写这句话，release 页面本身
+      # 就是一句假话——它会让人以为"下载就能装"。（mac 那一侧同一条债见 launch-checklist：
+      # `spctl -a` 判死；两边同一个根因，都是证书是要花钱的外部前提，不是打包链的 bug。）
+      #
+      # 产物的对应关系**不在这里重新定义**：commit 说明里已经写着源仓是哪一颗，
+      # 正文直接把那颗 commit 的说明原样贴进去，第二个产地一个都不留。
+      - name: 建 Release（把本次的安装包挂上去）
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          {
+            echo "⚠️ **未签名、未公证**：这台构建机上没有代码签名证书，Windows 在下载与首次运行时都会拦"
+            echo "（SmartScreen「未知发布者」）。这是内测包，不是「下载即可用」的对外发布。"
+            echo
+            echo "构建机器：\`windows-latest\`（原生构建，不是交叉编译——后端那一半是 PyInstaller"
+            echo "在这台机器上现产的，换一台机器就是另一个二进制）。"
+            echo
+            echo "本仓是**单 commit 镜像**（完整历史在 gitee）。这颗包对应哪一次源仓 commit，"
+            echo "写在那颗 commit 自己的说明里，原样贴在下面："
+            echo
+            echo '```'
+            git log -1 --pretty=%B
+            echo '```'
+          } > notes.md
+          # 列一遍要挂的东西：`artifacts/*` 空不空上面那一步已经判过（找不到 .exe 直接 exit 1），
+          # 但 Release 这一发若挂 0 个文件，页面照样建得出来、标题照样写着版本号——那更贵。
+          ls -1 artifacts
+          gh release create "$TAG" --title "AINovel Editor ${TAG}（Windows・未签名内测）" \
+            --notes-file notes.md artifacts/*.exe
+          echo "✅ Release 已建：$TAG"

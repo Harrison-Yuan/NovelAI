@@ -931,16 +931,26 @@ def shell_variable_swallow_gaps(repo_root: Path) -> List[str]:
     `mirror_to_github.sh` 自己带着这个 bug 跑了两轮，判据一声不响，因为它当时只扫已跟踪的文件。
     而这恰好也是镜像与打包实际交出去的内容（与 `scripts/mirror_to_github.sh` 同一份清单、同一个产地）。
     被 `.gitignore` 挡住的仍然不在射程里：那些东西交不出去，也就伤不到别人。
+
+    `.github/workflows/*.yml` 也在射程里：那里的 `run: |` 跑的是真 bash（`shell: bash` 写在步骤上），
+    同一个坑一字不差地照用；`${{ }}` 那种 GitHub 表达式不会被这个正则命中（`$` 后面是 `{`）。
     """
     listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.sh"],
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+         "--", "*.sh", ".github/workflows"],
         cwd=str(repo_root), capture_output=True,
     )
     if listed.returncode != 0:
         return [f"git ls-files 没跑起来：{listed.stderr.decode(errors='replace').strip()}"]
     gaps: List[str] = []
-    for raw in sorted(n for n in listed.stdout.split(b"\0") if n.strip()):
-        rel = raw.decode()
+    candidates = sorted(n.decode() for n in listed.stdout.split(b"\0") if n.strip())
+    rels = [r for r in candidates
+            if r.endswith(".sh") or (r.startswith(".github/workflows/")
+                                     and r.endswith((".yml", ".yaml")))]
+    # 空清单**不算通过**：扫描面自己坏了（改名、挪目录、pathspec 打错）不能念成"没有问题"。
+    if not rels:
+        return ["扫描面里一个 `.sh` 也没有、一个 workflow 也没有——这不是干净，这是判据看不见东西了"]
+    for rel in rels:
         path = repo_root / rel
         if not path.is_file():
             gaps.append(f"{rel}: 在 index 里却不在盘上（扫描面与库不一致，先修这个）")

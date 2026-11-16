@@ -15,8 +15,12 @@
 #
 # 用法：
 #   bash scripts/mirror_to_github.sh --remote <git-url>            # 先看（dry-run，默认）
-#   bash scripts/mirror_to_github.sh --remote <git-url> --push     # 真推
+#   bash scripts/mirror_to_github.sh --remote <git-url> --push     # 真推分支
+#   bash scripts/mirror_to_github.sh --remote <git-url> --push --release
+#                                                                  # 顺带打 v<version> tag ⇒ 触发 Windows CI 与 Release
 # ⚠️ 默认**不推**：把一个仓交给另一个云是不可逆动作，必须显式批准。
+# ⚠️ `--release` 比 `--push` 更硬：tag 说的是"这一棵树就是 v1.0.0"，所以它**拒绝脏树**
+#    （带着未提交改动打的 tag，指着一棵别人 checkout 不出来的树）。
 
 set -euo pipefail
 
@@ -26,11 +30,17 @@ cd "$PROJECT_ROOT"
 
 REMOTE_URL=""
 DO_PUSH=0
+DO_RELEASE=0
+tag_name=""
+# 产物名里的版本、Release 标题里的版本、tag 名**只有一个产地**：package.json 的 version。
+# 在这里手打一个 "v1.0.0" 就是第二个家——下一次改版本号时，tag 与包名会各说各话。
+VERSION_SOURCE="frontend-electron/package.json"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --remote) REMOTE_URL="${2:-}"; shift 2 ;;
         --push) DO_PUSH=1; shift ;;
+        --release) DO_RELEASE=1; shift ;;
         *) echo "❌ 不认识的参数：$1（用法见文件头）"; exit 2 ;;
     esac
 done
@@ -40,7 +50,13 @@ if [ -z "$REMOTE_URL" ]; then
     exit 2
 fi
 
-PY="$PROJECT_ROOT/backend/.venv/bin/python"
+# venv 的落点按这台机器算（与 `build-electron.sh` 顶部那一格同一个形状，v6.2 修的四处之一）。
+# ⚠️ 写死 mac 路径的后果不是崩，是那一句**假话**：Windows 上真正该找的是 `Scripts/python.exe`，
+# 而报出来的会是"缺 backend/.venv，先去跑 uv sync"——照着做的人白跑一趟。
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) PY="$PROJECT_ROOT/backend/.venv/Scripts/python.exe" ;;
+    *)                    PY="$PROJECT_ROOT/backend/.venv/bin/python" ;;
+esac
 # 预检要 import 门禁本体（判据不许有第二份），而那时 cwd 在 staging 里 ⇒ 路径必须绝对。
 export MIRROR_SCRIPTS="$SCRIPT_DIR"
 if [ ! -x "$PY" ]; then
@@ -81,6 +97,25 @@ if [ "$extra_count" != "0" ]; then
 fi
 if [ "$dirty_count" = "0" ] && [ "$extra_count" = "0" ]; then
     echo "🧼 这份内容与源仓 HEAD 逐字节相同：镜像可以直接对上 ${head_rev} 那次 commit。"
+fi
+
+# ── 1.6 `--release`：tag 名从版本号的产地来，且**拒绝脏树** ───────────
+# tag 比分支 push 说的硬度高一级：它指着"这一棵树就是 v1.0.0"。
+# 带着未提交的改动打 tag，别人按着 tag checkout 拿到的是**另一棵树**，
+# 而那次构建的产物名里写的还是这个号——"包对应哪次 commit"那笔债换个远端重签一张。
+if [ "$DO_RELEASE" -eq 1 ]; then
+    if [ "$dirty_count" != "0" ] || [ "$extra_count" != "0" ]; then
+        echo "❌ 要打 tag，工作区必须先干净：现在相对 ${head_rev} 还差 ${dirty_count} 处改动、${extra_count} 个未跟踪文件。"
+        echo "   先 commit（这些改动会跟着 tag 一起变成'v1.0.0 的内容'），再回来跑 --release。"
+        exit 1
+    fi
+    version="$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$PROJECT_ROOT/$VERSION_SOURCE")"
+    if [ -z "$version" ]; then
+        echo "❌ 从 ${VERSION_SOURCE} 读不出 version ⇒ 没有 tag 名可造，也不再手打一个"
+        exit 1
+    fi
+    tag_name="v${version}"
+    echo "🏷️  要打的 tag：${tag_name}（产地 ${VERSION_SOURCE} 的 version=${version}，与产物名里那个号同源）"
 fi
 
 # ── 2. 造那**一个** commit（先有 git 仓，判据才问得出问题）──────────
@@ -154,3 +189,21 @@ fi
 echo "✅ 已推成单 commit 镜像，且远端回读一致：$REMOTE_URL 的 main = ${remote_rev}"
 echo "   ⚠️ 这条通路今天仍然没被验证：本机能验的只有 yml 的形状（test_release_gate.py W 组），"
 echo "   真产物要等 Windows runner 跑完那次才算。"
+
+# ── 4. tag：Windows CI 与 Release 的扳机（`--release` 才做）──────────
+# workflow 只认两种触发：手动 dispatch 与 `v*` tag。不推 tag 它就永远不动，
+# 而"通路存在"与"通路跑过"是两件事（本仓那条老律）——这一步就是为了把后者变成可观察的。
+# 回读的口径与上面一致：**tag 推上去之后回远端确认那个号真的在那儿**，不确认就不算推。
+if [ "$DO_RELEASE" -eq 1 ]; then
+    git -C "$staging/tree" tag "$tag_name"
+    GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o ServerAliveInterval=20 -o ServerAliveCountMax=6" \
+        git -C "$staging/tree" push --force "$REMOTE_URL" "refs/tags/${tag_name}"
+    remote_tag="$(git ls-remote "$REMOTE_URL" "refs/tags/${tag_name}" | cut -f1)"
+    if [ "$remote_tag" != "$mirror_rev" ]; then
+        echo "❌ 回读 ${tag_name}：远端 = ${remote_tag:-（没有这个 tag）}，刚打的却是 ${mirror_rev}"
+        echo "   tag 没落上去 ⇒ Windows 那一步不会被触发。远端未改动或改动未知，先核对再重来。"
+        exit 1
+    fi
+    echo "🏷️  ${tag_name} 已落在远端并回读一致 ⇒ build-windows.yml 会被这次 tag 触发"
+    echo "   ⏳ 但要看到红绿得去 Actions/Releases 页面：本机 gh 未登录，脚本读不到 runner 的日志。"
+fi

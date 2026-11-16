@@ -38,7 +38,7 @@ MIRROR_SCRIPT = ROOT / "scripts" / "mirror_to_github.sh"
 
 # 与上面 import 的是同一份门禁模块（本仓已有先例：test_outline_view.py 就从
 # tests.test_asset_unreadable import 判据本体）——判据只有一个产地，这里不重新 load 一遍。
-from tests.test_release_gate import _isolate_ledger, gate  # noqa: E402
+from tests.test_release_gate import _gate_checks_table, _isolate_ledger, gate  # noqa: E402
 
 
 def _tracked_shell_files(repo: Path = ROOT) -> List[str]:
@@ -286,6 +286,225 @@ def test_a_real_workflow_shape_does_not_invent_jobs_that_are_not_there(tmp_path:
         encoding="utf-8",
     )
     assert gate.windows_workflow_gaps(tmp_path) == []
+
+
+def test_ci_installs_every_frontend_that_the_gate_will_build(tmp_path: Path) -> None:
+    """CI 的装依赖清单必须由**门禁将要构建的那些目录**倒推，不许照印象写。
+
+    实测形状（v6.2 下半口，本条就是为它写的）：yml 只 `pnpm install` 了桌面端，
+    而门禁的检查表里有**两条** `pnpm run build`——桌面端与官网各一条。
+    `build-electron.sh` 第一件事就是门禁 ⇒ runner 会在"官网产物构建"那一步撞
+    `node_modules` 不存在 ⇒ 门禁红 ⇒ **一个安装包都不产出**，而红的原因是 CI 少一行安装。
+    这条判据不写死目录名：它从 `gate_test_suites` 的表里读出"要在哪些前端目录跑命令"，
+    再问 yml 装没装那些目录——**表加了目录而 yml 没跟着装，这里就红**。
+    """
+    rows = _gate_checks_table()
+    wanted = {
+        str(getattr(gate, cwd_name).relative_to(ROOT))
+        for _name, _cmd, cwd_name in rows
+        if cwd_name in ("FRONTEND", "FRONTEND_WEB")
+    }
+    assert wanted, f"门禁表里一条前端构建都没有，判据的射程就空了：{[r[2] for r in rows]}"
+    lines = [ln.strip() for ln in WINDOWS_WORKFLOW.read_text(encoding="utf-8").splitlines()]
+    for d in sorted(wanted):
+        at = [i for i, ln in enumerate(lines) if ln == f"working-directory: {d}"]
+        assert at, f"CI 里没有一步在 {d} 里跑：门禁要构建它，runner 上它就没有 node_modules"
+        # 那一格的下一条 run 必须是**按锁装**（`uv sync --locked` 同一条律：不许现场解析）
+        following = " ".join(lines[at[0]: at[0] + 3])
+        assert "install" in following and "--frozen-lockfile" in following, (
+            f"{d} 装依赖的写法不照锁：{following}"
+        )
+
+
+def test_the_release_step_only_fires_on_a_tag_and_says_it_is_unsigned() -> None:
+    """Release 那一步的四个形状，缺一个就变成一句对外谎话。
+
+    · **只在 tag 上跑**：`workflow_dispatch` 是"我要看看通路红不红"，
+      让每次手动点击都挂出一个带版本号的 release，等于把验证说成发布；
+    · **必须给 `contents: write`**：默认 GITHUB_TOKEN 只读 ⇒ 那一步只会 403，
+      而 403 前面每一步都是绿的，看起来像"打包成功、发布失败"；
+    · **正文必须有那句未签名**：runner 上没有代码签名证书，产物必然撞 SmartScreen；
+      不写，release 页面本身就是"下载即可用"那句假话（与 mac 侧 `spctl -a` 判死同一条债）；
+    · **版本号不许在这里有第二个产地**：标题里的号必须来自 tag 名（`github.ref_name`），
+      而不是 yml 里手打一个 `1.0.0`——那样"release 说的版本"与"产物名的版本"可以各说各话。
+    """
+    text = WINDOWS_WORKFLOW.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines()]
+    assert "permissions:" in text and "contents: write" in text, "建 release 的那一步权限不够"
+
+    release_at = next(i for i, ln in enumerate(lines) if ln.startswith("- name: 建 Release"))
+    gate_at = next(i for i, ln in enumerate(lines) if ln.startswith("- name: 收产物"))
+    block = lines[release_at: release_at + 30]
+    assert gate_at < release_at, "Release 排在收产物之前：那次上传的东西还没被证明存在"
+
+    cond = next((ln for ln in block if ln.startswith("if:")), "")
+    assert "github.event_name == 'push'" in cond and "refs/tags/v" in cond, (
+        f"建 Release 没有只绑在 tag 上：{cond}"
+    )
+    joined = "\n".join(block)
+    assert "未签名" in joined, "release 正文里没有那句未签名（SmartScreen 一定会拦）"
+    assert "github.ref_name" in joined and "$TAG" in joined, "tag 名没有产地，只能靠手打"
+    assert "gh release create" in joined and "artifacts/" in joined, "产物没挂到 release 上"
+    assert "git log -1" in joined, (
+        "正文没把那颗 commit 的说明贴进去：单 commit 镜像的 release 若说不出源仓出处，"
+        "就又是一次'产物对应哪个 commit 没人知道'"
+    )
+
+
+def test_a_run_block_in_the_workflow_is_scanned_for_the_same_swallow_bug(
+    tmp_path: Path,
+) -> None:
+    """yml 里的 `run:` 跑的是真 bash，`$name（` 那个坑一字不差地照用 ⇒ 必须进射程。
+
+    反面同时钉：`${{ }}` 那种 GitHub 表达式不能被念成违规（否则第一天的红全是误报）。
+    """
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    wd = tmp_path / ".github" / "workflows"
+    wd.mkdir(parents=True)
+    (wd / "a.yml").write_text(
+        "name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+        "      - run: |\n"
+        '          echo "产物目录: $out（本次）"\n'
+        '          echo "修好的: ${ok}（不违规）"\n'
+        '          echo "GitHub 表达式: ${{ github.ref_name }}（不违规）"\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+    gaps = gate.shell_variable_swallow_gaps(tmp_path)
+    assert len(gaps) == 1, gaps
+    assert gaps[0].startswith(".github/workflows/a.yml:"), gaps[0]
+    assert "$out" in gaps[0], gaps[0]
+
+    # 扫描面自己坏了不许念成"没问题"（改名、挪目录、pathspec 打错都长这样）。
+    # ⚠️ 这一棵假树**不能**长在上一棵里面：外层那个仓里有 `a.yml`，
+    # 内层仓的 `git ls-files` 只看自己的 index，可一旦"嵌套"这件事出错，
+    # 红就会红在夹具上而不是红在判据上——所以单开一棵真的空仓。
+    empty = tmp_path.parent / f"{tmp_path.name}-empty"
+    empty.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=empty, check=True)
+    (empty / "README.md").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=empty, check=True)
+    assert gate.shell_variable_swallow_gaps(empty), "一个脚本一个 workflow 都没有，那不是干净"
+
+
+def _run_blocks(text: str) -> List[str]:
+    """从 yml 里切出 `run: |` 的每一段正文（按缩进 dedent）。
+
+    为什么不用 yaml 库：`PyYAML` 不是本仓声明的依赖，判据不该为了切一段文本往 pyproject 里加包
+    （与本仓"不自己实现 .gitignore 匹配器"那条律相反的方向——那条是"git 已经会算的别重写"，
+    这里是"这里要的只是缩进，不值得为此多一个依赖"）。
+    """
+    lines = text.split("\n")
+    blocks: List[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() != "run: |":
+            i += 1
+            continue
+        head_indent = len(lines[i]) - len(lines[i].lstrip())
+        body: List[str] = []
+        i += 1
+        while i < len(lines):
+            ln = lines[i]
+            if not ln.strip():
+                body.append("")
+                i += 1
+                continue
+            indent = len(ln) - len(ln.lstrip())
+            if indent <= head_indent:
+                break
+            body.append(ln)
+            i += 1
+        inner = min(len(b) - len(b.lstrip()) for b in body if b.strip())
+        blocks.append("\n".join(b[inner:] if b.strip() else "" for b in body))
+    return blocks
+
+
+def test_the_artifact_step_reconciles_the_count_against_the_declared_targets() -> None:
+    """收产物那一步必须按 `win.target` **声明的数量**对账，不是"有一个 .exe 就算过"。
+
+    起因：`build.win.target = ["nsis", "portable"]` 两个目标，而 `build.artifactName` 是
+    **全局**一个模板（`AINovelEditor-${version}-${arch}.${ext}`）——两个目标有可能落到同一个文件名上，
+    后写的那个把前一个覆盖掉。本机是 mac，**产不出这两个文件**，所以这条不可能今天用实验证伪；
+    但"不可知"不等于可以放过：把它换成 runner 上的一次可观察对账（少一个就红，红话把怀疑的形状念出来）。
+    与 P 组那条同族：报告的射程必须与配置声明的 target 对账（`dmg` 在 target 里躺了 11 个月那次）。
+    """
+    import json
+
+    cfg = json.loads((ROOT / "frontend-electron" / "package.json").read_text(encoding="utf-8"))
+    targets = cfg["build"]["win"]["target"]
+    assert len(targets) > 1, (
+        "这条判据的射程建立在'声明了多个 win.target'上；改成只剩一个目标时，"
+        "请把这条一起改掉（而不是让它恒绿）"
+    )
+    text = WINDOWS_WORKFLOW.read_text(encoding="utf-8")
+    assert "build.win.target.length" in text, "声明的数量没有产地：yml 里没读 package.json"
+    assert "found=$((found + 1))" in text, "found 是个开关而不是计数 ⇒ 数量对不上也照绿"
+    assert '"$found" != "$declared"' in text, "算了两个数却没比"
+    block = text[text.index("- name: 收产物"): text.index("- uses: actions/upload-artifact")]
+    assert "exit 1" in block[block.index('"$found" != "$declared"'):], "对不上不红 = 白对"
+    assert "覆盖" in block, "红话没把最可能的形状念出来，下一个人还得从头猜"
+
+
+def test_every_bash_step_in_the_workflow_parses_as_bash(tmp_path: Path) -> None:
+    """yml 里 `run:` 那段是真 bash（步骤上写着 `shell: bash`），所以它必须过 `bash -n`。
+
+    为什么这一格值得在本机验：这是**唯一一处** yml 里的东西能在本机执行的判据——
+    Windows runner 我看不到、日志我读不到，而 `run:` 的正文与本仓那些 `.sh` 是同一类文件。
+    少一个引号、heredoc 没收口，症状不会是"CI 把语法错念给我听"，而是那一步红在别处
+    （而红在别处的第一步，人第一反应都是代码坏了）。
+    ⚠️ 切不出任何一段**不算通过**：那说明这个切法本身坏了（改成 `run: >-` 之类就静默清空射程）。
+    """
+    blocks = _run_blocks(WINDOWS_WORKFLOW.read_text(encoding="utf-8"))
+    assert len(blocks) == 2, f"这个文件里该有两段 inline bash，读出 {len(blocks)} 段：{blocks}"
+
+    for n, script in enumerate(blocks, 1):
+        probe = tmp_path / f"probe{n}.sh"
+        probe.write_text(script, encoding="utf-8")
+        proc = subprocess.run(["bash", "-n", str(probe)], capture_output=True, text=True)
+        assert proc.returncode == 0, (
+            f"CI 里第 {n} 段 inline bash 语法不过：{proc.stderr.strip()}\n"
+            f"---- 那段 ----\n{script}"
+        )
+
+
+def test_the_release_flag_tags_from_the_version_origin_and_refuses_a_dirty_tree() -> None:
+    """`--release` 的三条：tag 名只有一个产地、脏树不许打 tag、tag 推完也要回读。
+
+    为什么 tag 比分支 push 需要一条自己的判据：workflow 的 Release 标题里那个版本号
+    **必须**与产物文件名里的号是同一个号，而它们的产地是 `package.json` 的 `version`。
+    脚本里手打一个 `v1.0.0`，下一次改版本号时 tag 与包名就各说各话——
+    而 release 页面看起来完全正常（同一条"念出来像真话"的律）。
+
+    另一半：tag 说的是"这一棵树就是 v1.0.0"，比"main 现在是这棵树"硬一级。
+    带着未提交改动打出去的 tag，别人按它 checkout 到的是**另一棵树**，
+    而那次 CI 构建的产物名里写的还是这个号 ⇒ "包对应哪次 commit"那笔债换个远端重签一张。
+    """
+    text = MIRROR_SCRIPT.read_text(encoding="utf-8")
+    code = [ln.strip() for ln in text.splitlines() if ln.strip()
+            and not ln.strip().startswith("#")]
+    body = "\n".join(code)
+
+    assert 'VERSION_SOURCE="frontend-electron/package.json"' in body, "版本号没有产地"
+    assert 'tag_name="v${version}"' in body, "tag 名不是从产地算出来的"
+    assert re.search(r"git[ -]tag[ =]*v?\d", body) is None, "脚本里出现了手打的版本号"
+
+    release_at = body.index('if [ "$DO_RELEASE" -eq 1 ]')
+    guard = body[release_at: release_at + 900]
+    assert "$dirty_count" in guard and "$extra_count" in guard, "脏树照样打 tag"
+    assert "exit 1" in guard, "拒了却没红：念一句就往下走"
+    assert release_at < body.index("commit -q -m"), (
+        "tag 的拒绝排在镜像 commit 之后：该在动手造那颗 commit 之前问"
+    )
+
+    tail = body[body.index("refs/tags/"):]
+    assert "git ls-remote" in tail, (
+        "tag 没有回读：push 说了什么都不算（与本口那条 connection reset 同族）"
+    )
+    assert "exit 1" in tail, "回读到了别的 sha 却不红"
 
 
 def test_the_mirror_preflight_refuses_a_tree_that_still_carries_credentials(

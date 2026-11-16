@@ -3084,11 +3084,18 @@ def test_main_refuses_a_mismatched_bundle_and_ships_the_honest_note(
 # 反向形状：**不是重复，是缝**。
 
 def _git_repo_with_source_roots(tmp_path: Path, gitignore: str, files: dict) -> Path:
-    """带齐 `SOURCE_ROOTS` 每一根的真 git 仓（`main` 那一头要跑到 V 组这一步，前面的判据必须先绿）。"""
+    """带齐 `SOURCE_ROOTS` 每一根的真 git 仓（`main` 那一头要跑到 V 组这一步，前面的判据必须先绿）。
+
+    ⚠️ 这里必须**至少有一个 `.sh`**：`main` 的第十三步（`shell_variable_swallow_gaps`）对
+    "扫描面里一个脚本、一个 workflow 都没有"的回答是**红**，不是绿——看不见东西不等于没问题
+    （本口那条现眼账：判据只扫已跟踪文件时，带着 bug 的新脚本正好不在射程里）。
+    所以假树要么带脚本、要么带 workflow，否则红会红在夹具上而不是红在判据上。
+    """
     full = {
         "backend/app/main.py": "x = 1\n",
         "backend/scripts/tool.py": "x = 1\n",
         "scripts/tool.py": "x = 1\n",
+        "scripts/build.sh": 'echo "产物在 ${out_dir} 里"\n',
         "frontend-web/src/i.ts": "export const x = 1\n",
         "frontend-electron/src/i.ts": "export const x = 1\n",
         "frontend-electron/electron/m.js": "module.exports = 1\n",
