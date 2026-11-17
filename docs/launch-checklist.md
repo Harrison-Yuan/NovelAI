@@ -963,6 +963,133 @@ V 组那 6 条与镜像预检那条红的都是它。**这条通路以前没有�
 ③ `bash -n` 那两条的红话里 `_machine_note()` 念出来的 `linesep` / `os.name` / bash 版本。
 点法不变：`Run workflow`（`workflow_dispatch` 不发对外任何东西）。
 
+### 第十次真跑（Windows runner，2026-11-17 03:38）：7 条——两族根因换到了"钟"与"机器的 git 配置"
+
+原文（作者念回，节选）：
+
+    ❌ 后端测试全套（退出码 1）：点名 2 组：
+      tests/test_windows_delivery.py×5｜test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name,
+        test_tool_command_asks_the_machine_for_the_extension_instead_of_guessing_it,
+        test_the_artifact_reconciliation_is_judged_by_running_it,
+        test_every_bash_step_in_the_workflow_parses_as_bash,
+        test_every_ci_script_in_scripts_dir_parses_as_bash｜FAILED tests/test_windows_delivery.py::test_a_non_ascii…
+      tests/test_work_identity.py×2｜test_config_cache_reflects_external_edit,
+        test_config_cache_reloads_only_when_file_changes｜FAILED … - AssertionError: assert '宇宙文明' = …
+      收尾 +  where {'author': '', 'created_at': '2026-11-17T03:38:48.529839', 'metadata': {…}, 'project_version': '1.0', …} = get_config()
+            +    where get_config = <app.services.project.project_context.ProjectContext object at 0x…>.get_config
+      7 failed, 2451 passed, 11 skipped, 591 warnings in 182.35s (0:03:02)
+
+**先记一笔对上的账**：`29 → 14 → 7`。第九次那一族（写侧 stdin 的 CRLF）**整族消失**——
+V 组 6 条、镜像预检、政策日期，一条没回来。这条很重要：它说明上一轮的根因是**判对的**，
+不是猜对的（同一个解释如果只对了一半，剩下的那一半会在这一轮继续红，而它没有）。
+
+#### ① `test_work_identity×2`：这一轮第一次落在**产品自己**身上（缺陷 ②）
+
+`AssertionError: assert '宇宙文明' == '深空纪元'`——念法是"改了名，读回来还是旧值"。
+病在 `ProjectContext._refresh_if_stale`：它用 `st_mtime_ns` 判配置**变没变**，
+而**时间戳的分辨率是那台机器的钟**（Windows 的 tick ≈15.6 ms）。写完立刻读落在同一个 tick 里 ⇒
+戳没变、内容变了 ⇒ 缓存永不失效 ⇒ 改名**永久隐形**（不是慢一次，是一直读到旧值）。
+这与 `%f` 那个 µs 身份是**同族第三个受害者**（前两个：`%f` 当唯一身份、粗钟下撞时间戳），
+而它的指纹是**带随机性**：第九次没红、第十次红——依赖钟的粒度的东西就是这样，
+同一份代码在同一台机器上也会换个日子变脸。
+
+处置（`backend/app/services/project/project_context.py`）：新鲜度戳从 `st_mtime_ns` 换成**字节**
+（`_config_mtime` → `_config_raw`），比较比内容；`_load_config` 在 volumes 兼容写**之后**再取戳
+（否则取到的戳对应的是写之前那份）。比字节之后这件事就**与钟的粒度无关**了。
+
+夹具 `test_the_config_freshness_does_not_trust_the_clock_granularity`：`os.utime` 把 mtime **钉住**，
+冒充那台机器的粗 tick，再改名、再读缓存。两条自证钉住注入不是空转：
+钉完 `st_mtime_ns` 必须**真的**没变（否则夹具在骗人）、字节必须**真的**变了（否则测的不是新鲜度）。
+
+变异实测：忠实版（只把戳与比较退回 `mtime`、读侧仍走 bytes）在 mac 上复现出与 runner
+**逐字同形**的红 `assert '宇宙文明' == '深空纪元'`。
+⚠️ 第一次变异我打偏了——整体退回 `mtime` 把**读侧**也改坏，红出 4 条（含一条与本判据无关的
+`test_reload_config_refreshes_state_snapshot`），那证明不了钟的粒度。⇒ 记进本仓那条老账：
+**变异要改到"我以为的那个唯一病因"那一格，改多了就等于没做实验**。
+
+#### ② `test_tool_command…`：同一律**第三次**犯，而且注释里写着我知道
+
+`assert gate.tool_command("npm")[0] == "npm"` 没传 `system=` ⇒ 这一行读的是**这台机器**的
+PATH/PATHEXT；Windows 上 npm 答 `npm.cmd` ⇒ **恒红**。第八次红在 `venv_python()` 不传 `system=`、
+第九次红在同类、第十次还红在同类。⇒ 结论已经写进代码旁边：**跨机判据里每一次调用都必须显式
+带 `system=`**，不许留"默认就是这台机器"的调用；这条不是"下次注意"，是那一格从此有名字。
+
+#### ③ `test_the_artifact_reconciliation…`：我漏改的**一个** bash 夹具写入点
+
+`_run_reconcile` 的 harness 用 `write_text` 默认行尾 ⇒ Windows 上喂给 bash 的脚本带 CRLF ⇒
+`set -uo pipefail\r`。⇒ 改 `_write_lf`；并把 `PROJECT_ROOT` 折成 `/` 形状
+（`PurePosixPath(str(tree).replace(chr(92), "/"))`）。
+⚠️ 后一半是**待第十一次证实的假设**（Git Bash 对 `C:\…` 双引号路径的处理），本机照不出来，
+所以我把它记成假设而不是结论——它不影响前一半（CRLF）这笔账已经还掉。
+
+#### ④ 另外两条 `parses_as_bash`：这一轮我**拿不到性质**——窗口被我自己的名字挤掉了
+
+`×N` 给了数量、名单给了位置，但"代表原文"那一格被 108 个字符的测试名**吃干**，
+我上一轮特意加进去的 `_machine_note()`（`linesep` / `os.name` / bash 版本 / 盘上 48 字节）
+**一个字都没回来**。这是**我自己造的回归**：补一维把另一维挤掉，等于没补。
+⇒ `suite_tail` 加 `_failure_body()`：名字既已单独成列，原文那一截就只放**性质**（三维各占一格），
+夹具用那条长名字钉住两头都在。
+
+#### ⑤ 顺带浮出的第三族根因：行尾由**那台机器的 git 配置**决定，不由仓决定
+
+第九次我给 `parses_as_bash` 写的红话说"这一条不是脚本坏了，先修 checkout（`.gitattributes`）"，
+而仓里**没有**那个文件——红话告诉人怎么修、修的东西不存在，这归本仓"存在即信任"那一族。
+本机把那台机器的形状搬进来判了一次（`git -c core.autocrlf=true clone` 在 mac 上**同样**把 LF
+换成 CRLF，实测）：
+
+| 实测到的形状 | 读数 |
+|---|---|
+| 无 `.gitattributes` + `autocrlf=true` | `set -euo pipefail` 落地成 `…fail\r\n`（`xxd` 里 `0d 0a`） |
+| 带 CR 的脚本跑 `bash -n` | **退出码 0**（语法不报！） |
+| 带 CR 的脚本**真跑** | `set: pipefail\r: invalid option name`，rc=1 |
+| 有 `.gitattributes`（`eol=lf`）+ `autocrlf=true` | 落地仍是 LF（`eol=lf` **压过**机器配置） |
+
+第二行才是重点：**"语法检查全绿 + 红在别处"正是这个形状的现场指纹**，
+它解释了为什么第九、十两次都在"`parses_as_bash`"这一格上打转却改不动——那一格本来就不会因 CRLF 红，
+会红的是跑它的那一步。
+⇒ 建 `.gitattributes`（只放会被 bash / 本口 yml 解析器消费的四类：`*.sh`、`*.bash`、`*.yml`、`*.yaml`；
+Python/JSON/Markdown 带不带 `\r` 都不改变行为，一起规范化只会制造一次全仓 diff）。
+判据 `test_the_repo_not_that_machines_git_config_decides_line_endings`：三格合一——
+属性文本、真克隆实验（含"**不带属性文件时 CR 必须真的出现**"的空转自证，转不出来就 `skip` 并说原因）、
+真仓 `git check-attr` 两个真消费者。本机变异实测：把 `.gitattributes` 挪走 ⇒ 该格当场红。
+**同一条律第四次换主体**（分隔符 → 编码 → stdin 行尾 → checkout 行尾）：一个交付属性
+只要由机器配置决定，本机一万次绿都不算数。
+
+#### ⑥ 读数侧第三笔账：「判不了 N 条」那一栏**一次也没出现**
+
+第十次读数写着 `11 skipped`，却没有那一栏。原因不在 `suite_tail`，在**产生读数的命令**：
+pytest 的 `-q` 默认不把 SKIPPED 行写进 stdout。⇒ 上一轮我写的判据念的是一段**根本不会存在**的文本，
+而它的夹具喂的是**我手写的** SKIPPED 行——两头都绿，中间空转。
+更难看的一笔：手写的样本形状还是**编的**。pytest 真吐的是
+
+    SKIPPED [1] tests/test_windows_delivery.py:160: 理由……
+
+**没有 `::测试名`**（FAILED 行才有）。⇒ 位置那一维只能落在 `文件:行号` 上；
+手写夹具已按真形状订正，并在注释里写明"上一轮绿在一段 pytest 永远不会吐出的文本上"。
+处置：门禁 pytest 命令补 `-rs`；新判据 `test_the_gate_pytest_command_actually_produces_skipped_lines`
+不扫字符串——它拿**门禁表里那一串参数**去跑一个真会 skip 的探针文件，把**真输出**喂给 `suite_tail`。
+实测两半：带 `-rs` ⇒ SKIPPED 行在；去掉 `-rs` ⇒ **零行**（所以这一格不是空转，删旗标当场红）。
+
+#### ⑦ 这一轮我自己的病（四条）
+
+1. `suite_tail` 的窗口被标识符吃干——上一轮"补维度"补出来的**自回归**。
+2. 跨机判据里留未注入的调用（**第三次**）。
+3. 手写夹具按想象中的输出形状写，从没问过那个工具真怎么说。
+4. 新加的两格自己踩了本仓两条既有判据：`subprocess.run(text=True, encoding=…)` 少 `errors=`
+   （被 `交付通路形状` 那一格当场点名到行号）、`run = lambda …` 撞 ruff E731（被台账棘轮拦住）。
+   这两条红**都是对的**——判据扫到自己人写的新代码，说明它真的在看东西。
+
+**验证**：后端全量 **2472 passed / 0 failed / 0 skipped**（2469 → 2472，新增三条：粗钟夹具、
+SKIPPED 探针、行尾归属）、`test_windows_delivery + test_work_identity + test_release_gate`
+**209 条绿**、`ruff check` 本次改动文件 0 条、lint 台账 **171 不变**。
+⑧ **第十一次 dispatch 待跑**。这一次我要的读数变了——不再是"哪几条红"，而是"红成什么样"：
+① `test_windows_delivery.py` 若仍有红，**断言正文**（窗口修好后 `_machine_note()` 的
+`linesep` / `os.name` / bash 版本 / 盘上 48 字节应该能念出来）；
+② 那一栏「判不了 N 条（skipped ≠ passed）」现在应当**真的出现**——它出现的条数与理由就是我
+第九轮改的那几条 skip 在那台机器上的自述；
+③ CRLF 那一族是否随 `.gitattributes` 整族消失（这既是对 ⑤ 的证实，也是对"机器配置决定行尾"
+这条根因的第一次真机读数）。点法不变：`Run workflow`（`workflow_dispatch` 不发对外任何东西）。
+
 
 📌 排在后面还没读数的：`PyInstaller 在 Windows 上`、`electron-builder 的 nsis/portable 产物名对账`、
 `RELEASE_PAT` 那一次真写、mac runner 那一发。

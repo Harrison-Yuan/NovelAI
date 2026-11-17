@@ -11,6 +11,7 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -179,6 +180,47 @@ def test_config_cache_reloads_only_when_file_changes(tmp_path):
         encoding="utf-8",
     )
     assert ctx.get_config() is not config_before, "文件动了，缓存必须失效"
+
+
+def test_the_config_freshness_does_not_trust_the_clock_granularity(tmp_path):
+    """缓存靠**内容**失效，不靠时间戳——时间戳的分辨率是这台机器的钟，不是 0。
+
+    产地：第十次真跑（Windows runner）`tests/test_work_identity.py×2`，
+    红话是 `AssertionError: assert '宇宙文明' == '深空纪元'`。
+    那一头的系统 tick ≈15.6 ms：改名（写 project.json）与紧随其后的读落在**同一个 tick 里**
+    ⇒ `st_mtime_ns` 一模一样 ⇒ 旧实现（判 mtime）把"改了"读成"没改"，
+    而且不会自己好——下一次读拿到的还是同一个 tick 里的旧戳。
+    这正是本文件立项那条原始报障（"作者改了名，agent 检测不到"）的一种成因，
+    只是它换成了机器尺度：**这不是"晚一点就看得见"，是永远看不见。**
+
+    ⚠️ mac 上这把钟是 ns 级，所以这两条在本机永远绿（第七次那族同一条律：
+    `%f` 是格式不是分辨率）。这里不靠等下一台机器复现，而是把那一台的粒度**搬到本机**：
+    把 mtime 钉回写入前的那个值，就造出了"内容变了、戳没变"这一台机器的常态。
+    假钟必须先自证它真的粗了，否则这条判据恒过。
+    """
+    path = make_work(tmp_path)
+    ctx = _bare_context(tmp_path, path)
+    assert ctx.get_work_name() == "宇宙文明"
+
+    config_path = StorageConfig.get_project_config_path(path)
+    pinned = config_path.stat().st_mtime_ns
+    bytes_before = config_path.read_bytes()
+
+    ProjectManager.rename_work(path, "深空纪元")
+    # 把时间戳钉回去：模拟那台机器的 tick 内完成写入
+    os.utime(config_path, ns=(pinned, pinned))
+    assert config_path.stat().st_mtime_ns == pinned, (
+        "夹具失效：mtime 没钉住 ⇒ 这台机器压根没被冒充成粗钟，本次注入是空转")
+    assert config_path.read_bytes() != bytes_before, (
+        "夹具失效：内容也没变 ⇒ 什么都没验")
+
+    assert ctx.get_work_name() == "深空纪元", (
+        "内容变了而时间戳没变（那台机器的 tick）⇒ 缓存必须靠内容失效。"
+        "旧实现只信 mtime，于是那次改名在这台机器上永久隐形")
+    assert ctx.get_config()["work_name"] == "深空纪元"
+    # 而"看得见"不是靠每次重读重解析换来的：内容没动，对象必须还是那一个
+    cached = ctx.get_config()
+    assert ctx.get_config() is cached, "为了正确把缓存废掉了：判据的另一半不许丢"
 
 
 def test_reload_config_refreshes_state_snapshot(tmp_path):

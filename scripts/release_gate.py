@@ -376,7 +376,14 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
         )
     checks: List[Tuple[str, List[str], Path]] = [
         ("依赖锁与声明同步（uv lock --check）", tool_command("uv") + ["lock", "--check"], BACKEND),
-        ("后端测试全套", [_pick_python(), "-m", "pytest", "-q", "-p", "no:randomly"], BACKEND),
+        # ⚠️ `-rs` 不是装饰，它是 `suite_tail` 里「判不了 N 条」那一栏的**唯一产地**。
+        # 第十次真跑实证过缺它的后果：读数写着 `11 skipped`，而那一栏**一次都没出现**——
+        # 因为 pytest 的 `-q` 默认不把 SKIPPED 行打进 stdout（第九轮我改的那 6 条 skip
+        # 的理由就此永远读不到）。上一轮修的是"怎么念 SKIPPED 行"，这一轮修的是"SKIPPED 行从哪来"：
+        # 判据不许红在一段根本没有读数的文本上（`suite_tail` 认不到格子就等于判不了）。
+        # 形状由 `test_the_gate_pytest_command_actually_produces_skipped_lines` 钉住。
+        ("后端测试全套",
+         [_pick_python(), "-m", "pytest", "-q", "-rs", "-p", "no:randomly"], BACKEND),
         # 跑的是**打包脚本将要跑的那条命令**，不是它的一个子集。
         # 实测教训（2026-10-16）：这里原先是 `npx tsc --noEmit`，而 `build-electron.sh` 跑的是
         # `pnpm run build`——那条因为 pnpm-workspace.yaml 缺 `packages` 直接挂掉，而门禁五步全绿。
@@ -418,6 +425,21 @@ def _failure_name(line: str) -> str:
         # node --test 的 `not ok 12 - 名字` → `名字`
         return stripped.split("-", 1)[1].strip() if "-" in stripped else stripped[:40]
     return stripped[:40]
+
+
+def _failure_body(line: str) -> str:
+    """剥掉**标识符**那一段，只留断言正文（第九次真跑之后必须有这一步）。
+
+    上一轮把"名字列全"加进来之后，第十次真跑的读数暴露了一个我自己造出来的回归：
+    `hits[0]` 那一截原文是以 `FAILED tests/x.py::test_a_non_ascii_character_after_a_variable_…`
+    开头的，而这条测试名本身就有 108 个字符 ⇒ `_NAMED_LINE_CHARS = 110` 的窗口
+    **被标识符吃干**，断言正文一个字都没进来。
+    ⇒ 名字已经单独成列了，原文那一截就该只放**性质**：`×N` 说数量、名单说位置、
+       这一截说性质——三维各占一格，谁也不许替谁。补一维把另一维挤掉，等于没补。
+    """
+    stripped = re.sub(r"^(FAILED|ERROR)\s+\S+::\S+\s+-\s+", "", line)
+    stripped = re.sub(r"^not ok \d+ - ", "", stripped)
+    return stripped if stripped else line
 
 
 def suite_tail(stdout: str, stderr: str, rc: int) -> str:
@@ -475,7 +497,7 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
         listed = ", ".join(names[:_NAMED_PER_GROUP])
         if len(names) > _NAMED_PER_GROUP:
             listed += f"…+{len(names) - _NAMED_PER_GROUP}"
-        parts.append(f"{key}×{len(hits)}｜{listed}｜{hits[0][:_NAMED_LINE_CHARS]}")
+        parts.append(f"{key}×{len(hits)}｜{listed}｜{_failure_body(hits[0])[:_NAMED_LINE_CHARS]}")
     tail = f"（另有 {len(order) - 25} 组未列）" if len(order) > 25 else ""
     # ⚠️ 「判不了」也要点名（第九次真跑）。上一轮把六条"前提在这台机器上不存在"的红改成了
     # `skip`，读数于是变成 `10 skipped` ——**一个计数器**。它与 `# skipped 0` 那个病一模一样：

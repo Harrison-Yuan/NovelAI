@@ -46,7 +46,7 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -251,9 +251,17 @@ def test_tool_command_asks_the_machine_for_the_extension_instead_of_guessing_it(
     # 然后崩：那正是"该说话的工具死了，说的话是 Python 栈"那一族）
     assert gate.tool_command("uv", system="win32", locate=lambda n: None) == ["uv"]
 
-    # 非 win32 不改名（今天 mac 的读数）
+    # 非 win32 不改名。
+    # ⚠️ 这一格我**第三次**犯同一个错，所以把错处写在代码旁边：第八次真跑红在
+    # `venv_python()` 不传 `system=`，第九次真跑红在 `tool_command("npm")` 不传 `system=`
+    # （第十次读数点名了它）。"两台的判据"里只要有一行沿用本机，那一行就只在**写下它的那台机器**
+    # 上成立——它在另一台上读的是那台机器的 PATH/PATHEXT，Windows 上 `npm` 答 `npm.cmd`，
+    # 于是 `== "npm"` 恒红，而且红的还是"这台的读数"，下一次照样看不出来。
+    # 结论：本函数里**每一次** `tool_command` / `venv_python` 调用都必须显式带 `system=`；
+    # 不许有"默认就是这台机器"的调用留在跨机判据里。
     assert gate.tool_command("uv", system="darwin", locate=lambda n: "不该被调用") == ["uv"]
-    assert gate.tool_command("npm")[0] == "npm"
+    assert gate.tool_command("npm", system="darwin",
+                             locate=lambda n: "不该被调用")[0] == "npm"
 
 
 def test_a_tool_that_is_not_installed_names_itself_instead_of_throwing_a_traceback() -> None:
@@ -1561,18 +1569,90 @@ def test_the_gate_names_which_tests_failed_instead_of_the_last_three_lines() -> 
     # 而读数只给了我一个计数器——哪 10 条、各自说了什么"为什么判不了"，一个字都没有。
     # 这与 `# skipped 0 / # todo 0 / # duration_ms` 是同一个病，只是换了主体：
     # 这一族的"判不了"本来就**只有那句理由**是读数，念不出来等于这一格白改。
+    # ⚠️ 形状以**真读数**为准，不按想象写（第十次真跑之后由下面那条探针格实测订正）：
+    # pytest 的 FAILED 行是 `文件::测试名 - 断言`，而 SKIPPED 行是 `SKIPPED [1] 文件:行号: 理由`
+    # ——**没有 `::测试名`**。上一轮我手写的样本编成了 `SKIPPED 文件::名字 - 理由`，
+    # 于是这一格绿在一段 pytest 永远不会吐出的文本上（"验了怎么念，没验是不是这样"）。
+    # 位置那一维因此只能落在 `文件:行号` 上——它同样定位得准，但别假装那里有名字。
     mixed = "\n".join([
         "FAILED tests/test_a.py::test_one - AssertionError: 真病灶",
-        "SKIPPED tests/test_b.py::test_two - 这台 bash 不吞非 ASCII 字节〔linesep='\\r\\n』",
-        "SKIPPED tests/test_c.py::test_three - 这棵树只有 1 个 commit ⇒ 日期判不了",
+        "SKIPPED [1] tests/test_b.py:120: 这台 bash 不吞非 ASCII 字节〔linesep='\\r\\n』",
+        "SKIPPED [1] tests/test_c.py:1772: 这棵树只有 1 个 commit ⇒ 日期判不了",
         "1 failed, 2 passed, 10 skipped in 236.46s",
     ])
     both = gate.suite_tail(mixed, "", 1)
     assert "判不了 2 条" in both, both
-    assert "test_two" in both and "test_three" in both, f"skipped 没点名：{both}"
-    assert "个 commit" in both, f"skipped 的理由没带回来（只有名字等于没说）：{both}"
+    assert "test_b.py:120" in both and "test_c.py:1772" in both, f"skipped 没点名到位置：{both}"
+    assert "个 commit" in both, f"skipped 的理由没带回来（只有位置等于没说）：{both}"
     # 而"一条都没跳过"时不许凭空多出这一栏（读数里不许有编出来的格子）
     assert "判不了" not in gate.suite_tail("FAILED tests/test_a.py::test_one - x\n", "", 1)
+
+    # ⚠️ 第十次真跑暴露的**是我上一轮自己造的回归**：名字列全之后，窗口里那条"代表原文"
+    # 仍然以 `FAILED 文件::测试名 - ` 开头，而那条吞字测试的名字本身就有 108 字 ⇒
+    # 110 字的窗口被标识符吃干，**断言正文一个字都没回来**，我上一轮特意加进去的
+    # `_machine_note()`（linesep / os.name / bash 版本）全部被截掉。
+    # 三维各占一格：`×N` 数量、名单位置、这一截性质——补一维把另一维挤掉等于没补。
+    long_name = "test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name"
+    assert len(f"tests/test_windows_delivery.py::{long_name}") > 100, "夹具前提：名字确实很长"
+    eaten = gate.suite_tail(
+        f"FAILED tests/test_windows_delivery.py::{long_name} - "
+        "AssertionError: linesep='\\r\\n' bash=GNU bash 5.2.0 前48字节=b'set -euo'\n", "", 1)
+    assert "linesep" in eaten and "bash 5.2" in eaten, f"标识符又把断言挤掉了：{eaten}"
+    assert long_name in eaten or long_name in gate.suite_tail(
+        f"FAILED tests/test_windows_delivery.py::{long_name} - ok\n", "", 1), "名字那一栏不许丢"
+    # 没有 " - 断言" 的那种行（`FAILED 文件::名字` 裸行）不许被剥成空串
+    bare = gate.suite_tail(f"FAILED tests/x.py::{long_name}\n", "", 1)
+    assert long_name in bare, f"剥前缀把整行剥没了：{bare}"
+
+
+def test_the_gate_pytest_command_actually_produces_skipped_lines(tmp_path: Path) -> None:
+    """门禁那条 pytest 命令必须**真的吐出 SKIPPED 行**（第十次真跑吃的那笔账）。
+
+    第九轮我把 6 条"前提在这台机器上不存在"的红改成 `skip` + 理由，又在 `suite_tail`
+    加了「判不了 N 条（skipped ≠ passed）」那一栏——本机夹具喂的是**我手写的** SKIPPED 行，
+    两条都绿。第十次真跑的读数却证明那一栏**一次也不会出现**：pytest 的 `-q` 默认
+    不把 SKIPPED 写进 stdout，`11 skipped` 只是一个计数器。
+    ⇒ 这是本口那条律的又一次兑现：**判据不许红在一段根本没有读数的文本上**；
+      而夹具也不许绿在一段**永远不会有**的文本上——手写的样本只验了"怎么念"，没验"有没有"。
+    所以这一格不扫字符串：它拿门禁表里那**一串参数**去跑一个真会 skip 的探针文件，
+    再把真输出喂给 `suite_tail`。删掉 `-rs` ⇒ 这一格当场红（而不是下一轮 Actions 红）。
+    """
+    rows = [r for r in _gate_checks_table() if "pytest" in " ".join(r[1])]
+    assert rows, f"门禁检查表里没有后端套件那一行：{[r[0] for r in _gate_checks_table()]}"
+    cmd = rows[0][1]
+    flags = cmd[cmd.index("pytest") + 1:]
+    assert flags, "门禁那行 pytest 没有任何参数（读数无从产生）"
+
+    probe = _write_lf(
+        tmp_path / "test_probe_reading.py",
+        "import pytest\n\n\n"
+        "def test_probe_skipped():\n"
+        '    pytest.skip("夹具：这台机器上没有那个前提")\n\n\n'
+        "def test_probe_passed():\n    assert True\n",
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
+    proc = subprocess.run([sys.executable, "-m", "pytest", *flags, str(probe)],
+                          cwd=str(tmp_path), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env)
+    assert proc.returncode == 0, f"探针本身没跑起来（rc={proc.returncode}）：{proc.stdout} {proc.stderr}"
+    # 自证一：探针**真的**跳过了（否则"没有 SKIPPED 行"是假绿——什么都没发生的那种安静）
+    assert "1 skipped" in proc.stdout, f"夹具失效：探针没跳过，读数无从谈起：{proc.stdout!r}"
+    # 自证二：跳过这件事在 stdout 里**有一行**，而且带着理由
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip().startswith("SKIPPED")]
+    assert lines, (
+        f"门禁的 pytest 参数 {flags} 跑出来的 stdout 里**没有一行 SKIPPED** ⇒ "
+        "『判不了 N 条』那一栏在这台机器上永远不会出现，跳过的理由一条也读不到"
+        f"（skipped ≠ passed）：{proc.stdout[-400:]!r}")
+    assert "这台机器上没有那个前提" in lines[0], f"SKIPPED 行里没带理由：{lines[0]!r}"
+
+    # 合起来判一次：真读数 + 一条真红 ⇒ suite_tail 必须把两栏都念出来。
+    # 位置那一维按**真形状**断（`文件:行号`）：pytest 在 SKIPPED 行里不给 `::测试名`，
+    # 上一轮手写夹具给的就是一个不存在的名字——这一格就是为了让那种编出来的形状无处藏。
+    mixed = "FAILED tests/test_a.py::test_one - AssertionError: 真病灶\n" + proc.stdout
+    tail = gate.suite_tail(mixed, "", 1)
+    assert "判不了 1 条" in tail, f"SKIPPED 行有了但那一栏没被念出来：{tail}"
+    assert "test_probe_reading.py:" in tail and "这台机器上没有那个前提" in tail, (
+        f"读数里的位置/理由与真输出对不上形状：{tail}")
 
 
 def test_the_workflow_has_no_cache_config_that_does_nothing(tmp_path: Path) -> None:
@@ -1792,27 +1872,30 @@ def _run_reconcile(tmp_path: Path, targets: List[str], produced: List[str]
         (out_dir / name).write_text("x", encoding="utf-8")
 
     harness = tree / "harness.sh"
-    harness.write_text(
-        "set -uo pipefail\n"
-        # PROJECT_ROOT 在真脚本里是**仓根**（`electron_output_dir` 自己再拼 frontend-electron），
-        # 这里必须照同一个口径，否则测的是另一条路径。
-        f'PROJECT_ROOT="{tree}"\n'
-        'HOST_OS=macos\n'
-        'print_error() { echo "❌ $*"; }\n'
-        'print_success() { echo "✅ $*"; }\n'
-        'print_info() { echo "ℹ️ $*"; }\n'
-        "EXPECTED_TARGETS=()\nEXPECTED_SUFFIXES=()\n\n"
-        + _shell_function("target_suffix") + "\n"
-        + _shell_function("electron_output_dir") + "\n"
-        + _shell_function("load_expected_artifacts") + "\n"
-        + _shell_function("reconcile_artifacts") + "\n"
-        + 'out="$(electron_output_dir)"\n: > "$out/ARTIFACTS.txt"\n'
-          'load_expected_artifacts\n'
-          # 传进去的必须是**全路径**——真脚本里那份列表是 find 的结果（find_fresh_installers）
-          'args=()\nfor f in "$@"; do args+=("$out/$f"); done\n'
-          'reconcile_artifacts "${args[@]}"\n',
-        encoding="utf-8",
-    )
+    _write_lf(harness,
+              "set -uo pipefail\n"
+              # PROJECT_ROOT 在真脚本里是**仓根**（`electron_output_dir` 自己再拼 frontend-electron），
+              # 这里必须照同一个口径，否则测的是另一条路径。
+              # ⚠️ 而且要写成 `/` 那个形状再交给 bash：这台机器的临时目录在 Windows 上是
+              # `C:\Users\RUNNER~1\AppData\Local\Temp\…`，Git Bash 在双引号里把它当**一段相对路径**
+              # 看待，于是 `mkdir -p "$PROJECT_ROOT…"` 造出一棵树里谁也不认识的目录名，
+              # 后面那句 `: > "$out/ARTIFACTS.txt"` 就红在一句与判据无关的地方
+              # （与 `as_posix()` 那一族同一条律：交给另一个解释器的路径必须用**它的**形状）。
+              f'PROJECT_ROOT="{PurePosixPath(str(tree).replace(chr(92), "/"))}"\n'  # noqa: UP034
+              'HOST_OS=macos\n'
+              'print_error() { echo "❌ $*"; }\n'
+              'print_success() { echo "✅ $*"; }\n'
+              'print_info() { echo "ℹ️ $*"; }\n'
+              "EXPECTED_TARGETS=()\nEXPECTED_SUFFIXES=()\n\n"
+              + _shell_function("target_suffix") + "\n"
+              + _shell_function("electron_output_dir") + "\n"
+              + _shell_function("load_expected_artifacts") + "\n"
+              + _shell_function("reconcile_artifacts") + "\n"
+              + 'out="$(electron_output_dir)"\n: > "$out/ARTIFACTS.txt"\n'
+                'load_expected_artifacts\n'
+              # 传进去的必须是**全路径**——真脚本里那份列表是 find 的结果（find_fresh_installers）
+              'args=()\nfor f in "$@"; do args+=("$out/$f"); done\n'
+              'reconcile_artifacts "${args[@]}"\n')
     return subprocess.run(["bash", str(harness)] + list(produced),
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
 
@@ -1977,6 +2060,82 @@ def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
                               encoding="utf-8", errors="replace")
         assert proc.returncode == 0, (
             f"{script.name} 语法不过：{proc.stderr.strip()}{_machine_note(script)}")
+
+
+def test_the_repo_not_that_machines_git_config_decides_line_endings(tmp_path: Path) -> None:
+    """checkout 出来带不带 `\\r`，必须由**仓**说，不能让那台机器的 `core.autocrlf` 说。
+
+    产地是第十次真跑：`test_every_ci_script_in_scripts_dir_parses_as_bash` 红在我**上一轮刚加的
+    那句 CR 预检**上，而那句红话写的是"这一条不是脚本坏了，先修 checkout（`.gitattributes`）"——
+    红话告诉人该怎么修、仓里却没有那个东西，这本身就归本仓"存在即信任"那一族（说了就得有）。
+
+    ⚠️ Windows runner 上那个值我**看不到**，但它的**后果**本机能量：
+    `git -c core.autocrlf=true clone` 在 mac 上同样把 LF 换成 CRLF（2026-11-17 实测），
+    所以这不是猜——是把那台机器的形状搬进本机判一次（本口那条律的第四次换主体）。
+    实测到的形状还有一格值得钉在这里：**`bash -n` 对带 CR 的脚本退出码 0**，
+    真跑才炸 `set: pipefail\\r: invalid option name`。也就是说上一条那格 `parses_as_bash`
+    不会因为 CRLF 红，会红的是"跑它的那一步"——而那次红的现场指纹是"语法全绿、红在别处"。
+    """
+    attrs = ROOT / ".gitattributes"
+    assert attrs.exists(), (
+        "仓里没有 `.gitattributes` ⇒ 行尾交给那台机器的 git 配置决定：Windows runner 上"
+        "自带 `core.autocrlf=true`，脚本会落地成带 CR 的，而 mac 上永远照不出来")
+    text = attrs.read_text(encoding="utf-8")
+    for pattern in ("*.sh", "*.yml"):
+        assert re.search(rf"^{re.escape(pattern)}\b.*eol=lf", text, re.MULTILINE), (
+            f"`.gitattributes` 没管住 {pattern} 的行尾（会被 bash / 本口的 yml 解析器消费）")
+
+    def scratch(with_attrs: bool, tag: str) -> Path:
+        origin = tmp_path / f"origin{tag}"
+        origin.mkdir(parents=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t",
+               "-c", "core.autocrlf=true", "-c", "init.defaultBranch=main"]
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+
+        def run(args: List[str], cwd: Path) -> subprocess.CompletedProcess:
+            # 不写 `text=`：这里只看退出码，字节不进断言（进了就要按那台机器的编码解）
+            return subprocess.run(git + args, cwd=str(cwd), capture_output=True, env=env)
+
+        assert run(["init", "-q"], origin).returncode == 0
+        _write_lf(origin / "a.sh", 'set -euo pipefail\nname="AINovel"\necho "[${name}（tail）]"\n')
+        _write_lf(origin / "b.yml", 'name: x\njobs:\n  w:\n    steps:\n      - run: |\n'
+                  '          echo "产物目录: $out（本次）"\n')
+        if with_attrs:
+            (origin / ".gitattributes").write_text(text, encoding="utf-8", newline="\n")
+        assert run(["add", "-A"], origin).returncode == 0
+        assert run(["commit", "-q", "-m", "base"], origin).returncode == 0
+        clone = tmp_path / f"clone{tag}"
+        cp = subprocess.run(git + ["clone", "-q", str(origin), str(clone)],
+                            cwd=str(tmp_path), capture_output=True, env=env)
+        assert cp.returncode == 0, f"克隆没跑起来：{cp.stderr!r}"
+        return clone
+
+    # 自证：这个实验**不是空转**——不带属性文件时，那台机器的配置真的会把行尾换掉。
+    # 换不掉就说明这台 git 根本没启用转换 ⇒ 这一半在这台机器上**判不了**，明说，不算通过。
+    blind = scratch(False, "-noattrs")
+    raw = (blind / "a.sh").read_bytes()
+    if b"\r" not in raw:
+        head = repr(raw[:24])
+        pytest.skip(
+            "这台机器的 git 在 `core.autocrlf=true` 下克隆出来仍不带 CR ⇒ "
+            "『属性文件压过机器配置』这一半在这里判不了，不是通过（那台 runner 上是否转换"
+            f"只能等下一次真跑读数：{head}）")
+    assert b"\r" in (blind / "b.yml").read_bytes(), "夹具前提：yml 也得是被换的那一类"
+
+    fixed = scratch(True, "-attrs")
+    for name in ("a.sh", "b.yml"):
+        got = (fixed / name).read_bytes()
+        assert b"\r" not in got, (
+            f"带了 `.gitattributes` 还是落地成带 CR 的 {name}：{got[:32]!r}"
+            "——那说明 eol=lf 没压过机器配置，这条修等于没修")
+
+    # 真实仓里的两个真消费者：属性必须已经生效（不是只在一个临时克隆里生效）
+    for target in ("scripts/ci-preflight.sh", ".github/workflows/release.yml"):
+        out = subprocess.run(["git", "check-attr", "text", "eol", "--", target],
+                             cwd=str(ROOT), capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
+        assert "eol: lf" in out.stdout, (
+            f"仓里的 {target} 仍由机器配置决定行尾：{out.stdout.strip()!r}")
 
 
 def test_the_release_flag_tags_from_the_version_origin_and_refuses_a_dirty_tree() -> None:

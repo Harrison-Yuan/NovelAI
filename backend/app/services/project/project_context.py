@@ -30,8 +30,12 @@ class ProjectContext:
         if not hasattr(self, '_initialized'):
             self._current_project_path: Optional[Path] = None
             self._project_config: Optional[Dict] = None
-            # project.json 的 mtime_ns，用于判断内存缓存是否已经落后于磁盘
-            self._config_stamp: Optional[int] = None
+            # 上一次解析进内存的那份 project.json 的**原始字节**，用于判断内存缓存是否落后于磁盘。
+            # ⚠️ 第十次真跑（Windows runner）之前这里存的是 `st_mtime_ns`，而那个口径在那台机器上
+            # 判不出改动：系统钟的 tick ≈15.6 ms，改名与紧随其后的读落在同一个 tick 里，
+            # `st_mtime_ns` 一模一样 ⇒ 那次改名**永久隐形**（不是"晚一点才看得见"）。
+            # 详见 `_config_raw` 与 `docs/launch-checklist.md` 第十次那一节。
+            self._config_stamp: Optional[bytes] = None
             self._state_file = Path(USER_DATA_DIR) / "project_state.json"
             self._initialized = True
             
@@ -498,9 +502,11 @@ class ProjectContext:
         config_path = StorageConfig.get_project_config_path(project_path)
         
         try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-            
+            raw = self._config_raw(config_path)
+            if raw is None:
+                raise FileNotFoundError(config_path)
+            config = json.loads(raw.decode("utf-8"))
+
             # 向后兼容：如果配置中没有 volumes 字段，自动添加
             if "volumes" not in config:
                 config["volumes"] = []
@@ -511,17 +517,32 @@ class ProjectContext:
                         json.dump(config, f, ensure_ascii=False, indent=4)
                 except Exception as e:
                     logger.warning(f"⚠️ 保存更新后的配置失败: {e}")
-            
-            self._config_stamp = self._config_mtime(config_path)
+
+            # ⚠️ 戳要在**这次写之后**重新取：上面那句兼容写改了盘上的字节，
+            # 沿用 `raw` 会让下一次 `_refresh_if_stale` 把"我们自己刚写的那一份"读成外部改动，
+            # 于是每轮都白白重解析一次。
+            self._config_stamp = self._config_raw(config_path)
             return config
         except Exception as e:
             logger.error(f"❌ 加载配置失败: {e}")
             return None
 
     @staticmethod
-    def _config_mtime(config_path: Path) -> Optional[int]:
+    def _config_raw(config_path: Path) -> Optional[bytes]:
+        """这份配置**现在的字节**。读字节，不解析。
+
+        为什么不用 `stat` 的时间戳判"变没变"：文件时间戳的**分辨率是这台机器的钟**，
+        不是 0。Windows runner 上系统 tick ≈15.6 ms，一次改名（写 JSON）与紧接着的
+        一次读落在同一个 tick 里 ⇒ `st_mtime_ns` 完全相等 ⇒ 内存里那份旧配置
+        永远不会被换掉，而磁盘上已经是新的了 —— 表现就是"改了作品名，agent 还当没改"，
+        而且**不会自己好**（下一次读还是同一个 tick 里的旧戳）。
+        第十次真跑（Windows runner）那两条 `test_work_identity.py` 红的就是这个。
+        换成比字节之后，这个判据与钟的粒度无关：两台机器同真。
+        代价说清楚：每次 `get_config()` 多一次小文件读（`project.json` 是百字节级），
+        换来的是**不重跑 `json.loads`** ——内容没变就直接复用解析好的那份 dict。
+        """
         try:
-            return config_path.stat().st_mtime_ns
+            return config_path.read_bytes()
         except OSError:
             return None
 
@@ -541,10 +562,15 @@ class ProjectContext:
         return config
 
     def _refresh_if_stale(self) -> None:
-        """project.json 变了就重读——覆盖"外部直接改文件"这条我们管不着的路径。"""
+        """project.json 的**字节**变了就重读——覆盖"外部直接改文件"这条我们管不着的路径。
+
+        判的是内容而不是时间戳，理由见 `_config_raw`：时间戳的分辨率是那台机器的钟，
+        在 Windows runner 上它判不出"写完立刻读"这一种最常见的次序，而这条路的存在理由
+        恰恰是"改了必须看得见"。
+        """
         if not self._current_project_path or self._project_config is None:
             return
-        current = self._config_mtime(
+        current = self._config_raw(
             StorageConfig.get_project_config_path(self._current_project_path)
         )
         if current is not None and current != self._config_stamp:
