@@ -13,6 +13,14 @@ key，让用户粘两次就有两个产地，而第二次失败会被读成"我�
 
 为什么是 `0600`：这把 key 是作者个人的东西，同一台机器上别的进程/账户不该读得到。
 创建时就把权限收到 0600（`os.open` 的 mode 会被 umask 削，所以显式 `chmod` 一次）。
+⚠️ 但那三刀**只在 POSIX 那一头落地**。第八次真跑（Windows runner）念回的
+`权限是 0o666，应该是 0o600` 是这一模块的真缺陷：NTFS 没有 POSIX mode 那套语义，
+Python 在 Windows 上的 `chmod` 只切「只读」一位，读回来恒是 `0o666` ——
+于是那里实际的保护只剩"`USER_DATA_DIR` 住在当前用户的配置目录里"这一层（同机其它账户读不到，
+但**同一个用户登录后跑的任意进程都读得到**）。出路在 Windows 那一套（`icacls` 显式 ACL、
+DPAPI、凭据管理器），本模块**还没有做**；先做的是"不许把没做说成做过"：
+读数由 `owner_only_verdict()` 给，写盘时把那句话进日志。判据不许改成"通过"，
+因为那会把一次漏报洗成"已验证"（清单第八次真跑那一节）。
 
 读取时机是**调用时**，不是 import 时：作者粘完 key 不该需要重启进程。
 代价是一次 `stat`——用 (路径, mtime, 大小) 做单槽缓存，文件没动就复用解析结果。
@@ -20,6 +28,7 @@ key，让用户粘两次就有两个产地，而第二次失败会被读成"我�
 
 import json
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -171,6 +180,47 @@ def api_keys() -> Dict[str, str]:
 # ═══════════════════════════════════════════════════════════
 
 
+def owner_only_verdict(path: Path) -> str:
+    """这把 key 在**这台机器**上是不是真的只有作者读得到。`""` = 是；否则是那句原因。
+
+    为什么是一个返回值而不是一句 `assert`：`0o600` 这个数在 Windows（NTFS + Python）上
+    **没有对应的语义**——那里的 `os.chmod` 只切「只读」一位，`stat()` 读回来恒是 `0o666`。
+    第八次真跑（Windows runner）念回的 `权限是 0o666，应该是 0o600` 就是这一格：
+    报出来的那个数不是"有人把权限改宽了"，而是"这台机器根本不报这个"。
+    两种读数必须分得开，否则下一次真有人 `chmod 0644` 时它和这台机器的空操作长得一模一样：
+
+    · POSIX 那一头、真是 `0600` ⇒ `""`；
+    · POSIX 那一头但被改宽了 ⇒ 点名多开了哪几位（**这是病灶**）；
+    · 这台机器不认 POSIX mode ⇒ 明说"这一格在这台机器上没有对应语义、这把 key 由该用户登录后
+      的任意进程可读"，出路是那台机器的那一套（`icacls` / DPAPI / 凭据管理器）。
+      这句话不许被读成通过，也不许洗成"数字不对"。
+    """
+    if os.name == "nt":
+        return (
+            "这台机器（Windows）的文件系统不认 POSIX 权限位：`os.chmod(0o600)` 在这里只切"
+            "「只读」一位，`stat()` 读回来恒是 0o666 ⇒ 那三刀砍在空处。"
+            f"这份 key 实际的保护只有「{path.parent} 住在当前用户的配置目录里」这一层："
+            "同机其它账户读不到，但同一个用户登录后跑的任意进程都读得到。"
+            "要收到只有本人，出路是 Windows 那一套（`icacls` 显式 ACL / DPAPI / 凭据管理器），"
+            "本模块还没做——这不等于「已验证是 0600」"
+        )
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode == 0o600:
+        return ""
+    extra = mode & ~0o600
+    widened = []
+    if extra & (stat.S_IRGRP | stat.S_IWGRP):
+        widened.append("同组可读写")
+    if extra & (stat.S_IROTH | stat.S_IWOTH):
+        widened.append("其它任何人可读写")
+    if extra & stat.S_IXUSR:
+        widened.append("owner 可执行位")
+    if not widened:
+        widened.append(f"多开了 {oct(extra)}")
+    return (f"权限是 {oct(mode)}，比 0o600 多开了：{'、'.join(widened)} ⇒ "
+            "这把作者的个人 key 在本机不止作者一人读得到")
+
+
 def _write_keys(keys: Dict[str, str]) -> None:
     """整份重写（只写 key 与该管的字段）。
 
@@ -200,6 +250,12 @@ def _write_keys(keys: Dict[str, str]) -> None:
     except OSError:
         temp_path.unlink(missing_ok=True)
         raise
+
+    # ⚠️ 上面三刀在 Windows 上是空操作（NTFS 没有 POSIX mode 那套语义，见 `owner_only_verdict`）。
+    # 这里不静默：写完就照这台机器的读数念一句，作者与日志都看得见"这把 key 到底被谁保护着"。
+    verdict = owner_only_verdict(path)
+    if verdict:
+        logger.warning("个人 key 文件的归属没有收到只有本人（%s）：%s", path, verdict)
 
     # 写完立刻把缓存换成这一份：省掉"自己刚写的还要靠 mtime 追上"，
     # 而同一次写入把 mtime 推得跟旧值相同（文件系统时间戳有分辨率）时也不会读到旧的

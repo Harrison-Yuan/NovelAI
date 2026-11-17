@@ -61,7 +61,7 @@ def disk_text(root: Path, chapter_no: int = 1) -> str:
 
 
 def rel(root: Path, chapter_no: int = 1) -> str:
-    return str(ChapterStore(root).index.by_no(chapter_no).path.relative_to(root))
+    return ChapterStore(root).index.by_no(chapter_no).path.relative_to(root).as_posix()
 
 
 def accounts(root: Path, chapter_no: int = 1):

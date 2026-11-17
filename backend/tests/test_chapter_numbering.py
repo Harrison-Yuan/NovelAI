@@ -167,7 +167,7 @@ def fstring_phrases(src: str) -> List[Tuple[str, str]]:
 def all_sources() -> Dict[str, str]:
     files: Dict[str, str] = {}
     for path in sorted(APP_ROOT.rglob("*.py")):
-        files[str(path.relative_to(APP_ROOT))] = path.read_text(encoding="utf-8")
+        files[path.relative_to(APP_ROOT).as_posix()] = path.read_text(encoding="utf-8")
     return files
 
 

@@ -33,3 +33,52 @@ def isolated_model_config(tmp_path, monkeypatch):
     from app.core import model_config
 
     monkeypatch.setattr(model_config, "USER_DATA_DIR", str(tmp_path))
+
+
+#: Windows 系统定时器 tick ≈15.625 ms —— 那台机器上 `datetime.now()` 的真实刷新粒度。
+_WINDOWS_TICK_US = 15_625
+
+
+@pytest.fixture
+def windows_tick_clock(monkeypatch):
+    """把**另一台机器的钟**搬进本机判一次：`datetime.now()` 换成 Windows runner 那个粗钟。
+
+    为什么需要一个夹具：本机的钟是 ns 级，"µs 时间戳当身份"这类承诺在这里**永远不会红**
+    （`%f` 那六位是格式，不是分辨率）。第七次真跑（Windows runner）一次念回两条这样的红：
+
+        assert 200 == 2000                              # `new_session_id` 发 2000 个号只有 200 个不同
+        AssertionError: ['characters_20261116_092028_…  # 基线撞名长出第二种名字，名额数出 1 份而不是 10 份
+
+    这个夹具把读数**量化到 tick**：同一 tick 内的连续读数返回同一个值，正是那两条红的产地。
+    用法是双向的 —— 调用方先拿它证明"这把钟真的粗"（假钟若没变粗，判据就是在量一个空集），
+    再用它证明接上唯一产地之后不撞。返回的是那个假钟类本身。
+
+    ⚠️ 换的是各模块里 `datetime` **这个名字**，不是在 `clock` 里留一个 `_wall_now()` 读数口。
+    我第一版写的就是那个缝，然后拿它做了变异实测：把 `storage.py` 换回第七次真跑之前那行
+    裸 `datetime.now().strftime(...)`，判据**照样绿** —— 因为缝只糊得住修好之后那条路，
+    回退的代码根本不经过它。封条能被"改回原来的写法"打红，才叫在守那件事。
+    所以这里逐个换掉读墙上钟的那三个模块的名字；`raising=True`（默认）是有意的：
+    哪天它们不 import `datetime` 了，这里要当场报错，不许静默不换、退化成恒过。
+    """
+    from datetime import datetime
+
+    from app.core import clock
+    from app.langgraph_agent import event_log
+    from app.services.world_bible import storage as world_bible_storage
+
+    real_now = datetime.now
+
+    class CoarseDatetime(datetime):
+        """同一 tick 内每次 `now()` 都给出同一个读数的钟。"""
+
+        @classmethod
+        def now(cls, tz=None):
+            dt = real_now()
+            return cls(dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second,
+                       dt.microsecond // _WINDOWS_TICK_US * _WINDOWS_TICK_US)
+
+    for module in (clock, event_log, world_bible_storage):
+        monkeypatch.setattr(module, "datetime", CoarseDatetime)
+    # 发号状态归零：不许依赖"上一个测试恰好没在同一 tick 里发过号"
+    monkeypatch.setattr(clock, "_LAST_STAMP", None)
+    return CoarseDatetime

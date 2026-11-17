@@ -30,10 +30,53 @@
 而不是在这里继续猜。这一条在 `stamp()` 的文案里也是如实说出来的（写「本机」而不是「你的本地」）。
 """
 
-from datetime import datetime
+import threading
+from datetime import datetime, timedelta
 from typing import Optional
 
 WEEKDAYS_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+#: `unique_stamp` 的进程内状态（见它的 docstring：这台机器的钟可能只有 ~15.6 ms 的粒度）。
+#: 一个进程一份、带锁——桌面端会有多个进程各自发号，那是**另一件事**：
+#: 跨进程的唯一性由 `session_{owner}_…` 里的 owner 与调用方自己的目录冲突处理，这里不假装解决它。
+_STAMP_LOCK = threading.Lock()
+_ONE_MICROSECOND = timedelta(microseconds=1)
+_LAST_STAMP: Optional[datetime] = None
+
+
+def unique_stamp(pattern: str) -> str:
+    """把墙上时钟折成一个**进程内不会撞车的**时间戳串（仍然按字典序=时间序排）。
+
+    产地是第七次真跑（Windows runner）的两条红，它们量的是同一件事：
+
+        assert 200 == 2000                              # new_session_id 发 2000 个号只有 200 个不同
+        AssertionError: ['characters_20261116_092028_…  # 基线名撞车后长出第二种形状，名额计数对不上
+
+    `%f` 那 6 位**不是分辨率，是格式**。Windows 上 `datetime.now()` 读的是系统时钟快照，
+    实际刷新粒度是系统定时器 tick（默认 ≈15.6 ms），所以紧密循环里连续十次拿到同一个串是常态；
+    mac 上那个钟是 ns 级 ⇒ 同一段代码在本机**永远不会**撞车，这条承诺在本机也无法被证伪。
+    ⚠️ 所以这不是测试的债：
+    · 会话号撞车 = 两个窗口把两条对话写进同一个 `{session_id}.jsonl`（`event_log` 的存储形状），
+      两条过程交错成一谈，而作者看不见任何异常；
+    · 基线名撞车 = 落盘长出 `_001/_002` 这种带序号的第二种名字，而下游
+      （`_cleanup_old_versions`、`baseline_diff`）排的是**文件名的字典序** ⇒
+      "保留最近 10 份"与"读最近那一版的 diff"在同一 tick 里都可能取错，
+      而第七次真跑里先红的是名额计数：数出 1 份而不是 10 份。
+
+    做法是进程内单调：墙上钟往前走就用墙上钟，`<=` 上一个就 **+1µs** 顶上。
+    两个调用点的格式都是定宽（`%Y%m%d%H%M%S%f` / `%Y%m%d_%H%M%S_%f`），
+    所以"字典序=时间序"这个下游依赖原样保留（换成 uuid 会把它弄坏，见 `decisions.py` 的
+    `sorted(glob("*.jsonl"))`）。代价也说清楚：同一 tick 内连发上万次时，串里的 µs 会
+    **略微超前**这台机器的墙上钟（顺序仍然真，绝对值仍然可读）——
+    用一点点的钟面偏差换"两个窗口不再共用一份过程记录"，这笔在本仓是划得来的。
+    """
+    global _LAST_STAMP
+    with _STAMP_LOCK:
+        wall = datetime.now()
+        base = wall if (_LAST_STAMP is None or wall > _LAST_STAMP) \
+            else _LAST_STAMP + _ONE_MICROSECOND
+        _LAST_STAMP = base
+        return base.strftime(pattern)
 
 
 def now() -> datetime:

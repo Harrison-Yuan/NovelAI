@@ -1,0 +1,325 @@
+name: 桌面端交付（Windows + macOS，一次跑出可下载的 Release）
+
+# 为什么是这个形状（v6.3，作者定形：Windows + macOS / mac 要 zip+dmg / 上 electron-updater / 签名走 secrets）
+#
+# ① **一台机器产一族的包**。这台开发机是 mac，而后端不能交叉编译
+#   （`backend/dist/novelai-backend` 由 PyInstaller 现场产出，`electron/backend-manager.js`
+#   在 win32 下找的是 `resources/backend/novelai-backend.exe`）。
+#   ⇒ 在 mac 上点出来的 `.exe` 是"装得上、后端永远起不动"的假成功，而 electron-builder 退出码 0。
+#   形状照 HGhub：每平台一个真 runner，零 wine、零 `--win`。
+#
+# ② **打包只有一条命令**：`bash scripts/build-electron.sh`，与本机同一条。
+#   不在 yml 里另拼一套 = 两个家（CI 绿而本机打不出，或反过来，而下一个人只相信自己跑过的那条）。
+#   那条脚本的第一件事就是发布门禁 ⇒ CI 也必经门禁。
+#
+# ③ **Release 由 electron-builder 的 `publish` 发，但"发不发"由这条 workflow 明说**。
+#   发到**哪里**只有一个产地：`frontend-electron/package.json` 的 `build.publish`
+#   （provider github + owner + repo）；这一发**要不要**发是另一个产地：`ELECTRON_BUILDER_PUBLISH`
+#   这个环境变量（tag ⇒ always，否则 ⇒ never；`scripts/build-electron.sh` 里的默认是 never）。
+#   为什么"要不要发"必须显式：实测（2026-11-16）electron-builder 的默认 `onTagOrDraft` 在
+#   **CI 已检测到**时就会走发布这条路（Actions 上 `CI` 恒为 true），本机那次实跑因此死在
+#   `GH_TOKEN is not set`——包全打出来了，一个都拿不到。同一处默认在 CI 上的形状是：
+#   `workflow_dispatch` 那一次"我就看看红不红"会**真的尝试对外发布**。默认值不是"谨慎"，是**没人核对过**。
+#   为什么不用 `gh release create` 手拼产物：那样 `latest.yml` / `latest-mac.yml` /
+#   `*.blockmap` 这些**自动更新要读的东西**就得在这里再拼一遍文件名与 sha512 ——
+#   第二套真相，而且是一套今天没人读的真相。electron-builder 生成它们时，
+#   名字与哈希出自同一次产出。
+#   这里只补 publish 不会写的东西：**正文**（那句"签没签"的读数 + 校验和 + 源仓出处）。
+#
+# ④ **发布面是另一个仓**：`build.publish` 指过去的那一个——一个**只放产物、无源码无历史**的
+#   公开仓（仓名的产地只有 package.json 的 `build.publish` 与 docs 的发布面登记表两处，
+#   这个文件里**不写死**，因为它改了这里不会跟着改）。
+#   源码仓（这面私有镜像）继续私有 ⇒ 用户能直接下载与自动更新，而 `docs/` 里那些
+#   内部主机名、服务商、决策与债目，以及 gitee 历史里那份凭据，一个字节都不外露。
+#   ⚠️ 跨仓发布要的是**那个仓的写权限**，而 workflow 自带的 `GITHUB_TOKEN` 只管当前仓
+#   ⇒ 必须在**本仓**配一个 `RELEASE_PAT` secret（对发布面仓有 Contents: Write）。
+#   下面 `交付前提预检` 那一格负责把这件事在打 tag 的第一步就说清，而不是让它长成
+#   "electron-builder 报了个像代码坏了的 404"。
+#   预检还**匿名**读一次发布面（不带任何 token）确认它真的 public：
+#   私有仓的 Release 资产匿名下载是 404，那是"用户直接下载"这句假话唯一的产地。
+#
+# ⑤ **签名全部 secrets 驱动，缺证书就降级但不沉默**：
+#   `scripts/build-electron.sh` 会签包里那个后端二进制，并把"签了/没签"写进
+#   `dist-electron/SIGNING.json`；本文件的正文由**那份读数**决定措辞。
+#   配了证书却签不上 ⇒ 脚本自己红（"配了证书却静默不签"比没证书贵得多）。
+#
+# ⑥ **这一步下面那些 `@vN` 不是风格问题**：action 的 major 决定它跑在哪个 Node 上，
+#   而 Node 20 那一代正在被 GitHub 从 runner 里删掉（changelog 2025-09-19，2026-02-25 更新过
+#   迁移日期：2026 年秋移除；今天的形状是「forced to run on Node.js 24」的 warning）。
+#   第一次真跑（Windows runner，2026-11-16）念回来的第二句就是它点名了
+#   `actions/checkout@v4, actions/setup-python@v5, pnpm/action-setup@v4`。
+#   ⚠️ 那份名单**只列到那次真跑到的步骤为止**（那次死在 pnpm 那一步），所以 setup-node /
+#   upload-artifact / download-artifact 的 v4 当时没被念出来——它们同样是 node20，
+#   由逐个 major tag 拉 `action.yml` 读 `runs.using` 实测补齐（读数记在门禁那条台账的注释里）。
+#   为什么现在就升而不等它红：红的落点会是**某一发跑到一半的发布**，而那种红与代码无关，
+#   看起来却像交付通路坏了。
+#   ⚠️ 反过来，升 major 动的是 CI 面：这里只升到"实测第一个跑在 Node 24 上"之后的最新号，
+#   且每处都核过它仍认识我们用的那些 `with:` 键（`inputs` 清单各拉过一次；setup-node v7 少了
+#   `always-auth`、多了 `package-manager-cache`，本文件两个都没用到）。
+#   `astral-sh/setup-uv` 停在 v7 是有意的，见那一格自己的注释。
+#
+# 封条：`backend/tests/test_windows_delivery.py`（W 组 + R 组）；
+# action 的 major 由门禁 `workflow_action_runtime_gaps` 核（台账里记的是**实测下限**，
+# 不是"必须是这个号"——判 `>=` 才不会在人家发新 major 的那天红在一条好配置上）。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  # ⚠️ **不**取消在跑的：这一条通路会往对外的 Release 上写资产与 `latest*.yml`。
+  # `cancel-in-progress: true` 的取消点落在哪一步是随机的，落在 publish 中间就留下一个
+  # "半成品的那一发"（包在、元数据不全），而它对外看起来是一次成功的发布。
+  # 省几分钟不值得换这个形状；同一个 ref 的两次触发排队就是了（本仓那条"半新半旧比没更新上贵"）。
+  cancel-in-progress: false
+
+env:
+  CI: "true"
+
+jobs:
+  # ══════════════════════ Windows ══════════════════════
+  # ⚠️ 两个平台的 build job **串行**（macos `needs: windows`），这是有意的：
+  # 两边的 `publish` 发的是**同一个 tag、同一个 Release**。electron-builder 在两个 runner 上
+  # 同时"发现 Release 不存在 ⇒ 建一个"会撞在一起，而这件事我在本机**验证不了**
+  # （这台是 mac，产不出 Windows 的包，也没法在这儿起两台 runner 复现）。
+  # ⇒ 本仓的规矩是不拿不可知的并发行为赌交付：串行多花几分钟，换来"抢同一个 Release"
+  #   这个形状根本不存在。想改回并行，先在真 runner 上证伪这段话（别在这里注释掉 needs）。
+  windows:
+    name: Windows（Setup + 便携包）
+    runs-on: windows-latest
+    outputs:
+      signing: ${{ steps.verdict.outputs.signing }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 交付前提预检（版本号与发布面）
+        id: preflight
+        shell: bash
+        run: bash scripts/ci-preflight.sh
+
+      # ⚠️ uv 的缓存只有**一个产地**：`astral-sh/setup-uv` 的 `enable-cache`（它认 backend/uv.lock）。
+      # 原先这里还在 `setup-python` 上写了 `cache: uv` + `cache-dependency-path`，
+      # 而 Actions 日志念出来的是 `Caching for 'uv' is not supported` ——
+      # 那个 action 不认 uv 这种包管理器。它**只是一句 warning**（这一步照样绿，包照样装），
+      # 所以症状是"配置看起来在管缓存，实际一个字节都没缓存过"：
+      # 下一个人会信那两行写着的东西，而唯一能证伪它的地方是缓存命中与否的耗时。
+      # 这里**不**跟着升到 v10：实测 v5/v6 = `runs.using: node20`、v7 = `node24` ⇒ v7 已经出了
+      # 这次 warning 的射程；而 v10 那一边连缓存语义都改了（`enable-cache` 的默认变成 `auto`，
+      # 而 `auto` 明确**不缓存 tag push**——正是发布那一发），且它**没有 `v10` 这个浮动 major tag**
+      # （实测 refs/tags 只到 v7.6，10.x 只有完整号）⇒ 升它等于把后端安装面挪到一个
+      # 本机验证不了的写法上。不在这次的读数里，就不在这里动。
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"        # backend/pyproject.toml: requires-python = ">=3.12"
+
+      - uses: pnpm/action-setup@v6
+        with:
+          # ⚠️ 必须**显式指过去**：这个 action 默认读的是 `<仓根>/package.json` 的 `packageManager`，
+          # 而本仓根**没有 package.json**（backend 与两个前端各自独立、也没有 pnpm workspace），
+          # 于是它什么都不读。第一次真跑（Windows runner，2026-11-16）念回来的就是这句：
+          # `No pnpm version is specified`。
+          # 上一行注释原先写的是"版本取自 frontend-electron/package.json 的 packageManager 字段"——
+          # 那**不是它自己的行为**，是我以为的行为；产地仍然只有一个（那个字段），这里只是把地址给它。
+          package_json_file: frontend-electron/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            frontend-electron/pnpm-lock.yaml
+            frontend-web/pnpm-lock.yaml
+
+      - name: 装后端依赖（按锁，不现场解析）
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: 装前端依赖（按锁）
+        working-directory: frontend-electron
+        run: pnpm install --frozen-lockfile
+
+      # ⚠️ 官网这一份**也必须装**：`build-electron.sh` 的第一件事是发布门禁，而门禁的检查表里有
+      # **两条**前端构建（桌面端与官网各一条 `pnpm run build`）。少装一个目录 = 门禁在那一步红
+      # = 一个安装包都不产出，而红的原因是 CI 少一行安装，不是代码坏了。
+      # 判据不写死目录名：它从门禁检查表倒推（test_ci_installs_every_frontend_that_the_gate_will_build）。
+      - name: 装官网依赖（按锁）
+        working-directory: frontend-web
+        run: pnpm install --frozen-lockfile
+
+      # 本文件最重要的一行：**跑本机同一条脚本**（含门禁、含包内二进制的签名与对账）。
+      # ⚠️ `ELECTRON_BUILDER_PUBLISH` 必须显式给：实测（2026-11-16 本机）只要配了
+      # `build.publish`，electron-builder 就会去尝试发布，本地那条命令死在
+      # "GH_TOKEN is not set" —— 打包全成功、拿不到包。脚本里的默认是 `never`，
+      # 所以"这一发到底发不发"由这里说清楚：**只有 tag 那一发才发**。
+      # 不给这行的后果不是红，是 `workflow_dispatch` 那一次"我就看看红不红"的点击
+      # 也对外发了一条带版本号的 Release。
+      - name: 打包（与本机同一条命令，含发布门禁）
+        shell: bash
+        env:
+          ELECTRON_BUILDER_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: bash scripts/build-electron.sh
+
+      - name: 读交付证据（签没签是产物说的，不是配置说的）
+        id: verdict
+        shell: bash
+        run: bash scripts/ci-signing-verdict.sh
+
+      - name: 收调试产物（安装包 + 交付证据；发布不靠这一步）
+        shell: bash
+        run: bash scripts/ci-collect-artifacts.sh artifacts
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-run
+          path: artifacts/*
+          if-no-files-found: error
+
+  # ══════════════════════ macOS ══════════════════════
+  macos:
+    name: macOS（zip + dmg）
+    needs: windows                     # 见上面 Windows 那段：两个 publish 抢同一个 Release
+    runs-on: macos-latest
+    outputs:
+      signing: ${{ steps.verdict.outputs.signing }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 交付前提预检（版本号与发布面）
+        id: preflight
+        shell: bash
+        run: bash scripts/ci-preflight.sh
+
+      # 与 Windows 那一格同一个口径：uv 的缓存只认 setup-uv 的 enable-cache（见上面那段），
+      # setup-uv 也停在实测已是 node24 的 v7，理由同那一格。
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: pnpm/action-setup@v6        # 同 Windows 那一格：仓根没有 package.json，地址必须给
+        with:
+          package_json_file: frontend-electron/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            frontend-electron/pnpm-lock.yaml
+            frontend-web/pnpm-lock.yaml
+
+      - name: 装后端依赖（按锁，不现场解析）
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: 装前端依赖（按锁）
+        working-directory: frontend-electron
+        run: pnpm install --frozen-lockfile
+
+      - name: 装官网依赖（按锁）
+        working-directory: frontend-web
+        run: pnpm install --frozen-lockfile
+
+      # 公证（notarization）三件套一起给：少了 APPLE_TEAM_ID 那类任何一项，
+      # electron-builder 会**安静地跳过公证**，产出一个 Gatekeeper 判死的包——
+      # 那正是本仓最恨的形状：退出码 0、文件在、对外那句话是假的。
+      # 脚本里的签名读数会把"没签"写进 SIGNING.json，正文由它决定。
+      - name: 打包（与本机同一条命令，含发布门禁）
+        shell: bash
+        env:
+          ELECTRON_BUILDER_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          CSC_NAME: ${{ secrets.MAC_CSC_NAME }}
+          APPLE_ID: ${{ secrets.MAC_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.MAC_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.MAC_APPLE_TEAM_ID }}
+        run: bash scripts/build-electron.sh
+
+      - name: 读交付证据
+        id: verdict
+        shell: bash
+        run: bash scripts/ci-signing-verdict.sh
+
+      - name: 收调试产物（安装包 + 交付证据）
+        shell: bash
+        run: bash scripts/ci-collect-artifacts.sh artifacts
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-run
+          path: artifacts/*
+          if-no-files-found: error
+
+  # ══════════════════════ Release 正文 ══════════════════════
+  # 只有两个平台的包都真发出去了，才谈得上正文——`needs` 就是这个意思。
+  # 这一格**不搬产物、不建 Release**（那是 electron-builder 的活，产地一个），
+  # 只补它不会替我们写的那段话：签没签的读数、校验和、以及"这一发对应源仓哪次 commit"。
+  notes:
+    name: 写 Release 正文
+    needs: [windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # 这里**不**给 `permissions: contents: write`：那个权限管的是当前仓，而正文要写的是
+    # 发布面那个仓（build.publish）——靠的是 `GH_TOKEN: secrets.RELEASE_PAT`，不是这里的授权。
+    # 留着它只会让人以为"给了权限就能跨仓写"，而那恰恰是不成立的一件事（跨仓要 PAT）。
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      # ⚠️ 不用 `merge-multiple: true`：两个平台各交一份**同名**的 SIGNING.json，
+      # 合并下载会把后落的那份覆盖掉 ⇒ 正文里"Windows 签没签"念出来的可能是 mac 的读数。
+      # 分成两个目录放着，`ci-release-notes.sh` 按文件里的 `platform` 字段挑（那才是产地）。
+      # 下面那一格"两个平台的产物都到了吗"就是这个 `pattern` 写法（一物一目录）的守卫：
+      # 升这个 major 时如果目录形状漂了，红的会是那一格，而不是"正文少了一半还绿着"。
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-run'
+          path: dl
+
+      - name: 两个平台的产物都到了吗
+        shell: bash
+        run: |
+          set -euo pipefail
+          got="$(find dl -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+          if [ "$got" -lt 2 ]; then
+            echo "::error::只取回 ${got} 份 *-run（期望 windows-run 与 macos-run 两份）"
+            echo "::error::  两个 job 都是绿的却少一份，最可能是那一格的 upload-artifact 没落到文件"
+            find dl -type f | sed 's/^/     /' || true
+            exit 1
+          fi
+          ls -1 dl
+
+      - name: 组正文（措辞来自产物读数，不来自人的记忆）
+        shell: bash
+        env:
+          WIN_SIGNING: ${{ needs.windows.outputs.signing }}
+          MAC_SIGNING: ${{ needs.macos.outputs.signing }}
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/ci-release-notes.sh
+
+      - name: 把正文贴到那一次 Release 上（跨仓，用发布面的 PAT）
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # 发布面的产地是 package.json 的 build.publish，这里不写第二遍仓名
+          repo="$(node -e 'const p=require("./frontend-electron/package.json").build.publish;process.stdout.write(p.owner+"/"+p.repo)')"
+          # 这一步在**两个 build job 都绿之后**才跑，所以 Release 必然已被 electron-builder 建好。
+          # 如果这里报"release not found"，别改成 `gh release create` 兜底：那等于在第二个地方
+          # 重新决定"这一发对外叫什么"，而 publish 那一步的产物名与哈希才是真发出去的东西。
+          gh release edit "$TAG" --repo "$repo" --notes-file notes.md
+          echo "✅ 正文已更新：$repo 的 $TAG"
+          gh release view "$TAG" --repo "$repo" | head -20

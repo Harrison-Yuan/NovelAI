@@ -23,22 +23,55 @@
    并报出这棵树比那次 HEAD 多了什么（搬运取的是工作区，未 commit 的改动跟着走）。
    推之前还要对**将要推出去的那棵树**核一次门禁——对本仓 index 核等于没核，
    因为"摘出跟踪"恰恰只改了 index。
+
+⑤ R 组（v6.3，桌面交付做成"打个 tag 就自动出可下载的 Release"）—— 这一口新增的三个脚本
+   与那条 `release.yml` 各自钉一件事，且**能用行为判的都做成行为判**（在 tmp 里造一棵假树、
+   真跑那段 bash / 那段 node，读它的退出码与输出）：
+   · 一个 `v*` tag 只能有**一条** workflow 接着（两份构建抢同一个 Release 不红，只是覆盖）；
+   · 发布面不许指回当前这个私有仓（指回去 = 用户点下载是 404，而 CI 全绿）；
+   · 签名只认**产物写的读数**：`SIGNING.json` 不在、字段不是 signed/unsigned、
+     配了证书却读成 unsigned，三种都要红；
+   · Release 正文的措辞由那份读数决定，下载清单由**真存在的文件**决定，两处都不许手抄；
+   · 自动更新装新版之前必须等到后端进程**真退出**（`stop()` 说的是"下过命令"）。
+
+⑥ 时间戳当身份（第七次真跑）—— 那台机器的 `datetime.now()` 只有系统 tick（≈15.6 ms）的粒度，
+   `%f` 是格式不是分辨率。本机是 ns 级钟 ⇒ 这类假设在 mac 上**永远绿**，
+   所以这一族既要把粗钟搬进来判一次（`conftest.windows_tick_clock`），
+   也要一条静态封条拦住第三个自己拼 µs 身份的地方。
 """
 
+import ast
+import json
+import os
 import re
 import subprocess
-from pathlib import Path
-from typing import Dict, List
+import sys
+from pathlib import Path, PureWindowsPath
+from typing import Any, Dict, List
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "release_gate.py"
 BUILD_SCRIPT = ROOT / "scripts" / "build-electron.sh"
-WINDOWS_WORKFLOW = ROOT / ".github" / "workflows" / "build-windows.yml"
+DESKTOP_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 MIRROR_SCRIPT = ROOT / "scripts" / "mirror_to_github.sh"
+PREFLIGHT_SCRIPT = ROOT / "scripts" / "ci-preflight.sh"
+VERDICT_SCRIPT = ROOT / "scripts" / "ci-signing-verdict.sh"
+NOTES_SCRIPT = ROOT / "scripts" / "ci-release-notes.sh"
+COLLECT_SCRIPT = ROOT / "scripts" / "ci-collect-artifacts.sh"
+UPDATER_JS = ROOT / "frontend-electron" / "electron" / "updater.js"
+BACKEND_MANAGER_JS = ROOT / "frontend-electron" / "electron" / "backend-manager.js"
+PACKAGE_JSON = ROOT / "frontend-electron" / "package.json"
 
 # 与上面 import 的是同一份门禁模块（本仓已有先例：test_outline_view.py 就从
 # tests.test_asset_unreadable import 判据本体）——判据只有一个产地，这里不重新 load 一遍。
-from tests.test_release_gate import _gate_checks_table, _isolate_ledger, gate  # noqa: E402
+from tests.test_release_gate import (  # noqa: E402
+    _build_script_code,
+    _gate_checks_table,
+    _isolate_ledger,
+    gate,
+)
 
 
 def _tracked_shell_files(repo: Path = ROOT) -> List[str]:
@@ -58,24 +91,44 @@ def _bash(script: Path) -> subprocess.CompletedProcess:
                           text=True, encoding="utf-8", errors="replace")
 
 
+def _bash_version() -> str:
+    out = subprocess.run(["bash", "--version"], capture_output=True,
+                         text=True, encoding="utf-8", errors="replace")
+    return (out.stdout or out.stderr).splitlines()[0] if out.stdout or out.stderr else "bash ?"
+
+
 def test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name(tmp_path: Path) -> None:
-    """① 的**行为**判据：不是我以为，是这台机器上的 bash 真这么干。
+    """① 的**行为**判据：不是我以为，是这台机器上的 bash 真这么干——而"这台"只是一个读数。
 
     没有这一格，另外两条都只是"读代码读出来的说法"——而这一族 bug 的症状恰恰是
     "脚本照常跑完、只有一格念出空白"，肉眼永远不会把它当成 bug。
-    """
-    script = tmp_path / "p.sh"
-    script.write_text('set -euo pipefail\nname="AINovel"\necho "[$name（tail）]"\n',
-                      encoding="utf-8")
-    with_error = _bash(script)
-    assert with_error.returncode != 0 and "unbound variable" in with_error.stderr, (
-        "这台 bash 不再吞变量名了：本组判据的前提要重测"
-    )
 
+    ⚠️ 第八次真跑（Windows runner）念回来的就是本条：`这台 bash 不再吞变量名了`。
+    那一头的 Git Bash 没有把 `（` 的字节吞进变量名 ⇒ **前提在那台机器上不存在**，
+    而判据把"病灶没复现"报成了病灶——红在自己写的那句道理上（本仓那条律不许破）。
+    ⇒ 于是这一族里与机器无关的两格放在最前面，两边都真跑、真断：
+      · 修好的写法 `${name}（…）` 必须念回 `[AINovel（tail）]`；
+      · 真正挡住交付的是**形状**判据 `shell_variable_swallow_gaps`（纯文本，不依赖任何 bash）。
+    "旧写法吞不吞"按这台机器的读数分岔：吞 ⇒ 断下病灶的形状；不吞 ⇒ 明说这一半在这台机器
+    **判不了**并带上那台 bash 的版本号。`skipped` 不是 `passed`：读数里不许把"没验"洗成"已验"。
+    """
+    # 与机器无关：正确写法在两边的 bash 上都必须念对（这条不许被下面的分岔带走）
+    script = tmp_path / "p.sh"
     script.write_text('set -euo pipefail\nname="AINovel"\necho "[${name}（tail）]"\n',
                       encoding="utf-8")
     fixed = _bash(script)
     assert fixed.returncode == 0 and fixed.stdout.strip() == "[AINovel（tail）]", fixed.stdout
+
+    script.write_text('set -euo pipefail\nname="AINovel"\necho "[$name（tail）]"\n',
+                      encoding="utf-8")
+    with_error = _bash(script)
+    if with_error.returncode == 0 and "unbound variable" not in with_error.stderr:
+        pytest.skip(
+            f"这台 bash 没把非 ASCII 字节吞进变量名（读数 {with_error.stdout!r}，"
+            f"{_bash_version()}）⇒ 「旧写法会炸」这一半在这台机器上判不了，不是通过。"
+            "与机器无关的那两格在上面已经真跑过；挡住交付的是形状判据 `shell_variable_swallow_gaps`。")
+    assert with_error.returncode != 0 and "unbound variable" in with_error.stderr, (
+        f"这台 bash 说它不吞变量名，那本组判据的前提要重测：{with_error.stderr!r}")
 
     # 没开 `set -u` 时（本仓的打包脚本就是这种）同一个错误**不报错，只念空**
     quiet = tmp_path / "q.sh"
@@ -122,26 +175,87 @@ def test_no_shell_script_in_the_repo_borrows_a_non_ascii_character_into_a_name()
 
 
 def _win32_readings(monkeypatch) -> Dict[str, str]:
-    """在 mac 上把这台机器**冒充**成 win32，读那三个产地的输出。
+    """在 mac 上把这台机器**冒充**成 win32，读那几个产地的输出。
 
     这是本口唯一能验 Windows 行为的手段——它验的不是"Windows 上真的能跑"，
     而是"分支确实换了一套值"，而那正是原来会静默走错的那一格。
+    ⚠️ `tool_command` 现在**不猜扩展名**，它问这台机器的 PATH/PATHEXT（`locate`）。
+    冒充另一台机器时不能拿 mac 的 PATH 冒充（那会把"问到了什么"变成假读数），
+    所以这里注入的是"那台机器会怎么答"——注意这是**夹具**，不是对 runner 的声称：
+    真机上 npm/uv 各自叫什么，现在由那台机器当场回答（第五次真跑的读数说明它们**不是一种形状**）。
     """
     monkeypatch.setattr(gate.sys, "platform", "win32")
+
+    def answers(name: str) -> str:
+        return f"{name}.cmd" if name in ("npm", "npx", "pnpm", "yarn") else f"{name}.exe"
+
     return {
         "venv": str(gate.venv_python()),
-        "npx": " ".join(gate.tool_command("npx")),
-        "pnpm": " ".join(gate.tool_command("pnpm")),
+        "npx": " ".join(gate.tool_command("npx", locate=answers)),
+        "pnpm": " ".join(gate.tool_command("pnpm", locate=answers)),
+        "uv": " ".join(gate.tool_command("uv", locate=answers)),
     }
 
 
+def test_tool_command_asks_the_machine_for_the_extension_instead_of_guessing_it() -> None:
+    """Windows 上那条命令叫什么，必须由**那台机器**回答（第五次真跑的读数打的脸）。
+
+    产地：门禁死在 `FileNotFoundError: [WinError 2]`，而 `gate_test_suites` 的第一条命令是
+    `tool_command("uv") + ["lock", "--check"]` = **`uv.cmd`**——旧代码那张表
+    （"npm/pnpm/npx/uv 都发 `.cmd` 垫片"）是文档印象：`npm`/`npx` 确实是 Node 装的 `.cmd`，
+    而 `uv` 是 astral-sh/setup-uv 放的**原生 exe**。两种形状混成一张表，就是必红一次。
+    ⇒ 现在代码里**没有那张表**：`shutil.which` 认 PATH 与 PATHEXT，它答什么就用什么。
+    """
+    assert gate.tool_command("uv", system="win32",
+                             locate=lambda n: r"C:\tools\uv\0.9.9\uv.exe") == \
+        [r"C:\tools\uv\0.9.9\uv.exe"], "uv 是 exe，不是 cmd：那次 WinError 2 就是这个形状"
+    assert gate.tool_command("npx", system="win32",
+                             locate=lambda n: r"C:\node\npx.cmd") == [r"C:\node\npx.cmd"], \
+        "Node 那侧确实是 .cmd（旧表在这上面对过，别把它一起丢掉）"
+
+    # 问不到 ⇒ 原样交出去，由 `_capture` 那句**点名命令**的红来接（绝不许在这里猜一个 .cmd
+    # 然后崩：那正是"该说话的工具死了，说的话是 Python 栈"那一族）
+    assert gate.tool_command("uv", system="win32", locate=lambda n: None) == ["uv"]
+
+    # 非 win32 不改名（今天 mac 的读数）
+    assert gate.tool_command("uv", system="darwin", locate=lambda n: "不该被调用") == ["uv"]
+    assert gate.tool_command("npm")[0] == "npm"
+
+
+def test_a_tool_that_is_not_installed_names_itself_instead_of_throwing_a_traceback() -> None:
+    """工具不在 ⇒ rc=127 + 一句"是哪一条命令"，不许把 traceback 抛穿 `main`。
+
+    第五次真跑念回来的只有 `FileNotFoundError` 与一个行号；五条套件命令里到底哪一条找不到，
+    **没有任何读数**——那等于下一次还要再来一轮。mac 上也能造这个条件（一个不存在的可执行名），
+    所以这一格是真跑出来的行为判，不是字符串扫。
+    """
+    missing = "novelai-gate-no-such-tool-xyz"
+    proc = gate._capture([missing, "--version"], cwd=ROOT)
+    assert proc.returncode == 127, proc.returncode
+    assert missing in proc.stderr, f"红话没点名是哪条命令：{proc.stderr!r}"
+    assert "这台机器" in proc.stderr and "WinError 2" in proc.stderr, proc.stderr
+    assert "tool_command" in proc.stderr, f"红话没给出路：{proc.stderr}"
+    # stdout 也得是文字（不许 None 那一族回来）
+    rc, out, err = gate._run([missing], ROOT)
+    assert rc == 127 and isinstance(out, str) and isinstance(err, str), (rc, out, err)
+
+
 def test_the_venv_and_tool_names_switch_on_the_platform_not_on_a_mac_default(monkeypatch) -> None:
-    """③：三处硬编码里 python 侧的两处（venv 落点、`.cmd` 垫片）在 win32 上必须换值。
+    """③：三处硬编码里 python 侧的两处（venv 落点、外部工具名）在 win32 上必须换值。
 
     ⚠️ 断言按**形状**（父目录名 + 文件名）而不是整条字符串：本仓的判据不许反过来犯它抓的错——
     把 mac 的分隔符写死进断言，就等于在 Windows 上必挂的那一行上加一道"只能在一台机器上验"。
+    ⚠️ 工具名那一半的口径变了（第五次真跑改的）：原先这里断言"win32 上一律 `.cmd`"，
+    而那条**就是** runner 上 `uv.cmd` 报 WinError 2 的来源——代码里现在没有那张表，
+    只有"问这台机器"。所以这一格断的是**分支换了一套值**（含 `uv` 那一半换成 exe），
+    不是"某个扩展名永远对"；扩展名本身归下面那条 `locate=` 的判据管。
     """
-    mac = {"venv": gate.venv_python(), "npx": gate.tool_command("npx")[0]}
+    # ⚠️ 这两行**也必须注入**：第八次真跑（Windows runner）红的就是这一格——
+    # 原先写的是 `gate.venv_python()`（不传 `system=`），于是"mac 那一行"读的是**这台机器**，
+    # 在 Windows 上它交出 `Scripts\python.exe`，`parent.name == "bin"` 当场挂。
+    # 一条"两台的值不一样"的判据，两台都得用假平台读；任何一行沿用本机，那一行就只在一台机器上成立。
+    mac = {"venv": gate.venv_python(system="darwin"),
+           "npx": gate.tool_command("npx", system="darwin")[0]}
     assert mac["venv"].parent.name == "bin" and mac["venv"].name == "python", mac["venv"]
     assert mac["npx"] == "npx", mac["npx"]
 
@@ -151,6 +265,7 @@ def test_the_venv_and_tool_names_switch_on_the_platform_not_on_a_mac_default(mon
     assert venv.name == "python.exe", venv
     assert venv.parent.parent.name == ".venv", venv
     assert win["npx"] == "npx.cmd" and win["pnpm"] == "pnpm.cmd", win
+    assert win["uv"] == "uv.exe", f"uv 与 Node 那几个垫片**不是一种形状**：{win['uv']}"
 
 
 def test_a_missing_venv_fails_loud_instead_of_borrowing_the_system_python(monkeypatch,
@@ -186,8 +301,8 @@ def test_the_windows_workflow_builds_on_a_windows_runner_with_no_wine_and_one_co
     判据读的是被执行的命令（`windows_workflow_gaps` 已经按这个口径切好），
     拿全文 substring 当判据，红一次之后就有人删道理留命令。
     """
-    assert WINDOWS_WORKFLOW.is_file(), "Windows 交付通路没有落进任何会执行它的地方 = 没有那条通路"
-    text = WINDOWS_WORKFLOW.read_text(encoding="utf-8")
+    assert DESKTOP_WORKFLOW.is_file(), "Windows 交付通路没有落进任何会执行它的地方 = 没有那条通路"
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
 
     assert gate.windows_workflow_gaps(ROOT) == [], gate.windows_workflow_gaps(ROOT)
     assert "runs-on: windows-latest" in text
@@ -289,7 +404,7 @@ def test_a_real_workflow_shape_does_not_invent_jobs_that_are_not_there(tmp_path:
 
 
 def test_ci_installs_every_frontend_that_the_gate_will_build(tmp_path: Path) -> None:
-    """CI 的装依赖清单必须由**门禁将要构建的那些目录**倒推，不许照印象写。
+    """CI 的装依赖清单必须由**门禁将要构建的那些目录**倒推，且**每台构建机器都要装齐**。
 
     实测形状（v6.2 下半口，本条就是为它写的）：yml 只 `pnpm install` 了桌面端，
     而门禁的检查表里有**两条** `pnpm run build`——桌面端与官网各一条。
@@ -297,57 +412,1229 @@ def test_ci_installs_every_frontend_that_the_gate_will_build(tmp_path: Path) -> 
     `node_modules` 不存在 ⇒ 门禁红 ⇒ **一个安装包都不产出**，而红的原因是 CI 少一行安装。
     这条判据不写死目录名：它从 `gate_test_suites` 的表里读出"要在哪些前端目录跑命令"，
     再问 yml 装没装那些目录——**表加了目录而 yml 没跟着装，这里就红**。
+
+    v6.3 加了第二个平台（macOS runner），于是"装了几次"也进了射程：
+    只给 Windows 那一边装、mac 那一边漏一个目录，症状是一边绿一边红——
+    而红的那半边看起来像"mac 特有的问题"，实际是 yml 少一行。⇒ 数量与 build job 数对账。
     """
     rows = _gate_checks_table()
     wanted = {
-        str(getattr(gate, cwd_name).relative_to(ROOT))
+        # `as_posix()`：这一份要与 yml 里那行 `working-directory:`（与机器无关的 posix 字面量）对账，
+        # 用这台机器的分隔符拼出来的键在 Windows 上永远对不上 —— 判据 `path_key_separator_gaps`
+        getattr(gate, cwd_name).relative_to(ROOT).as_posix()
         for _name, _cmd, cwd_name in rows
         if cwd_name in ("FRONTEND", "FRONTEND_WEB")
     }
     assert wanted, f"门禁表里一条前端构建都没有，判据的射程就空了：{[r[2] for r in rows]}"
-    lines = [ln.strip() for ln in WINDOWS_WORKFLOW.read_text(encoding="utf-8").splitlines()]
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines()]
+
+    # build job 的个数 = 被 `runs-on` 指派了真 runner 的那些 job 的个数（排除汇总那一格）
+    builders = [ln for ln in lines
+                if ln.startswith("runs-on:") and ("windows-latest" in ln or "macos-latest" in ln)]
+    assert len(builders) >= 2, f"桌面交付只剩 {len(builders)} 台构建机：这条判据的口径要一起改"
     for d in sorted(wanted):
         at = [i for i, ln in enumerate(lines) if ln == f"working-directory: {d}"]
-        assert at, f"CI 里没有一步在 {d} 里跑：门禁要构建它，runner 上它就没有 node_modules"
-        # 那一格的下一条 run 必须是**按锁装**（`uv sync --locked` 同一条律：不许现场解析）
-        following = " ".join(lines[at[0]: at[0] + 3])
-        assert "install" in following and "--frozen-lockfile" in following, (
-            f"{d} 装依赖的写法不照锁：{following}"
+        assert len(at) == len(builders), (
+            f"{d} 只在 {len(at)} 台构建机上装了，而 build job 有 {len(builders)} 台"
+            f"：漏掉的那台会在门禁里红，看起来像那个前端自己的问题"
+        )
+        for i in at:
+            # 那一格的下一条 run 必须是**按锁装**（`uv sync --locked` 同一条律：不许现场解析）
+            following = " ".join(lines[i: i + 3])
+            assert "install" in following and "--frozen-lockfile" in following, (
+                f"{d} 装依赖的写法不照锁：{following}"
+            )
+
+
+def test_the_release_is_published_by_electron_builder_not_hand_assembled_by_ci() -> None:
+    """Release 的**形状**（v6.3 改的）：包与更新元数据由 electron-builder 的 publish 发，CI 只补正文。
+
+    为什么不再是 `gh release create` 手传产物：`latest.yml` / `latest-mac.yml` 里写着
+    **文件名 + sha512 + blockmap**，那才是 electron-updater 认的东西。手传就要在这里再拼一遍
+    名字与哈希 ⇒ 第二套真相，而且是"没人读的那一套"（真发出去的文件与更新元数据说的可以不同，
+    用户端表现为"检查到新版本，下载失败"）。electron-builder 生成它们时，名字与哈希出自同一次产出。
+
+    于是这一格判的是四件事：
+    · **不许出现 `gh release create`**（出现了就是第二个产地，见上面那段）；
+    · 发布面有产地：`build.publish` 在 package.json 里，yml 只**读**它、不写第二遍仓名；
+    · 正文那一格只在 tag 上跑，且排在两个 build job **之后**（`needs`）——
+      对着一个还不存在的 Release 写正文，症状是 `gh release edit` 404 而前面全绿；
+    · tag 名只有一个产地（`github.ref_name`），yml 里不许手打版本号。
+    """
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines()]
+    # ⚠️ 下面这些 substring 判的是**被执行的那部分**。本文件第一职责是把"为什么不用
+    # `gh release create`、为什么发布面是另一个仓"讲清楚，那些字必须出现在**注释**里；
+    # 拿全文当判据，红就会红在自己写的道理上（那种红的下场是被人删掉那句道理）。
+    # 这条律在 `windows_workflow_gaps` 里已经兑现过一次，这里是同一族的第二次。
+    code = "\n".join(ln for ln in lines if not ln.startswith("#"))
+
+    assert "gh release create" not in code, (
+        "CI 又开始手拼 Release 了：那会让 latest*.yml 的文件名与哈希变成第二处决定"
+        "（产地是 package.json 的 build.publish + 打包那一次产出）"
+    )
+
+    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+    publish = (cfg["build"].get("publish") or {})
+    assert publish.get("provider") == "github", f"发布面的 provider 不是 github：{publish}"
+    assert publish.get("owner") and publish.get("repo"), "build.publish 没写 owner/repo ⇒ 无处可发"
+    # 仓名在被执行的部分里只许以"读产地"的形式出现，不许被抄成第二份字面量
+    assert 'p.owner+"/"+p.repo' in code, "yml 里的发布面不是从 build.publish 读出来的"
+    assert publish["repo"] not in code and publish["owner"] not in code, (
+        "release.yml 的可执行部分里又写了一遍仓名：那与 package.json 的 build.publish 会漂开，"
+        "而漂开之后 CI 照样绿（发错仓这件事没有读数）"
+    )
+
+    notes_at = next(i for i, ln in enumerate(lines) if ln == "notes:")
+    # `notes:` 是本文件**最后一个** job ⇒ 取到末尾。
+    # ⚠️ 原先这里是 `notes_at + 40` 的定长窗口：本轮往那一格里加了两行**注释**，
+    # `github.ref_name` 就被挤出窗外，于是一条没动的配置红在别人的笔上。
+    # 定长窗口红起来没人看得出来（它的下场是被改成 `+ 200`，然后照样漂）；
+    # 判"最后一段"就取到末尾，判"某一段"要按缩进切，别按行数。
+    block = lines[notes_at:]
+    joined = "\n".join(block)
+    cond = next((ln for ln in block if ln.startswith("if:")), "")
+    assert "startsWith(github.ref, 'refs/tags/v')" in cond, (
+        f"写正文那一格没有只绑在 tag 上：{cond}（手动 dispatch 也去改对外页面 = 把验证说成发布）"
+    )
+    needs = next((ln for ln in block if ln.startswith("needs:")), "")
+    assert "windows" in needs and "macos" in needs, f"正文抢在两个 build job 之前跑：{needs}"
+    assert "ci-release-notes.sh" in joined, "正文不是那个脚本产的（在这里手抄一遍措辞 = 第二个产地）"
+    assert "github.ref_name" in joined, "tag 名没有产地，只能靠手打一个版本号"
+
+
+def _fake_delivery_tree(tmp_path: Path, *, version: str = "1.0.0",
+                        publish: dict | None = None, output_dir: str = "dist-electron") -> Path:
+    """造一棵**只装交付脚本要读的那几样**的假树：`<tree>/scripts/<脚本>` + `<tree>/frontend-electron/package.json`。
+
+    为什么不是直接在真仓里跑：这几个脚本会读盘、会写 notes.md、会按 `GITHUB_*` 改变行为。
+    判据要的是"给它一个坏形状它红、给它一个好形状它绿"，那只能拿可造的树来撞。
+    """
+    tree = tmp_path
+    (tree / "scripts").mkdir(parents=True, exist_ok=True)
+    (tree / "frontend-electron").mkdir(parents=True, exist_ok=True)
+    build: Dict = {"directories": {"output": output_dir}, "mac": {"target": ["zip", "dmg"]}}
+    if publish is not None:
+        build["publish"] = publish
+    (tree / "frontend-electron" / "package.json").write_text(
+        json.dumps({"name": "fake", "version": version, "build": build}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return tree
+
+
+def _run_script(tree: Path, script: Path, env: Dict[str, str],
+                args: List[str] | None = None, *,
+                http_code: str = "200", body: str = '{"private": false}') -> subprocess.CompletedProcess:
+    """把交付脚本搬进假树的 `scripts/` 再跑（脚本自己按 `BASH_SOURCE` 找 PROJECT_ROOT）。
+
+    ⚠️ 清掉 `GITHUB_*` 与签名那几样：本机 shell 里万一带着它们，判据会红在环境上而不是
+    红在树上（而"CI 专属变量"这件事本来就该由参数注入，不该由父进程漏下来）。
+
+    ⚠️ 这里还**必须**在 PATH 最前面放一个假 `curl`：预检会匿名读发布面的可见性，
+    那是这段脚本里唯一出门的一行。不打桩的话，判据会跟着真实 API 一起漂
+    （限流、断网、以及最糟的一种：那个仓哪天真被建成 public 了，红就变成了绿）。
+    打桩之后"网络说了什么"由判据自己决定，而**默认值是公开**——因为那件事要被拦的
+    形状是"读到私有 / 读不到"，不是"读到公开"。
+    """
+    dst = tree / "scripts" / script.name
+    dst.write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
+
+    stub_dir = tree / "_stubbin"
+    stub_dir.mkdir(parents=True, exist_ok=True)
+    (stub_dir / "curl").write_text(
+        "#!/bin/bash\n"
+        "# 假 curl：只认 `-o <file>` 与 `-w %{http_code}` 这两样（预检用的就是这两样）\n"
+        "out=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n"
+        "  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n"
+        "  prev=\"$a\"\ndone\n"
+        "if [ -n \"$out\" ]; then printf '%s' \"${STUB_BODY}\" > \"$out\"; fi\n"
+        # 把收到的 argv 抄一份出来：有一条判据要核的是"这次请求**没带** token"
+        "if [ -n \"${STUB_ARGV_DUMP:-}\" ]; then printf '%s\\n' \"$@\" > \"$STUB_ARGV_DUMP\"; fi\n"
+        "if [ \"${STUB_HTTP_CODE}\" = \"000\" ]; then exit 6; fi\n"
+        "printf '%s' \"${STUB_HTTP_CODE}\"\n",
+        encoding="utf-8",
+    )
+    (stub_dir / "curl").chmod(0o755)
+
+    full = dict(os.environ)
+    for k in ("GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_REPOSITORY", "GH_TOKEN", "GITHUB_TOKEN",
+              "CSC_LINK", "CSC_KEY_PASSWORD", "CSC_NAME", "APPLE_ID", "APPLE_TEAM_ID",
+              "APPLE_APP_SPECIFIC_PASSWORD", "WIN_SIGNING", "MAC_SIGNING", "TAG", "DL_DIR",
+              "GITHUB_OUTPUT"):
+        full.pop(k, None)
+    full["PATH"] = str(stub_dir) + os.pathsep + full["PATH"]
+    full["STUB_HTTP_CODE"] = http_code
+    full["STUB_BODY"] = body
+    full.update(env)
+
+    # ⚠️ 桩**必须真的被这台 bash 认作 curl**，否则预检读的是真 curl（或根本没有 curl），
+    # 下面那十几条判据全部红在环境上，而红话念的是一句与 curl 无关的断言——
+    # 这正是"前提不满足时报错报成病灶"的形状（第八次真跑那 16 条里就埋着这一族）。
+    # `chmod(0o755)` 在 NTFS 上是空操作（POSIX mode 没那套语义），`os.pathsep` 也换成了 `;`：
+    # 所以这里不问"我改了什么"，问"那台 bash 说 curl 住在哪"。它说不是这个桩 ⇒ **判不了**，
+    # 不许读成通过，也不许冒充病灶。
+    reach = subprocess.run(["bash", "-c", "command -v curl"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace",
+                           env=full, cwd=str(tree))
+    got = (reach.stdout or "").strip().replace("\\", "/").lower()
+    want = str(stub_dir / "curl").replace("\\", "/").lower()
+    if got != want and not got.endswith("_stubbin/curl"):
+        pytest.skip(
+            f"这台 bash 把 `curl` 认成了 {got!r}，不是这里的桩（{want}）⇒ "
+            "这一组「预检读发布面」的判据在这台机器上判不了，不是通过。"
+            "出路不是放宽判据，是让桩在那台机器上真能被认出来（名字/扩展名/PATH 形状），"
+            "改的应该是上面那两行注入。")
+    return subprocess.run(["bash", str(dst)] + list(args or []), capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", env=full,
+                          cwd=str(tree))
+
+
+def test_the_preflight_refuses_a_release_face_that_is_the_private_mirror(tmp_path: Path) -> None:
+    """发布面指回**当前这个仓** = 红。这是本口最贵的一条：它不红，就没人知道下载是 404。
+
+    形状：源码镜像仓是私有的，而 GitHub **私有仓的 Release 资产对匿名请求返回 404**。
+    把 `build.publish` 指回它，electron-builder 会**成功**发上去（token 有权限），
+    CI 一步都不红，Release 页面也建得出来——只有用户点下载时才是 404。
+    也就是说："自动打包 release、用户直接下载"这两句同时成立与否，
+    完全取决于发布面是不是一个**匿名可读**的仓。这件事必须在动手前判，而不是等用户报上来。
+    """
+    same = _fake_delivery_tree(tmp_path / "same",
+                               publish={"provider": "github", "owner": "Harrison-Yuan",
+                                        "repo": "NovelAI"})
+    r = _run_script(same, PREFLIGHT_SCRIPT, {"GITHUB_REPOSITORY": "Harrison-Yuan/NovelAI"})
+    assert r.returncode != 0, "指回当前仓却放行了 ⇒ 下一次就是用户下不到东西"
+    assert "404" in r.stdout, f"红话没说出后果（要念的是匿名下载 404）：{r.stdout}"
+
+    other = _fake_delivery_tree(tmp_path / "other",
+                                publish={"provider": "github", "owner": "Harrison-Yuan",
+                                         "repo": "NovelAI-releases"})
+    ok = _run_script(other, PREFLIGHT_SCRIPT, {"GITHUB_REPOSITORY": "Harrison-Yuan/NovelAI"})
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "NovelAI-releases" in ok.stdout, "没有把发布面的产地念出来"
+
+
+def test_the_preflight_reads_the_release_face_anonymously(tmp_path: Path) -> None:
+    """发布面**匿名读得到**才算 public。四种网络读数各撞一次，都不许被读成"没问题"。
+
+    为什么"不等于当前仓"那条不够：当前仓也可能本身是 public 的，而 public/private 才是
+    "用户点下载是 404 还是下得动"的分界。私有仓的 Release 资产匿名请求返回 404 ⇒
+    发上去时 CI 全绿、Release 页面建得出来，只有用户那一刻才是假话。
+    唯一能在本机以外证明这件事的，就是**用匿名身份去读一次**。
+    """
+    publish = {"provider": "github", "owner": "Harrison-Yuan", "repo": "NovelAI-public"}
+
+    def run(name: str, **kw: Any) -> subprocess.CompletedProcess:
+        tree = _fake_delivery_tree(tmp_path / name, publish=publish)
+        return _run_script(tree, PREFLIGHT_SCRIPT,
+                           {"GITHUB_REPOSITORY": "Harrison-Yuan/NovelAI"}, **kw)
+
+    ok = run("public", http_code="200", body='{"private": false}')
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "匿名可读" in ok.stdout, ok.stdout
+
+    private = run("private", http_code="200", body='{"private": true}')
+    assert private.returncode != 0, "读到 private=true 却放行"
+
+    notfound = run("notfound", http_code="404", body='{"message": "Not Found"}')
+    assert notfound.returncode != 0, "404 被放行了 ⇒ 那一发会安静地发到用户下不到的地方"
+    assert "404" in notfound.stdout and "public" in notfound.stdout, (
+        f"红话既没念出读数也没念出修法：{notfound.stdout}"
+    )
+
+    # 第三种读数：出不了网。它既不是"public"也不是"私有"，不许被折进任何一边
+    offline = run("offline", http_code="000")
+    assert offline.returncode != 0, "读不到却放行 = 拿沉默当通过"
+    assert "限流" in offline.stdout or "出不了网" in offline.stdout, (
+        f"红话没念出这只是读不到、不是发布面的病：{offline.stdout}"
+    )
+
+
+def test_the_release_face_probe_carries_no_credentials(tmp_path: Path) -> None:
+    """那次可见性探测**不许带任何凭据**——带了之后这条判据就被掏空了。
+
+    这是判据最容易被"修好"死掉的一种方式：有人看到 404，最省事的改法是
+    "哦，那是权限问题，加上 token 就读得到了"。加上 token 之后请求就不再是匿名的了，
+    而**用户下载时用的是匿名身份**——于是这条判据继续绿，它要防的那件事照旧发生。
+    ⇒ 这里不判"文件里有没有 Authorization 字样"（那段道理必须写在注释里，
+      红在注释上的判据第二天就会被删掉），判的是**那次真发出去的 argv**：
+      既没有任何鉴权参数，也没有 token 的值漏在里面。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
+                                                  "repo": "NovelAI-public"})
+    dump = tree / "argv.txt"
+    r = _run_script(tree, PREFLIGHT_SCRIPT,
+                    {"GITHUB_REPOSITORY": "someone-else/repo",
+                     "STUB_ARGV_DUMP": str(dump), "GH_TOKEN": "super-secret-token-value"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    argv = dump.read_text(encoding="utf-8")
+    tokens = [t for t in argv.split("\n") if t]
+    assert tokens, "假 curl 一个参数都没收到：那条 dump 白写了"
+    assert "super-secret-token-value" not in argv, (
+        f"探测请求带着 token 出门了：那读到的不再是用户看到的匿名视图 → {argv}"
+    )
+    # ⚠️ 按**整个参数**判，不做 substring 扫：`-o` 后面那个临时文件的路径里
+    # 万一有一段 `-u`，substring 版会红在 mktemp 的命名上（而那种红第二天就被人在判据里绕过）。
+    auth_flags = {"-H", "--header", "-u", "--user", "--oauth-token", "--netrc", "--netrc-optional"}
+    hit = [t for t in tokens if t in auth_flags or t.startswith("--header=")]
+    assert not hit, f"那次匿名请求带着鉴权参数：{hit}（完整 argv：{tokens}）"
+    assert not any(t.startswith("Authorization") for t in tokens), tokens
+    assert "api.github.com/repos/o/NovelAI-public" in argv, f"探针读的不是发布面：{argv}"
+
+
+def test_today_publishes_somewhere_other_than_where_it_is_built(tmp_path: Path) -> None:
+    """拿**今天真配置的那个发布面**撞一次「发布面 == 构建仓」：必须红。
+
+    为什么这一格与上面那条不重复：上面那条判的是规则（喂一棵假树），这一条判的是
+    今天盘上这份 `build.publish` 与那个规则的**配对结果**。
+    ⚠️ 而这条判据能做到的也就到这儿了——镜像仓的地址**不在仓里**（`mirror_to_github.sh`
+    的 `--remote` 是命令行传进去的，实测第 31 行 `REMOTE_URL=""`），
+    所以本机没有任何一个产地可以被拿来与 `build.publish` 对账。
+    真正兜住"发布面写成了构建仓"的，只有 runner 上 `ci-preflight.sh` 那一步
+    （它手里有 `GITHUB_REPOSITORY` 这个真读数）。这条债记在这里而不是藏起来：
+    改错 `build.publish` 当天不会有本机红，红的是打 tag 之后那个 job 的第一格。
+    """
+    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+    publish = cfg["build"]["publish"]
+    tree = _fake_delivery_tree(tmp_path, publish=publish)
+    r = _run_script(tree, PREFLIGHT_SCRIPT,
+                    {"GITHUB_REPOSITORY": f"{publish['owner']}/{publish['repo']}"})
+    assert r.returncode != 0, (
+        "把构建仓当成发布面这件事，预检没拦住——那「用户直接下载」就是 404，而 CI 全绿"
+    )
+    assert "404" in r.stdout, r.stdout
+
+
+def test_the_updater_and_the_publisher_read_the_same_face() -> None:
+    """更新源与发布面必须是**同一个产地**，否则「发出去了却收不到」。
+
+    `electron-builder` 把 `build.publish` 抄进包里的 `app-update.yml`，
+    `electron-updater` 读那份文件——所以只要 `updater.js` 里不再指一次，两边就天生同源。
+    这一格判的就是"不再指一次"：这里红过一次的话，两个家会在**下一次换发布仓**时才撞上，
+    而那时症状是"老用户永远检查不到更新"（它不红，它只是不说话）。
+    """
+    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+    publish = cfg["build"]["publish"]
+    assert (publish.get("vPrefixedTagName", True) is True), (
+        "tag 名前缀被改过：`--release` 打的是 v<version>（产地 mirror_to_github.sh），"
+        "而 updater 找 release 时也按同一套拼名，两边必须同一口径"
+    )
+    assert publish.get("releaseType") == "release", (
+        f"releaseType 是 {publish.get('releaseType')}：草稿（draft）的资产匿名下载读不到，"
+        "「用户直接下载」与「自动更新」会同时失效"
+    )
+    src = UPDATER_JS.read_text(encoding="utf-8")
+    # ⚠️ 只看被执行的那部分：这个文件的注释里**必须**能写"不许在这里 setFeedURL"、
+    # "这个文件里因此不许出现任何仓库名"——那是它存在的理由。
+    # 拿全文当判据，红的永远是被抄走的那句道理（这条律本口已经兑现过三次了）。
+    code = "\n".join(ln for ln in src.splitlines() if not ln.strip().startswith("//"))
+    assert "setFeedURL" not in code, "updater 里又指了一次更新源：那是第二个产地"
+    assert "require('electron-updater')" in code or 'require("electron-updater")' in code, (
+        "updater 不是从 electron-updater 拿源了？那 app-update.yml 那个产地就白留了"
+    )
+    for token in (publish["owner"], publish["repo"]):
+        assert token not in code, f"updater 的可执行部分里出现了仓库名 `{token}`：第二个产地"
+
+
+def test_the_preflight_refuses_a_tag_that_disagrees_with_the_version_origin(tmp_path: Path) -> None:
+    """tag 与 `package.json` 的 version 不等 ⇒ 红。允许的方向只有一个：tag 是 version 的宣告。
+
+    不拦的后果是**两种说法都对外**：Release 标题写着 tag 的 9.9.9，而产物文件名里印的
+    是 package.json 的 1.0.0（`artifactName` 里的 `${version}` 出自后者）。
+    ⚠️ 修法不许是"取 tag 覆盖 package.json"：那是把对账改成永远对得上。
+    """
+    tree = _fake_delivery_tree(tmp_path, version="1.0.0",
+                               publish={"provider": "github", "owner": "o", "repo": "r"})
+    bad = _run_script(tree, PREFLIGHT_SCRIPT, {"GITHUB_REF": "refs/tags/v9.9.9",
+                                               "GITHUB_REF_NAME": "v9.9.9",
+                                               "GH_TOKEN": "x"})
+    assert bad.returncode != 0, "tag 与版本产地各说各话却放行了"
+    assert "不许" in bad.stdout and "覆盖" in bad.stdout, (
+        f"红话没把那条错的修法堵住（人只会挑最省事的那一种）：{bad.stdout}"
+    )
+    good = _run_script(tree, PREFLIGHT_SCRIPT, {"GITHUB_REF": "refs/tags/v1.0.0",
+                                                "GITHUB_REF_NAME": "v1.0.0",
+                                                "GH_TOKEN": "x"})
+    assert good.returncode == 0, good.stdout + good.stderr
+
+    no_token = _run_script(tree, PREFLIGHT_SCRIPT, {"GITHUB_REF": "refs/tags/v1.0.0",
+                                                    "GITHUB_REF_NAME": "v1.0.0"})
+    assert no_token.returncode != 0, "tag 触发却没有发布 token ⇒ 必须在这里说清，而不是等 401"
+    assert "RELEASE_PAT" in no_token.stdout, f"没念出该配哪个 secret：{no_token.stdout}"
+
+
+def test_the_preflight_refuses_a_half_configured_certificate(tmp_path: Path) -> None:
+    """签名参数**给一半**必须红：那种形状下工具是静默跳过签名，不是报错。
+
+    `CSC_LINK` 有而 `CSC_KEY_PASSWORD` 没有（或公证三件套少一项），electron-builder
+    会照常产出一个"文件名对、版本号对、退出码 0"的包，而它到用户手里撞的是
+    SmartScreen / Gatekeeper。本仓最恨的就是这个形状，所以预检拦在打包之前。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o", "repo": "r"})
+
+    half = _run_script(tree, PREFLIGHT_SCRIPT, {"CSC_LINK": "file.pfx"})
+    assert half.returncode != 0, "给了证书没给口令却放行"
+    assert "静默跳过" in half.stdout, f"红话没念出为什么这不算小事：{half.stdout}"
+
+    none = _run_script(tree, PREFLIGHT_SCRIPT, {})
+    assert none.returncode == 0, "两样都不给是**合法的内测包**降级，不许红（红了就没人敢打了）"
+    assert "未配" in none.stdout, "降级了却不吭声"
+
+    notarize_half = _run_script(tree, PREFLIGHT_SCRIPT, {"APPLE_ID": "a@b.c"})
+    assert notarize_half.returncode != 0, "公证只给了 Apple ID：会静默跳过公证"
+
+
+def test_only_one_workflow_listens_for_a_version_tag(tmp_path: Path) -> None:
+    """一个 `v*` tag 只能被**一条** workflow 接着（判据本体，含"一条都没有"那一半）。
+
+    两份构建抢的是同一个 tag、同一个 Release：分钟翻倍还是小事，
+    真正的问题是两边都往同一个 Release 上发资产，而后写的那一份**不会红**。
+    """
+    wd = tmp_path / ".github" / "workflows"
+    wd.mkdir(parents=True)
+    head = "name: x\non:\n  push:\n    tags: [\"v*\"]\njobs:\n  w:\n    runs-on: windows-latest\n"
+    (wd / "a.yml").write_text(head + "    steps:\n      - run: bash scripts/build-electron.sh\n",
+                              encoding="utf-8")
+    assert gate.release_tag_trigger_gaps(tmp_path) == []
+
+    (wd / "b.yml").write_text(head + "    steps:\n      - run: bash scripts/build-electron.sh\n",
+                              encoding="utf-8")
+    gaps = gate.release_tag_trigger_gaps(tmp_path)
+    assert len(gaps) == 1 and "a.yml" in gaps[0] and "b.yml" in gaps[0], gaps
+
+    for stale in wd.glob("*.yml"):
+        stale.unlink()
+    (wd / "c.yml").write_text("name: x\non:\n  workflow_dispatch:\njobs:\n  w:\n"
+                              "    runs-on: windows-latest\n"
+                              "    steps:\n      - run: bash scripts/build-electron.sh\n",
+                              encoding="utf-8")
+    gaps = gate.release_tag_trigger_gaps(tmp_path)
+    assert len(gaps) == 1 and "没有任何 workflow" in gaps[0], f"一条扳机都没有却被念成干净：{gaps}"
+
+
+def test_a_publishing_workflow_may_not_cancel_itself_mid_flight(tmp_path: Path) -> None:
+    """会发布 Release 的那条通路不许 `cancel-in-progress: true`。
+
+    取消点落在哪一步是随机的，而落在 `publish` 中间留下的是**对外的半成品**：
+    包传上去了一半、`latest.yml` 没写，页面看起来是一次成功的发布。
+    省几分钟不值得换这个形状（同一口里 updater 那条"半新半旧的安装目录比没更新上贵"是同一条律）。
+    """
+    wd = tmp_path / ".github" / "workflows"
+    wd.mkdir(parents=True)
+    head = ('name: x\non:\n  push:\n    tags: ["v*"]\n'
+            'concurrency:\n  group: g\n  cancel-in-progress: {flag}\n'
+            'jobs:\n  w:\n    runs-on: windows-latest\n'
+            '    steps:\n      - run: bash scripts/build-electron.sh\n')
+    (wd / "a.yml").write_text(head.replace("{flag}", "true"), encoding="utf-8")
+    gaps = gate.release_tag_trigger_gaps(tmp_path)
+    assert len(gaps) == 1 and "cancel-in-progress" in gaps[0], gaps
+    (wd / "a.yml").write_text(head.replace("{flag}", "false"), encoding="utf-8")
+    assert gate.release_tag_trigger_gaps(tmp_path) == []
+    # 不发布的那条通路（没有 v* 扳机）想怎么取消都随它：判据不许越界。
+    # ⚠️ 这里不能写成 `assert gaps`——那会被"一条扳机都没有"那条红满足，
+    # 判的就不是"取消这一格没有越界"了。要挑的是**红话里不许出现 cancel**。
+    (wd / "a.yml").write_text(head.replace('tags: ["v*"]', "branches: [main]")
+                              .replace("{flag}", "true"), encoding="utf-8")
+    gaps = gate.release_tag_trigger_gaps(tmp_path)
+    assert not [g for g in gaps if "cancel-in-progress" in g], (
+        f"一条不发布 Release 的通路被判了取消策略：判据越界了 → {gaps}"
+    )
+
+
+def test_ci_config_paths_point_at_files_that_exist(tmp_path: Path) -> None:
+    """CI 配置里"某个文件在某某路径"的那些参数，本机也要能验它的**地址有落点**。
+
+    产地是第一次真跑（Windows runner）红回来的那句：
+    `No pnpm version is specified … in the package.json with the key "packageManager"`。
+    根因不是 pnpm 坏了，是**地址**：`pnpm/action-setup` 默认读 `<仓根>/package.json`，
+    而本仓根没有那个文件（backend 与两个前端各自独立、没有 pnpm workspace）。
+    ⚠️ 这类错误本机看不到任何痕迹——那一段 yml 只在 runner 上执行，
+    而 yml 里那句注释（"版本取自 frontend-electron/package.json 的 packageManager 字段"）
+    写的**不是那个 action 的行为**，是我以为的行为。 ⇒ 判据必须在本机把地址核一遍。
+    """
+    wd = tmp_path / ".github" / "workflows"
+    wd.mkdir(parents=True)
+    (tmp_path / "frontend-electron").mkdir()
+
+    def only(text: str) -> List[str]:
+        for stale in wd.glob("*.yml"):
+            stale.unlink()
+        (wd / "a.yml").write_text(text, encoding="utf-8")
+        return gate.workflow_config_path_gaps(tmp_path)
+
+    head = "name: x\non: workflow_dispatch\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+
+    # ① 今天 CI 红的这个形状：既没 version 也没 package_json_file
+    gaps = only(head + "      - uses: pnpm/action-setup@v4\n")
+    assert len(gaps) == 1 and "No pnpm version is specified" in gaps[0], gaps
+
+    # ② 正路：把地址给它，而那个文件真的有 packageManager
+    (tmp_path / "frontend-electron" / "package.json").write_text(
+        json.dumps({"packageManager": "pnpm@9.7.0+sha1.abc"}), encoding="utf-8")
+    assert only(head + "      - uses: pnpm/action-setup@v4\n        with:\n"
+                "          package_json_file: frontend-electron/package.json\n") == [], \
+        "误报了正路：这条判据的出路就是把地址指给产地"
+
+    # ③ 地址写错（文件名打错、目录挪走）⇒ 报"没有落点"，不是沉默
+    gaps = only(head + "      - uses: pnpm/action-setup@v4\n        with:\n"
+                "          package_json_file: frontend/package.json\n")
+    assert gaps and "不存在" in gaps[0], gaps
+
+    # ④ 地址对、但那个文件里没有 packageManager ⇒ 同一句英文会原样回来
+    (tmp_path / "frontend-web").mkdir()
+    (tmp_path / "frontend-web" / "package.json").write_text('{"name":"web"}', encoding="utf-8")
+    gaps = only(head + "      - uses: pnpm/action-setup@v4\n        with:\n"
+                "          package_json_file: frontend-web/package.json\n")
+    assert gaps and "packageManager" in gaps[0], gaps
+
+    # ⑤ 多行块式的 cache-dependency-path 也要逐个核（这是 setup-node 那种写法）
+    # ⚠️ 顺序：先把锁文件放上去再判绿。反过来第一条会红在"夹具还没造完"上，
+    # 而那种红第二天就被人改成 `or True`。
+    (tmp_path / "frontend-electron" / "pnpm-lock.yaml").write_text("lockfileVersion: '9'\n",
+                                                                  encoding="utf-8")
+    assert only(head + "      - uses: actions/setup-node@v4\n        with:\n"
+                "          cache: pnpm\n          cache-dependency-path: |\n"
+                "            frontend-electron/pnpm-lock.yaml\n") == []
+    gaps = only(head + "      - uses: actions/setup-node@v4\n        with:\n"
+                "          cache: pnpm\n          cache-dependency-path: |\n"
+                "            frontend-electron/pnpm-lock.yaml\n"
+                "            frontend-web/pnpm-lock.yaml\n")
+    assert len(gaps) == 1 and "frontend-web/pnpm-lock.yaml" in gaps[0], gaps
+
+    # ⑥ 版本号不许有两个家：yml 里再 pin 一个与 packageManager 不一致的号 ⇒ 红
+    gaps = only(head + "      - uses: pnpm/action-setup@v4\n        with:\n"
+                "          version: \"8\"\n"
+                "          package_json_file: frontend-electron/package.json\n")
+    assert len(gaps) == 1 and "两个家" in gaps[0], gaps
+    assert only(head + "      - uses: pnpm/action-setup@v4\n        with:\n"
+                "          version: \"9.7.0\"\n"
+                "          package_json_file: frontend-electron/package.json\n") == []
+
+
+def test_today_ci_config_paths_all_land() -> None:
+    """本仓今天的读数：release.yml 里那些地址都有落点（旧那条红形状不许回来）。"""
+    assert gate.workflow_config_path_gaps(ROOT) == [], gate.workflow_config_path_gaps(ROOT)
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
+    pinned = [ln for ln in lines if ln.startswith("package_json_file:")]
+    assert len(pinned) == 2, f"两个 build job 都该把 pnpm 的地址指给产地，读出 {len(pinned)} 行"
+
+
+def test_ci_actions_are_not_the_generation_bound_to_node20(tmp_path: Path) -> None:
+    """workflow 引用的 action，major 不许停在**实测绑在 Node 20 上**的那一代（v6.3）。
+
+    产地是第一次真跑念回来的**第二句**（同一次运行，Windows runner，2026-11-16）：
+
+        Node.js 20 is deprecated. The following actions target Node.js 20 but are being
+        forced to run on Node.js 24: actions/checkout@v4, actions/setup-python@v5,
+        pnpm/action-setup@v4.
+
+    它今天**不红**：GitHub 把那些步骤强推到 Node 24 上跑，那一步绿、包照出。这条判据管的是
+    "今天不红的读数"唯一的下场——官方 changelog（2025-09-19，2026-02-25 更新过迁移日期）写的
+    移除点是 2026 年秋（今天已过），它给的退路自己注明只撑到 runner 删掉 Node 20 那天，
+    而上一代 node16/node12 今天的形状是**硬失败**。⇒ 不修的落点不是"日志多一行"，
+    是某一发**跑到一半的发布**红在 setup 那一步，那种红与代码无关，看起来却像通路坏了。
+    """
+    wd = tmp_path / ".github" / "workflows"
+    wd.mkdir(parents=True)
+
+    def only(text: str) -> List[str]:
+        for stale in wd.glob("*.yml"):
+            stale.unlink()
+        (wd / "a.yml").write_text(text, encoding="utf-8")
+        return gate.workflow_action_runtime_gaps(tmp_path)
+
+    head = "name: x\non: workflow_dispatch\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+
+    # ① runner 今天念回来的那个形状：点名那句原文 + 给出路（实测第一个 node24 的 major）
+    gaps = only(head + "      - uses: actions/checkout@v4\n")
+    assert len(gaps) == 1 and "Node.js 20 is deprecated" in gaps[0], gaps
+    assert "@v5" in gaps[0], f"红话没给出路：{gaps[0]}"
+
+    # ② 下限不许被冤枉红：台账记的是**下限**而不是"必须是这个号"。
+    # 记恰好号的那天（人家发 v8）这条会红在一条好配置上，而那种红的下场是这句道理被人删掉。
+    assert only(head + "      - uses: actions/checkout@v5\n") == []
+    assert only(head + "      - uses: actions/checkout@v99\n") == []
+
+    # ③ 下限**逐家不同**（各 major 的 runs.using 一个个 tag 拉过）：
+    # download-artifact 的 node24 从 v7 起（v6 实测还是 node20），setup-uv 从 v7 起。
+    # 一张表全填同一个号会同时犯两种错：放绿 download@v6，或冤枉红 setup-uv@v7。
+    gaps = only(head + "      - uses: actions/download-artifact@v6\n")
+    assert len(gaps) == 1 and "download-artifact@v6" in gaps[0], gaps
+    assert only(head + "      - uses: astral-sh/setup-uv@v7\n") == []
+
+    # ④ 台账里没有的 action 不判：本仓没实测过它的 runs.using ⇒ 宁可少判，不可猜
+    assert only(head + "      - uses: someone/else-action@v1\n") == []
+
+    # ⑤ ref 读不出 major 时**念出来**，不静默跳过（"看不见"在这里不等于"没问题"）
+    gaps = only(head + "      - uses: actions/checkout@08cba96769de5b29407a76d4c82fc7130070b0a9\n")
+    assert len(gaps) == 1 and "读不出 major" in gaps[0], gaps
+
+    # ⑥ 注释里写着旧号**不许红**：本仓的 yml 必须能在文件里解释"原先用的什么、为什么升"，
+    # 把那段道理当配置扫，判据就会红在自己身上（这一族本轮已撞过三次）
+    assert only(head + "      # 原先这里是 actions/checkout@v4，2026-11-16 升上来的\n"
+                "      - uses: actions/checkout@v7\n") == []
+
+
+def test_today_ci_actions_are_all_off_the_node20_generation() -> None:
+    """本仓今天的读数：release.yml 里那些 action 全在实测 node24 的那一代之后。
+
+    ⚠️ 这里钉的是**今天选定的号**，不是判据的尺子（尺子在 `workflow_action_runtime_gaps`）。
+    哪天升到更高的 major，改的是这一行读数；判据那边不动（它判的是下限）。
+    """
+    assert gate.workflow_action_runtime_gaps(ROOT) == [], gate.workflow_action_runtime_gaps(ROOT)
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    body = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("#"))
+    refs = sorted(set(gate._USES_RE.findall(body)))
+    expected = sorted({
+        ("actions/checkout", "v7"),
+        ("actions/download-artifact", "v8"),
+        ("actions/setup-node", "v7"),
+        ("actions/setup-python", "v7"),
+        ("actions/upload-artifact", "v7"),
+        ("astral-sh/setup-uv", "v7"),
+        ("pnpm/action-setup", "v6"),
+    })
+    assert refs == expected, f"CI 引用的 action 读数漂了：{refs}"
+
+
+def test_a_text_capture_without_an_explicit_encoding_is_a_shape_not_a_runtime(tmp_path: Path) -> None:
+    """`.py` 里把子进程输出当文字读、却不写 `encoding=` 的写法 = 一条判得出的**形状**（v6.3）。
+
+    产地是第三次真跑（Windows runner，2026-11-16，红在 `Run bash scripts/build-electron.sh`）：
+
+        Exception in thread Thread-3 (_readerthread): ... encodings\\cp1252.py ...
+        UnicodeDecodeError: 'charmap' codec can't decode byte 0x81 in position 3252
+        File "D:\\a\\NovelAI\\NovelAI\\scripts\\release_gate.py", line 194, in current_lint_counts
+            if not out2.strip():
+        AttributeError: 'NoneType' object has no attribute 'strip'
+
+    **这一段在本机照不出来**：`text=True` 不给 encoding 用的是"这台机器的默认编码"，
+    mac 上它恒是 UTF-8，同一段代码在 mac 上跑一万次都不会红。
+    ⇒ 判据只能是形状判（那两个关键字写没写），与今天这台机器的编码无关——
+    这正是"本机执行不到的东西，判据必须在本机把它的形状核一遍"那条律的第 N 次兑现。
+    ⚠️ 而它最贵的地方不是崩：门禁是**该说话的那个工具**，它死了以后说出来的一句 Python 栈
+    把真正要念的病灶（哪一条 lint、哪一次构建）整个盖住。报错报错了，比不报错更难查。
+    """
+    def git_run(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True,
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+
+    # ⚠️ 这条判据读的是 `git ls-files` 的输出 ⇒ 夹具必须是一棵**真 git 仓**，
+    # 否则它红在"问不了 git"那一格上，而不是红在它要判的形状上（那种红第二天就没人信了）。
+    git_run("init", "-q")
+    target = tmp_path / "a.py"
+
+    def gaps_of(source: str) -> List[str]:
+        target.write_text(source, encoding="utf-8")
+        git_run("add", "-f", "a.py")
+        return gate.subprocess_locale_decoding_gaps(tmp_path)
+
+    bare = ("import subprocess\n"
+            "p = subprocess.run(['git', 'status'], capture_output=True, text=True)\n")
+    bad = gaps_of(bare)
+    assert len(bad) == 1 and "encoding" in bad[0], bad
+    assert "默认编码" in bad[0], f"红话没讲清这是**换机器**才现形的病：{bad[0]}"
+
+    # 只给 encoding 不给 errors 仍然会在"对方写的不是 UTF-8 字节"时崩（strict 是默认）
+    assert len(gaps_of("import subprocess\np = subprocess.run(['x'], text=True, "
+                       "encoding='utf-8')\n")) == 1
+
+    assert gaps_of("import subprocess\np = subprocess.run(['x'], text=True, "
+                   "encoding='utf-8', errors='replace')\n") == [], "误报了正路"
+
+    # bytes 模式不解码 ⇒ 不受这台机器的默认编码影响，不在射程里（判多了明天就有人连正路一起关掉）
+    assert gaps_of("import subprocess\np = subprocess.run(['x'], capture_output=True)\n") == []
+    assert gaps_of("import subprocess\np = subprocess.run(['x'], text=False, "
+                   "capture_output=True)\n") == []
+
+    # `text=某个读不出的东西` 一律当真判（偏严不静默）
+    assert len(gaps_of("import subprocess\nflag = runtime_flag\n"
+                       "p = subprocess.run(['x'], text=flag, capture_output=True)\n")) == 1
+
+    # 扫描面为空不算通过（本仓那条老律）：仓是真的，只是里面一个 .py 都没有
+    git_run("rm", "--cached", "-q", "a.py")
+    target.unlink()
+    empty = gate.subprocess_locale_decoding_gaps(tmp_path)
+    assert len(empty) == 1 and "扫描面" in empty[0], empty
+
+    # 本仓今天的读数：全仓 0 处，且扫描面不是空的（这条判据确实在看东西）
+    assert gate.subprocess_locale_decoding_gaps(ROOT) == []
+    tracked = subprocess.run(["git", "ls-files", "--", "*.py", "*.sh"], cwd=str(ROOT),
+                             capture_output=True, text=True,
+                             encoding="utf-8", errors="replace").stdout.splitlines()
+    assert len(tracked) > 100, f"扫描面只有 {len(tracked)} 个文件，这条判据近乎空转"
+    # 扫描面**含 `.sh`** 不是顺手加的：第七次真跑之后核这把尺子时，
+    # `scripts/mirror_to_github.sh` 里就真躺着一处 `subprocess.run(..., text=True)` 没写 encoding
+    # ——它跑的正是"把要构建的那棵树推给 CI"那一步。只扫 `.py` 时这一格对它整个是瞎的。
+    shells = [n for n in tracked if n.endswith(".sh")]
+    assert shells, "扫描面里一个 `.sh` 都没有 ⇒ 上面那句『含 shell 内嵌的 python』是假的"
+    assert any(n.endswith("mirror_to_github.sh") for n in shells), shells
+
+
+def test_reading_or_writing_text_without_an_encoding_is_a_shape_not_a_runtime(
+        tmp_path: Path) -> None:
+    """`open()` / `read_text()` / `write_text()` 不写 `encoding=` —— 同样只能是**形状判**（v6.3）。
+
+    产地是第七次真跑（Windows runner）点名念回来的三条同根红：
+
+        tests/test_conflict_delete.py×3｜UnicodeDecodeError: 'charmap' codec can't decode byt…
+
+    三条红只有一个产地：那个文件里的 `disk_ids()` 用了 `(book / CONF_FILE).read_text()`，
+    而盘上那一份是**作者资产**（满是中文）。mac 上 `locale.getpreferredencoding()` 恒是
+    UTF-8 ⇒ 这一行在本机跑一万次都不会红；英文区域的 Windows 上是 cp1252 ⇒ 当场炸。
+    ⇒ 与 `_capture` 那一族同一条律：判据不许依赖今天这台机器的编码。
+
+    ⚠️ 这一格特意**不**由"门禁替子进程把编码设成 UTF-8"解决：上一次改的是 stdio
+    （`_CHILD_ENV` 只钉 `PYTHONIOENCODING`），为的就是让这里的读数在那台机器上继续红得出来。
+    真去开 PEP 540 的 UTF-8 模式，这三条会静默而病还在源码里——那是抹读数。
+    """
+    def git_run(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True,
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+
+    git_run("init", "-q")
+
+    def py_gaps(source: str) -> List[str]:
+        (tmp_path / "a.py").write_text(source, encoding="utf-8")
+        git_run("add", "-f", "a.py")
+        return gate.text_io_without_encoding_gaps(tmp_path)
+
+    # ① 三种"把文字按默认编码读/写"的形状都得红
+    assert len(py_gaps("import json\njson.loads(open('a.json').read())\n")) == 1
+    assert len(py_gaps("from pathlib import Path\nPath('a.json').read_text()\n")) == 1
+    assert len(py_gaps("from pathlib import Path\nPath('a.json').write_text('正文')\n")) == 1
+    first = py_gaps("from pathlib import Path\nPath('a.json').read_text()\n")[0]
+    assert "默认编码" in first and "cp1252" in first, (
+        f"红话没讲清这是**换机器**才现形的病：{first}")
+
+    # ② `encoding=None` 与不写是同一件事（拿这台机器的默认去解）
+    assert len(py_gaps("open('a.txt', encoding=None)\n")) == 1
+    # ③ bytes 那一族不解码 ⇒ 不在射程里（判多了明天就有人连正路一起关掉）
+    assert py_gaps("open('a.bin', 'rb').read()\n") == []
+    assert py_gaps("open('a.bin', mode='wb').write(b'x')\n") == []
+    assert py_gaps("from pathlib import Path\nPath('a.bin').read_bytes()\n") == []
+    # ④ 正路：关键字与位置参数两种写法都算写了
+    assert py_gaps("open('a.txt', encoding='utf-8')\n") == []
+    assert py_gaps("from pathlib import Path\nPath('a.txt').read_text('utf-8')\n") == []
+    assert py_gaps("from pathlib import Path\n"
+                   "Path('a.txt').write_text('正文', encoding='utf-8')\n") == []
+    # ⑤ 别人的 `.open()` 不是 builtin 的那个出口（zipfile / tarfile 都是 bytes 语义）
+    assert py_gaps("import zipfile\nzipfile.ZipFile('a').open('b')\n") == []
+
+    # ⑥ **shell 里内嵌的那段 python 也在射程里**，而且行号指回 `.sh` 的那一行
+    #    （只扫 `.py` 时，第七次真跑之后核出来的那两处就永远没人看：见 `_py_units`）
+    (tmp_path / "b.sh").write_text(
+        '#!/bin/bash\n"$PY" -c "\nfrom pathlib import Path\n'
+        'print(Path(\'x\').read_text())"\n', encoding="utf-8")
+    git_run("add", "-f", "b.sh")
+    in_shell = gate.text_io_without_encoding_gaps(tmp_path)
+    assert len(in_shell) == 1 and in_shell[0].startswith("b.sh:4:"), (
+        f"shell 里内嵌的那段 python 没进射程（或行号没折回 `.sh` 的行）：{in_shell}")
+
+    # ⑦ 扫描面为空不算通过
+    git_run("rm", "--cached", "-q", "a.py")
+    git_run("rm", "--cached", "-q", "b.sh")
+    (tmp_path / "a.py").unlink()
+    (tmp_path / "b.sh").unlink()
+    empty = gate.text_io_without_encoding_gaps(tmp_path)
+    assert len(empty) == 1 and "扫描面" in empty[0], empty
+
+    # ⑧ 本仓今天的读数：0 处，且这把尺子确实在量东西（376 个 `.py` + 内嵌段）
+    assert gate.text_io_without_encoding_gaps(ROOT) == []
+    units, unreadable, blocked = gate._scanned_python(ROOT)
+    assert not blocked and len(units) > 100, (blocked, len(units))
+    assert not unreadable, f"这些文件解不出 AST ⇒ 这一格对它们是瞎的：{unreadable[:5]}"
+
+
+def test_the_gate_still_talks_on_a_cp1252_console() -> None:
+    """门禁必须在一台 cp1252 的机器上**还说得出读数**（修读那一边不够，写的这一边同一次真跑里也会炸）。
+
+    本机就能复现那个条件——`PYTHONIOENCODING=cp1252` 在 mac 上也生效，这是这一格的价值：
+    修之前跑它是 `UnicodeEncodeError: 'charmap' codec can't encode character '\\u274c'`
+    （❌ 正是门禁每一句读数的开头），修之后它照常念台账。
+    不修这一半的话，下一次红仍然是"栈盖住病灶"，只是换了一个字节位置。
+    """
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--lint-only"], cwd=str(ROOT),
+                          env=env, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    assert "UnicodeEncodeError" not in proc.stderr, proc.stderr[-800:]
+    assert proc.returncode == 0, f"cp1252 控制台下门禁没念完读数（rc={proc.returncode}）：\n" \
+                                 f"{proc.stdout[-800:]}\n{proc.stderr[-800:]}"
+    assert "台账" in proc.stdout, f"它没说话（读数丢了）：{proc.stdout[-400:]}"
+
+
+def test_undecodable_bytes_in_a_childs_output_do_not_kill_the_reader() -> None:
+    """`_capture` 拿到**解不出来的字节**时必须返回文字（坏字节变 U+FFFD），不许再交出 None。
+
+    那次真跑的第二段 traceback 是 `AttributeError: 'NoneType' object has no attribute 'strip'`——
+    读线程炸掉之后 `proc.stdout` 是 None，而下一行把它当一个空串用了。
+    两种病都在这一格里钉：坏字节要能读、能读出的是文字而不是 None。
+    正路也钉一次：真的 UTF-8 中文必须**原样**读回来（不许把 errors=replace 用成"什么都替换"）。
+    """
+    code = "import sys; sys.stdout.buffer.write(b'ok' + bytes([0x81]) + b'end')"
+    proc = gate._capture([sys.executable, "-c", code], cwd=ROOT)
+    assert isinstance(proc.stdout, str), "读回来的不是文字：又是 None 那一族"
+    assert proc.stdout.startswith("ok") and proc.stdout.endswith("end"), repr(proc.stdout)
+    assert "\ufffd" in proc.stdout, f"坏字节没被替换掉，而是把整段读数丢了：{proc.stdout!r}"
+
+    zh = gate._capture([sys.executable, "-c",
+                        "import sys; sys.stdout.buffer.write('产物目录对账'.encode('utf-8'))"],
+                       cwd=ROOT)
+    assert zh.stdout == "产物目录对账", f"正路的中文被替换坏了：{zh.stdout!r}"
+
+
+def test_the_gate_hands_its_children_a_utf8_stdio_without_switching_utf8_mode(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """子进程那头的**写**：门禁给它钉 UTF-8 的 stdio，但**不许**顺手开整个 UTF-8 模式。
+
+    两半各钉一件事，缺一半就退化成另一种病：
+
+    ① 读数要**读得懂**。第七次真跑（Windows runner）念回来的二十几组红话长这样：
+       `AssertionError: \\u683c\\u540d\\u51fa\\u73b0\\u4e86\\u7b2c\\u2026`
+       ——pytest 写自己的 stdout 用的是那台机器的默认编码（cp1252），中文全被折成
+       反斜杠 u 六个字符。不丢命，但 `suite_tail` 那 1600 字的点名窗口被吃掉六倍，
+       红话捞不全 = 读数形状坏了（"读数的形状也是交付物"）。
+       ⇒ 把这台机器的默认搬进本机判一次：`PYTHONIOENCODING=cp1252` 在 mac 上同样生效，
+       不注入的子进程当场 `UnicodeEncodeError`（这条断言就是这么被证伪的）。
+    ② 但**只许改 stdio**。`PYTHONUTF8=1`（PEP 540）会把 `locale.getpreferredencoding()`
+       与文件系统的默认编码一起改掉，于是"读文件不写 `encoding=`"这一族在 runner 上的症状
+       ——同一次真跑里 `test_conflict_delete` 那三条 `UnicodeDecodeError: 'charmap'`——
+       被门禁顺手抹掉。**门禁的职责是把读数念清楚，不是把读数变得看不见。**
+    """
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    # 判的是**门禁注入了什么**，不是这台机器的 locale 恰好让 `sys.flags.utf8_mode` 是几
+    # （mac 上 locale 为 C/POSIX 时解释器自己会开 UTF-8 模式，那与门禁无关，先清场）
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    probe = ("import os; "
+             "print(os.environ.get('PYTHONIOENCODING', '<未设>')); "
+             "print(os.environ.get('PYTHONUTF8', '<未设>')); "
+             "print('封条：格式名出现了第二个产地')")
+    proc = gate._capture([sys.executable, "-c", probe], cwd=ROOT)
+
+    assert "UnicodeEncodeError" not in proc.stderr, (
+        f"① 子进程还是用它那台机器的默认编码在写，读数会整段变成转义：{proc.stderr[-400:]}")
+    assert proc.returncode == 0, f"① 子进程没跑完：{proc.stdout!r} / {proc.stderr[-400:]}"
+    declared, utf8_mode, line = proc.stdout.splitlines()
+    assert (declared, utf8_mode) == ("utf-8", "<未设>"), (
+        f"② 门禁给子进程注入的不是『只有 stdio』那一份：{declared=} / {utf8_mode=}"
+        "（带上 PYTHONUTF8 就是把『读文件不写 encoding』那一族的读数顺手抹掉）")
+    assert line == "封条：格式名出现了第二个产地", f"① 中文读数没原样到：{line!r}"
+
+
+def test_a_ledger_key_is_the_same_string_on_either_machine() -> None:
+    """台账的键必须与"这次在哪台机器上数"无关——把 Windows 的形状搬进本机判一次（v6.3）。
+
+    产地是第四次真跑（Windows runner，2026-11-16）那 64 行红话：
+    `eslint:frontend-electron\\src\\api\\client.ts|@typescript-eslint/no-explicit-any: 台账 0 → 现在 6`。
+    计数与 mac 的台账**一字不差**（6、15、2、5、4、1 都对得上），唯一的差别是分隔符：
+    `str(Windows 的 Path)` 出来是反斜杠，而台账在 mac 上写的是 `/` ⇒ 每一条都成了"新增"，
+    于是红话说的是"lint 台账被突破"，真实的病是一个分隔符。
+    ⚠️ 这台 mac 上 `str(Path(...))` **永远不会**产生反斜杠 ⇒ 只在本机跑这段代码，
+    把它改回 `str(...)` 也不会红。所以另一台机器的形状要**搬进来判**
+    （`path_cls` / `root` 这两个参数只为这一件事存在，与 `venv_python(system=...)` 同一个办法）。
+    """
+    posix = gate.repo_relative(str(ROOT / "frontend-electron/src/api/client.ts"))
+    win = gate.repo_relative(
+        r"D:\a\NovelAI\NovelAI\frontend-electron\src\api\client.ts",
+        root=PureWindowsPath(r"D:\a\NovelAI\NovelAI"), path_cls=PureWindowsPath)
+    assert posix == "frontend-electron/src/api/client.ts", posix
+    assert win == posix, f"同一个文件在两台机器上产出台账里两个不同的键：{win!r} ≠ {posix!r}"
+    assert "\\" not in win, f"键里漏出了这台机器的分隔符：{win!r}"
+
+    # ruff 那一侧走的是同一条路（它的 JSON 里是 `filename`，绝对路径；
+    # `ruff:` 前缀是 `merged_baseline` 那一格加的，这里不重复钉它）
+    counts = gate.ruff_counts(json.dumps(
+        [{"filename": str(ROOT / "backend/app/api/endpoints/global_index.py"), "code": "E722"},
+         {"filename": str(ROOT / "backend/app/api/endpoints/global_index.py"), "code": "E722"}]))
+    assert counts == {"backend/app/api/endpoints/global_index.py|E722": 2}, counts
+
+    # 折不动那一头也必须是同一个形状：显眼的怪键是**设计**，不是一台机器一个样
+    outside = gate.repo_relative(r"D:\other\x.py",
+                                 root=PureWindowsPath(r"D:\a\NovelAI\NovelAI"),
+                                 path_cls=PureWindowsPath)
+    assert outside == "OUTSIDE_REPO/x.py", outside
+
+
+def test_the_ledger_itself_is_machine_neutral(tmp_path: Path) -> None:
+    """台账文件里的每条键都要过"与机器无关"那个形状（判的是**台账本身**，不只是生产者）。
+
+    为什么两头都要判：生产者在 Windows 上写错时，红的是"台账被突破"（假红），
+    而下一个人对着假红最自然的动作就是 `--update` ——那一次会把 Windows 形状的键**固化进台账**，
+    从此 mac 这一侧每一条真债都读成"新增"而没人再看。棘轮被一次看起来很合理的操作掏空，
+    这正是本仓"台账不许手工加条目"防的同一件事，所以要有一格站在台账这一头拦。
+    """
+    def only(lint: dict) -> List[str]:
+        target = tmp_path / "lint_baseline.json"
+        target.write_text(json.dumps({"lint": lint}), encoding="utf-8")
+        return gate.ledger_key_shape_gaps(ROOT, target)
+
+    # ⚠️ 先造夹具再判绿（上一条那起"判据红在夹具还没建完"的事故，规矩写在这里）
+    good = only({"eslint:frontend-electron/src/api/client.ts|@typescript-eslint/no-explicit-any": 6,
+                 "ruff:backend/app/core/settings.py|E721": 5})
+    assert good == [], good
+
+    # ① 今天 runner 上真实出现过的形状
+    bad = only({"eslint:frontend-electron\\src\\api\\client.ts|@typescript-eslint/no-explicit-any": 6})
+    assert len(bad) == 1 and "与机器无关" in bad[0], bad
+    assert "repo_relative" in bad[0], f"红话没给出路：{bad[0]}"
+
+    # ② 绝对路径（台账进版本库 = 每台机器不一样，本仓那条老律）
+    assert len(only({"ruff:/Users/someone/backend/x.py|F401": 1})) == 1
+    # ③ 带盘符的那一种（Windows 的绝对路径）
+    assert len(only({"ruff:C:\\a\\NovelAI\\backend\\x.py|F401": 1})) == 1
+    # ④ `..` 拼出来的跨越仓外的键
+    assert len(only({"eslint:frontend-electron/../secrets/x.ts|no-explicit-any": 1})) == 1
+    # ⑤ 前缀读不出工具（`merged_baseline` 只会写 ruff:/eslint:，别的都是第二套真相）
+    assert len(only({"pylint:backend/x.py|W0611": 1})) == 1
+    # ⑥ 没有规则码（`|` 后面是空）
+    assert len(only({"ruff:backend/x.py|": 1})) == 1
+    # ⑦ 扫描面为空不算通过
+    empty = only({})
+    assert len(empty) == 1 and "扫描面" in empty[0], empty
+    missing = gate.ledger_key_shape_gaps(ROOT, tmp_path / "没有这个文件.json")
+    assert len(missing) == 1 and "没有台账文件" in missing[0], missing
+
+    # ⑧ 显眼的怪键是设计：`OUTSIDE_REPO/<文件名>` 不许被这条判据判死（它正是"折不动"那条出路）
+    assert only({"ruff:OUTSIDE_REPO/weird.js|F401": 1}) == [], "误报了唯一的合法例外"
+
+    # 本仓今天的读数
+    assert gate.ledger_key_shape_gaps(ROOT, gate.BASELINE_PATH) == []
+
+
+def test_the_asset_guard_recognizes_the_same_target_on_a_windows_shaped_prefix(
+        monkeypatch) -> None:
+    """作者资产那条"覆盖前留底"的防线，落点判据在 Windows 的形状上必须认得同一个人（v6.3）。
+
+    产地是第六次真跑（Windows runner）：后端套件 `156 failed, 2281 passed, 20 errors`，
+    样本两行都是 `ValueError: 不是受保护的作者资产落点，不该走这条防线: 'conflicts'`。
+    病在这一句：`PurePosixPath(str(relative)).parts` —— Windows 上那个 `str(...)` 是
+    `.novelai\\world_bible\\conflicts.json`，而 `PurePosixPath` **不认反斜杠是分隔符**，
+    整串变成一段 ⇒ 前缀比对恒假 ⇒ 这条防线在那台机器上**每一次都认不出落点**（mac 恒绿）。
+    这不是测试的债：同一份代码装在 Windows 用户机器上，AI 整份盖掉 `outline.json` 之前
+    不会留底，而 L0-8 那条"作者退得回去"的承诺正是靠它。
+    """
+    from app.services.world_bible import assets
+
+    # 把这台机器冒充成那台：`_RELATIVE_WB` 换成 Windows 那一种 Path 对象
+    monkeypatch.setattr(assets, "_RELATIVE_WB", PureWindowsPath(".novelai/world_bible"))
+    assert assets.target_from_name("conflicts") == "conflicts.json", \
+        "Windows 形状的前缀下认不出落点 ⇒ 就是那 156 条红的形状"
+    assert assets.target_from_name("story_outline.md") == "story_outline.md"
+    assert assets.target_from_name("../x") is None, "归一以后也不许放行仓外的名字"
+    # 账本里**已经写下的**反斜杠形状（Windows 用户的事件记录）也要认得：读回不认=那张卡静默空
+    assert assets.target_from_relative_path(r".novelai\world_bible\outline.json") == \
+        "outline.json"
+
+    monkeypatch.undo()
+    assert assets.target_from_name("conflicts") == "conflicts.json", "mac 那一侧不许被改坏"
+    assert assets.target_from_relative_path(".novelai/world_bible/outline.json") == "outline.json"
+
+
+def test_a_posix_read_of_an_os_path_is_a_shape_not_a_runtime(tmp_path: Path) -> None:
+    """把这台机器的路径形状当字符串的四种写法，要红在门禁里，而不是等另一台机器报一片（v6.3）。
+
+    `str(Path)` 在 mac 上永远产出 `/` ⇒ 这些代码在本机跑一万次都是绿的：又一次"本机照不出来"。
+    所以判的是**写法**（AST），四条各对一个产地：
+
+    ① `PurePosixPath(str(...))` —— 第六次真跑 `156 failed`（判据本体见上一条测试）。
+    ② `str(<X>.relative_to(<Y>))` —— 第七次真跑点名念回来的五组：
+       `{'langgraph_agent\\transcript.py': 1}`、`格式名出现了第二个产地`、
+       `改法的形状长出第二个…`、`埋点入口长出了第…`、`拿身份证号（身份号…`。
+       根因是同一个：**封条的键由这台机器造**，换一台机器就是另一批键，
+       于是"只有一处产地"被读成"长出了第二处"。本仓这类键有 54 处（已全部改成 `as_posix()`）。
+    ③ TS 侧的 `.slice(<根>.length)` —— 同一次真跑前端栏里那四条 `not ok`。
+    ④ 带段边界的 `/` 字面量去含 `str(路径)`（或它喂出来的名字）—— 第八次真跑那两条
+       `tests/test_module_imports.py`：病在**豁免条件**里。①②③ 红的是判据，这次红的是
+       "判据少看了一眼"：豁免瞎了，测试里的输入样本就被当病灶抓走。
+    """
+    def git_run(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True,
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+
+    git_run("init", "-q")
+    target = tmp_path / "a.py"
+
+    def gaps_of(source: str) -> List[str]:
+        target.write_text(source, encoding="utf-8")
+        git_run("add", "-f", "a.py")
+        # 只看①②那两半（`.ts` 那一份此刻还没有文件，它的"扫描面空了"由下面第③段单独判）
+        return [g for g in gate.path_key_separator_gaps(tmp_path) if g.startswith("a.py:")]
+
+    bad = gaps_of("from pathlib import PurePosixPath\n"
+                  "def f(rel):\n    return PurePosixPath(str(rel)).parts\n")
+    assert len(bad) == 1 and "PurePosixPath" in bad[0], bad
+    assert "as_posix" in bad[0], f"红话没给出路：{bad[0]}"
+
+    # 正路两种：生产端就折成 posix；边界上显式把两种分隔符都认（assets._relative_parts 那种）
+    assert gaps_of("from pathlib import PurePosixPath\n"
+                   "def f(p):\n    return PurePosixPath(p.as_posix()).parts\n") == []
+    assert gaps_of("from pathlib import PurePosixPath\n"
+                   "def f(rel):\n    return PurePosixPath(str(rel).replace('\\\\', '/')).parts\n") == [], \
+        "误报了那条**显式折分隔符**的边界：它正是这次修完的形状"
+
+    # ② 第七次真跑那五组点名（`{'langgraph_agent\\transcript.py': 1}` 那一族）：
+    #    封条的**键**由这台机器的 `str(relative_to(...))` 造出来 ⇒ 换一台机器就是另一批键。
+    leak = gaps_of("def f(p, root):\n    return str(p.relative_to(root))\n")
+    assert len(leak) == 1 and "relative_to" in leak[0], leak
+    assert "as_posix" in leak[0], f"红话没给出路：{leak[0]}"
+    assert gaps_of("def f(p, root):\n"
+                   "    return p.relative_to(root).as_posix()\n") == [], "误报了正路"
+    # ⚠️ 这三种"嵌套 / 换行"的写法必须一起抓住：我用一把**正则**扫全仓改这 54 处时，
+    # 恰好漏掉了下面前两种（`Path(project_path)` 里那对括号、以及跨行的 `str(`）——
+    # 判据按 AST 走，正是它比正则强的地方，这条不是装饰。
+    nested = gaps_of("from pathlib import Path\n"
+                     "def f(p, root):\n    return str(p.relative_to(Path(root)))\n")
+    assert len(nested) == 1, f"嵌套一层括号就漏掉了：{nested}"
+    multiline = gaps_of("def f(p, root):\n    return str(\n        p.relative_to(root)\n    )\n")
+    assert len(multiline) == 1, f"换成三行写法就漏掉了：{multiline}"
+    # 与本轮无关的 `str(...)` 不许顺手判进来（判多了，第二天就有人整条关掉）
+    assert gaps_of("def f(x):\n    return str(x)\n") == []
+
+    # ④ 第八次真跑那两条（`['backend\\tests\\t…`）：**豁免条件**带了这台机器的分隔符。
+    #    它与 ② 同一个病、不同形状——这里没有 `relative_to`，`str()` 先落进了一个名字，
+    #    所以 ② 抓不到它。把当初那两行原样搬进来判一次，改回去就必须红。
+    regrowth = ("def _own_py_files():\n    return []\n\n"
+                "def _code(root):\n"
+                "    for p in _own_py_files():\n"
+                "        rel = str(p)\n"
+                "        if \"/tests/\" in rel:\n"
+                "            continue\n"
+                "        yield p\n")
+    leak4 = gaps_of(regrowth)
+    assert len(leak4) == 1 and "豁免" in leak4[0], leak4
+    assert "as_posix" in leak4[0], f"红话没给出路：{leak4[0]}"
+    # 不落名字、当场就比对的写法，同一把尺子也要抓住
+    assert len(gaps_of("def f(root):\n"
+                       "    for p in root.rglob(\"*.py\"):\n"
+                       "        if \"/tests/\" in str(p):\n"
+                       "            return True\n")) == 1, "换成 `in str(p)` 就漏掉了"
+    # 前缀判法同理：`str(路径)` 的形状在 Windows 上是反斜杠，`endswith("/dist/")` 恒假
+    assert len(gaps_of("def f(root):\n"
+                       "    for p in root.rglob(\"*.js\"):\n"
+                       "        if str(p).endswith(\"/dist/index.js\"):\n"
+                       "            return p\n")) == 1, "`endswith` 那一半是 `str(路径)` 时漏掉了"
+    # 正路两条：先折形状，或干脆按段判（`parts` 与机器无关）
+    assert gaps_of("def f(p):\n    rel = p.as_posix()\n"
+                   "    return \"/tests/\" in rel\n") == [], "误报了这次修完的正路"
+    assert gaps_of("def f(p):\n    return \"tests\" in p.parts\n") == [], "误报了按段判的正路"
+    # ⚠️ 反向的一半（本轮实测撞上的三条）：**读异常消息**的断言里也有 `in str(...)`，
+    # 但那一句里没有路径 ⇒ 判进来就是按误报在跑。第一版正是按"任何 `str(x)`"判的，
+    # 全仓当场红 3 条；误报的下一步一定是放宽判据，所以这里把三条原样钉住。
+    messages = (
+        "def f(exc):\n    assert \"pro/monthly\" in str(exc.value.detail)\n\n"
+        "def g(refused):\n    reason = str(refused.value)\n"
+        "    assert \"bible/entry/adoption\" in reason\n\n"
+        "def h(caught):\n    assert \"/api/bible/entry/proposal\" in str(caught.value)\n")
+    assert gaps_of(messages) == [], \
+        f"把读异常消息的断言判进来了（本轮那 3 条误报）：{gaps_of(messages)}"
+    # 路由字符串住在源码里，与这台机器无关 ⇒ 同样不许判进来
+    assert gaps_of("def f(paths):\n    return [p for p in paths if \"/ws-agent\" in p]\n") == [], \
+        "把路由前缀判成路径了"
+
+    # ③ TS 那一侧的同一族（第七次真跑前端栏里那四条 `not ok`）：封条把绝对路径
+    #    折成 `src` 之下的相对名时，`fileURLToPath` 给的是**这台机器**的分隔符。
+    def ts_gaps_of(source: str) -> List[str]:
+        (tmp_path / "seal.ts").write_text(source, encoding="utf-8")
+        git_run("add", "-f", "seal.ts")
+        return [g for g in gate.path_key_separator_gaps(tmp_path) if g.startswith("seal.ts")]
+
+    bad_ts = ts_gaps_of("const SRC_ROOT = fileURLToPath(new URL('../', import.meta.url))\n"
+                        "const SOURCES = walk(dir).map((f) => f.slice(SRC_ROOT.length))\n")
+    assert len(bad_ts) == 1 and "slice" in bad_ts[0], bad_ts
+    assert ts_gaps_of("const relOf = (abs: string) =>\n"
+                      "  abs.slice(SRC_ROOT.length).split('\\\\').join('/')\n") == [], \
+        "误报了本仓修完之后那个形状（折符紧跟在 slice 后面）"
+    # ⚠️ 反向的一半：**不许**把"剥前缀"这个常规写法一起抓进来。
+    # 第一版按 `[A-Za-z_$]\\w*\\.length` 扫，当场红在两处与路径无关的产品代码上
+    # （`GHOST_PREFIX`、`displayValues`）—— 误报的下一步一定是放宽判据，所以这里钉住不误报。
+    assert ts_gaps_of("const name = link.target.slice(GHOST_PREFIX.length)\n"
+                      "const rest = values.slice(displayValues.length)\n") == [], \
+        "把 TS 里\"剥前缀\"的常规写法判进来了 ⇒ 这条尺子按误报在跑"
+
+    # 扫描面为空不算通过
+    git_run("rm", "--cached", "-q", "a.py")
+    target.unlink()
+    git_run("rm", "--cached", "-q", "seal.ts")
+    (tmp_path / "seal.ts").unlink()
+    empty = gate.path_key_separator_gaps(tmp_path)
+    assert len(empty) == 2 and all("扫描面" in g for g in empty), \
+        f"两半（python 那一份与 `.ts` 那一份）都要各自喊出\"扫描面空了\"：{empty}"
+
+    # 本仓今天的读数（全仓一处都不许剩）
+    assert gate.path_key_separator_gaps(ROOT) == []
+
+
+def test_the_gate_names_which_tests_failed_instead_of_the_last_three_lines() -> None:
+    """一次套件红了，读数必须**点名到哪些测试**，而不是最后三行（v6.3）。
+
+    产地还是第六次真跑那两句：
+    · 后端 `156 failed` 只剩两条 ERROR，而且是**同一个原因的两遍**——散在哪些文件、有几种病，
+      一个字都没有；
+    · 前端 `# skipped 0 / # todo 0 / # duration_ms 3772.8668`：最后三行是三个**计数器**，
+      连"哪一条挂了"都不说。
+    ⇒ 这是本口反复在修的同一件事（红要红在能被读到的地方），只不过这次的读者是**下一次的我**：
+    读数不够，下一轮就还是"改一条、再跑一轮"。
+    """
+    py = "\n".join([
+        "FAILED tests/test_a.py::test_one - ValueError: 不是受保护的作者资产落点",
+        "FAILED tests/test_a.py::test_two - ValueError: 不是受保护的作者资产落点",
+        "ERROR tests/test_b.py::test_three - KeyError: 'x'",
+        "156 failed, 2281 passed, 20 errors in 231.84s",
+    ])
+    tail = gate.suite_tail(py, "", 1)
+    assert "tests/test_a.py×2" in tail, tail
+    assert "tests/test_b.py×1" in tail, tail
+    assert "156 failed" in tail, f"总量那句 summary 丢了：{tail}"
+
+    # node --test 那种：旧写法念出来的就是这次的三个计数器
+    node = "\n".join(["not ok 3 - lib parses the outline", "# fail 3",
+                      "# skipped 0", "# todo 0", "# duration_ms 3772.8668"])
+    node_tail = gate.suite_tail(node, "", 1)
+    assert "not ok 3" in node_tail, node_tail
+    assert "# fail 3" in node_tail, node_tail
+
+    # 绿的时候别把日志刷爆：还是最后三行
+    assert gate.suite_tail("a\nb\nc\nd", "", 0) == "b / c / d"
+
+    # 捞不到可点名的行 ⇒ 退回"最后十二行"，绝不退回空串（空串读起来像"没问题"）
+    fallback = gate.suite_tail("\n".join(str(i) for i in range(30)), "", 1)
+    assert fallback and "29" in fallback and "18" in fallback, fallback
+    assert " 17" not in f" {fallback}", "退回时也不该把整段日志倒出来（只取最后十二行）"
+    assert gate.suite_tail("", "", 1) == ""
+
+    # ⚠️ 第八次真跑吃的账：一个文件红了 16 条，读数只带了**第一条**的原文，
+    # 剩下 15 条是谁全靠猜（还派了个子代理去那两个文件里推断名单）。
+    # `×N` 说数量、原文说性质，只有**名字**说位置——三者缺一，下一轮就还是"改一条、再跑一轮"。
+    many = "\n".join(
+        f"FAILED tests/big.py::test_number_{i} - AssertionError: 同一个原因的第 {i} 遍"
+        for i in range(1, 13)
+    )
+    named = gate.suite_tail(many, "", 1)
+    for i in range(1, 13):
+        assert f"test_number_{i}" in named, f"这一条没被点到名（只剩一条代表）：{named}"
+    assert "tests/big.py×12" in named, named
+    # node 那一侧同理：`not ok 12 - 名字` 里的名字就是唯一可用的位置信息
+    node = gate.suite_tail("not ok 12 - 封条：路径只有一个构造点\nnot ok 13 - 防抖那段界\n"
+                           "# fail 2\n", "", 1)
+    assert "封条：路径只有一个构造点" in node and "防抖那段界" in node, node
+
+
+def test_the_workflow_has_no_cache_config_that_does_nothing(tmp_path: Path) -> None:
+    """`cache:` 写在**不认它的 action** 上 = 死配置。这一格的产地是作者从 Actions 日志念回来的那句。
+
+    形状：`actions/setup-python` 上写 `cache: uv` + `cache-dependency-path: backend/uv.lock`，
+    而那个 action 不实现 uv ⇒ 日志念 `Caching for 'uv' is not supported`。
+    ⚠️ 它**不是红**：那一步绿、包照样装、退出码 0，只是一次缓存都没发生过。
+    所以这条属于"看起来完全正常的两句同时成立的话"那一族：
+    "我们缓存了 uv"（那两行 yml 说的）与"从来没缓存过"（实际耗时说的）——
+    而下一个人只会相信配置里写着的东西，不会去量缓存命中。
+    正反两半一起钉：`cache: pip`（那个 action 真认识的）与 `setup-uv` 的 `enable-cache`（正路）不许被误报。
+    """
+    wd = tmp_path / ".github" / "workflows"
+    wd.mkdir(parents=True)
+
+    def only(text: str) -> List[str]:
+        for stale in wd.glob("*.yml"):
+            stale.unlink()
+        (wd / "a.yml").write_text(text, encoding="utf-8")
+        return gate.workflow_dead_cache_gaps(tmp_path)
+
+    bad = only("name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+               "      - uses: actions/setup-python@v5\n        with:\n"
+               "          python-version: \"3.12\"\n          cache: uv\n"
+               "          cache-dependency-path: backend/uv.lock\n")
+    assert len(bad) == 1 and "is not supported" in bad[0], bad
+    assert "setup-uv" in bad[0], f"红话没给出路（uv 的缓存该由谁管）：{bad[0]}"
+
+    assert only("name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+                "      - uses: actions/setup-python@v5\n        with:\n"
+                "          python-version: \"3.12\"\n          cache: pip\n"
+                "          cache-dependency-path: backend/requirements.txt\n") == [], \
+        "误报了：pip 正是那个 action 实现的缓存后端"
+
+    assert only("name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+                "      - uses: astral-sh/setup-uv@v7\n        with:\n"
+                "          enable-cache: true\n") == [], "误报了正路：uv 的缓存就该写在这里"
+
+    assert only("name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+                "      - uses: actions/setup-node@v7\n        with:\n"
+                "          node-version: 22\n          cache: pnpm\n") == [], \
+        "误报了：setup-node 认识 pnpm，而这里写的正是它"
+
+    # ⚠️ 这张"谁认识哪些值"的表**双向错过**：上一版把 npm/yarn/pnpm 记在 setup-python 名下
+    # （那是文档印象），错的方向有两个——`cache: poetry`（v5 与 v7 的 action.yml 里
+    # `inputs.cache.description` 那句 `Supported values: pip, pipenv, poetry` 都列着它）会被冤枉红，
+    # 而 `cache: pnpm` 会被放绿：恰恰是这条判据生下来要抓的那个形状。两个方向各钉一次。
+    assert only("name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+                "      - uses: actions/setup-python@v7\n        with:\n"
+                "          python-version: \"3.12\"\n          cache: poetry\n"
+                "          cache-dependency-path: backend/poetry.lock\n") == [], \
+        "误报了：poetry 在 setup-python 那句 Supported values 里，实测读数（2026-11-16）"
+
+    bad = only("name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+               "      - uses: actions/setup-python@v7\n        with:\n"
+               "          python-version: \"3.12\"\n          cache: pnpm\n")
+    assert len(bad) == 1 and "is not supported" in bad[0], bad
+    assert "setup-node" in bad[0], f"红话没给出路（node 系的缓存该写在哪一格）：{bad[0]}"
+
+    # 本仓今天的读数：那两行死配置已经摘掉，只剩 setup-uv 那一处产地
+    assert gate.workflow_dead_cache_gaps(ROOT) == [], gate.workflow_dead_cache_gaps(ROOT)
+
+
+def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() -> None:
+    """`--publish` 必须被**显式**说定：本机默认 `never`，CI 只在 tag 上给 `always`。
+
+    这一格是被本机实跑**打出来的**（2026-11-16），而因果要说准：
+    我以为"配了 `build.publish` 而没给 `--publish` 时，electron-builder 按 `onTagOrDraft`
+    自己判、非 tag 不发"。真跑一次：那条打包命令走到发布那一步报
+    `GitHub Personal Access Token is not set`（栈顶正是 `artifactCreatedWithoutExplicitPublishConfig`），
+    **包全打出来了却一个都拿不到**。触发条件是**这台执行环境里 `CI=true`**（实测 `echo $CI`），
+    而 `onTagOrDraft` 在"CI 已检测到"时就把发布这条路打开 ⇒
+    ⚠️ 作者在**自己的终端**里不一定复现，但 GitHub Actions 上 `CI` 恒为 true，
+    所以真正的病形状在 CI 那一侧：连 `workflow_dispatch` 那次"我就看看红不红"的点击
+    都会去**尝试对外发布**（把一次验证说成一次发布）。⇒ 两边都不许吃默认值。
+    """
+    code = _build_script_code()
+    assert re.search(r'ELECTRON_BUILDER_PUBLISH:-never', code), (
+        "本机那条命令又去吃 electron-builder 的 publish 默认值了：CI 一旦检测到它就会去发"
+    )
+    assert re.search(r'--publish\s+"\$\{?publish_mode', code), (
+        "读出了 publish_mode 却没传给 electron-builder：那这行只是个装饰"
+    )
+    # ⚠️ 参数中间**不许夹一个 `--`**（实测：`pnpm run x -- --publish never` 把那个 `--`
+    # 原样传给子进程，`GOT: ["--","--publish","never"]`）。这个形状最坏的地方是**它不报错**：
+    # electron-builder 照打他的包，只是把那条 publish 参数当成别的东西读了。
+    assert 'build:electron -- --publish' not in code.replace("\n", " "), (
+        "`pnpm run build:electron --` 后面跟参数：那个 `--` 会原样进到 electron-builder 的 argv 里，"
+        "而 pnpm 本来就会把脚本名之后的参数转过去（实测两种写法各传了什么）"
+    )
+
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
+    tagged = [ln for ln in lines if ln.startswith("ELECTRON_BUILDER_PUBLISH:")]
+    assert len(tagged) == 2, f"两个 build job 都该显式说定发不发，读出 {len(tagged)} 行"
+    for ln in tagged:
+        assert "refs/tags/v" in ln and "'always'" in ln and "'never'" in ln, (
+            f"这一行的形状不是「tag 才发」：{ln}"
         )
 
 
-def test_the_release_step_only_fires_on_a_tag_and_says_it_is_unsigned() -> None:
-    """Release 那一步的四个形状，缺一个就变成一句对外谎话。
+def test_the_repo_has_exactly_one_tag_trigger_today() -> None:
+    """本仓今天的读数：那条 `v*` 通路有且只有 `release.yml`（`build-windows.yml` 已撤）。
 
-    · **只在 tag 上跑**：`workflow_dispatch` 是"我要看看通路红不红"，
-      让每次手动点击都挂出一个带版本号的 release，等于把验证说成发布；
-    · **必须给 `contents: write`**：默认 GITHUB_TOKEN 只读 ⇒ 那一步只会 403，
-      而 403 前面每一步都是绿的，看起来像"打包成功、发布失败"；
-    · **正文必须有那句未签名**：runner 上没有代码签名证书，产物必然撞 SmartScreen；
-      不写，release 页面本身就是"下载即可用"那句假话（与 mac 侧 `spctl -a` 判死同一条债）；
-    · **版本号不许在这里有第二个产地**：标题里的号必须来自 tag 名（`github.ref_name`），
-      而不是 yml 里手打一个 `1.0.0`——那样"release 说的版本"与"产物名的版本"可以各说各话。
+    为什么单独钉这一格：上一条判的是**规则**，这一条判的是**当下的树**。
+    v6.2 留下的 `build-windows.yml` 与 v6.3 新写的 `release.yml` 都监听 `v*`，
+    两个文件都各自完全正确——撞在一起才出事，而那次撞在纸面上看不出来（要等打完 tag）。
     """
-    text = WINDOWS_WORKFLOW.read_text(encoding="utf-8")
-    lines = [ln.strip() for ln in text.splitlines()]
-    assert "permissions:" in text and "contents: write" in text, "建 release 的那一步权限不够"
-
-    release_at = next(i for i, ln in enumerate(lines) if ln.startswith("- name: 建 Release"))
-    gate_at = next(i for i, ln in enumerate(lines) if ln.startswith("- name: 收产物"))
-    block = lines[release_at: release_at + 30]
-    assert gate_at < release_at, "Release 排在收产物之前：那次上传的东西还没被证明存在"
-
-    cond = next((ln for ln in block if ln.startswith("if:")), "")
-    assert "github.event_name == 'push'" in cond and "refs/tags/v" in cond, (
-        f"建 Release 没有只绑在 tag 上：{cond}"
-    )
-    joined = "\n".join(block)
-    assert "未签名" in joined, "release 正文里没有那句未签名（SmartScreen 一定会拦）"
-    assert "github.ref_name" in joined and "$TAG" in joined, "tag 名没有产地，只能靠手打"
-    assert "gh release create" in joined and "artifacts/" in joined, "产物没挂到 release 上"
-    assert "git log -1" in joined, (
-        "正文没把那颗 commit 的说明贴进去：单 commit 镜像的 release 若说不出源仓出处，"
-        "就又是一次'产物对应哪个 commit 没人知道'"
+    assert gate.release_tag_trigger_gaps(ROOT) == [], gate.release_tag_trigger_gaps(ROOT)
+    assert not (ROOT / ".github" / "workflows" / "build-windows.yml").exists(), (
+        "`build-windows.yml` 又回来了：它与 release.yml 里的 windows job 是同一件事的两个家"
     )
 
 
@@ -423,30 +1710,164 @@ def _run_blocks(text: str) -> List[str]:
     return blocks
 
 
-def test_the_artifact_step_reconciles_the_count_against_the_declared_targets() -> None:
-    """收产物那一步必须按 `win.target` **声明的数量**对账，不是"有一个 .exe 就算过"。
+def _shell_function(name: str) -> str:
+    """从 `build-electron.sh` 里切出一个函数定义（`name() {` 到第一个独占一行的 `}`）。
 
-    起因：`build.win.target = ["nsis", "portable"]` 两个目标，而 `build.artifactName` 是
-    **全局**一个模板（`AINovelEditor-${version}-${arch}.${ext}`）——两个目标有可能落到同一个文件名上，
-    后写的那个把前一个覆盖掉。本机是 mac，**产不出这两个文件**，所以这条不可能今天用实验证伪；
-    但"不可知"不等于可以放过：把它换成 runner 上的一次可观察对账（少一个就红，红话把怀疑的形状念出来）。
-    与 P 组那条同族：报告的射程必须与配置声明的 target 对账（`dmg` 在 target 里躺了 11 个月那次）。
+    为什么这样切而不是照抄一份进判据：照抄 = 判据与本体漂开，而漂开之后这条判据只是在
+    替**旧的那一版**作证。切出来跑，测的才是今天盘上这份代码。
     """
-    import json
+    lines = BUILD_SCRIPT.read_text(encoding="utf-8").splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.startswith(f"{name}() {{")), None)
+    assert start is not None, f"build-electron.sh 里没有 {name}()：判据的口径要跟着改"
+    body = [lines[start]]
+    for ln in lines[start + 1:]:
+        body.append(ln)
+        if ln == "}":
+            return "\n".join(body)
+    raise AssertionError(name + "() 没有收口的花括号：切不出来")
 
-    cfg = json.loads((ROOT / "frontend-electron" / "package.json").read_text(encoding="utf-8"))
-    targets = cfg["build"]["win"]["target"]
-    assert len(targets) > 1, (
-        "这条判据的射程建立在'声明了多个 win.target'上；改成只剩一个目标时，"
-        "请把这条一起改掉（而不是让它恒绿）"
+
+def _run_reconcile(tmp_path: Path, targets: List[str], produced: List[str]
+                   ) -> subprocess.CompletedProcess:
+    """在假树上**真跑**一次产物对账：`targets` 写进假 package.json，`produced` 当作本次产物传进去。"""
+    tree = _fake_delivery_tree(tmp_path)
+    pkg = tree / "frontend-electron" / "package.json"
+    cfg = json.loads(pkg.read_text(encoding="utf-8"))
+    cfg["build"]["mac"]["target"] = targets
+    pkg.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+
+    out_dir = tree / "frontend-electron" / "dist-electron"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in produced:
+        (out_dir / name).write_text("x", encoding="utf-8")
+
+    harness = tree / "harness.sh"
+    harness.write_text(
+        "set -uo pipefail\n"
+        # PROJECT_ROOT 在真脚本里是**仓根**（`electron_output_dir` 自己再拼 frontend-electron），
+        # 这里必须照同一个口径，否则测的是另一条路径。
+        f'PROJECT_ROOT="{tree}"\n'
+        'HOST_OS=macos\n'
+        'print_error() { echo "❌ $*"; }\n'
+        'print_success() { echo "✅ $*"; }\n'
+        'print_info() { echo "ℹ️ $*"; }\n'
+        "EXPECTED_TARGETS=()\nEXPECTED_SUFFIXES=()\n\n"
+        + _shell_function("target_suffix") + "\n"
+        + _shell_function("electron_output_dir") + "\n"
+        + _shell_function("load_expected_artifacts") + "\n"
+        + _shell_function("reconcile_artifacts") + "\n"
+        + 'out="$(electron_output_dir)"\n: > "$out/ARTIFACTS.txt"\n'
+          'load_expected_artifacts\n'
+          # 传进去的必须是**全路径**——真脚本里那份列表是 find 的结果（find_fresh_installers）
+          'args=()\nfor f in "$@"; do args+=("$out/$f"); done\n'
+          'reconcile_artifacts "${args[@]}"\n',
+        encoding="utf-8",
     )
-    text = WINDOWS_WORKFLOW.read_text(encoding="utf-8")
-    assert "build.win.target.length" in text, "声明的数量没有产地：yml 里没读 package.json"
-    assert "found=$((found + 1))" in text, "found 是个开关而不是计数 ⇒ 数量对不上也照绿"
-    assert '"$found" != "$declared"' in text, "算了两个数却没比"
-    block = text[text.index("- name: 收产物"): text.index("- uses: actions/upload-artifact")]
-    assert "exit 1" in block[block.index('"$found" != "$declared"'):], "对不上不红 = 白对"
-    assert "覆盖" in block, "红话没把最可能的形状念出来，下一个人还得从头猜"
+    return subprocess.run(["bash", str(harness)] + list(produced),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def test_the_artifact_reconciliation_is_judged_by_running_it(tmp_path: Path) -> None:
+    """产物对账**真跑**出来的四种读数（本机是 mac，Windows 那两个包产不出，但这段逻辑与平台无关）。
+
+    起因：`build.win.target = ["nsis", "portable"]` 两个目标，而 `build.artifactName` 原先是
+    **全局**一个模板 —— 两个目标有可能落到同一个文件名上，后写的把前写的覆盖掉。
+    只看"有没有 .exe"永远绿，所以判的是**数量**（去重后的文件名个数）与**每种扩展名**两条。
+    本机产不出那两个包 ⇒ 这条不可能今天用真打包证伪；但那段逻辑可以单独拿出来喂文件列表跑，
+    于是"不可知"换成了"可观察"（照抄断言进判据只会替旧版本作证，所以这里切函数出来真跑）。
+    """
+    ok = _run_reconcile(tmp_path / "pass", ["zip", "dmg"], ["a-1.0.0-arm64.zip", "a-1.0.0-arm64.dmg"])
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "对账通过" in ok.stdout, ok.stdout
+
+    listing = tmp_path / "pass" / "frontend-electron" / "dist-electron" / "ARTIFACTS.txt"
+    assert listing.read_text(encoding="utf-8").split() == ["a-1.0.0-arm64.zip", "a-1.0.0-arm64.dmg"], (
+        "清单不是** basename** 或不是那两个文件：CI 会照它搬东西，路径写错它就搬不到"
+    )
+
+    short = _run_reconcile(tmp_path / "short", ["zip", "dmg"], ["a-1.0.0-arm64.dmg"])
+    assert short.returncode != 0, "声明两个目标、只产出一个，却放行 = 两个 target 撞同一个名字的现场"
+    assert "覆盖" in short.stdout, f"红话没把最可能的形状念出来：{short.stdout}"
+
+    # 数量对得上、扩展名却少一种（zip 那条交付没了）——只看数量拦不住这一种
+    wrong_kind = _run_reconcile(tmp_path / "kind", ["zip", "dmg"],
+                                ["a-1.0.0-arm64.dmg", "a-1.0.0-x64.dmg"])
+    assert wrong_kind.returncode != 0, "两个 dmg 顶掉了 zip 那条交付，数量却是 2"
+    assert ".zip" in wrong_kind.stdout, f"没念出是哪种扩展名缺失：{wrong_kind.stdout}"
+
+    unknown = _run_reconcile(tmp_path / "unknown", ["pkg"], ["a.pkg"])
+    assert unknown.returncode != 0, "认不出的 target 被静默跳过了 ⇒ 那种包从此不在射程里"
+    assert "不许猜" in unknown.stdout, unknown.stdout
+
+
+def test_the_workflow_collects_via_the_script_not_a_duplicated_inline_block() -> None:
+    """两个 build job 收产物必须调**同一个脚本**，不许各自抄一段 inline bash。
+
+    起因就在本口：v6.3 第一版把那段"照清单搬运"的逻辑在 windows 与 macos 两个 job 里
+    各写了一遍（两份 30 行的 `run: |`）。它今天没错，而它正是"改了一处忘了另一处"的形状——
+    而这两个 job 唯一的区别就应该是平台，不该是搬运算法。
+    逻辑本身的行为判据在下一条（那边真跑那个脚本）。
+    """
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    calls = [ln.strip() for ln in text.splitlines()
+             if "ci-collect-artifacts.sh" in ln and not ln.strip().startswith("#")]
+    assert len(calls) == 2, f"两个 build job 该各调一次收产物脚本，读出 {len(calls)} 次"
+    assert all(c.endswith("bash scripts/ci-collect-artifacts.sh artifacts") for c in calls), calls
+    for block in _run_blocks(text):
+        assert "ARTIFACTS.txt" not in block, (
+            "搬运的逻辑又回到 yml 里了：那段 bash 只能有一个产地（scripts/ 下那个脚本）"
+        )
+
+
+def test_the_collect_step_ships_the_reconciled_list_not_a_glob(tmp_path: Path) -> None:
+    """收产物只认 `ARTIFACTS.txt`：空清单红、清单与盘上不一致红、tag 少 latest*.yml 红。
+
+    对账在打包脚本里做，清单是它做完**之后**才落盘的；CI 若再 glob 一次目录，
+    就把"历次残留"与"没被对账过的文件"一起发出去了——报告说 2 个、Release 上 5 个，
+    而这两句话可以同时成立（两个家）。
+    ⚠️ 这一格还顺手钉住**产物目录的解析口径**：`build.directories.output` 是相对
+    `frontend-electron/` 的。写成相对仓根的话，读到的永远是"清单不存在"，
+    而那句话说得像"打包没跑"。上一条行为判（签名读数）用的是同一个口径，两边一起红才收得住。
+    """
+    def tree_with(name: str, listing: str, *, signing: bool = True,
+                  latest: bool = True) -> Path:
+        t = _fake_delivery_tree(tmp_path / name)
+        out = t / "frontend-electron" / "dist-electron"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "ARTIFACTS.txt").write_text(listing, encoding="utf-8")
+        (out / "AINovelEditor-1.0.0-arm64.zip").write_text("z", encoding="utf-8")
+        (out / "AINovelEditor-1.0.0-arm64.dmg").write_text("d", encoding="utf-8")
+        if signing:
+            (out / "SIGNING.json").write_text(json.dumps(
+                {"platform": "macos", "backend_binary": "b",
+                 "backend_signing": "unsigned", "note": ""}), encoding="utf-8")
+        if latest:
+            (out / "latest-mac.yml").write_text("version: 1.0.0\n", encoding="utf-8")
+        return t
+
+    ok = tree_with("ok", "AINovelEditor-1.0.0-arm64.zip\nAINovelEditor-1.0.0-arm64.dmg\n")
+    r = _run_script(ok, COLLECT_SCRIPT, {}, ["artifacts"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    shipped = sorted(p.name for p in (ok / "artifacts").iterdir())
+    assert shipped == ["AINovelEditor-1.0.0-arm64.dmg", "AINovelEditor-1.0.0-arm64.zip",
+                       "SIGNING.json", "latest-mac.yml"], shipped
+
+    empty = tree_with("empty", "")
+    r = _run_script(empty, COLLECT_SCRIPT, {}, ["artifacts"])
+    assert r.returncode != 0, "空清单（中途崩过的读数）被放行了"
+    assert "glob" in r.stdout, f"红话没堵住那条错修法（补一个 glob 就把残留收回来了）：{r.stdout}"
+
+    drifted = tree_with("drifted", "AINovelEditor-1.0.0-x64.zip\n")
+    r = _run_script(drifted, COLLECT_SCRIPT, {}, ["artifacts"])
+    assert r.returncode != 0, "清单写着盘上没有的文件，却照样发出去"
+    assert "漂开" in r.stdout, r.stdout
+
+    no_meta = tree_with("nometa", "AINovelEditor-1.0.0-arm64.zip\n", latest=False)
+    r = _run_script(no_meta, COLLECT_SCRIPT, {"GITHUB_REF": "refs/tags/v1.0.0"}, ["artifacts"])
+    assert r.returncode != 0, "tag 那一发没有更新元数据：装旧版的人收不到这次更新"
+    assert "自动更新" in r.stdout, r.stdout
+    r = _run_script(no_meta, COLLECT_SCRIPT, {}, ["artifacts"])
+    assert r.returncode == 0, "非 tag 触发（不对外）却把缺元数据判成红：那会拦掉每次手动验证"
 
 
 def test_every_bash_step_in_the_workflow_parses_as_bash(tmp_path: Path) -> None:
@@ -458,17 +1879,47 @@ def test_every_bash_step_in_the_workflow_parses_as_bash(tmp_path: Path) -> None:
     （而红在别处的第一步，人第一反应都是代码坏了）。
     ⚠️ 切不出任何一段**不算通过**：那说明这个切法本身坏了（改成 `run: >-` 之类就静默清空射程）。
     """
-    blocks = _run_blocks(WINDOWS_WORKFLOW.read_text(encoding="utf-8"))
-    assert len(blocks) == 2, f"这个文件里该有两段 inline bash，读出 {len(blocks)} 段：{blocks}"
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    blocks = _run_blocks(text)
+    declared = len(re.findall(r"^\s*run: \|\s*$", text, re.MULTILINE))
+    assert declared > 0 and len(blocks) == declared, (
+        f"文里写着 {declared} 段 inline bash，切出来 {len(blocks)} 段：切法与文件已经对不上，"
+        "这条判据等于没在看东西"
+    )
 
     for n, script in enumerate(blocks, 1):
         probe = tmp_path / f"probe{n}.sh"
         probe.write_text(script, encoding="utf-8")
-        proc = subprocess.run(["bash", "-n", str(probe)], capture_output=True, text=True)
+        # 显式编码：`text=True` 不给 encoding 时用的是这台机器的默认编码。mac 上那个默认恒是
+        # UTF-8 ⇒ 本机照不出；Windows runner 上是 cp1252，而这些 bash 的 stderr 里全是中文，
+        # 于是"测试红了"会变成"测试自己崩了"（2026-11-16 门禁就是这么死的）。
+        # 判据 `subprocess_locale_decoding_gaps`；本文件其余几处同样写法只补参数。
+        proc = subprocess.run(["bash", "-n", str(probe)], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
         assert proc.returncode == 0, (
             f"CI 里第 {n} 段 inline bash 语法不过：{proc.stderr.strip()}\n"
             f"---- 那段 ----\n{script}"
         )
+
+
+def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
+    """`scripts/` 下每一个 `.sh` 都要过 `bash -n`——包括**只在 CI 上才会被执行**的那几个。
+
+    为什么单开一格而不是并入上一条：上一条管 yml 里的 inline 段（只有 release.yml 一个文件），
+    这一条管仓里所有真脚本。`ci-*.sh` 这一族在本机永远没人跑，
+    它们坏了的第一现场是 runner 上某一步红在别处，而那次红的解释成本全在人对日志上。
+    """
+    scripts = sorted((ROOT / "scripts").glob("*.sh"))
+    assert len(scripts) >= 5, f"scripts/ 下的脚本少到 {len(scripts)} 个：这条判据的射程空了"
+    ci_scripts = [s for s in scripts if s.name.startswith("ci-")]
+    assert len(ci_scripts) == 4, (
+        f"CI 专属的脚本有 {len(ci_scripts)} 个（{[s.name for s in ci_scripts]}）："
+        "加一个就要在这里一起加，因为它同样只会在 runner 上第一次被执行"
+    )
+    for script in scripts:
+        proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        assert proc.returncode == 0, f"{script.name} 语法不过：{proc.stderr.strip()}"
 
 
 def test_the_release_flag_tags_from_the_version_origin_and_refuses_a_dirty_tree() -> None:
@@ -531,7 +1982,8 @@ def test_the_mirror_preflight_refuses_a_tree_that_still_carries_credentials(
 
     # 而"摘出跟踪"这一格在镜像里必须是**真的没进清单**（`--exclude-standard` 会把它挡掉）
     subprocess.run(["git", "rm", "--cached", "-q", "app/.secrets.toml"], cwd=tree, check=True)
-    staged = subprocess.run(["git", "ls-files"], cwd=tree, capture_output=True, text=True)
+    staged = subprocess.run(["git", "ls-files"], cwd=tree, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
     assert ".secrets.toml" not in staged.stdout
     assert gate.tracked_but_ignored_paths(tree) == []
 
@@ -541,7 +1993,8 @@ def test_the_mirror_preflight_refuses_a_tree_that_still_carries_credentials(
     subprocess.run(["git", "init", "-q"], cwd=empty, check=True)
     assert gate.tracked_ignore_gaps(empty) == [], "判据本身分不清这两种，脚本才必须先看条数"
     listing = subprocess.run(["git", "-C", str(empty), "ls-files"],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
     assert listing.stdout.strip() == "", "夹具不对：这份树本来就该是空的"
 
 
@@ -568,6 +2021,7 @@ def test_the_mirror_content_is_a_subtree_of_head_plus_declared_additions(
     listed = subprocess.run(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.sh"],
         cwd=repo, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     ).stdout.split()
     assert sorted(listed) == ["brand-new.sh", "tracked.sh"], listed
 
@@ -579,6 +2033,7 @@ def test_the_mirror_content_is_a_subtree_of_head_plus_declared_additions(
         p for p in subprocess.run(
             ["git", "ls-tree", "-r", "--name-only", "HEAD"],
             cwd=repo, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
         ).stdout.split() if p.endswith(".sh")
     ]
     assert head_tree == ["tracked.sh"], head_tree
@@ -665,3 +2120,307 @@ def test_the_push_is_judged_by_reading_the_remote_back_not_by_its_exit_code() ->
     assert any("exit 1" in ln for ln in tail_lines[compared[0]:]), (
         "对不上却没有红：回读做了而结果没人管"
     )
+
+
+def _write_signing(tree: Path, payload: Dict) -> Path:
+    out_dir = tree / "frontend-electron" / "dist-electron"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "SIGNING.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return out_dir
+
+
+def test_the_signing_verdict_refuses_to_invent_a_reading(tmp_path: Path) -> None:
+    """签名读数那一步：**没有读数就是没有读数**，三种坏形状各红一次。
+
+    为什么这条值得单独一格：Release 正文里"签了/没签"是这一发**唯一一句对外的事实性承诺**，
+    而它的产地只有打包脚本写下的那份 `SIGNING.json`。这一格若做成"读不到就当 unsigned"，
+    那么"脚本忘了写文件"与"这台机器真没证书"就长得一模一样——
+    前者会被念成一句**看起来诚实**的"这是内测包"，而实际上一份签名都没试过。
+    """
+    base = {"platform": "windows", "backend_binary": "novelai-backend.exe",
+            "backend_signing": "unsigned", "note": "cert not configured"}
+
+    good = _fake_delivery_tree(tmp_path / "ok")
+    _write_signing(good, base)
+    r = _run_script(good, VERDICT_SCRIPT, {})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "backend_signing=unsigned" in r.stdout, r.stdout
+
+    missing = _fake_delivery_tree(tmp_path / "missing")
+    r = _run_script(missing, VERDICT_SCRIPT, {})
+    assert r.returncode != 0, "文件不存在却被念成「没签名」：那是把通路坏了说成降级"
+    assert "没有读数" in r.stdout, f"红话没念出这是「缺读数」：{r.stdout}"
+
+    bogus = _fake_delivery_tree(tmp_path / "bogus")
+    _write_signing(bogus, {**base, "backend_signing": "maybe"})
+    r = _run_script(bogus, VERDICT_SCRIPT, {})
+    assert r.returncode != 0, "读数既不是 signed 也不是 unsigned 却放行"
+    assert "maybe" in r.stdout, "没把那个读不懂的值原样念出来"
+
+    # 配了证书却读成 unsigned：这是"静默不签"那条路，必须红（见 build-electron.sh 的规矩①）
+    lie = _fake_delivery_tree(tmp_path / "lie")
+    _write_signing(lie, base)
+    r = _run_script(lie, VERDICT_SCRIPT, {"CSC_LINK": "file.pfx",
+                                          "CSC_KEY_PASSWORD": "pw"})
+    assert r.returncode != 0, "配了证书、读数却是 unsigned，这一发不许发出去"
+    assert "CSC_LINK" in r.stdout, f"没念出是证书这一对的事：{r.stdout}"
+
+
+def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None:
+    """Release 正文：下载清单与签名措辞都必须**由产物决定**，抄来的那份一定漂开。
+
+    实测形状（v6.3 本口）：上一版这里手抄了一张四行的文件名表，其中
+    `AINovelEditor-1.0.0.zip` 那行**当天就是假的**——`mac.artifactName` 带 `${arch}`，
+    真名是 `AINovelEditor-1.0.0-arm64.zip`；而"这一发只产 arm64"这件事表里也没有。
+    也就是说：正文里那几句话看起来完全正常，用户按图找文件却找不到。
+    ⇒ 这一格判的是"文件从真产物来 + 措辞从 SIGNING.json 来"，两个方向都撞一次。
+    """
+    def make_tree(name: str, win: str, mac: str) -> Path:
+        tree = _fake_delivery_tree(tmp_path / name,
+                                   publish={"provider": "github", "owner": "o",
+                                            "repo": "NovelAI-releases"})
+        _write_signing(tree, {"platform": "windows", "backend_binary": "novelai-backend.exe",
+                              "backend_signing": win, "note": ""})
+        out_dir = tree / "frontend-electron" / "dist-electron"
+        dl = tree / "dl"
+        for job, platform, verdict in (("windows-run", "windows", win), ("macos-run", "macos", mac)):
+            d = dl / job
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SIGNING.json").write_text(json.dumps(
+                {"platform": platform, "backend_binary": "b", "backend_signing": verdict,
+                 "note": ""}), encoding="utf-8")
+        (dl / "windows-run" / "AINovelEditor-Setup-1.0.0-x64.exe").write_text("win", encoding="utf-8")
+        (dl / "macos-run" / "AINovelEditor-1.0.0-arm64.dmg").write_text("dmg", encoding="utf-8")
+        (dl / "macos-run" / "AINovelEditor-1.0.0-arm64.zip").write_text("zip", encoding="utf-8")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q"], cwd=tree, check=True)
+        subprocess.run(["git", "config", "user.email", "t@t"], cwd=tree, check=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=tree, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=tree, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "单 commit 镜像：源仓 abc1234（测试）"],
+                       cwd=tree, check=True)
+        return tree
+
+    unsigned = make_tree("unsigned", "unsigned", "unsigned")
+    r = _run_script(unsigned, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    notes = (unsigned / "notes.md").read_text(encoding="utf-8")
+    for name in ("AINovelEditor-Setup-1.0.0-x64.exe", "AINovelEditor-1.0.0-arm64.dmg",
+                 "AINovelEditor-1.0.0-arm64.zip"):
+        assert name in notes, f"真产出的 {name} 没进正文（正文与产物是两个家）"
+    assert "内测包" in notes and "SmartScreen" in notes and "Gatekeeper" in notes, (
+        "读数是未签名，正文却没把后果念出来：那一句「下载即可用」就是假话"
+    )
+    assert "源仓 abc1f" not in notes and "源仓 abc1234" in notes, (
+        "正文没有把镜像 commit 的说明原样贴进去：单 commit 镜像的 release 说不出源仓出处"
+    )
+    assert re.search(r"[0-9a-f]{64}", notes), "校验和那一段是空的（算不出来必须红，不许空着发）"
+
+    signed = make_tree("signed", "signed", "signed")
+    r = _run_script(signed, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    body = (signed / "notes.md").read_text(encoding="utf-8")
+    assert "内测包" not in body, "两侧都签了名，正文还挂着「这是内测包」——那是把真话写成了谦虚"
+    assert "signed" in body
+
+    empty = _fake_delivery_tree(tmp_path / "empty",
+                                publish={"provider": "github", "owner": "o", "repo": "r"})
+    (empty / "dl" / "windows-run").mkdir(parents=True)
+    (empty / "dl" / "macos-run").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=empty, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=empty, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=empty, check=True)
+    (empty / "x").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=empty, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=empty, check=True)
+    r = _run_script(empty, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
+    assert r.returncode != 0, "一个安装包都没有却照样写正文：Release 页面会对着一张空表说「下载」"
+
+
+def _node_stop_and_wait(tmp_path: Path, mode: str) -> Dict:
+    """用一段真 node 把 `stopAndWait` 跑起来：假子进程、真 Promise、真超时。
+
+    为什么不用 jsdom / 不引新依赖：这里要验的只有一件事——**退出事件到底收不收得到**，
+    而那是 `EventEmitter` + `setTimeout` 的语义，node 自带就够。
+    `electron` 这个模块用 `Module._load` 拦掉（本文件不装 electron 运行时）。
+    """
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    harness = tmp_path / "harness.cjs"
+    harness.write_text(
+        "const Module = require('module');\n"
+        "const { EventEmitter } = require('events');\n"
+        "const orig = Module._load;\n"
+        "Module._load = function (request) {\n"
+        "  if (request === 'electron') {\n"
+        "    return { app: { isPackaged: false, getPath: () => require('os').tmpdir() },\n"
+        "           dialog: { showMessageBox: async () => ({ response: 0 }) } };\n"
+        "  }\n"
+        "  return orig.apply(this, arguments);\n"
+        "};\n"
+        "const BackendManager = require(process.argv[2]);\n"
+        "const mode = process.argv[3];\n"
+        "const mgr = new BackendManager();\n"
+        "if (mode !== 'none') {\n"
+        "  const proc = new EventEmitter();\n"
+        "  proc.stdout = new EventEmitter();\n"
+        "  proc.stderr = new EventEmitter();\n"
+        "  proc.exitCode = mode === 'already' ? 0 : null;\n"
+        "  proc.signalCode = null;\n"
+        "  proc.killed = false;\n"
+        "  proc.kill = (sig) => {\n"
+        "    proc.killed = true;\n"
+        "    if (mode === 'exits') setImmediate(() => proc.emit('exit', null, sig));\n"
+        "    return true;\n"
+        "  };\n"
+        "  mgr.process = proc;\n"
+        "}\n"
+        "mgr.stopAndWait(300).then((v) => {\n"
+        "  process.stdout.write(JSON.stringify(v));\n"
+        "}).catch((e) => { process.stderr.write(String(e)); process.exit(1); });\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(["node", str(harness), str(BACKEND_MANAGER_JS), mode],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert proc.returncode == 0, f"{mode}: {proc.stdout}{proc.stderr}"
+    # `stop()` 自己会往 stdout 念两行人话（那正是"看起来正常"的部分），
+    # 所以读数取**最后一行**，不是整个 stdout。
+    last = proc.stdout.strip().splitlines()[-1]
+    try:
+        return json.loads(last)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(f"{mode} 的读数不是 JSON：{last!r}\n---- 全部输出 ----\n{proc.stdout}") from exc
+
+
+def test_the_updater_acts_on_whether_the_backend_really_exited(tmp_path: Path) -> None:
+    """⑤ 的最后一条：`stopAndWait` 的四种真读数，以及 updater 只认这个读数。
+
+    为什么要为一句"顺序"写一整格行为判据：`stop()` 里那句 `removeAllListeners()`
+    会把**先挂上去**的 exit 监听吃掉（那是为了防 EPIPE 加的）。第一版正是先挂后 stop，
+    它的症状不是崩，是 `exited` 永远不 resolve ⇒ 每次都走超时那条 ⇒
+    自动更新**永远**停在"后端没退出，所以我不装"，而看起来像网络或版本问题。
+    本口把它挂上判据的当天就靠这段真跑把这个顺序撞出来了（把两行换回去，`exits` 立刻变 false）。
+    """
+    exited = _node_stop_and_wait(tmp_path / "exits", "exits")
+    assert exited["stopped"] is True, f"进程退了却没读到：{exited}（监听器被 stop() 摘掉了？）"
+    assert "exit code=" in exited["reason"], exited
+
+    hung = _node_stop_and_wait(tmp_path / "hung", "hangs")
+    assert hung["stopped"] is False, f"它根本没退，却被念成退了：{hung}"
+
+    gone = _node_stop_and_wait(tmp_path / "gone", "already")
+    assert gone["stopped"] is True, f"下命令前就退了，这件事也要读成退了：{gone}"
+
+    none = _node_stop_and_wait(tmp_path / "none", "none")
+    assert none["stopped"] is True, "根本没有后端进程 = 没有东西占着文件，这一发必须放行"
+
+    src = UPDATER_JS.read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in src.splitlines() if not ln.strip().startswith("//"))
+    assert "hooks.stopBackend()" in code, "更新前没调那条可等待的停后端（before-quit 是兜底不是主路径）"
+    guard = code.index("hooks.stopBackend()")
+    assert "stopped === false" in code[guard:guard + 400], "读了返回值却没判：那等于白等"
+    assert code.index("stopped === false") < code.index("quitAndInstall"), (
+        "`quitAndInstall` 排在读数判定之前：那正好是半新半旧那个形状"
+    )
+    # ②更新源不许有第二个产地
+    assert "setFeedURL" not in code, "又在这里指了一次更新源（产地是 package.json 的 build.publish）"
+    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+    repo = (cfg["build"].get("publish") or {}).get("repo", "\u0000")
+    owner = (cfg["build"].get("publish") or {}).get("owner", "\u0000")
+    assert repo not in src and owner not in src, (
+        "updater.js 里出现了仓库名：改发布仓时这里必定被忘（被抄的那一份）"
+    )
+
+
+# ══════════ ⑥ 时间戳当身份：把 Windows 那个粗钟搬进本机判一次（第七次真跑） ══════════
+
+
+def _strftime_micro_second_lines(path: Path) -> List[str]:
+    """这个文件在**代码里**用 `strftime` 格式化带 `%f` 的模式串 —— 返回可点名的位置。
+
+    按 AST 而不是按字符串扫，理由与 `test_clock_authority._offenders` 同一条（那里踩过）：
+    `clock.py` 与 `event_log.py` 里都留着「`%f` 是格式不是分辨率」那句证词，
+    按字符串抓会把证词当罪行，而下一次有人为了让封条变绿就会把注释删掉。
+    解析不了的文件**报出来**而不是跳过：量不了的东西不能说成"干净"。
+    """
+    out: List[str] = []
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError) as exc:
+        return [f"解析不了（无法验证）：{exc}"]
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr != "strftime" or not node.args:
+            continue
+        first = node.args[0]
+        is_micro = isinstance(first, ast.Constant) and isinstance(first.value, str)
+        if is_micro and "%f" in first.value:
+            out.append(str(node.lineno))
+    return out
+
+
+def _calls(path: Path, func_name: str) -> bool:
+    """这个文件在**代码里**叫了 `func_name(...)` 吗（同样只认 AST）。"""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            tail = node.func
+            name = tail.attr if isinstance(tail, ast.Attribute) else getattr(tail, "id", "")
+            if name == func_name:
+                return True
+    return False
+
+
+def test_a_microsecond_identity_has_exactly_one_producer(tmp_path: Path) -> None:
+    """µs 时间戳被当**身份**用的那件事，产地只有 `clock.unique_stamp` 一个。
+
+    第七次真跑一次念回两条同根的红（会话号 `assert 200 == 2000`、基线名额数出 1 份），
+    根因是同一句假设：「`datetime.now()` 读到微秒，所以微秒级不会撞」。
+    本机（mac）那个钟是 ns 级 ⇒ 这句假设在这里**永远成立、永远测不出来**，
+    所以除了行为判据，还得有一条静态封条拦住第三个自拼 µs 的地方。
+    """
+    app_dir = ROOT / "backend" / "app"
+    scanned = sorted(app_dir.rglob("*.py"))
+    leakers = [f"{p.relative_to(app_dir).as_posix()}:{ln}"
+               for p in scanned for ln in _strftime_micro_second_lines(p)]
+    assert not leakers, f"绕开 clock.unique_stamp 自己把时刻格式化成 µs 身份：{leakers}"
+
+    # 反向：封条不许恒假，也不许是量了个空集
+    producers = {p.relative_to(app_dir).as_posix() for p in scanned if _calls(p, "unique_stamp")}
+    assert {"langgraph_agent/event_log.py",
+            "services/world_bible/storage.py"} <= producers, (
+        f"两个消费者没接上这个产地 ⇒ 上面那句「唯一」是量了个空集量出来的：{sorted(producers)}")
+    decoy = tmp_path / "leaked.py"
+    decoy.write_text('def leak(now):\n    return now.strftime("%Y%m%d%H%M%S%f")\n', encoding="utf-8")
+    assert _strftime_micro_second_lines(decoy), "① 这条封连一个明晃晃的绕过都抓不住 = 它恒假"
+    witness = tmp_path / "witness.py"
+    witness.write_text('"""原先这里是 now.strftime("%Y%m%d%H%M%S%f")，粗钟下会撞。"""\n',
+                       encoding="utf-8")
+    assert not _strftime_micro_second_lines(witness), \
+        "② 注释里的证词被当成代码抓走 —— 下次没人写这种注释了"
+
+
+def test_the_one_producer_stays_unique_under_a_windows_tick_clock(
+        windows_tick_clock) -> None:
+    """`unique_stamp` 在那台机器的钟上的三条承诺：仍然唯一、仍然按序、仍然是那个形状。
+
+    上面那条静态封条只保证没有第二个产地，**不保证这个产地在那台机器上是对的**；
+    而它唯一的失效现场在 Windows 上，本机跑一万次都是绿的。
+    所以把第七次真跑读数里那个 ≈15.6 ms 的 tick 量化成假钟，在这儿判一次。
+    """
+    from app.core import clock
+
+    coarse = windows_tick_clock
+    raw = {coarse.now().strftime("%Y%m%d%H%M%S%f") for _ in range(2000)}
+    assert len(raw) < 2000, (
+        f"这把假钟根本没变粗（2000 次读数是 {len(raw)} 个不同的串）⇒ 下面的断言是在量一个空集")
+
+    stamps = [clock.unique_stamp("%Y%m%d%H%M%S%f") for _ in range(2000)]
+    assert len(set(stamps)) == 2000, (
+        "同一 tick 内撞了车：两个窗口会把两条对话写进同一个 jsonl，而每一格看起来都很正常")
+    assert stamps == sorted(stamps), "字典序不再是时间序：下游「按名字排=按落下先后排」全错"
+    assert all(re.fullmatch(r"\d{8}\d{6}\d{6}", s) for s in stamps), \
+        "形状变了（glob 与正则都按这个定宽写）"

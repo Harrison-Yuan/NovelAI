@@ -740,7 +740,9 @@ def spill_full_result(project_path: Path, tool_name: str, text: str) -> Optional
         path.write_text(text, encoding="utf-8")
         _prune_spill(out_dir)
         try:
-            return str(path.relative_to(Path(project_path)))
+            # `as_posix()` 不是美化：这一串是**交给模型再读回来的那个路径**，
+            # 判据 `path_key_separator_gaps` 记着它在 Windows 上会变成反斜杠那一串。
+            return path.relative_to(Path(project_path)).as_posix()
         except ValueError:
             return str(path)
     except OSError as e:

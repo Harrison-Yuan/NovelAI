@@ -22,13 +22,15 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -43,16 +45,33 @@ Counts = Dict[Key, int]
 Item = Tuple[Key, int]  # (台账键, 当前条数)
 
 
-def repo_relative(absolute_path: str) -> str:
-    """把工具输出的绝对路径折成仓内相对路径。
+def repo_relative(absolute_path: str, *, root: Path = ROOT,
+                  path_cls: Any = Path) -> str:
+    """把工具输出的绝对路径折成仓内相对路径，并且**永远用 `/`**。
 
     折不动（真在仓外，比如 node_modules 里的产物）就保留原样并加一个前缀标记：
     宁可让台账里出现一条显眼的怪键，也不要静默地把 `..` 拼出一个跨越仓库边界的相对路径——
     那种键每台机器不一样，台账当天就失去可比性。
+    ⚠️ `as_posix()` 不是美化，是这一格的存在理由（第四次真跑，Windows runner，2026-11-16）：
+    `str(Windows 的 Path)` 出来的是 `frontend-electron\\src\\api\\client.ts`，而台账是在 mac 上
+    写成 `frontend-electron/src/api/client.ts` 的 ⇒ 64 条键**一条都对不上**，棘轮把它们全读成
+    "台账 0 → 现在 N（新增）"，于是念出来的红话是"lint 台账被突破"，而真实的病是**分隔符**。
+    键是台账唯一的身份：身份必须与"这次在哪台机器上数"无关（`Key` 那行的注释说的就是这件事）。
+    同一个道理还管着另一头：`OUTSIDE_REPO/...` 那一条也必须走 `as_posix()`，
+    否则它照样是一台机器一个样。
+
+    `root` / `path_cls` 不是给生产用的开关，是让**另一台机器的形状能被搬进来判一次**：
+    这台 mac 上 `str(PurePath)` 永远不会产生反斜杠 ⇒ 光在本机跑这段代码，改回 `str(...)`
+    也不会红（与 `venv_python(system=...)`、`tool_command(system=...)` 同一条办法，
+    见 `test_a_ledger_key_is_the_same_string_on_either_machine`）。
+    纯路径类（`PureWindowsPath`）没有 `resolve()`，也不需要：它没有文件系统语义，
+    也就没有 symlink 要折。
     """
-    p = Path(absolute_path)
+    p = path_cls(absolute_path)
+    if hasattr(p, "resolve"):
+        p = p.resolve()             # 折 symlink：工具输出的绝对路径可能走的是别名那一条
     try:
-        return str(p.resolve().relative_to(ROOT))
+        return p.relative_to(root).as_posix()
     except ValueError:
         return f"OUTSIDE_REPO/{p.name}"
 
@@ -135,8 +154,102 @@ def split_merged(merged: Counts) -> Tuple[Counts, Counts]:
 # ═══════════════════════════════════════════════════════════
 
 
+#: 给子进程的 stdio 编码。只钉这一件，**故意不开** PEP 540 的 UTF-8 模式（`PYTHONUTF8=1`）。
+#:
+#: 为什么不是 `PYTHONUTF8`：那个开关会连 `locale.getpreferredencoding()` 与文件系统的默认编码
+#: 一起改掉，于是"**读文件不写 encoding**"这一族在 runner 上的症状被顺手抹掉 ——
+#: 第七次真跑里 `tests/test_conflict_delete.py` 那三条
+#: `UnicodeDecodeError: 'charmap' codec can't decode byt…` 就是这么来的，
+#: 而它们要的修法是在**那一行**补上 `encoding="utf-8"`（判据见 `text_io_without_encoding_gaps`）。
+#: 门禁的职责是把读数念清楚，不是把读数变得看不见 ⇒ 只改 stdio 这一半。
+#: 封条：`test_the_gate_hands_its_children_a_utf8_stdio_without_switching_utf8_mode`。
+_CHILD_ENV = {"PYTHONIOENCODING": "utf-8"}
+
+
+def _capture(cmd: List[str], *, cwd: Path, input: Optional[str] = None) -> subprocess.CompletedProcess:
+    """跑一个外部工具，把它的输出**按 UTF-8** 读回来（本文件唯一的 subprocess 出口）。
+
+    产地是 Windows runner 那次真跑（2026-11-16，`Run bash scripts/build-electron.sh`）念回来的两段：
+
+        Exception in thread Thread-3 (_readerthread): ...
+          File "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Lib\\encodings\\cp1252.py", line 23, in decode
+        UnicodeDecodeError: 'charmap' codec can't decode byte 0x81 in position 3252
+        ...
+          File "...release_gate.py", line 194, in current_lint_counts
+            if not out2.strip():
+        AttributeError: 'NoneType' object has no attribute 'strip'
+
+    两件事是**同一个病**的两段：`text=True` 不写 `encoding=` 时，Python 用**这台机器的默认编码**
+    去解子进程的输出。mac 上那个默认恒是 UTF-8 ⇒ 本机永远看不见这个形状；Windows runner 上是
+    cp1252 ⇒ ruff / eslint 把源码那一行原样印进 JSON（本仓的源码里满是中文），读线程当场炸，
+    炸完 `proc.stdout` 是 **None**，于是下一行 `.strip()` 又崩一次。
+    ⇒ **该说话的那个工具死了，说的话是一句 Python 栈**，而它本来要念的病灶（哪一条 lint、
+    哪一次构建）一个字都没出来。这不是"报错"，这是报错报错了。
+
+    两条选择都有代价，取的是"读数不许丢"：
+    · `errors="replace"`：坏字节念成 U+FFFD，而不是在"读别人的输出"这一步崩。
+      JSON 真因此解析不了，会走到下面"工具没跑起来"那条**有人话**的红，而不是栈。
+    · 读出 `None` 时**当场崩并说人话**（`_need_text`）：不许把"没接上"当成"空输出"往下走——
+      那正是这次事故里第二条 traceback 干的事（把 None 当一个空串用）。
+    · 工具**在这台机器上不存在**时不抛栈，改成 rc=127 + 一句点名到人话：
+      第五次真跑（Windows runner）就是死在这里 ——`FileNotFoundError: [WinError 2]` 从这一行
+      一路抛穿 `main`，念回来的只有一句 traceback 加一个行号，而"**是哪一条命令**找不到"
+      这件事没有任何读数（`gate_test_suites` 五条命令里到底哪一条红了，只能靠这一格自己说）。
+
+    ⚠️ 第七次真跑补的是**另一头**：读这半边修好了，写那半边还在机器手里。那次念回来的
+    二十几组红话长这样 —— `AssertionError: \\u683c\\u540d\\u51fa\\u73b0\\u4e86…`，
+    全是反斜杠 u 转义。子进程（pytest）往它自己的 stdout 写中文时用的是**它那台机器的**
+    默认编码，于是每一句中文读数都被折成六个 ASCII 字符：不丢命，但**丢可读性**
+    （一串转义把 1600 字的点名窗口吃掉六倍，红话捞不全）。⇒ 子进程的 stdio 由 `_CHILD_ENV` 钉死。
+    """
+    try:
+        proc = subprocess.run(cmd, cwd=str(cwd), input=input, capture_output=True,
+                              env={**os.environ, **_CHILD_ENV},
+                              text=True, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(
+            cmd, 127, "",
+            f"命令在这台机器上不存在：`{cmd[0]}`（cwd=`{cwd}`）—— CreateProcess 报 WinError 2。"
+            "这是**这台机器**的读数，不是代码的：要么那个工具没装（CI 少一步安装），"
+            "要么它的名字按这台机器的形状写错了（Windows 上 `npm`/`npx` 是 `.cmd` 垫片而 `uv` 是 "
+            "`uv.exe`，正路是让 `tool_command()` 去问 PATH/PATHEXT，不许在这里猜扩展名）。"
+            "上面那几行 ✅ 与这条红在同一次运行里：别把它读成代码坏了。",
+        )
+    proc.stdout = _need_text(proc.stdout, cmd)
+    proc.stderr = _need_text(proc.stderr, cmd)
+    return proc
+
+
+def _need_text(value: Optional[str], cmd: List[str]) -> str:
+    """捕获没接上时**不许**静默成空串（空输出与"根本没读到"是两种病，混起来第二种就消失了）。"""
+    if value is None:
+        raise RuntimeError(
+            f"`{cmd[0]}` 的输出读不出来（stdout/stderr 是 None）⇒ 这次调用没把捕获接上，"
+            "别把『没读到』当成『没有内容』继续往下判"
+        )
+    return value
+
+
+def _force_utf8_stdio() -> None:
+    """让门禁**说得出台词**：不显式改 stdio 时，它用的也是这台机器的默认编码。
+
+    同一次 Windows runner 读数里，那句 traceback 指明默认编码是 **cp1252**；
+    而本文件每一句读数都是"中文 + ❌✅"。⇒ 只修读那一边（`_capture`）不够：
+    下一次它会红在**写**那一边——`UnicodeEncodeError` 盖掉的正是它想念出来的那条病灶。
+    本机复现得到（mac 上也成立，这是这格的价值）：
+    `PYTHONIOENCODING=cp1252 python scripts/release_gate.py --lint-only` ⇒ 修前一条
+    `UnicodeEncodeError: 'charmap' codec can't encode character '\\u274c'`，修后照常念读数。
+    落到真 Windows 控制台时中文会以 UTF-8 写出去（Actions 的日志就是 UTF-8），
+    而在一个 cp1252 的交互终端里最坏是变成 `?`——**读数残缺比读数丢失便宜**。
+    只给真有 `reconfigure` 的流做（测试里被换成 StringIO / 捕获对象的不动它）。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def _run(cmd: List[str], cwd: Path) -> Tuple[int, str, str]:
-    proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True)
+    proc = _capture(cmd, cwd=cwd)
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -150,14 +263,25 @@ def venv_python(backend_dir: Optional[Path] = None, system: Optional[str] = None
     return root / ".venv" / "bin" / "python"
 
 
-def tool_command(name: str, system: Optional[str] = None) -> List[str]:
+def tool_command(name: str, system: Optional[str] = None,
+                 locate: Callable[[str], Optional[str]] = shutil.which) -> List[str]:
     """把外部工具名折成这台机器上**真能 exec 的**那一个。
 
-    Windows 上 `npm` / `pnpm` / `npx` / `uv` 发的是 `.cmd` 垫片，而 `subprocess` 不带
-    `shell=True` 时不会补扩展名 ⇒ `FileNotFoundError`：报出来是"门禁自己崩了"，
-    而不是"哪一步没装 / 哪一层的名字写错了"。宁可现在多这一层，也不要下一次拿崩当结论。
+    Windows 上 `subprocess` 不带 `shell=True` 时不补扩展名，而那里的工具**不是一种形状**：
+    `npm` / `npx` 是 Node 装的 `.cmd` 垫片，`uv` 是 astral-sh/setup-uv 放的**原生 `uv.exe`**。
+    ⚠️ 这一格原先写的是"npm/pnpm/npx/uv 都发 `.cmd`"——那是**文档印象**，
+    唯一的真读数来自第五次真跑（Windows runner）：门禁死在
+    `FileNotFoundError: [WinError 2] The system cannot find the file specified`，
+    而 `gate_test_suites` 的第一条命令正是 `uv.cmd lock --check`。
+    ⇒ 不猜扩展名：**问这台机器**（`shutil.which` 认 `PATH` 与 `PATHEXT`），
+    它说叫什么就叫什么；问不到就原样交给 `_capture`，那里的红话会点名是哪一条命令。
+    `locate` 这个参数只为"把另一台机器的答案搬进来判一次"存在（与 `system=` 同一个理由）：
+    mac 上 `shutil.which("uv")` 说的是 mac 的事，不能拿它冒充 Windows 的 PATH。
     """
-    return [f"{name}.cmd" if (system or sys.platform) == "win32" else name]
+    if (system or sys.platform) != "win32":
+        return [name]
+    found = locate(name)
+    return [found] if found else [name]
 
 
 def _pick_python() -> str:
@@ -254,9 +378,90 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
     results: List[Tuple[str, int, str]] = []
     for name, cmd, cwd in checks:
         rc, out, err = _run(cmd, cwd)
-        tail = (out or err).strip().splitlines()[-3:]
-        results.append((name, rc, " / ".join(tail)))
+        results.append((name, rc, suite_tail(out, err, rc)))
     return results
+
+
+#: 一次套件输出里"点名到某一条测试"的那些行的开头（pytest 的 `FAILED/ERROR`、
+#: node --test 的 `not ok` / `✖` / `# fail`）。这张表管的是**读数从哪儿来**，不是判据射程。
+_NAMED_FAILURE_RE = re.compile(r"^(FAILED|ERROR|not ok|# fail|✖|×)\b")
+#: 归并每组时保留的第一条原文长度、每组分到的测试名个数、总长度上限
+#: （Actions 一行别炸成几千字，也别被截成看不见）。
+_NAMED_LINE_CHARS = 110
+_NAMED_PER_GROUP = 20
+_NAMED_TAIL_CHARS = 2600
+
+
+def _failure_name(line: str) -> str:
+    """从一条 `FAILED/ERROR/not ok` 里取出**那条测试的名字**（点名用的就是这个名字）。"""
+    stripped = re.sub(r"^(FAILED|ERROR)\s+", "", line)
+    if "::" in stripped:
+        # `tests/x.py::test_y - AssertionError: …` → `test_y`
+        return stripped.split("::", 1)[1].split(" - ", 1)[0]
+    if stripped.startswith("not ok"):
+        # node --test 的 `not ok 12 - 名字` → `名字`
+        return stripped.split("-", 1)[1].strip() if "-" in stripped else stripped[:40]
+    return stripped[:40]
+
+
+def suite_tail(stdout: str, stderr: str, rc: int) -> str:
+    """一次套件运行的读数：绿 = 最后三行；**红 = 点名到哪些测试，按文件归并**。
+
+    产地是第六次真跑（Windows runner）念回来的那两句：
+
+        ❌ 后端测试全套（退出码 1）：ERROR …conflicts… / ERROR …conflicts… / 156 failed, 2281 passed…
+        ❌ 前端纯函数测试（退出码 1）：# skipped 0 / # todo 0 / # duration_ms 3772.8668
+
+    旧写法是 `splitlines()[-3:]`，两个病各中一次：
+    · 后端那 156 条红只剩**两条**（还是同一条原因的两遍）——那台机器上到底有多少种病、
+      散在哪些文件里，一个字都没有；下一次照样是"改一条、再跑一轮"。
+    · node 那一侧更彻底：最后三行是三个**计数器**（skipped / todo / duration_ms），
+      连"哪一条挂了"都不说。这正是本口反复在修的那件事：**红没有点名**。
+    ⇒ 红的时候先把可点名的行捞出来、**按文件归并**，再补上最后那行 summary（`156 failed, 2281 passed` 这种总量）。
+    捞不到任何可点名的行时退回"最后十二行"，绝不退回空串——空串读起来像"没问题"。
+
+    ⚠️ 第七次改成"每一组把**测试名全列**出来"，因为第八次真跑吃了账：那一轮
+    `tests/test_windows_delivery.py×16` 只带了**第一条**原文，于是那 15 条是谁、
+    是不是同一个根因，我**完全靠猜**（本机派了个子代理去读那两个文件推断名单）。
+    `×N` 说数量、原文说性质、**名字说位置**——缺了名字那一维，下一轮就还是"改一条、再跑一轮"，
+    而这一格存在的理由恰恰是终结那个循环。名字是 ASCII 且短，比原文便宜得多，先给它们。
+    """
+    text = "\n".join(x for x in (stdout, stderr) if x)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    if rc == 0:
+        return " / ".join(lines[-3:])
+
+    groups: Dict[str, List[str]] = {}
+    order: List[str] = []
+    for line in lines:
+        if not _NAMED_FAILURE_RE.match(line):
+            continue
+        # 归并键 = 测试文件（`FAILED tests/x.py::test_y` 取 `tests/x.py`）；认不出文件名的
+        # （node 那种 `not ok 3 - 名字`）就按整条前 60 字归并，至少不同条不会挤成一格。
+        if "::" in line:
+            key = re.sub(r"^(FAILED|ERROR)\s+", "", line).split("::", 1)[0]
+        else:
+            key = line[:60]
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(line)
+
+    if not groups:
+        return " / ".join(lines[-12:])[:_NAMED_TAIL_CHARS]
+
+    parts: List[str] = []
+    for key in order[:25]:
+        hits = groups[key]
+        names = [_failure_name(h) for h in hits]
+        listed = ", ".join(names[:_NAMED_PER_GROUP])
+        if len(names) > _NAMED_PER_GROUP:
+            listed += f"…+{len(names) - _NAMED_PER_GROUP}"
+        parts.append(f"{key}×{len(hits)}｜{listed}｜{hits[0][:_NAMED_LINE_CHARS]}")
+    tail = f"（另有 {len(order) - 25} 组未列）" if len(order) > 25 else ""
+    return f"点名 {len(order)} 组：{ ' ;; '.join(parts) }{tail} ;; 收尾 {' / '.join(lines[-3:])}"[:_NAMED_TAIL_CHARS]
 
 
 #: 官网页面上"点出去或看得到就为了拿一个文件"的那类链接的扩展名。这张表是判据的**射程**，不许清空。
@@ -359,11 +564,9 @@ def ignored_source_gaps(repo_root: Path, source_roots=SOURCE_ROOTS) -> List[str]
       `backend/app/.secrets.toml` 一声不响。两个判据各自声明对方在管，而两边都没管）。
     """
     gaps: List[str] = []
-    tracked = subprocess.run(
+    tracked = _capture(
         ["git", "ls-files", "--", *source_roots],
         cwd=repo_root,
-        capture_output=True,
-        text=True,
     )
     if tracked.returncode != 0:
         return [f"git ls-files 没跑起来：{tracked.stderr.strip()}"]
@@ -378,12 +581,10 @@ def ignored_source_gaps(repo_root: Path, source_roots=SOURCE_ROOTS) -> List[str]
         if not files:
             gaps.append(f"源码根里一个文件都没有：{rel}（扫描面坏了）")
             continue
-        probe = subprocess.run(
+        probe = _capture(
             ["git", "check-ignore", "--no-index", "--stdin"],
             cwd=repo_root,
-            input="\n".join(str(p.relative_to(repo_root)) for p in files),
-            capture_output=True,
-            text=True,
+            input="\n".join(p.relative_to(repo_root).as_posix() for p in files),
         )
         if probe.returncode not in (0, 1):  # 1 = 没有任何命中，是正常的绿
             gaps.append(f"git check-ignore 在 {rel} 上没跑起来：{probe.stderr.strip()}")
@@ -442,16 +643,16 @@ def tracked_but_ignored_paths(repo_root: Path) -> List[Tuple[str, str]]:
     把两条统一成一个口径，就会有一条变成假的：只看 HEAD 时，刚 `git add` 进来的凭据**看不见**；
     只看索引时，"已经 commit 过的那一份"又**显得已经处理完了**。
     """
-    tracked = subprocess.run(
-        ["git", "ls-files"], cwd=str(repo_root), capture_output=True, text=True
+    tracked = _capture(
+        ["git", "ls-files"], cwd=str(repo_root)
     )
     if tracked.returncode != 0 or not tracked.stdout.strip():
         return []
     names = tracked.stdout
 
-    ignored = subprocess.run(
+    ignored = _capture(
         ["git", "check-ignore", "--no-index", "--stdin"],
-        cwd=str(repo_root), input=names, capture_output=True, text=True,
+        cwd=str(repo_root), input=names,
     )
     if ignored.returncode not in (0, 1):  # 1 = 没有任何命中，那是正常的绿
         return []
@@ -461,9 +662,9 @@ def tracked_but_ignored_paths(repo_root: Path) -> List[Tuple[str, str]]:
 
     # 规则串只为"说出是哪一条"服务；读不出（比如这次调用崩了）不影响判定本身。
     rules: Dict[str, str] = {}
-    verbose = subprocess.run(
+    verbose = _capture(
         ["git", "check-ignore", "--no-index", "--stdin", "--verbose"],
-        cwd=str(repo_root), input=names, capture_output=True, text=True,
+        cwd=str(repo_root), input=names,
     )
     if verbose.returncode in (0, 1):
         for line in verbose.stdout.splitlines():
@@ -505,8 +706,8 @@ def uncommitted_changes(repo_root: Path) -> List[str]:
     空列表 = 干净。忽略的文件不算（`git status` 本来就不显示它们）——
     它们由 `ignored_source_gaps` 那一头管：被忽略的源码是另一种病，两种病不共用一处红。
     """
-    proc = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=repo_root, capture_output=True, text=True
+    proc = _capture(
+        ["git", "status", "--porcelain"], cwd=repo_root
     )
     if proc.returncode != 0:
         return [f"git status 没跑起来：{proc.stderr.strip()}"]
@@ -1032,11 +1233,849 @@ def windows_workflow_gaps(repo_root: Path) -> List[str]:
     return gaps
 
 
+def release_tag_trigger_gaps(repo_root: Path) -> List[str]:
+    """`v*` tag 在 `.github/workflows` 里**只能有一条**通路接着（v6.3）。
+
+    为什么这是一条门禁判据而不是一句偏好：两个文件都监听 `v*` 的形状是——打一次 tag
+    起两份 Windows 构建。Actions 分钟翻倍还是小事，关键是两份 `publish` 抢同一个 tag：
+    Release 上的资产谁说了算要看哪台 runner 先跑完，而后写的那一份**不会红**。
+    这是"两个家"里最贵的一种（它连"错了会红"都没有）。
+
+    反过来，一条都没有也不行：那时"打个 tag 就自动出 Release"这句话在本仓没有任何东西
+    兑现——通路存在与通路跑过是两件事，而这条判据管的是更前面的一步：通路有没有落进
+    一个会被扳机打到的文件里。
+
+    只认块式 `on:`（本仓的 yml 都是这种写法）。读不出 `on:` 段的文件会被念出来，
+    不静默跳过——"看不见"在这里不是"没问题"。
+    """
+    wf_dir = repo_root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return ["没有 `.github/workflows` 目录 ⇒ 没有任何东西会被 tag 触发，"
+                "GitHub 上不会有自动的 Release"]
+    gaps: List[str] = []
+    triggered: List[str] = []
+    for yml in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+        lines = yml.read_text(encoding="utf-8").splitlines()
+        on_at = next((i for i, ln in enumerate(lines) if ln.rstrip() in ("on:", "\"on\":")), None)
+        if on_at is None:
+            gaps.append(f"{yml.name}: 读不出顶层 `on:` 段 ⇒ 判不了它会不会被 tag 触发（别改成流式写法）")
+            continue
+        block: List[str] = []
+        for ln in lines[on_at + 1:]:
+            if ln.strip() and not ln[0].isspace():      # 下一个顶层键：on 段到此为止
+                break
+            block.append(ln)
+        if any("v*" in ln for ln in block):
+            triggered.append(yml.name)
+            # 会被 tag 触发的通路 = 会往**对外的 Release** 上写资产与更新元数据的通路。
+            # `cancel-in-progress: true` 的取消点落在哪一步是随机的：落在 publish 中间
+            # 就留下一发"包在、latest*.yml 不全"的半成品，而它在页面上看起来是成功的。
+            body = "\n".join(ln for ln in lines if not ln.strip().startswith("#"))
+            if re.search(r"cancel-in-progress:\s*true", body):
+                gaps.append(
+                    f"{yml.name}: 这条通路会发布 Release，却设了 `cancel-in-progress: true` ⇒ "
+                    "取消点可能落在 publish 中间，留下一发半成品（对外看起来是成功的那一发）"
+                )
+    if len(triggered) > 1:
+        gaps.append(
+            f"这几条 workflow 都监听 `v*` tag：{triggered} ⇒ 打一次 tag 起两份构建、"
+            "两份 publish 抢同一个 Release（后写的覆盖前写的，而它不红）。只留一条。"
+        )
+    if not triggered and not gaps:
+        gaps.append("没有任何 workflow 监听 `v*` tag ⇒ 「打 tag 就自动出 Release」没有产地")
+    return gaps
+
+
+#: `actions/setup-python` 真认识的缓存后端（其余的值它读不懂，只念一句 warning）。
+#: 这份清单的产地是**实测读数**，不是文档印象：作者从 Actions 日志里念出来的那一句
+#: `Caching for 'uv' is not supported` 是这里的一条证据；另一条是 v5 与 v7 的 `action.yml` 里
+#: `inputs.cache.description` 那句 `Supported values: pip, pipenv, poetry`（2026-11-16 各拉过一次，
+#: 两个 major 一模一样 ⇒ 这张表不按 major 分）。
+#: ⚠️ 上一版这里写的是 `("pip","pipenv","npm","yarn","pnpm")`——那是**文档印象**（node 系那几个
+#: 早就不在 setup-python 这一侧，缓存 node 依赖是 `actions/setup-node` 的活），错的方向是**双向**的：
+#: `cache: poetry` 会被冤枉成死配置（判据红在自己的道理上，下场是这句道理被人删掉），
+#: 而 `cache: pnpm` 会被放绿——恰恰是这条判据生下来要抓的那个形状。
+#: 如果哪天 setup-python 真实现了 uv/poetry 之外的东西，这条会偏红：那时候按实测改这张表，
+#: 不要删判据（偏红看得见，偏盲看不见）。
+_SETUP_PYTHON_CACHE_BACKENDS = ("pip", "pipenv", "poetry")
+
+
+def workflow_dead_cache_gaps(repo_root: Path) -> List[str]:
+    """`.github/workflows/*.yml` 里有没有**写了但不生效**的缓存配置（v6.3）。
+
+    为什么这属于"交付通路形状"而不属于性能微调：这类配置的失败方式是**不失败**。
+    这一步照样绿、包照样装、退出码 0，而日志里那一行是 warning（没人会去 grep 它）。
+    于是盘上留下的是两句同时成立的话："我们缓存了 uv"（那两行 yml 说的）与
+    "从来没有缓存过任何东西"（那次运行的实际耗时说的）。
+    ⇒ 与"缓存键由谁决定"这件事同一个产地只有一个：uv 用 `astral-sh/setup-uv` 的
+      `enable-cache`，node 用 `actions/setup-node` 的 `cache`。别的组合都是死配置。
+
+    切法与 `windows_workflow_gaps` 同一条律：**按步骤切**（每个 `- uses:` 一段），
+    只在段内判，注释行不进判据（判据不许红在它自己写的道理上）。
+    """
+    wf_dir = repo_root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return []
+    gaps: List[str] = []
+    for yml in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+        lines = [ln for ln in yml.read_text(encoding="utf-8").splitlines()
+                 if not ln.strip().startswith("#")]
+        blocks: List[List[str]] = []
+        current: Optional[List[str]] = None
+        for ln in lines:
+            stripped = ln.strip()
+            if stripped.startswith("- uses:"):
+                current = [stripped]
+                blocks.append(current)
+            elif current is not None:
+                current.append(stripped)
+        for block in blocks:
+            head = block[0]
+            if "actions/setup-python" not in head:
+                continue
+            for ln in block[1:]:
+                if not ln.startswith("cache:"):
+                    continue
+                value = ln.split(":", 1)[1].strip().strip("\"'")
+                if value and value not in _SETUP_PYTHON_CACHE_BACKENDS:
+                    gaps.append(
+                        f"{yml.name}: `actions/setup-python` 上写了 `cache: {value}`——那个 action "
+                        f"只认 {list(_SETUP_PYTHON_CACHE_BACKENDS)}，其余的值它**不实现**，只在日志里念一句"
+                        "「Caching for '<x>' is not supported」。这一步照样绿、包照样装，"
+                        "而那两行配置是一个字节都没缓存过的死配置："
+                        "这种包管理器的缓存要由它自己的 action 管"
+                        "（uv ⇒ astral-sh/setup-uv 的 enable-cache；npm/yarn/pnpm ⇒ actions/setup-node 的 cache）"
+                    )
+    return gaps
+
+
+#: workflow 里**指向仓内文件**的那些配置参数。判的是"地址要有落点"，
+#: 与 `上线地址对账` 那一族同源，只不过对象从网页换成了 CI 配置。
+_CONFIG_PATH_KEYS = (
+    "package_json_file", "cache-dependency-path", "cache_dependency_path",
+    "python-version-file", "cache-dependency-glob",
+)
+
+
+def workflow_config_path_gaps(repo_root: Path) -> List[str]:
+    """CI 配置里指向仓内文件的那个地址，**必须真的在那儿**（v6.3）。
+
+    产地是第一次真跑（Windows runner，2026-11-16）红回来的那句：
+
+        No pnpm version is specified. Please specify it by one of the following ways:
+        - in the GitHub Action config with the key "version"
+        - in the package.json with the key "packageManager"
+
+    根因不是 pnpm，是**地址**：`pnpm/action-setup` 默认读 `<仓根>/package.json` 的
+    `packageManager`，而本仓根**没有 package.json**（backend 与两个前端各自独立，
+    也没有 pnpm workspace）⇒ 那个产地它读不到，于是那一步在装依赖之前就红。
+    而这一段 yml 在 mac 上**永远执行不到**——写它的人看不见，跑它的人不在。
+
+    与 `cache: uv` 同一族：**配置写着一件它其实不会做的事**。区别是这一次它红了
+    （红的比不红的好），所以顺带把另外几种"地址没有落点"也一起判掉：
+      · 指向不存在文件的地址 ⇒ 红；
+      · `pnpm/action-setup` 既没给 `version` 也没给一个**读得到 pnpm 的** `package_json_file` ⇒ 红，
+        并把它自己那句英文原文念出来（下一次在别的仓里见到它，能一眼对上）。
+    """
+    wf_dir = repo_root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return []
+    gaps: List[str] = []
+    for yml in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+        lines = [ln for ln in yml.read_text(encoding="utf-8").splitlines()
+                 if not ln.strip().startswith("#")]
+        # 按步骤切：一个步骤从 `- uses:` / `- name:` 起，到下一条同级起头为止
+        starts = [i for i, ln in enumerate(lines)
+                  if ln.strip().startswith(("- uses:", "- name:"))]
+        starts.append(len(lines))
+        for a, b in zip(starts, starts[1:]):
+            step = lines[a:b]
+            head = step[0].strip()
+            body = [ln.strip() for ln in step[1:]]
+            for key in _CONFIG_PATH_KEYS:
+                for j in range(1, len(step)):
+                    stripped = step[j].strip()
+                    if not stripped.startswith(key + ":"):
+                        continue
+                    indent = len(step[j]) - len(step[j].lstrip())
+                    inline = stripped.split(":", 1)[1].strip()
+                    values: List[str] = []
+                    if inline and inline not in ("|", ">"):
+                        values = [inline.strip("'\"")]
+                    else:
+                        for nxt in step[j + 1:]:
+                            if not nxt.strip():
+                                continue
+                            if (len(nxt) - len(nxt.lstrip())) <= indent:
+                                break
+                            values.append(nxt.strip().strip("'\""))
+                    for v in values:
+                        if not v or "*" in v or v.startswith("http"):
+                            continue          # glob 与 URL 不是"某个存在的文件"那种地址
+                        if not (repo_root / v).exists():
+                            gaps.append(
+                                f"{yml.name}: `{key}: {v}` 指向的文件在仓里不存在 ⇒ "
+                                "这一步在 runner 上读到的就是「没有这个东西」，而在本机永远不会被执行到"
+                            )
+            if "pnpm/action-setup" in head:
+                has_version = ""
+                for x in body:
+                    if x.startswith("version:"):
+                        has_version = x.split(":", 1)[1].strip().strip("'\"")
+                pkg = ""
+                for x in body:
+                    if x.startswith("package_json_file:"):
+                        pkg = x.split(":", 1)[1].strip().strip("'\"")
+                declared_pm = ""
+                target = repo_root / (pkg or "package.json")
+                if target.is_file():
+                    try:
+                        declared_pm = str(json.loads(target.read_text(encoding="utf-8"))
+                                          .get("packageManager") or "")
+                    except (OSError, ValueError):
+                        declared_pm = ""
+                if not has_version:
+                    if not pkg:
+                        gaps.append(
+                            f"{yml.name}: `pnpm/action-setup` 没给 `version`，也没给 `package_json_file` ⇒ "
+                            "它只会在**仓根**找 package.json，而本仓根没有那个文件"
+                            "（backend 与两个前端各自独立、没有 pnpm workspace）。"
+                            "runner 上念回来的是「No pnpm version is specified」"
+                        )
+                    elif not target.is_file():
+                        continue        # 上面那条"地址没有落点"已经报过，不重复念
+                    elif not declared_pm.startswith("pnpm"):
+                        gaps.append(
+                            f"{yml.name}: `package_json_file: {pkg}` 里没有 pnpm 的 "
+                            "`packageManager` 字段 ⇒ 那句「No pnpm version is specified」会原样回来"
+                        )
+                elif declared_pm.startswith("pnpm") and has_version not in ("latest", "*"):
+                    # 两处都写了 pnpm 的版本 = 两个家：升级时改了 packageManager 而忘了这里，
+                    # CI 会继续用旧的那个号，而旧号在 packageManager 已经改过的当天就没人核对过。
+                    pm_ver = declared_pm.split("@", 1)[1].split("+", 1)[0].strip()
+                    if not pm_ver.startswith(has_version):
+                        gaps.append(
+                            f"{yml.name}: pnpm 的版本有两个家——`version: {has_version}`（这里）与 "
+                            f"`packageManager: {declared_pm}`（{pkg or '仓根 package.json'}）。"
+                            "留一个：产地是 package.json 的那个字段，这里只该给地址"
+                        )
+    return gaps
+
+
+#: runner 亲口念过的「这一代 action 还绑在 Node 20 上」的台账（v6.3）。
+#: 键 = `owner/repo`，值 = **实测到的第一个 `runs.using: node24` 的 major**。
+#: 两个产地（都在 2026-11-16）：
+#:   ① Windows runner 的 warning 原文点名三个：`actions/checkout@v4`、`actions/setup-python@v5`、
+#:     `pnpm/action-setup@v4`（同一句里还说它们「being forced to run on Node.js 24」⇒ 今天不红）；
+#:   ② 那份名单只列到**那次真跑到的步骤**为止（它跑死在 pnpm 那一步，后面的步骤没被加载），
+#:     所以 setup-node / upload-artifact / download-artifact 的 v4 **没被念出来**，
+#:     由第二个产地补上：逐个 major tag 拉一次 `action.yml` 读 `runs.using`——
+#:     checkout v4=node20/v5·v6·v7=node24；setup-python v5=node20/v6·v7=node24；
+#:     setup-node v4=node20/v5·v6·v7=node24；upload-artifact v4·v5=node20/v6·v7=node24；
+#:     download-artifact v4·v5·v6=node20/v7·v8=node24；pnpm/action-setup v4=node20/v5·v6=node24；
+#:     astral-sh/setup-uv v5·v6=node20/v7=node24。
+#: 为什么记**下限**而不是"必须是这个号"：action 会继续发新 major，判 `>=` 才不会在人家发 v8 的
+#: 那天红在一条好配置上（判据红在自己的道理上，那句道理第二天就被删）。
+#: 为什么只登记实测过的号：凭印象加条目 = 下一版判据自己瞎掉。
+#: ⚠️ 射程只在 `@v<N>` 这种浮动 major 上；钉 SHA 或分支名不在这里判（见函数里那条"读不出 major"）。
+_ACTION_MIN_NODE24_MAJOR: Dict[str, int] = {
+    "actions/checkout": 5,
+    "actions/setup-python": 6,
+    "actions/setup-node": 5,
+    "actions/upload-artifact": 6,
+    "actions/download-artifact": 7,
+    "pnpm/action-setup": 5,
+    "astral-sh/setup-uv": 7,
+}
+
+#: `uses: owner/name@ref`（浮动 major 是本仓的写法；`- ` 前缀可有可无，注释行在上游已滤掉）。
+_USES_RE = re.compile(r"uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s#]+)")
+
+
+def workflow_action_runtime_gaps(repo_root: Path) -> List[str]:
+    """workflow 引用的 action 不许停在**实测绑在 Node 20 上**的那一代（v6.3）。
+
+    今天它是 warning，不是红：GitHub 把那些步骤强推到 Node 24 上跑，于是那一步绿、包照出。
+    本仓对"今天不红的读数"只有一种处置——**在它变红之前把它变成一条判据**。三层读数：
+      · 官方 changelog（2025-09-19，2026-02-25 更新过迁移日期）写的移除点是 2026 年秋，今天已过；
+      · 它给的退路（`ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION=true`）自己注明只撑到 runner
+        删掉 Node 20 那天；
+      · 上一代（node16 / node12）今天的形状是**硬失败**，不是 warning。
+    ⇒ 不修的代价不是"日志多一行字"，是某一发**跑到一半的发布**红在 setup 那一步：
+      那种红与代码无关，看起来却像交付通路坏了，而这条通路本机验证不到（见上面两格同样的话）。
+    """
+    wf_dir = repo_root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return []
+    gaps: List[str] = []
+    for yml in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+        lines = [ln for ln in yml.read_text(encoding="utf-8").splitlines()
+                 if not ln.strip().startswith("#")]
+        for name, ref in _USES_RE.findall("\n".join(lines)):
+            floor = _ACTION_MIN_NODE24_MAJOR.get(name)
+            if floor is None:
+                continue          # 台账里没有 = 本仓没实测过它的 runs.using，不猜
+            hit = re.match(r"^v(\d+)", ref)
+            if hit is None:
+                gaps.append(
+                    f"{yml.name}: `{name}@{ref}` 的 ref 读不出 major ⇒ 这条判据对它没辙"
+                    "（本仓这几处写的是浮动 major，例如 `@v7`；钉到 commit 或分支上时这里"
+                    "核不了它的 runs.using，得另读一次）"
+                )
+                continue
+            if int(hit.group(1)) < floor:
+                gaps.append(
+                    f"{yml.name}: `{name}@{ref}` 还在绑 Node 20 的那一代——runner 上念回来的是"
+                    f"「Node.js 20 is deprecated … {name}@{ref} … being forced to run on Node.js 24」："
+                    f"今天是 warning（GitHub 替你强推上 Node 24），移除之后就是硬失败。"
+                    f"实测第一个跑在 Node 24 的 major 是 `@v{floor}`"
+                    "（逐个 major tag 读过 `action.yml` 的 `runs.using`），升上去就行"
+                )
+    return gaps
+
+
+#: 会被"**换一台机器**"改变的文本捕获写法：`text=True` 而不给 `encoding=`。
+#: 射程是整仓 tracked `.py`——因为**跑在别的机器上的不止门禁本体**：门禁在 runner 上还要跑
+#: 那几套测试（`gate_test_suites`）、发布包里还带着 `backend/app/**` 给 Windows 用户跑。
+_TEXT_CAPTURE_FUNCS = ("run", "check_output", "check_call", "Popen")
+
+
+def subprocess_locale_decoding_gaps(repo_root: Path) -> List[str]:
+    """python 里凡是把子进程输出当**文字**读的调用，都必须显式写 `encoding=` 与 `errors=`（v6.3）。
+
+    产地是 Windows runner 那次真跑（`Run bash scripts/build-electron.sh`，2026-11-16）：
+    门禁死在自己的 `_run` 上，念回来的是 `UnicodeDecodeError: 'charmap' codec can't decode
+    byte 0x81` + `AttributeError: 'NoneType' object has no attribute 'strip'`，
+    而它本来要报的那条病灶一个字都没出来（见 `_capture` 的注释）。
+    **本机照不出来**：`text=True` 不写 encoding 时用的是这台机器的默认编码，
+    mac 上那个默认恒是 UTF-8 ⇒ 同一段代码在 mac 上跑一万次都不会红。
+    ⇒ 这一族的判据只能是**形状判**（写没写那两个关键字），与今天这台机器的编码无关。
+
+    为什么两个关键字都要：只给 `encoding="utf-8"` 仍会在"对方写的不是 UTF-8 字节"时崩
+    （`errors` 默认 `strict`）；那一步崩掉之后，读数仍然会丢。
+    `errors` 给 `strict` 也算红——它与不写是同一件事。
+    bytes 模式（不 `text`）不在射程里：它不解码，也就不受这台机器的默认编码影响。
+
+    扫描面是 `_scanned_python` 那一份：`.py` **加上 `.sh` 里内嵌的那几段 python**
+    （第七次真跑之后补的——`scripts/mirror_to_github.sh` 里就有一处 `text=True` 没写 encoding，
+    它跑的正是"把镜像推给 CI"这一步，只扫 `.py` 时这一格对它整个是瞎的）。
+    """
+    units, unreadable, blocked = _scanned_python(repo_root)
+    if blocked:
+        return blocked
+
+    gaps: List[str] = []
+    for rel, tree, base in units:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            fname = getattr(func, "attr", None)
+            owner = getattr(getattr(func, "value", None), "id", "")
+            if fname not in _TEXT_CAPTURE_FUNCS or owner != "subprocess":
+                continue
+            kws = {k.arg: k for k in node.keywords if k.arg}
+            textual = any(
+                _kw_is_true(kws[key]) for key in ("text", "universal_newlines") if key in kws
+            )
+            if not textual:
+                continue
+            missing = [key for key in ("encoding", "errors")
+                       if key not in kws or kws[key].value is None]
+            if missing:
+                gaps.append(
+                    f"{rel}:{node.lineno + base - 1}: `subprocess.{fname}(...)` 把输出当文字读却没写 "
+                    f"{missing} ⇒ 它用的是**这台机器的默认编码**：mac 上恒是 UTF-8（所以本机照不出），"
+                    "Windows runner 上是 cp1252（那次真跑就是死在这里，红话变成一句 Python 栈）。"
+                    "本文件里现成的正路是 `_capture()`"
+                )
+    if unreadable:
+        gaps.append(
+            f"这几个 python 读不出 AST ⇒ 这一格对它们没辙（不等于「它们没问题」）：{unreadable[:6]}"
+        )
+    return gaps
+
+
+def _kw_is_true(keyword: ast.keyword) -> bool:
+    """`text=True` 才算；`text=flag` 这种读不出的一律**当真的**判（偏严不静默）。"""
+    value = keyword.value
+    if isinstance(value, ast.Constant):
+        return bool(value.value)
+    return True
+
+
+#: shell 里内嵌 python 的写法。实测全仓只有一种：`"$PY" -c "…"`
+#: （`git ls-files -- "*.sh"` 那 15 个脚本里只有 `scripts/mirror_to_github.sh` 用 python，零 heredoc）。
+#: ⚠️ 取的是**成对双引号**之间那一段：块里再出现一个双引号就会截断，而截断出来的东西
+#: 大概率解不成 AST ⇒ 走下面 `unreadable` 那一格**念出来**，不许静默当成干净。
+_PY_INLINE_RE = re.compile(r'''\$\{?PY\}?["']?\s+-c\s+"(.*?)"''', re.DOTALL)
+
+
+def _py_units(rel: str, text: str) -> List[Tuple[str, int]]:
+    """把一个文件折成若干「(python 源码, 这段在原文件里的起始行号)」。
+
+    `.py` 就是整份；`.sh` 取的是里面内嵌的那几段 python。
+    **为什么判据要看见 shell 里的那几段**：它们与 `.py` 里的同形代码受**同一台机器**的
+    默认编码摆布，而 `scripts/mirror_to_github.sh` 里真躺着一处
+    `json.load(open(sys.argv[1]))` 与一处 `subprocess.run(..., text=True)`——
+    只扫 `.py` 就是给这一族留一个刚好没人看的洞（本仓"没人走的通路等于没有那条通路"的反面：
+    **没人扫的射程等于没有那条判据**）。
+    """
+    if not rel.endswith(".sh"):
+        return [(text, 1)]
+    return [(m.group(1), text[:m.start(1)].count("\n") + 1)
+            for m in _PY_INLINE_RE.finditer(text)]
+
+
+def _scanned_python(repo_root: Path) -> Tuple[List[Tuple[str, Any, int]], List[str], List[str]]:
+    """这一族的扫描面：`(可解析的 python 单元 (相对路径, AST, 起始行), 解不出 AST 的文件, 起手就红的话)`。
+
+    第三种返回值是"扫描面本身坏了"那种红（`git ls-files` 没跑起来、仓里一个文件都没有）：
+    本仓那条律——**扫描面为空不算通过**——每次都必须在读数里说得出口。
+    """
+    listed = _capture(["git", "ls-files", "-z", "--", "*.py", "*.sh"], cwd=repo_root)
+    if listed.returncode != 0:
+        return [], [], [f"`git ls-files` 没跑起来 ⇒ 这一格的扫描面是空的："
+                        f"{listed.stderr.strip()[:200]}"]
+    names = [n for n in listed.stdout.split("\0") if n.strip()]
+    if not names:
+        return [], [], ["扫描面里一个 `.py` 与 `.sh` 都没有 ⇒ 这条判据什么都没看到，不算通过"]
+
+    units: List[Tuple[str, Any, int]] = []
+    unreadable: List[str] = []
+    for rel in names:
+        path = repo_root / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            unreadable.append(rel)
+            continue
+        for code, base in _py_units(rel, text):
+            if not code.strip():
+                continue
+            try:
+                units.append((rel, ast.parse(code), base))
+            except (SyntaxError, ValueError):
+                # `.sh` 里那一段被引号截断时也走到这里：念出来，不许静默当成干净。
+                # ⚠️ 只有 `.sh` 才带"第 N 行起的那一段"那个尾巴——一个 `.py` 解不出来就是
+                # **整个文件**解不出来（实测撞过一次：正在编辑 `release_gate.py` 时跑测试，
+                # 读到半份文件 ⇒ 报成"第 1 行起的那一段"，念起来像是判据在指一段 shell）。
+                unreadable.append(f"{rel}(第 {base} 行起的那一段)" if rel.endswith(".sh") else rel)
+    return units, unreadable, []
+
+
+#: 把**文字**读进来或写出去的那几个出口 → `encoding` 在第几个位置参数上。
+#: 不在射程里的：bytes 那一族（`mode` 带 `b`、`read_bytes`/`write_bytes`）—— 它们不解码，
+#: 也就不受这台机器的默认编码摆布；判进去只会换来一句"那我把整条判据关掉"。
+_TEXT_IO_ENCODING_POS = {"open": 3, "read_text": 0, "write_text": 1}
+
+
+def text_io_without_encoding_gaps(repo_root: Path) -> List[str]:
+    """`.py`（含 `.sh` 里内嵌的那几段）把文字读进来或写出去时，必须写明 `encoding=`（v6.3）。
+
+    产地是第七次真跑（Windows runner）点名念回来的三条同根红：
+
+        tests/test_conflict_delete.py×3｜UnicodeDecodeError: 'charmap' codec can't decode byt…
+
+    **本机照不出来**，理由与 `_capture` 那一格一模一样：`open()` 不带 encoding 时用的是
+    `locale.getpreferredencoding()`，mac 上它恒是 UTF-8，同一段代码在本机跑一万次都不会红；
+    Windows runner 的英文区域是 cp1252 ⇒ 读到本仓那些 UTF-8 中文文件就当场炸。
+    ⇒ 判据只能是**形状判**（那个关键字写没写），与今天这台机器的编码无关。
+
+    为什么这一族不能像上一次那样"由门禁替子进程把编码设成 UTF-8"糊过去：
+    那次改的是 **stdio**（`_CHILD_ENV` 只钉 `PYTHONIOENCODING`），为的就是让这一族的读数
+    在这台机器上**继续红得出来**。真把 PEP 540 的 UTF-8 模式打开，这三条就静默了，
+    而病还在源码里——那是"抹读数"，不是修病灶（同一条律见 `_CHILD_ENV` 的注释）。
+
+    `encoding=None` 显式写出来也算红：它与不写是同一件事（拿这台机器的默认去解）。
+    带 `**kwargs` 的调用读不出 encoding ⇒ **当没写判**（偏严不静默，与 `_kw_is_true` 同一条取向）。
+    """
+    units, unreadable, blocked = _scanned_python(repo_root)
+    if blocked:
+        return blocked
+
+    gaps: List[str] = []
+    for rel, tree, base in units:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) \
+                else getattr(node.func, "id", "")
+            if name not in _TEXT_IO_ENCODING_POS:
+                continue
+            if (name == "open" and isinstance(node.func, ast.Attribute)
+                    and getattr(node.func.value, "id", "") != "io"):
+                continue                       # `zipfile.open(...)` 之类不是 builtin 的 open
+            kws = {k.arg: k for k in node.keywords if k.arg}
+            declared = kws.get("encoding")
+            if declared is not None and not (
+                    isinstance(declared.value, ast.Constant) and declared.value.value is None):
+                continue
+            if len(node.args) > _TEXT_IO_ENCODING_POS[name]:
+                continue                       # encoding 走的是位置参数，不是没写
+            mode = "r"
+            if name == "open":
+                mode_kw = kws.get("mode")
+                mode_node = mode_kw.value if mode_kw is not None \
+                    else (node.args[1] if len(node.args) > 1 else None)
+                if isinstance(mode_node, ast.Constant) and isinstance(mode_node.value, str):
+                    mode = mode_node.value
+                if "b" in mode:
+                    continue                   # bytes 模式不解码 ⇒ 不受默认编码摆布
+            how = f"`open(…, mode={mode!r})`" if name == "open" else f"`{name}()`"
+            gaps.append(
+                f"{rel}:{node.lineno + base - 1}: {how} 把**文字**按这台机器的默认编码读/写，"
+                "没写 `encoding=` "
+                "⇒ 用的是 `locale.getpreferredencoding()`：mac 上恒是 UTF-8（所以本机永远照不出），"
+                "Windows runner 的英文区域是 cp1252 ⇒ 读本仓那些 UTF-8 中文文件当场 "
+                "`UnicodeDecodeError: 'charmap' codec can't decode byte`（第七次真跑那三条红的原文）。"
+                '出路只有补上那一个关键字：`encoding="utf-8"`'
+            )
+    if unreadable:
+        gaps.append(
+            f"这些 python 读不出 AST ⇒ 这一格对它们没辙（不等于「它们没问题」）：{unreadable[:6]}"
+        )
+    return gaps
+
+
+#: 台账键的唯一形状：`"<工具>:<仓内相对路径（`/` 分隔>）|<规则码>"`。
+#: 产地是第四次真跑（Windows runner，2026-11-16）念回来的那 64 行"台账 0 → 现在 N"：
+#: 键里的路径出来是 `frontend-electron\src\api\client.ts`（Windows 的 `str(Path)`），
+#: 而台账在 mac 上写成 `frontend-electron/src/api/client.ts` ⇒ 一条都对不上，
+#: 棘轮把每一条都读成"新增"，红话说的是"lint 台账被突破"，真实的病是**分隔符**。
+_LEDGER_KEY_RE = re.compile(r"^(ruff|eslint):([^|]+)\|(\S.+)$")
+
+
+#: 前端那几处"读源码的封条"把绝对路径折成 `src` 之下的相对名时用的形状：
+#: `.slice(<某个带 ROOT 的锚>.length)` 之后**必须立刻折分隔符**（`.split('\\').join('/')` 或 `.replace`）。
+#: 第七次真跑（Windows runner）在这把尺子下红了四条：
+#: `not ok 1 - /api/project/normalize-punctuation 在 src 下只住在 api/project.api.ts`、
+#: `not ok 11 - 封条：身份号→念法只有一个产地`、`not ok 1 - \`chapter_\` 那个补零形状只在…`、
+#: `not ok 47 - 封条：路径只有一个构造点、回执键逐字对后端`。
+#: 病根同一个：`fileURLToPath` 交出来的是**这台机器**的分隔符，而封条拿它跟
+#: `'lib/chapterRef.ts'` 这类 posix 字面量比对、并用它排除"产地自己"⇒
+#: Windows 上排除失效、比对恒假，"只有一个产地"被读成"长出了第二个"。
+#: ⚠️ 只认**名字里带 `ROOT` 的那个锚**，不认一切 `.slice(X.length)`：
+#: 后者在 TS 里是"剥前缀"的常规写法，实测本仓另有两处正是这个用途且与路径无关
+#: （`CharacterRelationshipGraph.tsx:116` 剥 `GHOST_PREFIX`、`select.tsx:366` 切数组）。
+#: 把它们一起抓进来就是按误报判，而误报的下一步一定是放宽判据（本仓那条老律）。
+#: ⚠️ 这一条用正则而不用 AST：门禁没有 JS 解析器，而这里要钉的是一个**文本形状**
+#: （与 `shell_variable_swallow_gaps` 同一条取向：抓形状，不为此装一套解析器）。
+_TS_SLICE_RE = re.compile(
+    r"\.slice\(\s*\w*ROOT\w*\.length\s*\)(?!\s*\.(?:split|replace)\s*\()"
+)
+
+
+#: ④ 的字面量形状：**只由路径字符组成**，且那个 `/` 前面还有一个路径字符（=段边界）。
+#: 前者把 `"1/1 = 100.0%"`、`"已理解 0/3 章"` 这类文案排除在外，后者把 `"/ws-agent"` 这类
+#: **路由**排除在外（路由住在源码里，与机器无关，判它就是把尺子红在自己写的道理上）。
+_PATHISH_CHARS_RE = re.compile(r"[A-Za-z0-9_.\-@+/]+")
+_PATHISH_BOUNDARY_RE = re.compile(r"[A-Za-z0-9_.\-@+]/")
+
+
+def _pathish_literal(node: ast.AST) -> Optional[str]:
+    if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+        return None
+    value = node.value
+    if _PATHISH_CHARS_RE.fullmatch(value) is None or _PATHISH_BOUNDARY_RE.search(value) is None:
+        return None
+    return value
+
+
+#: ④ 的另一半必须**证得出跟路径有关**：不是"任何 `str(...)`"。
+#: 第一版就按"任何 `str(x)`"判，实测在全仓抓到 3 条，全部与分隔符无关
+#: （`"pro/monthly" in str(exc.value.detail)` 这类**读异常消息**的断言）——那是按误报在跑，
+#: 而误报的下一步一定是放宽判据（本仓那条老律）。现在只认三种来源：路径族调用、
+#: 名字说到"交一批文件/路径"的函数（`_own_py_files()` 那种），以及由这两者喂出来的名字。
+#: 够不着的地方就是漏；漏的方向是"少喊一次"，不是"多喊一次"。
+_PATH_SOURCE_RE = re.compile(
+    r"rglob\(|\.glob\(|glob\.|iterdir\(|os\.walk\(|listdir\(|Path\(|relative_to\(|"
+    r"os\.path\.|\.parent\b|\.resolve\(|\.cwd\(|__file__|\b\w*ROOT\w*\b"
+)
+
+
+def _expr_text(node: ast.AST) -> str:
+    try:
+        return ast.unparse(node)
+    except (AttributeError, ValueError, TypeError):
+        return ""
+
+
+def _file_producer_call(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    name = (node.func.attr if isinstance(node.func, ast.Attribute)
+            else getattr(node.func, "id", "")) or ""
+    name = name.lower()
+    return name in ("files", "paths", "dirs") or name.endswith(("_files", "_paths", "_dirs"))
+
+
+def _produces_paths(node: ast.AST, path_names: Set[str]) -> bool:
+    if isinstance(node, ast.Name) and node.id in path_names:
+        return True
+    if _file_producer_call(node):
+        return True
+    return bool(_PATH_SOURCE_RE.search(_expr_text(node)))
+
+
+def _str_of_a_path(node: ast.AST, path_names: Set[str]) -> bool:
+    return (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "str"
+            and len(node.args) == 1 and _produces_paths(node.args[0], path_names))
+
+
+def _scope_nodes(scope: ast.AST):
+    """这个作用域**自己的**节点：不钻进嵌套的 `def` / `class`（那些各自有自己的作用域）。
+
+    为什么要分作用域：`rel = str(p)` 与 `if "/tests/" in rel` 只在同一个作用域里才谈得上"那一半是机器"。
+    不分层还会让同一条比对被 Module 与 FunctionDef 各报一次。
+    """
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        yield node
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _assigned_names(node: ast.AST) -> Set[str]:
+    targets = ([node.target] if isinstance(node, ast.AnnAssign) else list(node.targets)) \
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) else []
+    return {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)}
+
+
+def _separator_literal_gaps_in_tree(rel: str, tree: ast.AST, base: int) -> List[str]:
+    """④ 的一条比对：带段边界的 `/` 字面量 × 这台机器交出来的那串路径。
+
+    ⚠️ 一条**实测过的漏**：把字面量存进一个常量表再 `any(seg in rel for seg in _TABLE)`，
+    这一格就看不见它（比对的两半都成了名字）。变异实测是这样量出来的：
+    把 `test_module_imports._is_exempt_from_repo_scan` 改回 `rel = str(p)` 那一版，
+    门禁读数 0 条、**而本仓那条封条红了**——所以这个形状由产地自己的封条守着（它是唯一
+    真的会把 Windows 形状搬进来跑的一处），这一格守的是"字面量写在比对里"那种。
+    要补这一格得让 AST 认常量表，那是下一个决定，不是这条红逼出来的。
+    """
+    found: List[str] = []
+    scopes: List[ast.AST] = [tree]
+    scopes += [n for n in ast.walk(tree)
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    for scope in scopes:
+        nodes = list(_scope_nodes(scope))
+        path_names: Set[str] = set()
+        tainted: Set[str] = set()
+        for node in nodes:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                names = _assigned_names(node)
+                value = getattr(node, "value", None)
+                if value is None:
+                    continue
+                if _produces_paths(value, path_names) or _str_of_a_path(value, path_names):
+                    path_names |= names
+                if _str_of_a_path(value, path_names):
+                    tainted |= names
+            elif isinstance(node, (ast.For, ast.AsyncFor)) and _produces_paths(
+                    node.iter, path_names):
+                path_names |= {n.id for n in ast.walk(node.target) if isinstance(n, ast.Name)}
+
+        for node in nodes:
+            how = left = right = None
+            if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(
+                    node.ops[0], (ast.In, ast.NotIn)):
+                left, right, how = node.left, node.comparators[0], "in"
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr in ("startswith", "endswith") and len(node.args) == 1:
+                left, right, how = node.func.value, node.args[0], node.func.attr
+            if how is None:
+                continue
+            for lit_side, val_side in ((left, right), (right, left)):
+                lit = _pathish_literal(lit_side)
+                if lit is None:
+                    continue
+                if not (_str_of_a_path(val_side, path_names)
+                        or (isinstance(val_side, ast.Name) and val_side.id in tainted)):
+                    continue
+                found.append(
+                    f"{rel}:{node.lineno + base - 1}: `{lit!r} {how} …` 的那一半是"
+                    f"**这台机器交出来的那串路径**（`str(路径)` 或它在本作用域喂出来的名字）"
+                    f"——`str()` 的分隔符跟着机器走（mac `/`、Windows `\\`），于是这句比对在"
+                    "Windows 上恒假 ⇒ 拿它做**豁免**就豁免当场失效、拿它做过滤就整格空转，"
+                    "而 mac 这一侧永远绿。第八次真跑（Windows runner）那两条 "
+                    "`tests/test_module_imports.py` 红就是这么来的（`['backend\\\\tests\\\\t…`）。"
+                    "出路二选一：要么比之前先把形状折了（`p.as_posix()`），"
+                    "要么干脆按段判「`tests` in p.parts」——`PurePath.parts` 与机器无关"
+                )
+    return found
+
+
+def path_key_separator_gaps(repo_root: Path) -> List[str]:
+    """不许把**这台机器的路径形状**当成"一个字符串"交出去（v6.3，四条形状判）。
+
+    产地有两次真跑、三个面，同一个病：
+
+    ① 第六次真跑（Windows runner）：后端套件 `156 failed, 2281 passed, 20 errors`，
+       样本那两行念的是 `ValueError: 不是受保护的作者资产落点，不该走这条防线: 'conflicts'`。
+       病在 `PurePosixPath(str(relative)).parts`：那个 `str(relative)` 在 Windows 上是
+       `.novelai\\world_bible\\conflicts.json`，而 `PurePosixPath` **不认反斜杠是分隔符** ⇒ 整串一段 ⇒
+       前缀比对恒假 ⇒ "覆盖前留底"那条防线在 Windows 上每一次都认不出落点，而 mac 全绿。
+    ② 第七次真跑（同一台 runner，红会自己点名之后）念回来的五组各自一句：
+           AssertionError: {'langgraph_agent\\transcript.py': 1 …}   # tests/test_asset_changes.py
+           AssertionError: 格式名出现了第二个产地                    # tests/test_asset_label.py
+           AssertionError: 改法的形状长出第二个…                     # tests/test_asset_proposal.py
+           AssertionError: 埋点入口长出了第…                         # tests/test_author_decisions.py
+           AssertionError: 拿身份证号（身份号…                       # tests/test_chapter_numbering.py×2
+       五条红说的是同一件事：**封条的键是这台机器产的**。它们都写成
+       `found[str(py.relative_to(APP))] = n`，键在 mac 上是 `langgraph_agent/transcript.py`、
+       在 Windows 上是 `langgraph_agent\\transcript.py` ⇒ 与那些 posix 字面量永远对不上 ⇒
+       判据把"只有一处产地"读成"长出了第二处"。**病不在测试严，在键与机器有关。**
+    ③ 同一次前端那一栏（`npm run test:lib`）念回的四条 `not ok` —— 那三条封条住在 TS 里，
+       形状是 `.slice(SRC_ROOT.length)`：`fileURLToPath` 给的是这台机器的分隔符，
+       而封条拿这个相对名与 `'api/project.api.ts'` 这类 posix 字面量逐字比、
+       还要用它排除"产地自己"⇒ Windows 上排除失效、比对恒假。尺子见 `_TS_SLICE_RE`。
+    ④ 第八次真跑（同一台 runner）`tests/test_module_imports.py×2`：
+           AssertionError: 这些代码把别人机器的路径当成写入/连接落点：['backend\\tests\\t…
+       那一格豁免写的是 `rel = str(p)` + `if "/tests/" in rel`。它与 ② 是同一个病，
+       **形状却不同**：这里没有 `relative_to`，`str()` 的结果先落进了一个名字 ——
+       所以 ② 抓不到它，而它红的是「**豁免条件**带了这台机器的分隔符」：
+       Windows 上 `str(p)` 全是 `\\` ⇒ 那两个 `/` 一个都对不上 ⇒ 豁免当场失效 ⇒
+       测试里那些"输入样本"被当病灶抓走。豁免也是判据的一部分，它瞎了就是整格瞎了。
+       尺子见 `_separator_literal_gaps_in_tree`（刻意窄：只认字面量像路径片段、
+       另一半是 `str(…)` 或它在本作用域喂出来的名字；不判 `==`、不判 f-string 里
+       `{x.relative_to(y)}` 那种**给人看的那一句**——显示层按本机形状展示是合法的）。
+
+    四条形状的出路是同一条：路径串一律 `as_posix()`／`split('\\').join('/')`
+    （需要宽容的边界再显式折分隔符，见 `assets._relative_parts`）。
+    为什么不给"给人看的那一句"留例外：`str(X.relative_to(Y))`
+    在本仓的 54 处**全部**流进了键、集合、`sorted()`、工具入参或落盘的读数里
+    （逐处看过，出处就写在上面那两条红里）；真要按本机形状展示给作者，那是显示层的事，
+    显示层自己换分隔符，比在这里开一张"哪些机器形状是合法的"名单便宜——
+    那张名单只会变成下一个"例外吞掉判据"的地方（台账键那一条同律）。
+    """
+    units, unreadable, blocked = _scanned_python(repo_root)
+    # `blocked`（扫描面本身坏了）**不当场返回**：③ 量的是另一批文件，它那一半的
+    # "扫描面空了"也必须一起念出来，否则一次只能看见一半的瞎。
+    gaps: List[str] = list(blocked)
+    for rel, tree, base in units:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            line = node.lineno + base - 1
+            # ① `PurePosixPath(str(...))`：把 OS 形状当 posix 读
+            if getattr(node.func, "id", None) == "PurePosixPath":
+                for arg in list(node.args) + [k.value for k in node.keywords]:
+                    if isinstance(arg, ast.Call) and getattr(arg.func, "id", None) == "str":
+                        gaps.append(
+                            f"{rel}:{line}: `PurePosixPath(str(...))` 把**这台机器的路径形状**"
+                            "当 posix 读 ⇒ Windows 上那个 `str(...)` 是反斜杠那一串，而 PurePosixPath "
+                            "不认 `\\` 是分隔符：整串变成一段，任何按段的比对当场恒假（mac 恒是 `/`，"
+                            "所以本机永远绿）。出路：生产端用 `as_posix()`，"
+                            "或者像 `world_bible/assets._relative_parts` 那样显式把两种分隔符都折开"
+                        )
+            # ② `str(<X>.relative_to(<Y>))`：这台机器的形状被当成了一个身份
+            if getattr(node.func, "id", None) == "str" and len(node.args) == 1:
+                inner = node.args[0]
+                if isinstance(inner, ast.Call) and getattr(inner.func, "attr", None) == "relative_to":
+                    gaps.append(
+                        f"{rel}:{line}: `str(….relative_to(…))` 把**这台机器的分隔符**当成了那个字符串"
+                        "——它在 mac 上是 `/`、在 Windows 上是 `\\` ⇒ 做键就两个键、做比较就恒假、"
+                        "喂给 git 这类按 `/` 说话的工具就读不到。第六次真跑那 156 条与第七次真跑"
+                        "那五组点名（`{'langgraph_agent\\transcript.py': 1}`）都出在这一行上。"
+                        "出路：`.relative_to(…).as_posix()`（要给人看本机形状的，在显示层自己换）"
+                    )
+        # ④ 带段边界的 `/` 字面量 × 这台机器交出来的字符串（形状与刻意窄在哪里见
+        # `_separator_literal_gaps_in_tree` 上方那三条注释）。
+        # ⚠️ 它按**作用域**走，一次一个文件——挂进上面那条逐节点的循环里就是 O(节点数²)，
+        # 实测全仓扫到十几分钟不返工（本仓那条律：慢到没人跑的判据等于没有那条判据）。
+        gaps.extend(_separator_literal_gaps_in_tree(rel, tree, base))
+    # ③ 前端"读源码的封条"里那条 slice：`fileURLToPath` 出来的形状是这台机器的，
+    #    折分隔符必须紧跟在 slice 后面（形状与理由见 `_TS_SLICE_RE`）。
+    #    这一条不走 `_scanned_python`：那一份只收 python，而这里量的本来就是 TS。
+    listed_ts = _capture(["git", "ls-files", "-z", "--", "*.ts", "*.tsx"], cwd=repo_root)
+    if listed_ts.returncode != 0:
+        gaps.append(f"`git ls-files` 没跑起来 ⇒ 第③条的扫描面是空的："
+                    f"{listed_ts.stderr.strip()[:200]}")
+    else:
+        ts_names = [n for n in listed_ts.stdout.split("\0") if n.strip()]
+        if not ts_names:
+            gaps.append("扫描面里一个 `.ts` / `.tsx` 都没有 ⇒ 第③条什么都没看到，不算通过")
+        for rel in ts_names:
+            try:
+                text = (repo_root / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                gaps.append(f"{rel}: 读不出来 ⇒ 第③条对它没辙（不等于「它没问题」）")
+                continue
+            for num, line in enumerate(text.splitlines(), 1):
+                if _TS_SLICE_RE.search(line):
+                    gaps.append(
+                        f"{rel}:{num}: `.slice(<根>.length)` 把**这台机器的路径分隔符**直接交了出去"
+                        "——`fileURLToPath` 在 Windows 上给的是 `\\`，而前端这些「读源码的封条」拿这个"
+                        "相对名与 `'lib/chapterRef.ts'` 这类 posix 字面量比对、并用它排除产地自己 ⇒ "
+                        "第七次真跑那四条 `not ok`（`只有一个产地` / `只住在 api/project.api.ts`）"
+                        "全部是这么来的。出路：紧跟一次折符 "
+                        "`.split('\\\\').join('/')`（本仓三处现成的 `relOf()` 就是这个写法）"
+                    )
+    if unreadable:
+        gaps.append(
+            f"这些 python 读不出 AST ⇒ 这一格对它们没辙（不等于「它们没问题」）：{unreadable[:6]}"
+        )
+    return gaps
+
+
+def ledger_key_shape_gaps(repo_root: Path,
+                          baseline_path: Optional[Path] = None) -> List[str]:
+    """`lint_baseline.json` 里每一条键都必须是**与机器无关**的那个形状（v6.3）。
+
+    为什么这属于交付通路而不是台账卫生：台账是**跨机器比对的唯一身份**。
+    一条带 `\\`、盘符、绝对路径或 `..` 的键，在写出它的那台机器上"看起来没问题"
+    （`--update` 当场就把它固化进台账），到另一台机器上就变成 64 条假的新增。
+    ⚠️ 而它最贵的地方不是那次假红，是假红**引来的修法**：有人对着"台账被突破"执行 `--update`，
+    Windows 形状的键就进了台账，从此 mac 这一侧每一条真债都读成"新增"而没人再看——
+    棘轮就这么被一次看起来很合理的操作掏空（本仓那条"台账不许手工加条目"防的就是同一件事）。
+    所以这一格判的是**键本身**，与它出自哪台机器无关；`repo_relative()` 负责生产，
+    这一格负责在有人把生产改回去的时候**当场拦住**。
+    """
+    path = baseline_path or BASELINE_PATH
+    if not path.is_file():
+        return [f"没有台账文件：{path} ⇒ 键的形状无从可判（台账本身是棘轮的唯一身份）"]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"台账读不出来：{path}（{exc}）⇒ 不许当一个空台账继续"]
+    counts = data.get("lint") or {}
+    if not counts:
+        return [f"台账里一条键都没有：{path} ⇒ 扫描面为空不算通过"]
+
+    gaps: List[str] = []
+    bad: List[str] = []
+    for key in sorted(counts):
+        match = _LEDGER_KEY_RE.match(key)
+        if match is None:
+            bad.append(key)
+            continue
+        location = match.group(2)
+        if ("\\" in location or location.startswith("/") or "://" in location
+                or re.match(r"^[A-Za-z]:", location)
+                or any(part == ".." for part in location.split("/"))):
+            bad.append(key)
+    if bad:
+        gaps.append(
+            f"{path.name}: 这些台账键不是「与机器无关」的形状（{len(bad)} 条，前 5 条："
+            f"{bad[:5]}）⇒ 它们只会在**写出它们的那台机器**上对得上号。"
+            "正路是 `repo_relative()` 那一种：相对仓根 + `/` 分隔（`OUTSIDE_REPO/<文件名>` 是唯一的例外）。"
+            "产地：Windows runner 上 64 条键全对不上，红话念成「lint 台账被突破」"
+        )
+    return gaps
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="发布门禁（打包必经）")
     parser.add_argument("--lint-only", action="store_true", help="只比 lint 台账，不跑测试套件")
     parser.add_argument("--update", action="store_true", help="把当前 lint 计数写回台账（只许变少）")
     args = parser.parse_args(argv)
+
+    # 第一件事是**让自己说得出话**：默认编码在 Windows runner 上是 cp1252（见 `_force_utf8_stdio`），
+    # 而这里每一句都要印中文与 ❌✅——先修 stdio，后面任何一条红都才有读数可念。
+    _force_utf8_stdio()
 
     # 第一件事不是检查，是**能不能开始检查**：`_pick_python()` 现在只点名不退回，
     # 所以 venv 不在时后面那次 `_run` 会直接抛 FileNotFoundError（崩，报的是 Python 的栈，不是人话）。
@@ -1175,7 +2214,13 @@ def main(argv: List[str] | None = None) -> int:
 
     # 第十三步：交付通路自己的形状（v6.2，为 Windows 那一口）。两件事同一枚硬币：
     # 交给**另一台机器**去做打包时，"哪台机器、走哪条命令、念不念得出路径"都必须自洽。
-    channel_gaps = shell_variable_swallow_gaps(ROOT) + windows_workflow_gaps(ROOT)
+    channel_gaps = (shell_variable_swallow_gaps(ROOT) + windows_workflow_gaps(ROOT)
+                    + release_tag_trigger_gaps(ROOT) + workflow_dead_cache_gaps(ROOT)
+                    + workflow_config_path_gaps(ROOT) + workflow_action_runtime_gaps(ROOT)
+                    + subprocess_locale_decoding_gaps(ROOT)
+                    + text_io_without_encoding_gaps(ROOT)
+                    + path_key_separator_gaps(ROOT)
+                    + ledger_key_shape_gaps(ROOT, BASELINE_PATH))
     if channel_gaps:
         print("❌ 交付通路形状不自洽（打包脚本与 CI 的读数对不上）：")
         for line in channel_gaps:
@@ -1184,7 +2229,10 @@ def main(argv: List[str] | None = None) -> int:
               "Windows 那一口要的恰恰是另一台机器上的读数。")
         return 1
     print("✅ 交付通路形状自洽（*.sh 的变量插值读得出值；Windows 那一步落在真 Windows 机器上"
-          "且走同一条打包命令）")
+          "且走同一条打包命令；`v*` tag 只有一条通路接着；没有写了不生效的缓存配置；"
+          "CI 配置里的地址都有落点；引用的 action 不在实测绑 Node 20 的那一代；"
+          "子进程的文字捕获都写明了编码，不靠这台机器的默认；文字读写也都写明了编码；"
+          "判据用的路径串与分隔符无关；台账键与机器无关）")
 
     failed = False
     for name, code, tail in gate_test_suites():

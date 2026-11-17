@@ -8,7 +8,7 @@
 import ast
 import importlib
 import re
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -213,7 +213,7 @@ def test_session_back_compat_layer_stays_gone():
     # `transcript.types.ts` 与渲染处留着就是"界面里一个永远为假的标记"）
     fe = Path(__file__).resolve().parents[2] / "frontend-electron/src"
     echoes = [
-        str(p.relative_to(fe))
+        p.relative_to(fe).as_posix()
         for p in list(fe.rglob("*.ts")) + list(fe.rglob("*.tsx"))
         if "legacy_pairing" in p.read_text(encoding="utf-8", errors="replace")
         or "legacy_format" in p.read_text(encoding="utf-8", errors="replace")
@@ -328,7 +328,7 @@ def test_attribution_has_exactly_one_reader():
 
     readers, sources = [], []
     for p in sorted(app_root.rglob("*.py")):
-        rel = str(p.relative_to(app_root))
+        rel = p.relative_to(app_root).as_posix()
         for node in _code_string_literals(p):
             if node.value == "turn_seq" and rel not in allowed:
                 readers.append(rel)
@@ -768,6 +768,11 @@ def _own_py_files():
             yield p
 
 
+#: 豁免那两类的形状：以 `/` 为段边界的**片段**，比对前先把路径折成这个形状（见
+#: `_is_exempt_from_repo_scan`）——不许改回"拿这台机器的 `str(p)` 去含它"。
+_EXEMPT_PATH_SEGMENTS = ("/tests/", "/alembic/versions/")
+
+
 def _own_code_files():
     """**会跑的**自有代码：`app/**`、backend 根脚本、`backend/scripts/**`、顶层 `scripts/**`。
 
@@ -778,10 +783,57 @@ def _own_code_files():
       （`alembic_version` 实测空表，本机从没跑过 `upgrade`），要治的是"别把它当事实源"，不是删历史
     """
     for p in _own_py_files():
-        rel = str(p)
-        if "/tests/" in rel or "/alembic/versions/" in rel:
+        if _is_exempt_from_repo_scan(p):
             continue
         yield p
+
+
+def _is_exempt_from_repo_scan(p: PurePath) -> bool:
+    """豁免判的是**这段路径的形状**，不是这台机器的分隔符。
+
+    产地：第八次真跑（Windows runner）`tests/test_module_imports.py×2`，原文念回的是
+    `这些代码把别人机器的路径当成写入/连接落点：['backend\\tests\\t…`。那一版这里写的是
+    `rel = str(p)` + `if "/tests/" in rel`：`str()` 交出的是**这台机器**的分隔符，
+    Windows 上 `str(p)` 是 `D:\\a\\NovelAI\\NovelAI\\backend\\tests\\test_x.py` ⇒ 字面量里那两个
+    `/` 一个都对不上 ⇒ **豁免当场失效**，测试里那些「输入样本」（`/Users/harrison/**`，
+    本文件 `test_no_hardcoded_foreign_home_path_as_a_write_target` 自己就在造）被当成落点抓走。
+    mac 上分隔符恒是 `/`，所以这一格在本机永远照不出自己写错了；封条见
+    `test_the_exemption_judges_a_path_by_its_shape_not_its_separator`（把另一台的形状搬进来判）。
+    """
+    return any(seg in p.as_posix() for seg in _EXEMPT_PATH_SEGMENTS)
+
+
+def test_the_exemption_judges_a_path_by_its_shape_not_its_separator():
+    """上一条豁免要在**两台机器上都成立**，所以把 Windows 那台的形状搬到本机判一次。
+
+    ⚠️ 这里不能用真 `Path`：在 mac 上 `Path("D:\\a\\backend\\tests\\x.py")` 是**一整段文件名**
+    （反斜杠不是 mac 的分隔符），造不出那台的形状，判一次只会绿在自己写的道理上。
+    `PureWindowsPath` 的价值正在这儿：它的 `str()` 在任何主机上都交反斜杠、
+    `as_posix()` 在任何主机上都交正斜杠 ⇒ 同一个输入能把两台的读法各跑一遍。
+    （与 `test_windows_delivery.py` 那些 `locate=` / `path_cls=` 的注入同一条律：
+    本机执行不到的东西，把另一台机器的形状搬进本机判。）
+    """
+    win_tests = PureWindowsPath("D:/a/NovelAI/NovelAI/backend/tests/test_file_tools_glob.py")
+    win_versions = PureWindowsPath("D:/a/NovelAI/NovelAI/backend/alembic/versions/0007_x.py")
+    win_product = PureWindowsPath("D:/a/NovelAI/NovelAI/backend/app/tools/atomic/file_tools.py")
+    # 前提自证：这次注入真的造出了两种形状，否则整条封条是空转
+    assert "\\" in str(win_tests), f"注入失效：`str()` 没交出 Windows 形状：{win_tests!s}"
+    assert "/" in win_tests.parts[0] or win_tests.drive, "注入失效：这不是 Windows 的绝对路径"
+
+    assert _is_exempt_from_repo_scan(win_tests), "Windows 形状下 tests 的豁免失效（第八次那两条红的病根）"
+    assert _is_exempt_from_repo_scan(win_versions), "Windows 形状下 alembic/versions 的豁免失效"
+    assert not _is_exempt_from_repo_scan(win_product), "豁免过头：产品代码被放过了，那条判据在空转"
+
+    # 本机那一头也要判一次：只验没跑过的那台，等于把尺子从 mac 上摘掉
+    assert _is_exempt_from_repo_scan(PurePosixPath("/Users/x/novel/backend/tests/a.py"))
+    assert not _is_exempt_from_repo_scan(PurePosixPath("/Users/x/novel/backend/app/main.py"))
+
+    # 豁免与射程都得真有东西：扫描面为空不算通过（本仓老律）
+    exempt = [p for p in _own_py_files() if _is_exempt_from_repo_scan(p)]
+    in_scope = list(_own_code_files())
+    assert exempt, "没有任何文件走豁免 ⇒ 上面那两条豁免形同虚设"
+    assert in_scope, "射程是空的 ⇒ 豁免吞掉了整条判据"
+    assert any("tests" in p.parts for p in exempt), f"豁免到的不是 tests：{exempt[:5]}"
 
 
 def test_no_dot_prefixed_python_files_in_the_repo():
@@ -789,7 +841,7 @@ def test_no_dot_prefixed_python_files_in_the_repo():
 
     `importlib` 不会碰到它、`rglob` 的读者统计也看不见它的死法，只有目录里一眼看过去像配置文件。
     """
-    dots = sorted(str(p.relative_to(REPO_ROOT)) for p in _own_py_files() if p.name.startswith("."))
+    dots = sorted(p.relative_to(REPO_ROOT).as_posix() for p in _own_py_files() if p.name.startswith("."))
     assert not dots, f"这些 .py 文件名以点开头，作为模块永远 import 不到：{dots}"
     # 正例：谓词要真的认得出这种文件名（拿一个真实文件合成一个点开头名字来验）
     sample = next(p for p in _own_code_files())

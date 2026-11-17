@@ -41,6 +41,7 @@
     "clsx": "^2.1.1",
     "d3": "^7.9.0",
     "date-fns": "^4.1.0",
+    "electron-updater": "^6.8.11",
     "html2canvas": "^1.4.1",
     "lucide-react": "^0.460.0",
     "markmap-lib": "^0.18.12",
@@ -82,7 +83,12 @@
   "build": {
     "appId": "com.ainovel.editor",
     "productName": "AINovel Editor",
-    "artifactName": "AINovelEditor-${version}-${arch}.${ext}",
+    "publish": {
+      "provider": "github",
+      "owner": "Harrison-Yuan",
+      "repo": "NovelAI-public",
+      "releaseType": "release"
+    },
     "directories": {
       "output": "dist-electron"
     },
@@ -103,9 +109,14 @@
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
-        "zip"
+        "zip",
+        "dmg"
       ],
-      "icon": "resources/icon.icns"
+      "icon": "resources/icon.icns",
+      "artifactName": "AINovelEditor-${version}-${arch}.${ext}"
+    },
+    "dmg": {
+      "artifactName": "AINovelEditor-${version}-${arch}.${ext}"
     },
     "win": {
       "target": [
@@ -113,6 +124,14 @@
         "portable"
       ],
       "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "AINovelEditor-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "AINovelEditor-Portable-${version}-${arch}.${ext}"
     }
   },
   "packageManager": "pnpm@9.7.0+sha1.8f12c476122faede7aed9a2126ef551c0dc65d7e"

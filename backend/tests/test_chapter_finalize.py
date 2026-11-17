@@ -186,7 +186,8 @@ class TestFinalizeAction:
         res = finalize()
 
         assert "label" not in versions(book)[res["version"]]
-        assert "定稿" not in (book / VERSIONS_SUBPATH / CID / "manifest.json").read_text()
+        manifest = (book / VERSIONS_SUBPATH / CID / "manifest.json").read_text(encoding="utf-8")
+        assert "定稿" not in manifest
 
     def test_a_label_given_by_the_author_is_stored_verbatim(self, book):
         res = finalize(label="投稿版")

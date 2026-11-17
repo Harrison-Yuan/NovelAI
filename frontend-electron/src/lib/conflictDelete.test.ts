@@ -48,7 +48,22 @@ function walk(dirUrl: URL): string[] {
 }
 
 const SRC_ROOT = fileURLToPath(new URL('../', import.meta.url))
-const SOURCES = walk(new URL('../', import.meta.url)).map((f) => f.slice(SRC_ROOT.length))
+
+/** 绝对路径 → 根之下那个**与机器无关**的相对名（一律 `/` 分隔）。
+ *  下面用它的两条封条都拿这个相对名与 `'lib/conflictDelete.ts'` 那样的字面量比：
+ *  Windows 上 `fileURLToPath` 给的是反斜杠那一串 ⇒ 排除条件失效、产地自己漏进扫描集
+ *  （第七次真跑同一个病在 `chapterRef` / `punctuationNotice` 那两处红了，
+ *  这里只是**还没被叫到**——同一把尺子坏的地方不必等它红过才修）。
+ *  ⚠️ `relFrom` 收根路径：把那台机器的形状搬进本机判一次（见文件末尾那一格）。 */
+function relFrom(root: string, abs: string): string {
+  return abs.slice(root.length).split('\\').join('/')
+}
+
+function relOf(abs: string): string {
+  return relFrom(SRC_ROOT, abs)
+}
+
+const SOURCES = walk(new URL('../', import.meta.url)).map((f) => relOf(f))
 
 /** 后端 `DataSource` 的三个取值（面板按它决定要不要念"候选会回来"那半句） */
 const L1 = 'l1_extracted'
@@ -167,5 +182,30 @@ describe('封条：删完条目，候选区那句「已收录」必须跟着动'
         `${rel} 被顺手接上了本轮范围之外的改动`
       )
     }
+  })
+})
+
+describe('封条的尺子本身：那个相对名必须与机器无关', () => {
+  /**
+   * 上面那两条"只有一个调用点"的封条靠 `rel !== 'lib/conflictDelete.ts'` 排除产地自己。
+   * 在 Windows 上那个名字是 `lib\conflictDelete.ts` ⇒ 排除条件**一次都不会命中**，
+   * 产地混进扫描集，读数念成"长出了第二个调用点"。第七次真跑里同一个病在
+   * `chapterRef` / `punctuationNotice` 各红了两条，这一处只是还没被叫到。
+   * ⚠️ 本机（mac）那个分隔符就是 `/`，所以只有第一格能在这儿被证伪：
+   * 把 `relFrom` 里那次折符删掉，它当场红（实测过）。
+   */
+  test('Windows 那一形的绝对路径，折出来还是同一个相对名', () => {
+    const winRoot = 'D:\\a\\NovelAI\\frontend-electron\\src\\'
+    assert.equal(relFrom(winRoot, `${winRoot}lib/conflictDelete.ts`), 'lib/conflictDelete.ts')
+    assert.equal(relFrom(winRoot, `${winRoot}components\\conflict\\ConflictPanel.tsx`),
+      'components/conflict/ConflictPanel.tsx')
+  })
+
+  test('扫描集用的是那个 posix 名字（排除条件因此才认得产地）', () => {
+    assert.ok(SOURCES.every((rel) => !rel.includes('\\')),
+      `扫描集里出现了这台机器的分隔符：${SOURCES.filter((r) => r.includes('\\')).slice(0, 3)}`)
+    assert.ok(SOURCES.includes('lib/conflictDelete.ts'),
+      '扫描集里认不出产地的 posix 名字 ⇒ 那条 `rel !== …` 的排除条件在这里根本不会命中')
+    assert.ok(SOURCES.length > 20, `扫描集只剩 ${SOURCES.length} 个文件：这把尺子在量一个空集`)
   })
 })

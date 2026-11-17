@@ -1,5 +1,6 @@
 #!/bin/bash
-# 把这棵树推成 GitHub 上的**单 commit 镜像**（上线清单 L0-4：Windows 交付需要一台 Windows 机器）
+# 把这棵树推成 GitHub 上的**单 commit 镜像**（上线清单 L0-4：桌面端交付需要一台真 Windows
+# 机器与一台真 macOS 机器，而后端是 PyInstaller 现场产出的、不能交叉编译）
 #
 # 为什么是"单 commit 镜像"而不是 push 全历史：
 # · `.git` 331M，历史里躺着当年误提交的 `backend/venv/` 整棵树与 `frontend/.env`；
@@ -17,7 +18,8 @@
 #   bash scripts/mirror_to_github.sh --remote <git-url>            # 先看（dry-run，默认）
 #   bash scripts/mirror_to_github.sh --remote <git-url> --push     # 真推分支
 #   bash scripts/mirror_to_github.sh --remote <git-url> --push --release
-#                                                                  # 顺带打 v<version> tag ⇒ 触发 Windows CI 与 Release
+#                                                                  # 顺带打 v<version> tag ⇒ 触发桌面端交付，产物由
+#                                                                  # electron-builder 的 publish 发到 build.publish 那个仓
 # ⚠️ 默认**不推**：把一个仓交给另一个云是不可逆动作，必须显式批准。
 # ⚠️ `--release` 比 `--push` 更硬：tag 说的是"这一棵树就是 v1.0.0"，所以它**拒绝脏树**
 #    （带着未提交改动打的 tag，指着一棵别人 checkout 不出来的树）。
@@ -109,13 +111,22 @@ if [ "$DO_RELEASE" -eq 1 ]; then
         echo "   先 commit（这些改动会跟着 tag 一起变成'v1.0.0 的内容'），再回来跑 --release。"
         exit 1
     fi
-    version="$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$PROJECT_ROOT/$VERSION_SOURCE")"
+    version="$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1], encoding='utf-8'))['version'])" "$PROJECT_ROOT/$VERSION_SOURCE")"
     if [ -z "$version" ]; then
         echo "❌ 从 ${VERSION_SOURCE} 读不出 version ⇒ 没有 tag 名可造，也不再手打一个"
         exit 1
     fi
     tag_name="v${version}"
     echo "🏷️  要打的 tag：${tag_name}（产地 ${VERSION_SOURCE} 的 version=${version}，与产物名里那个号同源）"
+    # 发布面**不写死在这里**：它的产地是 package.json 的 build.publish（同一个产地也喂给
+    # ci-preflight.sh 与 release 正文）。这里念一句，是因为这个动作会**对外**——
+    # 而"对外的产物落到哪个仓"这件事，在按下 --push 之前必须是看得见的。
+    publish_repo="$("$PY" -c "
+import json,sys
+p = json.load(open(sys.argv[1], encoding='utf-8'))['build']['publish']
+print(p['owner'] + '/' + p['repo'])
+" "$PROJECT_ROOT/$VERSION_SOURCE" 2>/dev/null || echo '（读不出 build.publish）')"
+    echo "🚚 这一发的安装包会发布到：${publish_repo}（不是当前这个镜像仓 ⇒ 用户才能匿名直接下载）"
 fi
 
 # ── 2. 造那**一个** commit（先有 git 仓，判据才问得出问题）──────────
@@ -128,7 +139,8 @@ git -c user.name="mirror" -c user.email="mirror@localhost" \
 内容 = \`git ls-files --cached --others --exclude-standard\` 的清单（跟踪的 + 未被规则挡住的），
 文件**内容**取自工作区（未 commit 的修改也在里面）。相对 ${head_rev}：
   与 HEAD 不同的 ${dirty_count} 个文件、未跟踪而一并推出的 ${extra_count} 个文件。
-历史在 gitee 那个远端；这个仓只用来让一台 Windows 机器替我们跑一次构建。"
+历史在 gitee 那个远端；这个仓只用来让 GitHub 的 runner 替我们**原生**构建桌面安装包
+（Windows 与 macOS 各一台——后端是 PyInstaller 当场产的，换一台机器就是另一个二进制）。"
 echo "🧷 镜像 commit 已造好（源仓 HEAD = ${head_rev} ${head_subject}）"
 
 # ── 3. 预检：对**将要推出去的那棵树**核一次，不是对本仓 ──────────
@@ -144,7 +156,8 @@ import release_gate as gate
 
 tree = Path(sys.argv[1])
 listing = subprocess.run(['git', '-C', str(tree), 'ls-files'],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True,
+                         encoding='utf-8', errors='replace')
 if listing.returncode != 0:
     print('❌ 预检跑不了 git：' + listing.stderr.strip())
     raise SystemExit(1)
@@ -187,10 +200,10 @@ if [ "$remote_rev" != "$mirror_rev" ]; then
     exit 1
 fi
 echo "✅ 已推成单 commit 镜像，且远端回读一致：$REMOTE_URL 的 main = ${remote_rev}"
-echo "   ⚠️ 这条通路今天仍然没被验证：本机能验的只有 yml 的形状（test_release_gate.py W 组），"
-echo "   真产物要等 Windows runner 跑完那次才算。"
+echo "   ⚠️ 这条通路今天仍然没被验证：本机能验的只有 yml 与脚本的形状（test_release_gate.py W 组、"
+echo "   test_windows_delivery.py R 组），真产物要等两台 runner 各跑完一次才算。"
 
-# ── 4. tag：Windows CI 与 Release 的扳机（`--release` 才做）──────────
+# ── 4. tag：桌面端交付与 Release 的扳机（`--release` 才做）──────────
 # workflow 只认两种触发：手动 dispatch 与 `v*` tag。不推 tag 它就永远不动，
 # 而"通路存在"与"通路跑过"是两件事（本仓那条老律）——这一步就是为了把后者变成可观察的。
 # 回读的口径与上面一致：**tag 推上去之后回远端确认那个号真的在那儿**，不确认就不算推。
@@ -201,9 +214,10 @@ if [ "$DO_RELEASE" -eq 1 ]; then
     remote_tag="$(git ls-remote "$REMOTE_URL" "refs/tags/${tag_name}" | cut -f1)"
     if [ "$remote_tag" != "$mirror_rev" ]; then
         echo "❌ 回读 ${tag_name}：远端 = ${remote_tag:-（没有这个 tag）}，刚打的却是 ${mirror_rev}"
-        echo "   tag 没落上去 ⇒ Windows 那一步不会被触发。远端未改动或改动未知，先核对再重来。"
+        echo "   tag 没落上去 ⇒ 那两个 runner 不会被触发。远端未改动或改动未知，先核对再重来。"
         exit 1
     fi
-    echo "🏷️  ${tag_name} 已落在远端并回读一致 ⇒ build-windows.yml 会被这次 tag 触发"
-    echo "   ⏳ 但要看到红绿得去 Actions/Releases 页面：本机 gh 未登录，脚本读不到 runner 的日志。"
+    echo "🏷️  ${tag_name} 已落在远端并回读一致 ⇒ 那条监听 v* 的 workflow 会被这次 tag 触发"
+    echo "   ⏳ 但要看到红绿得去 Actions 页面：本机 gh 未登录，脚本读不到 runner 的日志；"
+    echo "   而「成功」的定义不是那条绿，是 ${publish_repo} 的 Releases 里能匿名下到那几个文件。"
 fi

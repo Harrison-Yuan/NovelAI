@@ -816,6 +816,24 @@ def test_new_session_ids_do_not_collide():
         "没有 user_id 时也要能发号（本地单用户模式）"
 
 
+def test_new_session_ids_do_not_collide_on_a_coarse_wall_clock(windows_tick_clock):
+    """上面那条在本机**永远是绿的**，所以它到底在防什么，得把粗钟搬进来才判得出来。
+
+    第七次真跑（Windows runner）念回的原文就是 `AssertionError: 200`（对 2000）：
+    那台机器的 `datetime.now()` 每 ≈15.6 ms 才动一次，`%f` 是格式不是分辨率 ⇒
+    裸 µs 时间戳发 2000 次只落在 200 个串上。而这条承诺守的不是测试的计数器，
+    是「两个窗口的两条对话不写进同一个 `{session_id}.jsonl`」。
+    """
+    from app.langgraph_agent.event_log import new_session_id
+
+    # 先判这把假钟真的粗：不然下面那条断言量的又是空集（本机原样跑就是这么绿的）
+    raw = {windows_tick_clock.now().strftime("%Y%m%d%H%M%S%f") for _ in range(2000)}
+    assert len(raw) < 2000, f"这把钟没变粗（{len(raw)} 个不同读数），这条判据等于没判"
+
+    ids = {new_session_id("000000") for _ in range(2000)}
+    assert len(ids) == 2000, "粗钟下发号撞车：两条过程会交错成一谈，而界面每一格都正常"
+
+
 if __name__ == "__main__":
     tests = [
         test_full_lifecycle_events,

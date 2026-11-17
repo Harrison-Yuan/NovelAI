@@ -36,6 +36,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -336,6 +337,41 @@ def test_pruning_never_touches_a_backup_this_defense_did_not_take(tmp_path):
     assert len(mine) == 10, mine
 
 
+def test_a_coarse_wall_clock_still_lands_ten_baselines_of_one_shape(tmp_path, windows_tick_clock):
+    """把 Windows 那个 ≈15.6 ms 的钟搬进来判一次：名额、形状、"最近那一版"三样都不许错。
+
+    第七次真跑在这里念回的是 `AssertionError: ['characters_20261116_092028_3377…`
+    ——数出来的不是 10 份。根因不在清理逻辑，在**名字**：那台机器的
+    `datetime.now()` 同一个 tick 内返回同一个值，于是 14 次覆盖只落出一个不带序号的名字，
+    其余全长成 `_1/_2/…` 这种第二种形状 ⇒ glob 只认第一种、数出 1 份。
+    而"名字只有一种形状"不是洁癖，它是下面两件事的前提：
+    · 名额按**文件名字典序**排（`test_retention_…` 那条证过为什么不能按 `st_mtime`）；
+    · 作者问"你改了什么"时，`baseline_diff` 取的是排在最前那一版。
+    撞名之后 `_9` 排在 `_10` 前面 ⇒ 取错的那一版会被作者直接看见。
+    """
+    shape = re.compile(r"characters_\d{8}_\d{6}_\d{6}_agent_write\.json")
+    raw = {windows_tick_clock.now().strftime("%Y%m%d_%H%M%S_%f") for _ in range(14)}
+    assert len(raw) < 14, f"这把假钟没变粗（{len(raw)} 个不同读数），这条判据等于没判"
+
+    storage = WorldBibleStorage(tmp_path)
+    storage.wb_dir.mkdir(parents=True, exist_ok=True)
+    source = storage.wb_dir / "characters.json"
+    names = []
+    for i in range(14):
+        source.write_text(json.dumps({"characters": [{"id": f"c{i}"}]}), "utf-8")
+        names.append(storage.baseline_before_overwrite("characters", origin=ORIGIN_AGENT_WRITE))
+    source.write_text(json.dumps({"characters": [{"id": "c14"}]}), "utf-8")
+
+    mine = sorted(f.name for f in storage.history_dir.glob("characters_*_agent_write.json"))
+    assert len(mine) == 10, f"粗钟下名额数错了：{mine}"
+    assert all(shape.fullmatch(n) for n in mine), f"基线长出了第二种名字：{mine}"
+    assert mine == sorted(names[-10:]), "留下的必须是**最后落下的**那十份（字典序=落下先后）"
+
+    reading = storage.baseline_diff("characters")
+    assert reading.get("baseline") == names[-1], f"读回来不是最近那一版：{reading.get('baseline')}"
+    assert "c13" in reading["diff"] and "c14" in reading["diff"], reading
+
+
 # ═══════════════════════ 中止：存不下就不许覆盖 ═══════════════════════
 
 
@@ -460,7 +496,7 @@ def test_the_baseline_defense_covers_exactly_the_instrumented_writers():
         for py in sorted(APP.rglob("*.py")):
             text = py.read_text(encoding="utf-8")
             if text.count(marker) - (1 if definition in text else 0) > 0:
-                found.add(str(py.relative_to(APP)))
+                found.add(py.relative_to(APP).as_posix())
         return found
 
     instrumented = files_calling("note_nonchapter_write(", "def note_nonchapter_write(")

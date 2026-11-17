@@ -73,7 +73,7 @@ def rel(root: Path, chapter_no: int) -> str:
     """这一章在盘上的**真名**（模型也得先查再拼，这里不替它猜文件名）"""
     entry = ChapterStore(root).index.by_no(chapter_no)
     assert entry is not None, f"第{chapter_no}章不在索引里"
-    return str(entry.path.relative_to(root))
+    return entry.path.relative_to(root).as_posix()
 
 
 def disk_text(root: Path, chapter_no: int) -> str:

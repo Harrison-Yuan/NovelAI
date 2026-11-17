@@ -664,7 +664,7 @@ def _craft_loading_reminder(chapter_no: Optional[int], *, writing_chapter: bool)
 def _display_rel_path(project_path: Path, resolved: Path) -> str:
     """显示用相对路径：项目内相对项目根，refs/rules 后端文件相对自身"""
     try:
-        return str(resolved.relative_to(project_path))
+        return resolved.relative_to(project_path).as_posix()
     except ValueError:
         return str(resolved)
 
@@ -964,7 +964,7 @@ async def _read_file_fn(
             # 目录：列出内容
             items = sorted(resolved.iterdir())
             try:
-                visible = [str(i.relative_to(project_path)) for i in items
+                visible = [i.relative_to(project_path).as_posix() for i in items
                            if not i.name.startswith('.')]
             except ValueError:
                 # refs/rules 后端目录：相对于自身显示
@@ -1245,7 +1245,7 @@ async def _write_file_fn(
         return ToolResult(
             success=True,
             data={
-                "file_path": str(resolved.relative_to(project_path)),
+                "file_path": resolved.relative_to(project_path).as_posix(),
                 "size": len(content),
                 "word_count": count_words(content),
                 "mode": mode,
@@ -1616,7 +1616,7 @@ async def _apply_edit(
     return ToolResult(
         success=True,
         data={
-            "file_path": str(resolved.relative_to(project_path)),
+            "file_path": resolved.relative_to(project_path).as_posix(),
             "old_size": len(original_content),
             "new_size": len(new_content),
             "applied": applied,
@@ -2047,7 +2047,7 @@ async def _create_chapter_fn(
             "chapter_id": entry.chapter_id,
             "chapter_no": entry.chapter_no,
             "order": entry.order,
-            "file_path": str(entry.path.relative_to(project_path)),
+            "file_path": entry.path.relative_to(project_path).as_posix(),
             "word_count": entry.word_count,
             "duplicate_titles": [
                 {"chapter_id": c.chapter_id, "order": c.order, "title": c.title}

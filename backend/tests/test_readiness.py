@@ -184,7 +184,7 @@ def test_reading_the_foundations_creates_nothing_at_all(tmp_path):
 
     def digest() -> dict:
         return {
-            str(p.relative_to(book)): ("d" if p.is_dir() else "f", p.lstat().st_size,
+            p.relative_to(book).as_posix(): ("d" if p.is_dir() else "f", p.lstat().st_size,
                                        p.lstat().st_mtime_ns)
             for p in sorted(book.rglob("*"))
         }
@@ -833,7 +833,7 @@ def test_reading_manuscripts_leaves_the_disk_alone(work):
     """
     def digest() -> dict:
         return {
-            str(p.relative_to(work)): ("d" if p.is_dir() else "f", p.lstat().st_size,
+            p.relative_to(work).as_posix(): ("d" if p.is_dir() else "f", p.lstat().st_size,
                                        p.lstat().st_mtime_ns)
             for p in sorted(work.rglob("*"))
         }

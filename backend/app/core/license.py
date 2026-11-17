@@ -99,6 +99,10 @@ def device_serial() -> str:
         out = subprocess.run(
             ["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
             capture_output=True, text=True, timeout=5,
+            # 显式编码：`text=True` 不给 encoding 时用的是这台机器的默认编码（Windows 上是
+            # cp1252，本机照不出来）。这一处今天走不到那条路（上面按 darwin 分过岔），
+            # 但形状判据不看运行时——留一个不写的，下一次写的人就多一个可抄的错形状。
+            encoding="utf-8", errors="replace",
         ).stdout
         match = _SERIAL_RE.search(out)
         _cached_serial = match.group(1) if match else ""

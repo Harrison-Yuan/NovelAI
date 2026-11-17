@@ -119,7 +119,7 @@ def _tree_digest(root: Path) -> str:
     """整棵作品的字节指纹（含路径名与新增/删除的文件）。"""
     h = hashlib.sha256()
     for p in sorted(root.rglob("*")):
-        h.update(str(p.relative_to(root)).encode())
+        h.update(p.relative_to(root).as_posix().encode())
         if p.is_file():
             h.update(p.read_bytes())
     return h.hexdigest()

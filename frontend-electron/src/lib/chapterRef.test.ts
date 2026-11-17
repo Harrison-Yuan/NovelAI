@@ -48,6 +48,28 @@ function walk(dirUrl: URL): string[] {
 
 const SRC_ROOT = fileURLToPath(new URL('../', import.meta.url))
 
+/**
+ * 绝对路径 → 根之下那个**与机器无关**的相对名（一律 `/` 分隔）。
+ *
+ * 为什么这里必须自己折一次：`fileURLToPath` 给的是**这台机器**的分隔符，
+ * 而下面那些封条拿这个相对名与 `'lib/chapterRef.ts'` 这样的字面量比对、
+ * 还要用它排除"产地自己"。在 Windows 上那个名字是 `lib\chapterRef.ts` ⇒
+ * 排除条件失效，**产地自己漏进扫描集**，于是"只有一个产地"被读成"长出了第二个"。
+ * 第七次真跑（Windows runner）在这里念回两条：
+ * `not ok 1 - \`chapter_\` 那个补零形状只在 lib/chapterRef.ts 里拼` /
+ * `not ok 11 - 封条：身份号→念法只有一个产地`。
+ * 同一个病在门禁那边有一条形状判（`path_key_separator_gaps` 第③条）。
+ * ⚠️ `relFrom` 收根路径是为了**把那台机器的形状搬进本机判一次**（见文件末尾那条），
+ * 与门禁的 `repo_relative(path_cls=)` / `tool_command(system=)` 同一个办法。
+ */
+function relFrom(root: string, abs: string): string {
+  return abs.slice(root.length).split('\\').join('/')
+}
+
+function relOf(abs: string): string {
+  return relFrom(SRC_ROOT, abs)
+}
+
 /** 《第九条》那一本删过章的书：身份号 12/14/15 排在顺序表第 1/2/3 位，13 已被删掉 */
 const CHAPTERS: ChapterRefSource[] = [
   { id: 'chapter_00012', order: 1, title: '旧屋' },
@@ -86,7 +108,7 @@ function readsOrdinal(match: string): boolean {
 const ORDINAL_EXEMPT: string[] = []
 
 const SOURCES = walk(new URL('../', import.meta.url))
-  .map((f) => f.slice(SRC_ROOT.length))
+  .map((f) => relOf(f))
   .filter((rel) => !rel.endsWith('.test.ts') && rel !== 'lib/chapterRef.ts')
 
 /** 违规（念身份号当序数）的文件集合 */
@@ -344,5 +366,35 @@ describe('封条：手填章号那几格把话说清是编号还是第几章', (
         `${rel} 长出了手填章号的格子：label/placeholder 必须点明是编号还是第几章`
       )
     }
+  })
+})
+
+describe('封条的尺子本身：那个相对名必须与机器无关', () => {
+  /**
+   * 这一格不判产品，判**这把尺子**。
+   *
+   * 第七次真跑（Windows runner）在这里念回两条 `not ok`，读起来像是"产地多了一处"，
+   * 其实产地一处都没多：`fileURLToPath` 给的是那台机器的分隔符，于是
+   * `rel !== 'lib/chapterRef.ts'` 这个"排除产地自己"的条件失效，
+   * 绝对路径带着 `src\lib\chapterRef.ts` 混进了扫描集。
+   * 本机（mac）那个分隔符就是 `/` ⇒ 这把尺子在本机**永远量不到**这件事，
+   * 所以把那台机器的形状搬进来判一次（与门禁的 `repo_relative(path_cls=)` 同一个办法）。
+   */
+  test('Windows 那一形的绝对路径，折出来还是同一个相对名', () => {
+    const winRoot = 'D:\\a\\NovelAI\\frontend-electron\\src\\'
+    assert.equal(relFrom(winRoot, `${winRoot}lib/chapterRef.ts`), 'lib/chapterRef.ts')
+    assert.equal(relFrom(winRoot, `${winRoot}lib\\chapterRef.ts`), 'lib/chapterRef.ts')
+    assert.equal(relFrom(winRoot, `${winRoot}components\\outline\\OutlineCanvas.tsx`),
+      'components/outline/OutlineCanvas.tsx')
+  })
+
+  test('扫描集里不许有反斜杠，也不许有产地自己', () => {
+    // 这两句在 mac 上是恒真的（分隔符本来就是 `/`），它们钉的是"别把尺子改回裸 slice"；
+    // 真正在本机就能证伪的是上面那一格。
+    assert.ok(SOURCES.every((rel) => !rel.includes('\\')),
+      `扫描集里出现了这台机器的分隔符：${SOURCES.filter((r) => r.includes('\\')).slice(0, 3)}`)
+    assert.ok(!SOURCES.includes('lib/chapterRef.ts'),
+      '产地自己漏进了扫描集 ⇒ "只有一个产地"会被读成"长出了第二个"')
+    assert.ok(SOURCES.length > 20, `扫描集只剩 ${SOURCES.length} 个文件：这把尺子在量一个空集`)
   })
 })

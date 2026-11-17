@@ -130,7 +130,7 @@ def test_the_canvas_directory_does_not_know_the_ontology():
     """
     for path in _canvas_sources():
         code = _code_only(path.read_text(encoding="utf-8"))
-        rel = str(path.relative_to(CANVAS))
+        rel = path.relative_to(CANVAS).as_posix()
         for word in ONTOLOGY:
             assert f"'{word}'" not in code and f'"{word}"' not in code, (
                 f"{rel} 的代码里出现了本体词 '{word}'"
@@ -415,7 +415,7 @@ def test_the_canvas_does_not_reach_into_the_project():
     """
     for path in _canvas_sources():
         code = _code_only(path.read_text(encoding="utf-8"))
-        rel = str(path.relative_to(CANVAS))
+        rel = path.relative_to(CANVAS).as_posix()
         assert "from '@/" not in code, f"{rel} import 了项目模块（别名那一头）"
         assert not re.search(r"from ['\"]\.\./\.\./", code), f"{rel} 爬出组件目录去 import 了"
         for forbidden in ("localStorage", "sessionStorage", "indexedDB", "fetch(", "writeFileSync"):
@@ -549,7 +549,7 @@ def test_the_view_state_has_exactly_one_home():
     ] + sorted(p for p in CANVAS.rglob("*") if p.suffix in {".ts", ".tsx"})
     holders = [p for p in family if "localStorage" in _code_only(p.read_text(encoding="utf-8"))]
     assert [p.name for p in holders] == ["canvasViewStorage.ts"], (
-        f"视图态的落点不止一处（或一处都没有）：{[str(p.relative_to(FRONTEND)) for p in holders]}"
+        f"视图态的落点不止一处（或一处都没有）：{[p.relative_to(FRONTEND).as_posix() for p in holders]}"
     )
     storage = _read(OUTLINE / "canvasViewStorage.ts")
     assert re.search(r"normalizeViewState\(", storage), (

@@ -117,7 +117,7 @@ class ProjectWatcher:
     def _snapshot_file(self, snap: Dict[str, Tuple[int, int]], path: Path) -> None:
         try:
             st = path.stat()
-            snap[str(path.relative_to(self._project))] = (st.st_mtime_ns, st.st_size)
+            snap[path.relative_to(self._project).as_posix()] = (st.st_mtime_ns, st.st_size)
         except OSError:
             pass
 

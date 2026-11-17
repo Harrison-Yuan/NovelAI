@@ -33,7 +33,8 @@ def snapshot_files(project, chapter_id=CID):
 def manifest_versions(project, chapter_id=CID):
     """直接从盘上的 manifest.json 读版本号序列 —— 不经 list_versions，
     这样它才能用来核对那个方法有没有偷偷改动顺序。"""
-    raw = json.loads((versions_dir(project, chapter_id) / "manifest.json").read_text())
+    raw = json.loads((versions_dir(project, chapter_id) / "manifest.json")
+                     .read_text(encoding="utf-8"))
     return [v["version"] for v in raw["versions"]]
 
 
@@ -46,7 +47,7 @@ def age_versions(project, day_offsets, chapter_id=CID):
     所有判定都走 meta["timestamp"] 与 meta["file"]。
     """
     path = versions_dir(project, chapter_id) / "manifest.json"
-    raw = json.loads(path.read_text())
+    raw = json.loads(path.read_text(encoding="utf-8"))
     now = time.time()
     for meta, days in zip(raw["versions"], day_offsets):
         meta["timestamp"] = int(now - days * 86400)
@@ -204,7 +205,8 @@ class TestDefaultsAreTheDocumentedOnes:
         ChapterVersionManager(tmp_path, max_versions=4, max_milestones=7).save_version(
             CID, "正文\n", source=EDITOR
         )
-        manifest = json.loads((versions_dir(tmp_path) / "manifest.json").read_text())
+        manifest = json.loads((versions_dir(tmp_path) / "manifest.json")
+                              .read_text(encoding="utf-8"))
         assert manifest["max_versions"] == 4
         assert manifest["max_milestones"] == 7
 

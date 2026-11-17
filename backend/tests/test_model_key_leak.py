@@ -220,6 +220,10 @@ def test_no_credential_file_is_tracked_by_git() -> None:
             cwd=BACKEND_DIR,
             capture_output=True,
             text=True,
+            # 显式编码：`text=True` 不写 encoding 时用的是这台机器的默认编码，
+            # mac 上恒是 UTF-8（本机照不出）、Windows runner 上是 cp1252。
+            # 判据 `subprocess_locale_decoding_gaps`，理由见 scripts/release_gate.py 的 `_capture`。
+            encoding="utf-8", errors="replace",
         )
         if check.returncode not in (0, 1):
             pytest.skip(f"这台机器上问不了 git：{check.stderr.strip()}")
@@ -230,6 +234,7 @@ def test_no_credential_file_is_tracked_by_git() -> None:
         cwd=BACKEND_DIR,
         capture_output=True,
         text=True,
+        encoding="utf-8", errors="replace",
     )
     assert listing.stdout.strip() == "", "模型配置不知何时被跟踪进了版本库"
 

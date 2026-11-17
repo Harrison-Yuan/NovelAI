@@ -319,7 +319,7 @@ def test_the_paragraph_ruler_is_cut_in_exactly_one_module():
         consumers = []
         for py in sorted(APP.rglob("*.py")):
             text = py.read_text(encoding="utf-8")
-            rel = str(py.relative_to(APP))
+            rel = py.relative_to(APP).as_posix()
             if f"def {name}(" in text:
                 defines.append(rel)
             if name in text:

@@ -218,12 +218,22 @@ def test_startup_asks_the_role_before_loading_tools() -> None:
 # ═══════════════════════════════════════════════════════════
 
 
-def _boot_settings(role_value: str) -> subprocess.CompletedProcess:
+def _boot_settings(role_value: str, *, stdio: str = "utf-8") -> subprocess.CompletedProcess:
+    """在**独立子进程**里 import 一次 settings（角色是 import 期定的，只能这么判）。
+
+    `stdio` 这一格是第七次真跑之后加的：那个子进程的 stdio 用什么编码，是**那台机器**的事
+    （英文 Windows 的默认是 cp1252，本机的是 UTF-8）。把它做成参数，本机才复现得出来；
+    与 `release_gate.tool_command(system=)` / `repo_relative(path_cls=)` 同一个理由。
+    ⚠️ `PYTHONUTF8` 显式钉成 "0"：PEP 540 的 UTF-8 模式**优先级高于** `PYTHONIOENCODING`，
+    留着它，这把假控制台就又被本机糊过去了（第七次真跑那四条红的形状会整个消失）。
+    """
     env = {
         **os.environ,
         "AINOVEL_ROLE": role_value,
         "ENV": "dev",
         "AINOVEL_DATABASE_TYPE": "sqlite",
+        "PYTHONIOENCODING": stdio,
+        "PYTHONUTF8": "0",
     }
     return subprocess.run(
         [sys.executable, "-c", "import app.core.settings as s; print(s.ROLE)"],
@@ -231,6 +241,9 @@ def _boot_settings(role_value: str) -> subprocess.CompletedProcess:
         env=env,
         capture_output=True,
         text=True,
+        # 显式编码（Windows runner 的默认是 cp1252，本机照不出这个形状）：判据
+        # `subprocess_locale_decoding_gaps`，理由见 scripts/release_gate.py 的 `_capture`。
+        encoding="utf-8", errors="replace",
     )
 
 
@@ -250,6 +263,36 @@ def test_blank_role_is_treated_as_desktop() -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().endswith("desktop")
+
+
+def test_the_role_still_answers_on_a_console_that_cannot_encode_chinese() -> None:
+    """控制台写不出中文时，角色那一格仍然要说**角色的**话 —— 而不是把进程打死。
+
+    这是第七次真跑（Windows runner，英文区域 = cp1252）在这里念回的四条同根红：
+
+        assert 'AINOVEL_ROLE' in 'Traceback (most recent call last): ...
+        UnicodeEncodeError: \\'charmap\\' codec can\\'t encode characters in position 6-13
+
+    根因不在角色校验，在它**前面**：settings 的 import 期那句 `INFO: 创建应用配置单例`
+    走的是裸 `print`（`_get_settings_logger()` 因循环导入必然退到 SimpleLogger 那一条），
+    写进 cp1252 的管道当场炸 ⇒ 整个 import 死在校验之前 ⇒ 念回来的那句栈与角色一个字都不相干，
+    而那台机器上的真实症状是"后端起不来"。修法见 `app/core/settings.py` 的 `_utf8_stdio()`。
+
+    ⚠️ 本机复现到的是三条（同一个产地，第四条在同一文件里，留给下一次真跑对账）：
+    把 `_utf8_stdio()` 那一行摘掉，这三条立刻红回原文那个形状。
+    """
+    refused = _boot_settings("gatewau", stdio="cp1252")
+    assert "UnicodeEncodeError" not in refused.stderr, (
+        f"日志把进程打死了，念出来的却不是角色的错：{refused.stderr}")
+    assert refused.returncode != 0, refused.stdout
+    assert "AINOVEL_ROLE" in refused.stderr, refused.stderr
+
+    started = _boot_settings("", stdio="cp1252")
+    assert started.returncode == 0, started.stderr
+    assert started.stdout.strip().endswith("desktop"), started.stdout
+    # 那句中文也得**真的到了**：悄悄不写了同样叫"没炸"，而作者是靠这行看后端在干什么的
+    assert "创建应用配置单例" in started.stdout, (
+        f"进程活着但日志不见了（编码修成哑巴不是修法）：{started.stdout!r}")
 
 
 # ═══════════════════════════════════════════════════════════
@@ -320,7 +363,7 @@ def test_only_the_role_resolver_ever_touches_vendor_credentials() -> None:
     """
     readers = set()
     for path in _source_files():
-        rel = str(path.relative_to(APP_DIR))
+        rel = path.relative_to(APP_DIR).as_posix()
         if any(name in _code_only(path.read_text(encoding="utf-8")) for name in _CREDENTIAL_NAMES):
             readers.add(rel)
 
@@ -338,7 +381,7 @@ def test_the_raw_env_file_has_exactly_one_reader() -> None:
     """
     offenders = []
     for path in _source_files():
-        rel = str(path.relative_to(APP_DIR))
+        rel = path.relative_to(APP_DIR).as_posix()
         if rel in _DOTENV_OWNERS:
             continue
         hit = _dotenv_uses(path)

@@ -76,7 +76,11 @@ def book(tmp_path):
 
 
 def disk_ids(book: Path):
-    return [c["id"] for c in json.loads((book / CONF_FILE).read_text())["conflicts"]]
+    # `encoding="utf-8"` 不许省：省了用的是**这台机器**的默认编码，
+    # 而盘上那一份是作者资产（中文）。第七次真跑（Windows runner = cp1252）在这一行炸出三条红：
+    # `UnicodeDecodeError: 'charmap' codec can't decode byt…`。判据：`text_io_without_encoding_gaps`。
+    disk = (book / CONF_FILE).read_text(encoding="utf-8")
+    return [c["id"] for c in json.loads(disk)["conflicts"]]
 
 
 def listed_ids(book: Path):

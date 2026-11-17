@@ -96,6 +96,25 @@ PROTECTED_MD_SUFFIX = ".md"
 PROTECTED_ASSET_SUFFIXES: tuple[str, ...] = (".json", PROTECTED_MD_SUFFIX)
 
 
+def _relative_parts(value: object) -> tuple[str, ...]:
+    """把"这台机器写出来的相对路径"折成**与机器无关**的那几段。
+
+    ⚠️ 为什么不能直接 `PurePosixPath(str(value))`（这就是它存在的全部理由，
+    产地：第六次真跑，Windows runner，后端测试套件 156 failed / 20 errors）：
+    Windows 上 `str(Path)` 出来的是 `.novelai\\world_bible\\conflicts.json`，
+    而 `PurePosixPath` **不认反斜杠是分隔符** ⇒ 整串变成**一段**，
+    于是 `parts[:len(prefix)] != prefix` 恒真 ⇒ 这条防线在这台机器上**每一次都认不出落点**。
+    念出来的不是"路径不对"，是一句 `ValueError: 不是受保护的作者资产落点，不该走这条防线: 'conflicts'`
+    ——`baseline_before_overwrite` 那条"覆盖前必须留底"的防线在 Windows 上要么炸要么静默，
+    而 mac 上跑一万次都是绿的。
+    ⇒ 两种分隔符在这里**都当分隔符**。代价说清楚：mac 上一个文件名里真的写了反斜杠
+    （`a\\b.json` 这种）会被折成两段而认不出——那是一个不存在的形状（我们从不生产它），
+    换掉的是"整个 Windows 用户的作者资产没有基线"。
+    生产端也一起改成 `as_posix()`（见下面两处）：这里宽容是**边界**，不是第二套真相。
+    """
+    return PurePosixPath(str(value).replace("\\", "/")).parts
+
+
 def target_from_relative_path(relative: str) -> Optional[str]:
     """作品内那条相对路径是不是**受保护的作者资产落点**？是 → **文件名本体**。
 
@@ -108,7 +127,7 @@ def target_from_relative_path(relative: str) -> Optional[str]:
     理由与 `module_from_relative_path` 原来那段一样 —— 误报的代价与漏报不同样，
     但同样会让下一次真警报没人信。
     """
-    parts = PurePosixPath(str(relative)).parts
+    parts = _relative_parts(relative)
     prefix = _RELATIVE_WB.parts
     if parts[: len(prefix)] != prefix:
         return None
@@ -155,7 +174,9 @@ def target_from_name(name: str) -> Optional[str]:
     if not name or "/" in name or "\\" in name:
         return None
     candidate = name if Path(name).suffix else f"{name}.json"
-    return target_from_relative_path(str(_RELATIVE_WB / candidate))
+    # `as_posix()` 不是美化：Windows 上 `str(_RELATIVE_WB / candidate)` 出来是反斜杠那一串，
+    # 而这条判据的身份是**跨机器的同一个字符串**（与门禁台账键 `repo_relative` 同一条律）。
+    return target_from_relative_path((_RELATIVE_WB / candidate).as_posix())
 
 
 def asset_label(target: str) -> str:
@@ -181,7 +202,7 @@ def target_for(project_path: Path, resolved: Path) -> Optional[str]:
         relative = Path(resolved).resolve().relative_to(wb_dir.resolve())
     except ValueError:
         return None
-    return target_from_relative_path(str(_RELATIVE_WB / relative))
+    return target_from_relative_path((_RELATIVE_WB / relative).as_posix())
 
 
 def asset_module_for(project_path: Path, resolved: Path) -> Optional[str]:

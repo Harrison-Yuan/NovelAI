@@ -548,7 +548,7 @@ def test_the_serializer_has_exactly_one_home():
             text = py.read_text("utf-8")
             n = text.count(marker) - (1 if definition in text else 0)
             if n:
-                found[str(py.relative_to(APP))] = n
+                found[py.relative_to(APP).as_posix()] = n
         return found
 
     assert calls("proposal_to_api(", "def proposal_to_api(") == {

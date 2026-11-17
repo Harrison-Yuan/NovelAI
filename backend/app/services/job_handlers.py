@@ -82,7 +82,7 @@ async def _chapter_audit(task, payload: Dict[str, Any]) -> Dict[str, Any]:
         report_path = proj / ".novelai" / "agent" / "jobs" / f"chapter_audit_{task.task_id}.json"
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8")
-        report = str(report_path.relative_to(proj))
+        report = report_path.relative_to(proj).as_posix()
     except Exception as e:  # noqa: BLE001
         logger.warning(f"章节盘点报告落盘失败（不影响任务结果）: {e}")
 

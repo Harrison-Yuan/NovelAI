@@ -167,6 +167,60 @@ class BackendManager {
   }
 
   /**
+   * 停后端，并且**等到那个进程真的退出**（ updater 装新版之前要的就是这个事实）。
+   *
+   * 为什么既有 `stop()` 不够：它发完 SIGTERM 就 `this.process = null` 返回，
+   * 兜底的 SIGKILL 排在 2 秒后的 setTimeout 里。所以"`await stop()` 成功了"念的是
+   * "我们下过命令"，不是"文件已经不被占用"——而 NSIS 安装器只认后者。
+   * 半新半旧的安装目录比"没更新上"贵得多：下一次启动可能既跑不了新版也回不去旧版。
+   *
+   * ⚠️ 监听器必须挂在 `stop()` **之后**：`stop()` 里那句 `removeAllListeners()`
+   * 会把先挂上去的 exit 监听吃掉（那是为了防 EPIPE 加的），先挂后 stop = 永远等不到。
+   *
+   * @returns {Promise<{stopped: boolean, reason: string}>} 超时不抛错，只把读数念出来，
+   *   让调用方决定"这一发到底装不装"。
+   */
+  async stopAndWait(timeoutMs = 5000) {
+    const proc = this.process;
+    if (!proc) {
+      return { stopped: true, reason: '没有后端进程' };
+    }
+
+    // ⚠️ 顺序是本函数唯一会错的地方：**先 stop()，再挂 exit 监听**。
+    // 反过来写（先挂监听）不会崩、不会报错，只会让 `stop()` 里那句 `removeAllListeners()`
+    // 把刚挂上的监听吃掉 ⇒ `exited` 永远不 resolve ⇒ 每次都是超时那一条 ⇒
+    // 自动更新**永远**在"后端没退出，所以我不装"这句话上停住，而看起来像是网络或版本问题。
+    // 漏掉退出的可能性没有：`stop()` 里只是 `kill('SIGTERM')`，子进程真要退出得等
+    // 下一个 event loop 才把 'exit' 派发出来，而这段代码从头到尾没有让出线程。
+    this.stop();
+
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      return {
+        stopped: true,
+        reason: `下命令时它已经退了 code=${proc.exitCode} signal=${proc.signalCode}`,
+      };
+    }
+
+    const exited = new Promise((resolve) => {
+      proc.once('exit', (code, signal) => resolve(`exit code=${code} signal=${signal}`));
+      proc.once('error', (error) => resolve(`error=${error.message}`));
+    });
+
+    let timer;
+    const verdict = await Promise.race([
+      exited.then((reason) => ({ stopped: true, reason })),
+      new Promise((resolve) => {
+        timer = setTimeout(
+          () => resolve({ stopped: false, reason: `${timeoutMs}ms 内没等到 exit 事件` }),
+          timeoutMs
+        );
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    return verdict;
+  }
+
+  /**
    * 获取后端可执行文件路径（生产环境）
    */
   getBackendExecutable() {

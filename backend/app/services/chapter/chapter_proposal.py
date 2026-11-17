@@ -921,7 +921,7 @@ def note_rejection(project_path: Path, chapter_no: int, count: int) -> None:
         # 于是"被拒了"这条信息会被它归进"这些通知不可信"那一堆。
         entry = ChapterIndex(Path(project_path)).by_no(chapter_no)
         relpath = (
-            str(entry.path.relative_to(project_path))
+            entry.path.relative_to(project_path).as_posix()
             if entry
             else f"{chapter_ref(chapter_no)}（文件已不在盘上）"
         )

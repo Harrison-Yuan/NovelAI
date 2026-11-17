@@ -48,7 +48,7 @@ def test_the_model_facing_surfaces_name_this_partition_the_producer_word():
     for path in VISIBLE:
         hits = [w for w in adjacent_words(path.read_text(encoding="utf-8")) if w != LABEL]
         if hits:
-            strays[str(path.relative_to(APP))] = sorted(set(hits))
+            strays[path.relative_to(APP).as_posix()] = sorted(set(hits))
     assert not strays, f"这些地方把 characters 那一格叫成了别的词：{strays}"
 
     # ⚠️ 尺子自己要有正例：把旧措辞喂给同一个判据，它必须抓得到（否则上面那三条断言是恒真的）
@@ -66,7 +66,7 @@ def test_the_producer_of_the_partition_name_is_still_one_place():
     这个字面只许出现在 `assets.py`。别处抄一份，改一处就漂一处。"""
     pattern = re.compile(r'"characters"\s*:\s*"[^"]+"')
     found = [
-        str(p.relative_to(APP))
+        p.relative_to(APP).as_posix()
         for p in sorted(APP.rglob("*.py"))
         if pattern.search(p.read_text(encoding="utf-8"))
     ]

@@ -61,7 +61,7 @@ import re
 import subprocess
 import tomllib
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import pytest
 
@@ -350,9 +350,20 @@ def test_committed_baseline_matches_the_tree_right_now() -> None:
 # ═══════════════════════════════════════════════════════════
 
 
-def _isolate_ledger(monkeypatch, tmp_path: Path) -> Path:
-    """台账读写接到临时文件——按验证工具第五条规矩，落盘产物第一条测试就要自带隔离。"""
+def _isolate_ledger(monkeypatch, tmp_path: Path,
+                    seed: Optional[Dict[str, int]] = None) -> Path:
+    """台账读写接到临时文件——按验证工具第五条规矩，落盘产物第一条测试就要自带隔离。
+
+    `seed` 是给"期望 `main` 走到绿"的那些测试用的：`main` 现在有一格判
+    **台账键与机器无关**（产地：Windows runner 上 64 条键全对不上、红话念成"台账被突破"），
+    它对"这里根本没有台账"是要红的——那一条红落在**夹具**上就不是在判生产代码了。
+    ⚠️ 默认仍然是"文件不存在"：`test_update_creates_the_ledger_the_first_time` 要的就是
+    那个首次建台账的形状（它断言 `not ledger.exists()`），把默认改成有文件会把它判死。
+    老规矩一条不差：**补夹具，不动判据**。
+    """
     ledger = tmp_path / "lint_baseline.json"
+    if seed is not None:
+        ledger.write_text(json.dumps({"lint": seed}, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(gate, "BASELINE_PATH", ledger)
     return ledger
 
@@ -521,7 +532,14 @@ def test_the_gate_uses_the_venv_interpreter_for_ruff(monkeypatch: None) -> None:
 
     monkeypatch.setattr(gate, "_run", fake_run)
     gate.current_lint_counts()
-    assert Path(seen[0][0]) == gate.BACKEND / ".venv" / "bin" / "python"
+    # ⚠️ 旧写法断言的是 `BACKEND / ".venv" / "bin" / "python"`——把 **mac 的落点**写死进判据，
+    # 第八次真跑（Windows runner）它就是那 10 条里的头一条（`assert WindowsPath('D:/a/NovelAI/…`)。
+    # 这里改成与机器无关的两条形状：往上两格是 `.venv`、文件名叫这台机器的那个解释器。
+    # （为什么不写 `== gate.venv_python()`：`_pick_python()` 的产地就是它，那样等于拿尺子量尺子，
+    # 落点整个改错都不会红；两台的落点各钉一次在 `test_windows_delivery.py` 那条 `system=` 注入里。）
+    launched = Path(seen[0][0])
+    assert launched.parent.parent.name == ".venv", f"ruff 不是从 .venv 起的：{launched}"
+    assert launched.name in ("python", "python.exe"), launched
 
 
 def test_the_venv_interpreter_is_named_not_inherited(monkeypatch: None) -> None:
@@ -530,11 +548,16 @@ def test_the_venv_interpreter_is_named_not_inherited(monkeypatch: None) -> None:
     只断言"跑起来的那个就是 venv"是挡不住改动的——测试本来就由 venv 里的 python 发起，
     把 `_pick_python` 换成 `sys.executable` 照样绿。所以这里把 `sys.executable` 冒充成
     系统 python，验证它**不被采纳**。
+
+    ⚠️ 判的是**形状**，不是 mac 那个落点：`bin/python` 写死在断言里，就是第八次真跑那条红
+    （Windows 上同一个产地交的是 `Scripts\\python.exe`，产品没有错，尺子把一台机器的布局当成了规矩）。
     """
     monkeypatch.setattr(gate.sys, "executable", "/usr/local/bin/python3")
-    assert gate._pick_python() == str(gate.BACKEND / ".venv" / "bin" / "python"), (
-        "门禁在用外部解释器：本仓规矩是 Python 只从 backend/.venv 起"
-    )
+    picked = Path(gate._pick_python())
+    assert picked.parent.parent.name == ".venv", (
+        f"门禁在用外部解释器：本仓规矩是 Python 只从 backend/.venv 起（读出的是 {picked}）")
+    assert picked.name in ("python", "python.exe"), picked
+    assert str(picked) != "/usr/local/bin/python3", picked
 
 
 def test_the_gate_is_invoked_with_the_venv_interpreter() -> None:
@@ -562,7 +585,11 @@ LOCK = ROOT / "backend" / "uv.lock"
 
 
 def _git(args: List[str]) -> Tuple[int, str]:
-    proc = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True)
+    # 显式编码（`text=True` 不给 encoding 用的是这台机器的默认编码：mac 恒 UTF-8 所以本机照不出，
+    # Windows runner 是 cp1252——2026-11-16 那次真跑门禁就死在这个形状上）。
+    # 判据 `subprocess_locale_decoding_gaps`；本文件其余几处同样写法只补参数、不再重复这段话。
+    proc = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
     return proc.returncode, proc.stdout.strip()
 
 
@@ -895,7 +922,8 @@ def test_the_shipped_site_has_no_unbacked_download_links() -> None:
 def _git_at(repo: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
     """在指定仓库里跑 git（上面 G 组那个 `_git` 是"在本仓跑"，两者不同：这个带 cwd）。"""
     return subprocess.run(
-        ["git", *args], cwd=repo, input=stdin, capture_output=True, text=True, check=True
+        ["git", *args], cwd=repo, input=stdin, capture_output=True, text=True, check=True,
+        encoding="utf-8", errors="replace",
     )
 
 
@@ -1100,6 +1128,7 @@ def test_every_aliased_import_resolves_to_a_tracked_file() -> None:
         capture_output=True,
         text=True,
         check=True,
+        encoding="utf-8", errors="replace",
     ).stdout.splitlines()
     tracked_paths = {line.strip() for line in tracked if line.strip()}
     assert len(tracked_paths) > 30, f"扫描面不对：库里只找到 {len(tracked_paths)} 个官网源文件"
@@ -1481,7 +1510,7 @@ def test_the_filing_number_has_one_origin() -> None:
     needles = ("蜀ICP备", "星图无疆", "beian.miit.gov.cn")
     hits: List[str] = []
     for ts in sorted(list((WEB_ROOT / "src").rglob("*.ts")) + list((WEB_ROOT / "src").rglob("*.tsx"))):
-        rel = str(ts.relative_to(WEB_ROOT / "src"))
+        rel = ts.relative_to(WEB_ROOT / "src").as_posix()
         for line in _ts_code_lines(ts.read_text(encoding="utf-8", errors="ignore")):
             if any(needle in line for needle in needles):
                 hits.append(rel)
@@ -1567,7 +1596,7 @@ def test_the_withdrawn_fake_paths_are_not_coming_back() -> None:
     offenders: List[str] = []
     for dead_prefix in ("/users/", "/auth/oauth/"):
         for ts in sorted(list((WEB_ROOT / "src").rglob("*.ts")) + list((WEB_ROOT / "src").rglob("*.tsx"))):
-            rel = str(ts.relative_to(WEB_ROOT / "src"))
+            rel = ts.relative_to(WEB_ROOT / "src").as_posix()
             for lineno, line in enumerate(ts.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
                 if gate.is_comment_line(line):
                     continue
@@ -1793,7 +1822,7 @@ def _web_code_lines() -> List[tuple]:
     scan = WEB_ROOT / "src"
     rows: List[tuple] = []
     for ts in sorted(list(scan.rglob("*.ts")) + list(scan.rglob("*.tsx"))):
-        rel = str(ts.relative_to(scan))
+        rel = ts.relative_to(scan).as_posix()
         for lineno, line in enumerate(ts.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
             if gate.is_comment_line(line):
                 continue
@@ -2194,20 +2223,55 @@ def test_the_artifact_file_name_version_and_output_dir_have_a_declared_origin() 
     **默认模板**（仓外行为），文件名里带着 `AINovel Editor` 的空格（`AINovel Editor-1.0.0-mac.zip`），
     而官网下载链接将来要对账的是一个静态文件名；同时打包脚本在 bash 里手写死
     `frontend-electron/dist-electron`——配置改了目录，脚本报告的就是一个猜出来的地方。
-    · `artifactName` 必须含 `${version}`（版本号产地=package.json，改版本当天产物名跟着走）、
-      `${arch}`（v3.5 的发布机架构缺陷要靠名字辨认）、`${ext}`，且**不许有空格**；
+    · 版本号与架构与扩展名必须是产地插值（`${version}` / `${arch}` / `${ext}`），且**不许有空格**；
     · 脚本必须 `require("./package.json")` 读输出目录与版本，而不是在 bash 里写第二遍
       ——出现第二份真相的那天，两份就会漂开。
+
+    v6.3 改了**名字挂在哪一层**：全局一个 `build.artifactName` 被拆成"每个 target 一个"。
+    原因是那个全局模板让 `win.target = [nsis, portable]` 两个目标**可能落到同一个文件名**上
+    （`AINovelEditor-1.0.0-x64.exe`），后写的覆盖前写的，而两边都觉得自己交付了。
+    ⇒ 判据跟着改成：全局那一条**不许再出现**，而每个产安装包的 target 段自带模板。
     """
     cfg = _electron_build_config()
-    name = cfg.get("artifactName") or ""
-    assert name, (
-        "build.artifactName 没有声明：产物名的产地落在 electron-builder 的默认模板上（仓外），"
-        "产品名带空格混进文件名，官网链接无从对账"
+    assert not cfg.get("artifactName"), (
+        "build.artifactName 这条**全局**模板又回来了：两个 target 会共用同一个文件名，"
+        "后写的覆盖前写的（正确形状是给每个 target 段一个 artifactName）"
     )
-    assert " " not in name, f"artifactName 里有空格（{name}）：作者点出去的地址带不上空格"
-    for token in ("${version}", "${arch}", "${ext}"):
-        assert token in name, f"artifactName 少了 {token}：版本/架构/扩展名有一个不再是产地插值"
+
+    installer_targets = {
+        "nsis": "nsis", "portable": "portable", "dmg": "dmg",
+    }
+    for key in installer_targets:
+        name = (cfg.get(key) or {}).get("artifactName") or ""
+        assert name, f"build.{key}.artifactName 没声明：它的名字落在 electron-builder 的默认模板上"
+        assert " " not in name, f"build.{key}.artifactName 里有空格（{name}）：作者点出去的地址带不上空格"
+        for token in ("${version}", "${arch}", "${ext}"):
+            assert token in name, f"build.{key}.artifactName 少了 {token}：那一项不再是产地插值"
+    # 每一个被声明的 target 都要有名字模板，而模板可以挂在**两处**：target 自己那一段，
+    # 或者平台那一段（mac 的两个 target 名字同形，挂在平台段就够；win 的两个必须分开）。
+    # 判据按"这个 target 有没有一个产地"问，不按"我猜它该挂哪一层"问——后者会把正确的
+    # 形状判成错，而那种红的下场是有人把模板抄成两处。
+    for platform in ("mac", "win"):
+        for target in (cfg.get(platform) or {}).get("target", []) or []:
+            name = target if isinstance(target, str) else target.get("target", "")
+            own = (cfg.get(name) or {}).get("artifactName") or ""
+            fallback = (cfg.get(platform) or {}).get("artifactName") or ""
+            chosen = own or fallback
+            assert chosen, (
+                f"build.{platform}.target 里的 `{name}` 没有名字产地"
+                "（build." + name + " 与 build." + platform + " 两段都没写 artifactName）"
+            )
+            for token in ("${version}", "${arch}", "${ext}"):
+                assert token in chosen, f"`{name}` 的名字模板少了 {token}：那一项不是产地插值"
+    # 而 win 那两个 target **不许共用一个模板**（这正是"后写覆盖前写"的现场）
+    win_names = [((cfg.get(t) or {}).get("artifactName")
+                  or (cfg.get("win") or {}).get("artifactName") or "")
+                 for t in (cfg.get("win") or {}).get("target", []) or []
+                 if isinstance(t, str)]
+    if len(win_names) > 1:
+        assert len(set(win_names)) == len(win_names), (
+            f"win 的多个 target 共用同一个名字模板 {win_names}：两个包会落到同一个文件名上"
+        )
 
     output = (cfg.get("directories") or {}).get("output") or ""
     assert output, "build.directories.output 没有声明：产物目录没有产地"
@@ -2224,43 +2288,43 @@ def test_the_artifact_file_name_version_and_output_dir_have_a_declared_origin() 
     )
 
 
-def test_the_installer_suffix_whitelist_matches_the_declared_targets() -> None:
-    """报告射程与配置声明的 target **两个方向对账，多一少一都红**。
+def test_the_artifact_report_is_derived_from_the_declared_targets_not_a_hand_copied_list() -> None:
+    """报告的射程**必须由 `build.<平台>.target` 算出来**，不许再手抄一份扩展名清单。
 
-    这是 N01 那条洞在打包通路上的一次即时兑现（两个方向都从一侧出发，就永远看不见
-    另一侧的孤儿）：
-    · 配置里有、白名单没有（变异形状：`mac.target` 加回 `dmg`）⇒ 报告对一种它造得出来的
-      安装包**一声不响**——dmg 就是这么在 target 里躺了 11 个月、盘上 0 个实测产物没人喊的；
-    · 白名单里有、配置没有（变异形状：白名单加 `deb`）⇒ 报告替一条**没有产地的通路**背书，
-      正是 `096103de6` 撤掉 Linux 之后 `.AppImage/.deb` 分支还躺在 show_results 里的形状。
+    这是 N01 那条洞在打包通路上的第二次兑现。第一版（v6.2）的修法是"手抄的清单与配置对账"，
+    那条判据当时就对了一半——它仍然要求有人记得去抄：
+    · `mac.target` 加一项 `dmg` 而清单忘补 ⇒ 报告对一种造得出来的安装包**一声不响**
+      （dmg 就是这么在 target 里躺了 11 个月、盘上 0 个实测产物没人喊的）；
+    · 手抄的清单还**表达不了数量**：`win.target` 是 nsis + portable 两个 `.exe`，
+      一个 `("exe")` 的射程里躺 1 个还是 2 个文件，它都念"有 exe，过"。
+    ⇒ v6.3 换成"从 target 现场算期望清单，再拿本次产出的文件名对账"，
+      算不出来的 target（映射表里没有）**宁可崩**。对账本身的行为判据在
+      `test_windows_delivery.py` 的 R 组（那边真跑那段 bash，这里只钉"别再手抄"）。
     """
     cfg = _electron_build_config()
-    declared: set = set()
+    code = _build_script_code()
+
+    assert "INSTALLER_SUFFIXES" not in code, (
+        "手抄的扩展名白名单回来了：它既会被忘补，也数不清数量（见上面那段）"
+    )
+    assert re.search(r"load_expected_artifacts|EXPECTED_TARGETS=\(\)", code), (
+        "报告的期望值没有产地了：既不是手抄也不是从 target 算，那就是凭印象"
+    )
+    for platform in ("mac", "win"):
+        assert re.search(r'key="' + ("mac" if platform == "mac" else "win") + r'"', code), (
+            f"打包脚本没有从 build.{platform}.target 读期望清单——换一台机器它就报不出这一族的包"
+        )
+
+    # 映射表必须覆盖配置里声明的每一个 target；认不出的那个由脚本自己崩（宁可崩，不许静默少一项）
+    mapping = dict(re.findall(r'^\s*([A-Za-z|-]+)\)\s*echo\s+"([a-z]+)"', code, re.MULTILINE))
+    assert mapping, "读不出 target→扩展名 那张映射表（改了 case 的写法要一起改这条判据）"
     for platform in ("mac", "win"):
         for target in (cfg.get(platform) or {}).get("target", []) or []:
             name = target if isinstance(target, str) else target.get("target", "")
-            assert name in _TARGET_TO_EXT, (
-                f"{platform}.target 出现没点名的 `{name}`：映射表静默放行一个目标，"
-                "对账就少一个——补表（并确认真实扩展名），别跳过"
+            assert name in "|".join(mapping), (
+                f"{platform}.target 出现映射表里没有的 `{name}`：脚本会当场崩（那是有意的），"
+                "要么补表并确认真实扩展名，要么别声明它"
             )
-            declared.add(_TARGET_TO_EXT[name])
-    assert declared, "mac/win 的 target 一个安装包都不产出：这条交付通道是空的"
-
-    code = _build_script_code()
-    match = re.search(r"INSTALLER_SUFFIXES=\(([^)]*)\)", code)
-    assert match, "打包脚本丢了 INSTALLER_SUFFIXES：报告的射程不再是仓内声明的数据"
-    listed = set(re.findall(r'"([^"]+)"', match.group(1)))
-
-    silent = sorted(declared - listed)
-    unbacked = sorted(listed - declared)
-    assert not silent, (
-        "配置声明了这些安装包目标，报告却不认识这种扩展名（造出来也没人念给你听）：\n  "
-        + "\n  ".join(silent)
-    )
-    assert not unbacked, (
-        "报告射程里有这些扩展名，而配置没有任何 target 能产出它们（替没人走的通路背书）：\n  "
-        + "\n  ".join(unbacked)
-    )
 
 
 # ═══════════════════════════════════════════════════════════
@@ -2820,7 +2884,7 @@ def test_no_component_subscribes_to_the_whole_chat_store() -> None:
     offenders = []
     for src in sorted((ROOT / "frontend-electron/src").rglob("*.tsx")):
         if re.search(r"useChatStore\(\s*\)", _ts_code(src, "整仓通扫")):
-            offenders.append(str(src.relative_to(ROOT)))
+            offenders.append(src.relative_to(ROOT).as_posix())
     assert not offenders, (
         f"整份订阅 chat store 的组件又出现了：{offenders}。"
         "store 里最变得勤的是输入框那几个字，整份订阅等于把每一次按键广播给整个界面"
@@ -2852,6 +2916,11 @@ MACHO64_BE = b"\xfe\xed\xfa\xcf"
 MACHO_FAT = b"\xca\xfe\xba\xbe"
 PE_HEADER = b"MZ\x90\x00"
 ELF_HEADER = b"\x7fELF"
+
+#: 每台机器**自己**能打出来的那份后端二进制长什么样（PyInstaller 只产本机形状）。
+#: 给那些要走 `main()` 的夹具用：`main()` 读的是这台机器，夹具就不能固定写成 mac 的形状
+#: （出处见 `test_main_refuses_a_mismatched_bundle_and_ships_the_honest_note`）。
+_BACKEND_BINARY_FOR = {"macos": MACHO64_LE, "windows": PE_HEADER, "linux": ELF_HEADER}
 
 
 def _binary(directory: Path, name: str, header: bytes) -> Path:
@@ -2903,7 +2972,7 @@ def test_declared_build_targets_reads_the_target_cell_not_the_platform_object(
     而它看起来完全正常、不会在任何一处报错。读配置的人也要被配置反咬一次。
     """
     assert gate.declared_build_targets() == {
-        "macos": ["zip"],
+        "macos": ["zip", "dmg"],
         "windows": ["nsis", "portable"],
     }, "这份配置的 target 变了：门禁那句「这台机器产不出哪些平台」要跟着重说"
 
@@ -3031,7 +3100,7 @@ def test_main_refuses_a_mismatched_bundle_and_ships_the_honest_note(
     · 自洽而配置声明着别的平台 ⇒ 退出码 0，**但必须念出那句"这台机器产不出"**——
       这一族最怕的是"没人说"，而不是"说错"。
     """
-    _isolate_ledger(monkeypatch, tmp_path)
+    _isolate_ledger(monkeypatch, tmp_path, {"ruff:backend/app/main.py|F401": 1})
     _stub_lint(monkeypatch, {})
     _stub_worktree(monkeypatch)
     monkeypatch.setattr(gate, "gate_test_suites", lambda: [])
@@ -3044,22 +3113,30 @@ def test_main_refuses_a_mismatched_bundle_and_ships_the_honest_note(
     # 所以这棵假树必须带上它——路径由 `venv_python()` 自己算，不在测试里重写一遍 mac 的落点。
     fake_python = gate.venv_python(tmp_path / "backend")
     fake_python.parent.mkdir(parents=True, exist_ok=True)
-    fake_python.write_text("")
+    fake_python.write_text("", encoding="utf-8")
 
-    _binary(backend, "novelai-backend", MACHO64_LE)
-    _binary(out, "AINovelEditor-1.0.0-x64.exe", PE_HEADER)
+    # ⚠️ 这棵树必须对**两台机器都自洽**：`main()` 读的是这台机器（`host_platform()`），
+    # 而原先固定写 Mach-O 后端 + `.exe`——那只在 mac host 上是"越界的安装包"；
+    # 在 Windows host 上那份后端本身就跨了机器，于是"删掉 .exe 之后应该 0"那半永远拿不到 0。
+    # 第八次真跑（Windows runner）红的是夹具的平台前提，不是产品：换 host 时把两边一起换。
+    host = gate.host_platform()
+    other = "windows" if host != "windows" else "macos"
+    _binary(backend, "novelai-backend", _BACKEND_BINARY_FOR[host])
+    foreign_name = ("AINovelEditor-1.0.0-x64.exe" if other == "windows"
+                    else "AINovelEditor-1.0.0-mac.zip")
+    _binary(out, foreign_name, PE_HEADER if other == "windows" else b"PK\x03\x04")
     assert gate.main([]) == 1
     said = capsys.readouterr().out
-    assert "交付形状不自洽" in said and "AINovelEditor-1.0.0-x64.exe" in said
+    assert "交付形状不自洽" in said and foreign_name in said
 
-    for stale in out.glob("*.exe"):
+    for stale in out.glob("*"):
         stale.unlink()
-    assert gate.main([]) == 0, "mac zip + mac 后端不该红（误报会让这条机制被无视）"
+    assert gate.main([]) == 0, f"{host} 的后端 + 本机那台还产不出别的平台，不该红（误报会让这条机制被无视）"
     said = capsys.readouterr().out
     assert "交付平台对账" in said
-    assert "产不出" in said and "windows" in said, (
-        "配置声明着 Windows 目标而没人念出「这台机器产不出」⇒ 这句话只能在对话里活着，"
-        "而对话不留痕：下一次有人打 Windows 包时，没有任何东西挡他"
+    assert "产不出" in said and other in said, (
+        f"配置声明着 {other} 目标而没人念出「这台机器产不出」⇒ 这句话只能在对话里活着，"
+        "而对话不留痕：下一次有人打那一台的包时，没有任何东西挡他"
     )
 
 
@@ -3096,6 +3173,21 @@ def _git_repo_with_source_roots(tmp_path: Path, gitignore: str, files: dict) -> 
         "backend/scripts/tool.py": "x = 1\n",
         "scripts/tool.py": "x = 1\n",
         "scripts/build.sh": 'echo "产物在 ${out_dir} 里"\n',
+        # ⚠️ 这棵假树还**必须有一条会响应 v\* tag 的 workflow**。第十三步里那条
+        # 「没有 workflows 目录 ⇒ 自动 Release 没有产地」是"扫描面为空不算通过"那一族的成员，
+        # 它今天就把这条判据照红了（红得对：一棵一个通路都没有的树确实不该被念成"交付通路自洽"）。
+        # 记在这里是因为这类红的修法永远是**把夹具补全**，不是把判据放宽。
+        ".github/workflows/release.yml": (
+            "name: 桌面端交付\n"
+            "on:\n"
+            "  push:\n"
+            "    tags: [\"v*\"]\n"
+            "jobs:\n"
+            "  windows:\n"
+            "    runs-on: windows-latest\n"
+            "    steps:\n"
+            "      - run: bash scripts/build-electron.sh\n"
+        ),
         "frontend-web/src/i.ts": "export const x = 1\n",
         "frontend-electron/src/i.ts": "export const x = 1\n",
         "frontend-electron/electron/m.js": "module.exports = 1\n",
@@ -3155,11 +3247,11 @@ def test_the_question_is_about_the_rule_not_about_what_git_now_watches(tmp_path:
 
     blind = subprocess.run(
         ["git", "check-ignore", "--stdin"], cwd=repo, capture_output=True, text=True,
-        input="backend/app/.secrets.toml\n",
+        input="backend/app/.secrets.toml\n", encoding="utf-8", errors="replace",
     )
     asked = subprocess.run(
-        ["git", "check-ignore", "--no-index", "--stdin"], cwd=repo, capture_output=True, text=True,
-        input="backend/app/.secrets.toml\n",
+        ["git", "check-ignore", "--no-index", "--stdin"], cwd=repo, capture_output=True,
+        text=True, input="backend/app/.secrets.toml\n", encoding="utf-8", errors="replace",
     )
     assert blind.stdout.strip() == "", "这台 git 的行为与实测不符：口径封条的前提要重测"
     assert asked.stdout.strip() == "backend/app/.secrets.toml", asked.stdout
@@ -3230,6 +3322,7 @@ def test_the_real_tree_has_no_rule_library_contradiction_right_now() -> None:
     probe = subprocess.run(
         ["git", "check-ignore", "--no-index", "-q", "backend/app/.secrets.toml"],
         cwd=str(ROOT), capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
     assert probe.returncode == 0, (
         "根 `.gitignore` 里那条 `.secrets.toml` 不见了：文件不在库里但也没有规则挡它，"
@@ -3241,6 +3334,7 @@ def test_the_real_tree_has_no_rule_library_contradiction_right_now() -> None:
     spec_probe = subprocess.run(
         ["git", "check-ignore", "--no-index", "-q", "backend/build_backend.spec"],
         cwd=str(ROOT), capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
     assert spec_probe.returncode != 0, (
         "`*.spec` 又命中了打包链的输入：`backend/.gitignore` 那条反选被删掉了，"
@@ -3283,7 +3377,7 @@ def test_main_refuses_a_tracked_credential_file(monkeypatch, tmp_path: Path, cap
 
     放在 `ignored_source_gaps` 之后：两条是同一枚硬币的两面，读输出时必须能看见它们成对出现。
     """
-    _isolate_ledger(monkeypatch, tmp_path)
+    _isolate_ledger(monkeypatch, tmp_path, {"ruff:backend/app/main.py|F401": 1})
     _stub_lint(monkeypatch, {})
     _stub_worktree(monkeypatch)
     monkeypatch.setattr(gate, "gate_test_suites", lambda: [])

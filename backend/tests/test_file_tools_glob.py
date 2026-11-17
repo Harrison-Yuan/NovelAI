@@ -14,6 +14,7 @@
 """
 
 import asyncio
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -25,6 +26,25 @@ CHAPTERS = [
     ("开局", "他推开门，走进雨里。"),
     ("信标", "石棺内侧刻着一行不该存在的字。"),
 ]
+
+
+def _machine_independent_relative(one: str) -> list:
+    """这一串是不是「相对作品根的 posix 路径」？两种机器的绝对形状各问一次，与本机无关。
+
+    旧写法 `assert not one.startswith("/")` 只认 mac 那一头的绝对形状：在 Windows 上
+    `C:\\Users\\…` 与 `\\a\\b.md` 两种都从这句底下走了过去 ——
+    **一句在这台机器上恒真的判据等于没有判据**（与"扫描面为空不算通过"是同一条律）。
+    """
+    bad = []
+    if PurePosixPath(one).is_absolute():
+        bad.append("posix 绝对路径")
+    if PureWindowsPath(one).is_absolute():
+        bad.append("Windows 绝对路径")
+    if "\\" in one:
+        bad.append("Windows 的分隔符")
+    if one.startswith("~"):
+        bad.append("家目录简写")
+    return bad
 
 
 def _run(coro):
@@ -92,11 +112,26 @@ class TestGlobFindsWhatItShould:
         ]
 
     def test_paths_are_relative_to_the_project_root(self, dot_root_project):
-        """返回值必须能被 read_file 原样再用一次，不能是绝对路径。"""
+        """返回值必须能被 read_file 原样再用一次：相对作品根、且是 `/` 那个形状。
+
+        ⚠️ 旧写法是 `assert not one.startswith("/")` + `not one.startswith(str(root))`，
+        那两条**判的是这台机器的分隔符**：Windows 上返回值若是 `C:\\Users\\…` 或 `\\a\\b.md`，
+        前一句恒真、后一句只在反斜杠那一头碰巧成立 ⇒ 绝对路径能带着绿灯混过去
+        （第八次真跑没红在这里，是因为它本来就还没红到这条；它是**假绿**，不是通过）。
+        判"绝对"的正路是把两种机器的形状各问一次，与跑在哪台无关。
+        """
         res = _run(_glob_fn(pattern="**/*.md"))
+        assert res.data["matches"], "扫描面为空不算通过"
         for one in res.data["matches"]:
-            assert not one.startswith("/")
-            assert not one.startswith(str(dot_root_project))
+            assert _machine_independent_relative(one) == [], f"返回值不是相对 posix 形状：{one}"
+            # 这台机器的分隔符不许出现在返回值里（`\\` 是 Windows 那一头的写法）
+            assert "\\" not in one, f"返回值里混进了本机分隔符：{one}"
+
+        # 判据本体要在两台机器的形状上各判一次，否则它只是个恒真的装饰
+        assert _machine_independent_relative("chapters/a.md") == []
+        assert _machine_independent_relative("/Users/x/chapters/a.md"), "posix 绝对路径没被抓到"
+        assert _machine_independent_relative("C:\\Users\\x\\chapters\\a.md"), "Windows 绝对路径没被抓到"
+        assert _machine_independent_relative("chapters\\a.md"), "本机分隔符混进键里没被抓到"
 
 
 class TestGlobStillHidesTheAccountingDir:

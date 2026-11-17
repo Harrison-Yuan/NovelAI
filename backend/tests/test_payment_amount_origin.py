@@ -258,7 +258,7 @@ def test_the_price_numbers_exist_in_exactly_one_backend_file() -> None:
     """
     hits: Dict[str, int] = {}
     for py in sorted(BACKEND_APP.rglob("*.py")):
-        rel = str(py.relative_to(BACKEND_APP))
+        rel = py.relative_to(BACKEND_APP).as_posix()
         try:
             tree = ast.parse(py.read_text(encoding="utf-8"))
         except SyntaxError:  # pragma: no cover - 语法错的包根本进不了门禁
@@ -305,7 +305,7 @@ def test_the_website_has_no_price_of_its_own() -> None:
     )
     offenders: List[str] = []
     for ts in sorted(list(FRONTEND_WEB.rglob("*.ts")) + list(FRONTEND_WEB.rglob("*.tsx"))):
-        rel = str(ts.relative_to(FRONTEND_WEB))
+        rel = ts.relative_to(FRONTEND_WEB).as_posix()
         for line in _code_lines(ts.read_text(encoding="utf-8", errors="ignore")):
             if "planPrices" in line:
                 offenders.append(f"{rel}: planPrices")

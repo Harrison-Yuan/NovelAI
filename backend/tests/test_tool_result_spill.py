@@ -16,7 +16,7 @@ analyze_structure 都没有分页参数 —— 它拿到同一个结果、同一
 
 import asyncio
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -151,7 +151,12 @@ class TestSpillReplacesTruncation:
 
         rel = _path_in_notice(out)
         assert rel.startswith(".novelai/tool_outputs/"), rel
-        assert not rel.startswith("/"), "绝对路径会被 read_file 的越界检查拒掉"
+        # ⚠️ 旧写法是 `assert not rel.startswith("/")`：那只认 mac 那一头的绝对形状，
+        # Windows 上 `C:\…` 与 `\a\b` 都能从这句底下走过去（恒真的判据等于没有判据）。
+        # 判"绝对"要两种机器的形状各问一次，与跑在哪台无关。
+        assert not PurePosixPath(rel).is_absolute(), f"绝对路径会被 read_file 的越界检查拒掉：{rel}"
+        assert not PureWindowsPath(rel).is_absolute(), f"Windows 那台的绝对路径混进了文案：{rel}"
+        assert "\\" not in rel, f"回执里的路径带了本机分隔符：{rel}"
         assert MARKER not in out, "记号必须在被省略的中段，否则这条测不到东西"
 
         # 照文案续读：先读第一页，读不到才说明"往后翻"这个动作有意义

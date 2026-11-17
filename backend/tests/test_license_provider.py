@@ -170,7 +170,9 @@ def test_missing_public_key_is_free_with_an_explanation(box):
     这句分开说很重要——运营把公钥贴进代码、忘了通知已发过证的作者时，"没许可证文件"
     会误导作者去翻邮箱，"公钥未配置"才指向真正要修的地方。
     """
-    (box / "license.json").write_text('{"payload": {"version": 1, "plan": "pro", "device_serial": "%s"}}' % THIS_SERIAL)
+    signed_off = ('{"payload": {"version": 1, "plan": "pro", '
+                  '"device_serial": "%s"}}' % THIS_SERIAL)
+    (box / "license.json").write_text(signed_off, encoding="utf-8")
     plan, reason = license_mod.plan_from_license()
     assert plan == SubscriptionPlan.FREE
     assert "公钥未配置" in reason

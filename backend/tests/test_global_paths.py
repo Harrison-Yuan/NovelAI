@@ -80,7 +80,7 @@ def test_nobody_respells_the_global_index_dir():
             continue
         text = file.read_text(encoding="utf-8")
         if any(respell.search(line) for line in text.splitlines()):
-            offenders.append(str(file.relative_to(BACKEND_ROOT)))
+            offenders.append(file.relative_to(BACKEND_ROOT).as_posix())
 
     assert not offenders, (
         f"这些文件在 USER_DATA_DIR 下另拼了一个全局索引目录，绕开了 paths.py：{sorted(offenders)}"

@@ -370,9 +370,9 @@ def test_the_stats_never_leave_anything_on_disk(tmp_path):
         _tool_event("tool/call", "write_file", {"file_path": CHAPTER}, "", 2),
         _tool_event("tool/result", "write_file", {}, LANDED, 3),
     ])
-    before = sorted(str(p.relative_to(book)) for p in book.rglob("*"))
+    before = sorted(p.relative_to(book).as_posix() for p in book.rglob("*"))
     compute_craft_loading(book)
-    assert sorted(str(p.relative_to(book)) for p in book.rglob("*")) == before
+    assert sorted(p.relative_to(book).as_posix() for p in book.rglob("*")) == before
 
     untouched = tmp_path / "还没开写"
     untouched.mkdir()

@@ -115,7 +115,7 @@ def _write_protected_targets(tmp_path):
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text(json.dumps({"chapters": [{"chapter_no": 1}]}), encoding="utf-8")
 
-    return str(l1.relative_to(tmp_path)), str(manifest.relative_to(tmp_path))
+    return l1.relative_to(tmp_path).as_posix(), manifest.relative_to(tmp_path).as_posix()
 
 
 def test_derived_index_is_read_only(monkeypatch, tmp_path):

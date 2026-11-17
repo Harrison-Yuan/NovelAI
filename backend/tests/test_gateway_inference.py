@@ -599,7 +599,7 @@ def test_the_bearer_prefix_is_stripped_in_exactly_one_place() -> None:
     """
     offenders = [
         (rel, _bearer_strip_sites(APP_DIR / rel))
-        for rel in sorted(str(p.relative_to(APP_DIR)) for p in APP_DIR.rglob("*.py"))
+        for rel in sorted(p.relative_to(APP_DIR).as_posix() for p in APP_DIR.rglob("*.py"))
         if rel != "core/gateway.py" and _bearer_strip_sites(APP_DIR / rel)
     ]
 

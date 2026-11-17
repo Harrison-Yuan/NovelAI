@@ -84,11 +84,51 @@ def test_the_file_is_owner_only() -> None:
 
     只验 `os.open` 的 mode 不够——umask 会削掉它，所以实现里补了一次 `chmod`，
     这条就是在验那一次补刀真的发生了（也防将来有人把写入改成 `Path.write_text`）。
+
+    ⚠️ 第八次真跑（Windows runner）念回的 `权限是 0o666，应该是 0o600` 不是尺子写错了，
+    是**产品在那台机器上没有做到它声称的事**：NTFS 没有 POSIX mode 那套语义，
+    `os.chmod(0o600)` 在那里只切「只读」一位、`stat()` 恒读回 `0o666` ⇒ 三刀砍在空处。
+    所以这一格在 Windows 上**判不了**（既不许报成"数字不对"那种假病灶，更不许放宽成"通过"——
+    那会把一次漏报洗成"已验证"）；那一头的读数归下一条管，它把两台机器各判一次。
     """
+    if os.name == "nt":
+        pytest.skip(
+            "这台机器的文件系统不报 POSIX 权限位（`stat` 恒是 0o666）⇒ 「真是 0600 吗」"
+            "在这里判不了，不是通过。产品那边必须把这句念出来，见 "
+            "`test_the_owner_only_claim_says_which_machine_it_is_on`")
     model_config.set_api_key("deepseek", DEEPSEEK_KEY)
 
     mode = stat.S_IMODE(model_config.config_path().stat().st_mode)
     assert mode == 0o600, f"权限是 {oct(mode)}，应该是 0o600"
+
+
+def test_the_owner_only_claim_says_which_machine_it_is_on(monkeypatch) -> None:
+    """那三种读数必须分得开——否则"这台机器的空操作"与"有人把权限改宽了"长得一模一样。
+
+    产地就是第八次真跑那一条红。这里把**另一台机器的形状搬进本机判一次**：
+    Windows 那一头没法在本机跑，但它那一头**该说的话**在本机就能验（`os.name` 注入）；
+    POSIX 那一头的病灶也不用等第二台机器（当场 `chmod 0o644` 就是）。
+    """
+    model_config.set_api_key("deepseek", DEEPSEEK_KEY)
+    path = model_config.config_path()
+
+    # ① 这台机器（POSIX）照着真读数判一次：0600 ⇒ 没有原因可念
+    assert model_config.owner_only_verdict(path) == "", "本机明明是 0600 却念出了原因"
+
+    # ② 那台机器的形状：NTFS 上没有这套语义 ⇒ 必须明说"判不了 + 出路"，不许冒充病灶也不许冒充通过
+    monkeypatch.setattr(model_config.os, "name", "nt")
+    said = model_config.owner_only_verdict(path)
+    assert said, "Windows 那一头不许把这一格读成「已验证是 0600」"
+    assert "POSIX" in said and "砍在空处" in said, f"没说明白这台机器没有那套语义：{said}"
+    assert "icacls" in said, f"没给出路（出路在那台机器的那一套，不在放宽判据）：{said}"
+    assert "任意进程都读得到" in said, f"没把后果说给作者：{said}"
+    monkeypatch.undo()
+
+    # ③ POSIX 那一头的真病灶：有人把权限开宽了，红话要点名是哪几位
+    os.chmod(path, 0o644)
+    widened = model_config.owner_only_verdict(path)
+    assert "0o644" in widened and "其它任何人" in widened, f"改宽了却点名不出谁多开了：{widened}"
+    os.chmod(path, 0o600)
 
 
 def test_the_stored_shape_is_per_provider_not_per_alias() -> None:
@@ -369,6 +409,9 @@ def test_the_default_home_of_this_config_is_outside_the_repository() -> None:
         env=env,
         capture_output=True,
         text=True,
+        # 显式编码（子进程打印的是路径，可能含中文；Windows runner 默认 cp1252）：
+        # 判据 `subprocess_locale_decoding_gaps`，理由见 scripts/release_gate.py 的 `_capture`。
+        encoding="utf-8", errors="replace",
     )
     assert result.returncode == 0, result.stderr
 

@@ -1,9 +1,44 @@
 import os
+import sys
 import json
 from pathlib import Path
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, TypeVar, cast
 from dotenv import load_dotenv
+
+
+def _utf8_stdio() -> None:
+    """把 stdout/stderr 定成 UTF-8。**唯一的理由**：日志不许把进程打死。
+
+    产地是第七次真跑（Windows runner，英文区域 = cp1252）念回来的四条同根红
+    （`tests/test_app_roles.py` ×4：`assert 'AINOVEL_ROLE' in 'Traceback (most recent call l…'`）。
+    本机复现得到，一行就够（`backend$ PYTHONIOENCODING=cp1252 .venv/bin/python -c
+    "import app.core.settings"`）：本模块 import 期那句 `INFO: 创建应用配置单例`
+    是中文，而那个出口走的是下面 `SimpleLogger` 的裸 `print` ⇒
+    `UnicodeEncodeError: 'charmap' codec can't encode characters` ⇒ **整个 import 死在这里**。
+    症状不是"日志少了几个字"，是那台机器上的后端**根本起不来**：
+    角色拼错的那条 ValueError 还没走到，念回来的只有一句跟角色无关的栈（这正是那四条红的形状）。
+
+    四条取舍，都写在明处：
+    · **只改 stdio，不开 PEP 540 的 UTF-8 模式**（`PYTHONUTF8=1` 那种）：
+      后者会连 `locale.getpreferredencoding()` 一起改掉，于是"读文件不写 encoding"这一族
+      （第七次真跑里 `test_conflict_delete` 的 `UnicodeDecodeError: 'charmap'`）
+      在这台机器上的症状被顺手抹掉。**抹读数不是修病灶。**
+    · `errors="backslashreplace"` 而不是 `"replace"`：这条路上真会出错的只有
+      坏字节换来的孤立代理对（文件名从盘上读回来的那一种），`?` 把它变成一条**看起来正常**的
+      路径，写成 `\\udcff` 那六个字符至少还认得出那里塌了。Python 自己给 stderr 选的也是这一个。
+    · 真 Windows 控制台上（`_WindowsConsoleIO`）本来就走 WriteConsoleW，这一次 reconfigure
+      在那条路上是空转；有作用的是**管道**那一种，而桌面端正是 Electron 用管道收着后端
+      （`backend-manager.js` 里 `data.toString()` 按 UTF-8 解 ⇒ 中文从一串 `\\u` 转义变回中文）。
+    · 只给真有 `reconfigure` 的流做：被换成 `StringIO` / 捕获对象的（测试里就是）不动它。
+      与 `scripts/release_gate.py` 的 `_force_utf8_stdio()` 同一个形状、同一个理由。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
+_utf8_stdio()
 
 # 在开始之前加载.env文件
 # 使用绝对路径定位 .env，确保无论 CWD 如何都能找到

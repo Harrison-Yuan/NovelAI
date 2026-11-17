@@ -10,6 +10,7 @@ import shutil
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from app.core.clock import unique_stamp
 from app.core.exceptions import AuthorAssetUnreadable
 from app.core.logging_config import get_logger
 from app.services.summary.storage_config import StorageConfig
@@ -362,13 +363,19 @@ class WorldBibleStorage:
 
         stem, suffix = Path(resolved_target).stem, Path(resolved_target).suffix
         self.history_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        stamp = unique_stamp("%Y%m%d_%H%M%S_%f")
         version_file = self.history_dir / f"{stem}_{stamp}_{origin}{suffix}"
         # 同微秒再撞名就加序号：基线被同名覆盖 = 这一份历史静默消失，
         # 而这次覆盖照样成功 —— 那正是我们要杜绝的形状。
+        # ⚠️ 序号补零到三位：下游（`_cleanup_old_versions`、`baseline_diff`）排的是**文件名的
+        # 字典序**，不补零时 `_10 < _9`，同一 tick 内的第 10 份会排到第 9 份前面 ⇒
+        # "读最近那一版的 diff" 与"保留最近 10 份"都会取错。
+        # `unique_stamp` 之后这条在本进程内已经打不到（第七次真跑：Windows 上撞名长出
+        # `_1` 后缀，`test_pruning_never_touches_a_backup…` 数出 1 份而不是 10 份），
+        # 留着它是因为**跨进程**仍然可能同微秒（桌面端多窗口各发各的号）。
         serial = 1
         while version_file.exists():
-            version_file = self.history_dir / f"{stem}_{stamp}_{origin}_{serial}{suffix}"
+            version_file = self.history_dir / f"{stem}_{stamp}_{origin}_{serial:03d}{suffix}"
             serial += 1
 
         shutil.copy2(source_file, version_file)      # 连原始 mtime 一起留下（那一版是什么时候写的）

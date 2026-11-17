@@ -102,13 +102,61 @@ print_success "发布门禁通过"
 # "本次打包结果"；报告本身分不清新旧，等于"产物有产地"这句话没有产地。
 # ⇒ 判定改成"**本次进程产出的**"：打包动作之前立一个 stamp，mtime 比它新的才算数。
 #
-# 报告认哪些扩展名（`INSTALLER_SUFFIXES`）必须与 package.json `build.mac/win.target`
-# 声明的目标对得上，多一少一都红——封条在 `backend/tests/test_release_gate.py` P 组。
-# ─────────────────────────────────────────────────────────────
-INSTALLER_SUFFIXES=("zip" "exe")
+# 报告认哪些扩展名**不再手抄**（v6.3）：它的产地是 package.json 的 `build.<这一台机器>.target`。
+# 原先这里写死 `INSTALLER_SUFFIXES=("zip" "exe")`，那有两个病：
+#   · mac 加了 `dmg` 之后，"射程"要有人记得手工补一项 —— 忘了就是"产物在盘上而报告说没有"；
+#   · 手抄的列表**表达不了数量**：`win.target` 是 nsis + portable 两个目标、两个 `.exe`，
+#     一个 `("exe")` 的射程里躺 1 个还是 2 个文件，它都念"有 exe，过"。
+# ⇒ 改成"按 target 算出期望清单，再拿本次产出的**去重文件名**对账"：少一个就红。
+# 这一条顺带把"两个 target 共用同一个 artifactName 模板、后写的覆盖前写的"那个未知
+# 变成可观察——本机是 mac，产不出 Windows 的两个包，所以不猜 electron-builder 的取名优先级，
+# 直接在配置里给每个 target 一个自己的模板，再用这里数一遍。封条在 P 组。
+EXPECTED_TARGETS=()      # 本轮声明的打包目标（nsis / portable / zip / dmg …）
+EXPECTED_SUFFIXES=()     # 由 target 算出的扩展名，与上面同序、允许重复
+
+# target → 产物扩展名。读不懂的形状**宁可崩**：静默少一项等于静默少一个产物在射程里。
+target_suffix() {
+    case "$1" in
+        nsis|portable|squirrel|appx|msi|nsis-web) echo "exe" ;;
+        zip)   echo "zip" ;;
+        dmg)   echo "dmg" ;;
+        AppImage|deb|rpm) echo "$1" ;;
+        *)     print_error "不认识这个打包目标：$1——它的产物扩展名没有产地，不许猜"; exit 1 ;;
+    esac
+}
+
+load_expected_artifacts() {
+    local key
+    case "$HOST_OS" in
+        windows) key="win" ;;
+        macos)   key="mac" ;;
+        linux)   key="linux" ;;
+        *)       print_error "这台机器的平台（${HOST_OS}）在 package.json 里没有对应的 target 产地"; exit 1 ;;
+    esac
+    local raw
+    raw="$(cd "$PROJECT_ROOT/frontend-electron" && node -e '
+        const t = require("./package.json").build[process.argv[1]]?.target;
+        if (!Array.isArray(t) || t.length === 0) {
+            process.stderr.write("读不出 build." + process.argv[1] + ".target\n");
+            process.exit(1);
+        }
+        process.stdout.write(t.join("\n"));
+    ' "$key")"
+    if [ -z "$raw" ]; then
+        print_error "读不出 frontend-electron/package.json 的 build.${key}.target ⇒ 报告没有期望值，宁可红"
+        exit 1
+    fi
+    local t
+    while IFS= read -r t; do
+        [ -n "$t" ] || continue
+        EXPECTED_TARGETS+=("$t")
+        EXPECTED_SUFFIXES+=("$(target_suffix "$t")")
+    done <<< "$raw"
+}
 
 build_stamp="$(mktemp)"
 trap 'rm -f "$build_stamp"' EXIT
+load_expected_artifacts
 
 # 产物目录不许在 bash 里写第二遍字面量：它的产地是 package.json 的
 # `build.directories.output`，下面两个函数都从同一份配置读（改了配置脚本跟着走）。
@@ -135,17 +183,160 @@ find_fresh_installers() {
     local out_dir="$1"
     local -a name_expr=()
     local suffix
-    for suffix in "${INSTALLER_SUFFIXES[@]}"; do
+    for suffix in "${EXPECTED_SUFFIXES[@]}"; do
         if [ ${#name_expr[@]} -gt 0 ]; then
             name_expr+=("-o")
         fi
         name_expr+=("-name" "*.${suffix}")
     done
     if [ ${#name_expr[@]} -eq 0 ]; then
-        print_error "报告射程为空（INSTALLER_SUFFIXES 没内容）——宁可红，不可静默地什么都不报"
+        print_error "报告射程为空（这台机器一个打包目标都没算出来）——宁可红，不可静默地什么都不报"
         exit 1
     fi
     find "$out_dir" -maxdepth 1 -type f \( "${name_expr[@]}" \) -newer "$build_stamp" 2>/dev/null
+}
+
+# 本次产出与声明目标对账：两件事各自判，缺一半都拦不住真事故。
+#   · **数量**：本次产出的**不同文件名**个数必须等于 target 个数。
+#     （nsis 与 portable 都是 .exe ⇒ 只看"有没有 exe"永远绿；两个 target 落到同一个名字上
+#      就是这里塌成 1 个而红——念的是"少了一个包"，不是"我猜 electron-builder 错了"。）
+#   · **每种扩展名**：每个 target 期望的那一种后缀，至少要有一个本次产物命中。
+#     （target 是 zip+dmg 而只出 dmg ⇒ 数量是 2、命中也过，但 zip 那条交付没了。）
+reconcile_artifacts() {
+    local -a fresh=("$@")
+    local want="${#EXPECTED_TARGETS[@]}"
+    local got="${#fresh[@]}"
+
+    if [ "$got" -ne "$want" ]; then
+        print_error "声明了 ${want} 个打包目标（${EXPECTED_TARGETS[*]} → ${EXPECTED_SUFFIXES[*]}），本次只产出 ${got} 个文件"
+        print_error "  最可能的形状：两个 target 用了同一个 artifactName 模板，后写的把前写的覆盖了"
+        print_error "  修法是给每个 target 一个自己的模板（见 package.json 的 build.nsis/build.portable），不是把 target 删到一个"
+        printf '  本次产出:\n'
+        printf '    %s\n' "${fresh[@]}"
+        exit 1
+    fi
+
+    local suffix hits
+    for suffix in "${EXPECTED_SUFFIXES[@]}"; do
+        hits=0
+        local f
+        for f in "${fresh[@]}"; do
+            case "$f" in *".${suffix}") hits=$((hits + 1)) ;; esac
+        done
+        if [ "$hits" -eq 0 ]; then
+            print_error "target 声明了要产出 .${suffix}，本次一个都没有（射程里有它才算数）"
+            exit 1
+        fi
+    done
+    print_success "产物与声明的 target 对账通过（${want} 个目标：${EXPECTED_TARGETS[*]}）"
+
+    # 对账过了，才把这份名单**落盘**。CI 收产物时读的就是它，而不是自己再 glob 一遍扩展名：
+    # glob 一份目录会把历次残留也收进去（这台机器上 `clean_build` 不清 dist-electron，
+    # 上一次打包的 zip 还躺在旁边），而"报告说产出了 2 个、CI 上传了 5 个"这种漂移
+    # 恰恰是"两个家"在产物清单上的形状。**判过的那一份**与**交出去的那一份必须是同一份**。
+    local out_dir listing
+    out_dir="$(electron_output_dir)"
+    listing="$out_dir/ARTIFACTS.txt"
+    : > "$listing"
+    for f in "${fresh[@]}"; do
+        basename "$f" >> "$listing"
+    done
+    print_info "本次产物清单: $(basename "$listing")（$(wc -l < "$listing" | tr -d ' ') 行，只有对账过的这些）"
+}
+
+# ─────────────────────────────────────────────────────────────
+# 交付证据（v6.3）：把"这一发到底签没签"写成**读数**，不写成人的记忆
+#
+# 为什么这一格必须存在：`extraResources` 把整个 PyInstaller 目录塞进包里
+# （`package.json` 的 build.extraResources），而 electron-builder 只签它自己认识的那些
+# 文件——`novelai-backend.exe` 躺在包里，它**不会**替我们签。后果不是"提示不友好"：
+# · Windows：一个未签名的 exe 在包里，SmartScreen 与 Defender 报得最狠的就是这个形状；
+# · macOS：Apple 公证要求**包内每一个二进制**都签名，漏一个就整包公证失败。
+# 所以这里显式处理它，并且立两条规矩：
+# ① **证书配了就必须签成**——工具找不到、签失败一律红。"配了证书却静默不签"是假成功，
+#    比没证书贵得多（前者会让人以为已经签了）。
+# ② 没有证书时**不许把沉默当通过**：把状态写进 `dist-electron/SIGNING.json`，
+#    CI 的 release 正文由这份文件决定措辞，而不是由某个人记得去改一句话。
+# ─────────────────────────────────────────────────────────────
+SIGNING_VERDICT=""
+
+sign_backend_binary() {
+    local bin="$BACKEND_DIST/$BACKEND_BINARY_NAME"
+    local cert=""
+    local notes=""
+
+    case "$HOST_OS" in
+        windows)
+            cert="${WIN_CSC_LINK:-${CSC_LINK:-}}"
+            if [ -z "$cert" ]; then
+                SIGNING_VERDICT="unsigned"
+                print_warning "没有配置代码签名证书 ⇒ 后端可执行文件**未签名**（Windows 会撞 SmartScreen）"
+                notes="cert not configured"
+            else
+                # pwsh 的 Set-AuthenticodeSignature 是每台 Windows 都带的正道，
+                # 不去猜 signtool.exe 装在哪个 SDK 版本里（那种猜测的失败方式是"找不到工具"，
+                # 而它看起来像 CI 配错了）。
+                # ⚠️ 只 `exit 0` 不算签成：这个 cmdlet 会**返回一个状态**，
+                # `NotSigned` / `HashMismatch` 都照样返回、照样不抛错。所以要读那个状态。
+                # ⚠️ 证书路径必须是**本地文件路径**（electron-builder 的 CSC_LINK 还能写 URL，
+                # 我们这里不实现那一格：多一种形状就多一处今天验不了的分支）。
+                if CSC_PFX_PATH="$cert" TARGET_BIN="$bin" CSC_KEY_PASSWORD="${CSC_KEY_PASSWORD:-}" \
+                   pwsh -NoProfile -Command '
+                        $ErrorActionPreference = "Stop"
+                        $pfx  = [IO.Path]::GetFullPath($env:CSC_PFX_PATH)
+                        $pass = ConvertTo-SecureString $env:CSC_KEY_PASSWORD -AsPlainText -Force
+                        $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2($pfx, $pass)
+                        $r = Set-AuthenticodeSignature -FilePath $env:TARGET_BIN -Certificate $cert
+                        if ($r.Status -ne "Valid") { throw "签名后状态不是 Valid: " + $r.Status }
+                        $v = Get-AuthenticodeSignature $env:TARGET_BIN
+                        if ($v.Status -ne "Valid") { throw "复读签名状态不是 Valid: " + $v.Status }
+                   ' >/dev/null 2>&1; then
+                    SIGNING_VERDICT="signed"
+                    print_success "后端可执行文件已签名并复读为 Valid（${BACKEND_BINARY_NAME}）"
+                else
+                    print_error "配了证书却没能签上：后端二进制 ${bin} 不许带着未签名出厂"
+                    print_error "  （证书路径/密码/pfx 导入/签后状态不是 Valid 都会走到这里；不要改成'跳过'）"
+                    exit 1
+                fi
+            fi
+            ;;
+        macos)
+            cert="${CSC_LINK:-}"
+            if [ -z "$cert" ]; then
+                SIGNING_VERDICT="unsigned"
+                print_warning "没有配置 Developer ID 证书 ⇒ 包内二进制未签名，而**Apple 公证会整包拒**"
+                notes="cert not configured"
+            else
+                if [ -z "${CSC_NAME:-}" ]; then
+                    print_error "mac 侧签名要三样：CSC_LINK、CSC_KEY_PASSWORD、**CSC_NAME**（身份名）。"
+                    print_error "  少了 CSC_NAME 就只能签出 adhoc 那种'看起来签了'的包——不许。"
+                    exit 1
+                fi
+                codesign --force --options runtime --timestamp --sign "$CSC_NAME" "$bin" >/dev/null
+                codesign --verify --strict "$bin" >/dev/null
+                SIGNING_VERDICT="signed"
+                print_success "后端可执行文件已签名并通过 codesign --verify"
+            fi
+            ;;
+        *)
+            SIGNING_VERDICT="unsigned"
+            notes="no signing path for ${HOST_OS}"
+            ;;
+    esac
+
+    # 写读数。格式是 JSON，消费方是 CI 的 release 正文（不许它自己再猜一遍）。
+    local out_dir
+    out_dir="$(electron_output_dir)"
+    mkdir -p "$out_dir"
+    {
+        printf '{\n'
+        printf '  "platform": "%s",\n' "$HOST_OS"
+        printf '  "backend_binary": "%s",\n' "$BACKEND_BINARY_NAME"
+        printf '  "backend_signing": "%s",\n' "$SIGNING_VERDICT"
+        printf '  "note": "%s"\n' "${notes:-}"
+        printf '}\n'
+    } > "$out_dir/SIGNING.json"
+    print_info "交付证据已写: backend/dist 之外的读者请看 frontend-electron/$(basename "$out_dir")/SIGNING.json"
 }
 
 # 检查依赖
@@ -247,6 +438,10 @@ build_backend() {
         print_error "后端构建脚本退出码 0，但 $backend_bin 不是本次产出的 ⇒ 判后端打包失败"
         exit 1
     fi
+
+    # 签包里那个后端二进制（在 electron-builder 把它塞进包**之前**）。
+    # 顺序是有讲究的：装完之后再去改包里的文件，等于绕过 electron-builder 自己的校验与签名。
+    sign_backend_binary
     
     cd "$PROJECT_ROOT"
 }
@@ -294,8 +489,30 @@ build_electron() {
     # 打包 Electron
     local out_dir
     out_dir="$(electron_output_dir)"
+    # 先把上一次的清单清空：本机 `clean_build` 不清这个目录，历次的安装包与历次的清单都在。
+    # 清单由 `reconcile_artifacts` 在对账**通过之后**重写；所以中途任何一步崩了，
+    # 留在盘上的是一份**空清单**——CI 读到空清单会红。若不清，它读到的是上一次的名单，
+    # 于是"这一发发出去的是哪几个文件"变成了一个没人核对过的答案。
+    mkdir -p "$out_dir"
+    : > "${out_dir}/ARTIFACTS.txt"
     print_info "执行 Electron 打包（产物目录: ${out_dir}）"
-    pnpm run build:electron
+    # ⚠️ `--publish` 必须**显式给**，不许吃 electron-builder 的默认值。
+    # 本机实跑（2026-11-16）打的脸要按因果记清楚：这个 agent 的 shell 里 `CI=true`
+    # （实测 `echo $CI` 就是这么念的），而 electron-builder 的默认 `onTagOrDraft` 在
+    # "CI 已检测到"时就会走发布这条路 ⇒ 那次跑死在 `GH_TOKEN is not set`
+    # （栈顶 `artifactCreatedWithoutExplicitPublishConfig`），**包全打出来了却拿不到**。
+    # 作者自己开的终端大概没有 CI，所以这件事在**本机**不一定复现；但它在
+    # GitHub Actions 上**一定成立**（那里 CI 恒为 true），包括 `workflow_dispatch`
+    # 那一次"我就看看红不红"的点击——那等于把一次验证说成一次对外发布。
+    # ⇒ 两边都不许吃默认值：本机默认 `never`，要发的人（release.yml 的 tag 那一发）明说 always。
+    # 产地分两处，各管一件事：`package.json` 的 `build.publish` 管**发到哪儿**，
+    # 这个环境变量管**这一发发不发**。
+    local publish_mode="${ELECTRON_BUILDER_PUBLISH:-never}"
+    print_info "publish: ${publish_mode}（产地 ELECTRON_BUILDER_PUBLISH，本机默认 never）"
+    # ⚠️ 中间**不许加 `--`**：实测 `pnpm run x -- --publish never` 会把那个 `--` 原样
+    # 传给子进程（`GOT: ["--","--publish","never"]`），electron-builder 收到的是带分隔符的参数；
+    # pnpm 本身就会把脚本名之后的参数转过去（`GOT: ["--publish","never"]`）。
+    pnpm run build:electron --publish "${publish_mode}"
     
     cd "$PROJECT_ROOT"
     
@@ -313,6 +530,7 @@ build_electron() {
         exit 1
     fi
     print_success "Electron 打包完成（本次产出 ${#ELECTRON_ARTIFACTS[@]} 个安装包）"
+    reconcile_artifacts "${ELECTRON_ARTIFACTS[@]}"
 }
 
 # 显示打包结果。口径与判定同源：这里念的**只有本次产出**的安装包

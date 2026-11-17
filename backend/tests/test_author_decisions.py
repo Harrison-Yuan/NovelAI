@@ -449,14 +449,14 @@ def test_a_rejected_edit_records_nothing(work):
     target = _outline(work)
     with _bound_log(work) as log:
         missed = asyncio.run(
-            _json_edit_fn(operation="set", file_path=str(target.relative_to(work)),
+            _json_edit_fn(operation="set", file_path=target.relative_to(work).as_posix(),
                           json_path="$.no_such_key", value="1")
         )
         assert not missed.success
         assert _writes(log) == [], "一次没发生的改动不该留下一条「AI 改过设定」的假事实"
 
         done = asyncio.run(
-            _json_edit_fn(operation="set", file_path=str(target.relative_to(work)),
+            _json_edit_fn(operation="set", file_path=target.relative_to(work).as_posix(),
                           json_path="$.volumes[0].title", value="第二卷")
         )
         assert done.success
@@ -481,7 +481,7 @@ def test_a_failed_disk_write_records_nothing(work, monkeypatch):
     monkeypatch.setattr(Path, "write_text", _disk_full)
     with _bound_log(work) as log:
         result = asyncio.run(
-            _json_edit_fn(operation="set", file_path=str(target.relative_to(work)),
+            _json_edit_fn(operation="set", file_path=target.relative_to(work).as_posix(),
                           json_path="$.volumes[0].title", value="第二卷")
         )
     assert not result.success
@@ -494,7 +494,7 @@ def test_a_view_changes_nothing_and_records_nothing(work):
     target.write_text(json.dumps({"volumes": []}), "utf-8")
     with _bound_log(work) as log:
         asyncio.run(
-            _json_edit_fn(operation="view", file_path=str(target.relative_to(work)), json_path="$")
+            _json_edit_fn(operation="view", file_path=target.relative_to(work).as_posix(), json_path="$")
         )
     assert _writes(log) == []
 
@@ -549,7 +549,7 @@ def test_stats_read_the_facts_the_tools_produced(work):
     target = _outline(work)
     with _bound_log(work):
         asyncio.run(
-            _json_edit_fn(operation="set", file_path=str(target.relative_to(work)),
+            _json_edit_fn(operation="set", file_path=target.relative_to(work).as_posix(),
                           json_path="$.volumes[0].title", value="第二卷")
         )
         asyncio.run(_write_file_fn(file_path=".novelai/config/settings.json", content="{}"))
@@ -716,7 +716,7 @@ def test_the_instrumentation_has_exactly_one_producer():
     callers = []
     for py in sorted(APP.rglob("*.py")):
         text = py.read_text(encoding="utf-8")
-        rel = str(py.relative_to(APP))
+        rel = py.relative_to(APP).as_posix()
         if "def note_nonchapter_write(" in text:
             definitions.append(rel)
         elif "note_nonchapter_write(" in text:
@@ -810,7 +810,7 @@ def test_reading_the_stats_leaves_the_work_untouched(tmp_path):
     上面那条 AST 封条看不见 `StorageConfig` 里那句顺手 `mkdir` —— 而它今天真的在
     一次纯读路径上把 `.novelai/world_bible`、`chapter_versions` 建了出来。"""
     def listing(book: Path):
-        return sorted(str(p.relative_to(book)) for p in book.rglob("*"))
+        return sorted(p.relative_to(book).as_posix() for p in book.rglob("*"))
 
     fresh = tmp_path / "fresh"
     fresh.mkdir()

@@ -215,7 +215,7 @@ def read_manuscripts(project_path: Path) -> Tuple[List[Manuscript], int]:
             # 拼出来的那一份还会带来一种更难发现的错：目录 getter 改了名，
             # 念给模型的路径就集体悬空（契约 29 那一族），而测试若也用同一个字符串，
             # 两边一起错就一起绿。
-            rel = str(f.relative_to(root))
+            rel = f.relative_to(root).as_posix()
         except (OSError, ValueError):
             continue  # 刚被外部挪走 / 不在项目根下：不进清单，也不留下指向它的路径
         found.append(Manuscript(rel_path=rel, name=f.name, bytes_=size))

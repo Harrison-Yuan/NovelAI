@@ -184,8 +184,12 @@ def test_the_retired_lists_are_not_emptied():
 
 
 def _git(work: Path, *args: str) -> str:
+    # 显式编码：`text=True` 不给 encoding 时用的是这台机器的默认编码——mac 上恒 UTF-8（本机照不出），
+    # Windows runner 上是 cp1252。判据 `subprocess_locale_decoding_gaps`，
+    # 理由见 scripts/release_gate.py 的 `_capture`（产地：那次真跑门禁死在这个形状上）。
     return subprocess.run(
-        ["git", *args], cwd=work, capture_output=True, text=True, check=True
+        ["git", *args], cwd=work, capture_output=True, text=True, check=True,
+        encoding="utf-8", errors="replace",
     ).stdout
 
 
@@ -530,7 +534,7 @@ def test_every_path_getter_has_an_owner():
     """`StorageConfig` 里每个 `get_*` 都必须有人用——包括只被注释和文档提到的那一种。"""
     files = _python_files(OWNER_SCAN_ROOTS)
     per_root = {
-        str(root.relative_to(REPO_ROOT)): len(_python_files([root])) for root in OWNER_SCAN_ROOTS
+        root.relative_to(REPO_ROOT).as_posix(): len(_python_files([root])) for root in OWNER_SCAN_ROOTS
     }
     # 扫错地方时"无主"会一大片冒出来，看着像代码坏了、其实是测量坏了 ⇒ 先自证扫描面非空
     assert all(n > 0 for n in per_root.values()), f"有扫描根是空的：{per_root}"

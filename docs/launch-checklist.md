@@ -230,6 +230,669 @@ commit 说明带源 HEAD 与两处差、**推完回读远端 ref**）。
 ⚠️ 无论哪一种，**"通路存在"到"通路跑过"之间今天仍然只多了一次触发**：产物能不能装、装得上以后后端起不起得来，
 都要等有人真的在 Windows 上双击一次才算。
 
+**v6.3 的这一口（作者总体要求：桌面打包用最佳实践、方便 GitHub 自动打包 release、用户直接下载使用）**：
+把"打完包"改成"打完包就有一条对外可用的 Release"，逐条对上"下载即用"这句，撞出的读数分四族。
+
+① **自动 release 是形状问题，不是运气问题**。`build-windows.yml` 里只有一个 `upload-artifact`，
+那是"给维护者下载的临时件"（默认 90 天过期、要登录才看得懂），不是 Release。
+新形状：一条 `release.yml`（windows + macos 两个 build job + 一个正文 job），`build-windows.yml` **已撤**——
+两条都监听 `v*` ⇒ 打一次 tag 起两份构建，两份 `publish` 抢同一个 Release，**后写的覆盖前写的而它不红**。
+门禁长出第十三步的第二格（`release_tag_trigger_gaps`）钉这件事，判据本体三种形状各撞一次
+（两条 v* 红／一条都没有红／一条正好绿），外加一格"今天真仓的读数"。
+
+② **Release 交给 electron-builder 的 `publish`，不由 CI 手拼**（这一条**改掉了我上一口给作者的建议**）。
+`latest.yml`/`latest-mac.yml` 里写着文件名与 sha512，那才是 electron-updater 认的东西；
+`gh release create` 手传产物 = 在第二个地方重新决定"这一发对外叫什么"，症状是"检测到新版本、下载失败"。
+CI 只补 `publish` 不会写的正文：签名读数、校验和、源仓出处。⇒ 判据直接钉"**不许出现 `gh release create`**"。
+⚠️ 而这一格第一次跑就红在**它自己写的道理**上（文件头注释里必须出现 `gh release create` 才能解释为什么不用它）
+⇒ 判据改成只看去掉注释之后的可执行部分。这条律本口一共兑现了**三次**（yml 注释、`updater.js` 注释、`ci-preflight.sh` 注释）。
+
+③ **"用户直接下载"与"自动更新"是同一件事的两面，而它们要的是公开仓**：匿名下载私有仓的 Release 资产 = **404**。
+这条与"不许建 public 仓"（凭据还在历史里）正面相撞，摊开给作者决策 ⇒ **另开纯产物公开仓**
+`Harrison-Yuan/NovelAI-releases`（无源码无历史），源码镜像仓继续私有。登记表在 L0-4 那一格。
+⚠️ 这里有一条**本机判不了的债**要写明白：镜像仓地址是 `--remote` 传进去的、**不在仓里**
+（`mirror_to_github.sh:31` 实测 `REMOTE_URL=""`）⇒ 没有任何产地能与 `build.publish` 对账。
+真正兜住"发布面写成构建仓"的只有 runner 上 `ci-preflight.sh` 那一步（它手里有 `GITHUB_REPOSITORY`）。
+变异检验（把那行对账换成 `if false`）实测**当场红**，所以这条不是虚设——但红的位置在 CI 第一格，不在本机。
+
+④ **本项目特有的那个坑：包内那个后端二进制没人签**。`extraResources` 把整个 PyInstaller 目录塞进包，
+而 electron-builder 只签它认识的文件 ⇒ `novelai-backend.exe` 从未被签过；macOS 的公证要求包内**每个**二进制都有签名，
+漏一个整包被拒。⇒ `sign_backend_binary()` 显式签它，并把"签了/没签"**写成读数** `dist-electron/SIGNING.json`，
+Release 正文的措辞由这份读数决定。配了证书却签不上 ⇒ 红；没证书 ⇒ 降级但明说（不许把沉默当通过）。
+⚠️ `Set-AuthenticodeSignature` 是**返回状态而不抛错**（`NotSigned`/`HashMismatch` 照样返回），第一版只判"cmdlet 没抛"就漏了。
+
+**顺带修掉的两个"看起来正常"**：
+· 产物名的**全局** `artifactName` 删掉，改成每个 target 一段——它让 `nsis` 与 `portable` 可能落到同一个文件名上；
+  对账逻辑也从"手抄扩展名白名单"换成"按 `build.<平台>.target` 现算期望清单 + 数量与扩展名两条各判"，
+  并且**真跑那段 bash** 撞四种读数（少一个红／两个同种红／认不出的 target 宁可崩／过了才落 `ARTIFACTS.txt`）。
+· `backend-manager.js` 的 `stopAndWait()`：监听器原先挂在 `stop()` **之前**，而 `stop()` 里那句
+  `removeAllListeners()`（为防 EPIPE 加的）会把先挂的 exit 监听吃掉 ⇒ `exited` 永不 resolve ⇒
+  **每次**都走超时 ⇒ 自动更新永远停在"后端没退出，所以我不装"，看起来像网络问题。
+  这一格是**挂上判据当天靠真 node 跑出来的**（假子进程 + 真 Promise + 真超时，四种读数），
+  把两行换回去，`exits` 那一发立刻从 `stopped: true` 变 `false` —— 变异实测。
+
+**本机实跑打出来的那一格（v6.3 收尾，作者批准 commit 之后真跑 `bash scripts/build-electron.sh`）**：
+我以为"配了 `build.publish` 而没给 `--publish` 时，electron-builder 会按 `onTagOrDraft` 自己判、非 tag 不发"。
+**这一格要按因果记，别记成"本机也会踩"**：这个 agent 的 shell 里 `CI=true`（实测 `echo $CI`），
+而 `onTagOrDraft` 在"CI 已检测到"时就会走发布那条路 ⇒ 那次跑死在
+`GitHub Personal Access Token is not set`（栈顶正是 `artifactCreatedWithoutExplicitPublishConfig`），
+而**包已经全打出来了**——179M 的 `.zip` 与它的 `.blockmap` 躺在 `dist-electron/` 里，一个都拿不到。
+⇒ 作者自己开的终端**不一定复现**（那里没有 CI），但 GitHub Actions 上 `CI` 恒为 true ⇒
+**`workflow_dispatch` 那一次"我就看看红不红"的点击会真的尝试对外发布**。这个形状才是本格的病根。
+⇒ `--publish` 从此**显式说定**：脚本里默认 `never`，`release.yml` 两个 build job 各自按
+`startsWith(github.ref,'refs/tags/v') && 'always' || 'never'` 给。封条：`test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default`。
+⚠️ 顺手又抓到一条**同族的"不报错的形状"**：`--publish never` 要通过 pnpm 传下去，中间**不许夹一个 `--`**。
+第一次补这个参数时写成 `pnpm run build:electron -- --publish never`，实测那样子进程读到的是
+`["--","--publish","never"]`（那个 `--` 原样进 argv），而 electron-builder **不会抱怨**，只会把那条参数读成别的东西；
+去掉 `--` 之后读到 `["--publish","never"]` ✓。
+**"参数真的生效了"的读数不是我把那行写完，而是两次实跑日志的对账**：修之前日志里有
+`artifacts will be published if draft release exists  reason=CI detected`，修之后**这一行 0 命中**。
+判据把"不许夹 `--`"也钉住了（`test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default`）。
+
+顺带这次实跑还证伪/证实了四条读数的产地：
+· **新命名生效**：`AINovelEditor-1.0.0-x64.dmg` / `AINovelEditor-1.0.0-x64.zip`（旧残留是 `AINovel Editor-...-mac.zip`
+  带空格那种）⇒ "产品名里的空格混进文件名"这一族在本机闭掉；
+· **`SIGNING.json` 真落**：`{"platform":"macos","backend_signing":"unsigned","note":"cert not configured"}`；
+  而 electron-builder 自己那一行 `skipped macOS application code signing reason=cannot find valid "Developer ID Application" identity`
+  ——**它确实是安静地跳过的**，这条从推断升级成实测；
+· **`ARTIFACTS.txt` 是 0 字节**：因为 electron-builder 先红了 ⇒ `reconcile_artifacts` 根本没跑到，
+  而清单是它**通过之后**才写的。"空清单 = CI 不许往外发"这条设计在真事故上先兑现了一次；
+· **dmg 真出，而且是张有效的镜像**：第一次实跑产出了 `AINovelEditor-1.0.0-x64.dmg`（185M）与它的 `.blockmap`，
+  `hdiutil verify` 念的是 `checksum ... is VALID`；
+· **对账拿真产物名再跑一次也过**：把那两个**实际产出的文件名**喂回 `reconcile_artifacts`（假树、真函数）
+  ⇒ `✅ 产物与声明的 target 对账通过（2 个目标：zip dmg）`，清单落的正是这两个名字。
+⚠️ **但"一次进程里从头绿到底"这一格今天还没拿到**：第二、三次实跑死在
+`open /Volumes/AINovel Editor 1.0.0/.VolumeIcon.icns: permission denied` —— 那是**我这台执行环境的沙箱**
+拦住了挂载 `/Volumes`（`requires_approval` 也绕不过），不是打包链的毛病。
+于是 `reconcile_artifacts` 与 `ARTIFACTS.txt` 的落盘**没在同一次进程里被走到**（上面那条是把真文件名喂进同一段代码补的验）。
+⇒ 留给下一个人一句话：在作者自己的终端里跑一次 `bash scripts/build-electron.sh`，
+若它一路绿并念出"产物与声明的 target 对账通过"，本格就闭账。
+⚠️ 这次实跑还念出一个**架构读数**：本机产的是 **x64**（`dist-electron/mac/`，不是 `mac-arm64/`；
+`Platform: macOS-26.5.2-x86_64`），而 10-15 那两份残留是 arm64 ⇒ L0-4 那条"发布机必须是 Apple Silicon"的旧债**今天还在**
+（本格不扩射程，只记读数）。顺带说一句它对交付的影响：mac runner 是 arm64，而本机是 x64 ⇒ **同一份源码在两台机器上产出的包不是同一个架构**。
+
+**runner 那一次真跑念回来的第一句（作者读的 Actions 日志，job 名 `Windows（nsis 安装包 + 便携包）` ⇒ 那是上一口的 `build-windows.yml`，已被本口撤掉）**：
+`Caching for 'uv' is not supported`。
+这一句的形状是**本仓最恨的那一类**：它不是红。那一步绿、`uv sync --locked` 照常把包装完、退出码 0，
+而 `actions/setup-python` 上那两行 `cache: uv` + `cache-dependency-path: backend/uv.lock`
+**一个字节都没缓存过**——那个 action 实现的缓存后端是 `pip / pipenv / poetry` 三种，
+`uv` 不在里面（这一句今天的产地是 v5 与 v7 的 `action.yml` 里那句 `Supported values`，
+加上日志里那句 `Caching for 'uv' is not supported`；**上一版这里写的是 `pip/pipenv/npm/yarn/pnpm`
+= 文档印象**，下面「顺手抓到两处我自己的病」那一格记的就是这次改口）。
+于是盘上同时躺着两句都"看起来正常"的话："我们缓存了 uv"（yml 写的）与"从来没缓存过"（那次运行的耗时说的），
+而下一个人只会去读 yml，不会去量缓存命中。
+⇒ 修法只有一处：缓存的产地交给 `astral-sh/setup-uv` 的 `enable-cache`（它认 `uv.lock`），
+`setup-python` 那两行**删掉**。两个 job 各一处，同时改。
+封条：`workflow_dead_cache_gaps`（门禁第十三步的第四格）+ R 组
+`test_the_workflow_has_no_cache_config_that_does_nothing`——正反两半一起钉，
+`cache: pip`（那 action 真认识的）与 `setup-node` 的 `cache: pnpm` 不许被误报，否则第二天的下场是有人把这条关掉。
+变异实测：把 `cache: uv` 加回 yml ⇒ 当场红，且红话把出路（"uv 的缓存该由 setup-uv 管"）念出来。
+⚠️ 顺带记一次**我自己的操作事故**：做这个变异检验时我用 `git checkout` 恢复 yml，
+而那一版修复**还没 commit** ⇒ 恢复的是"带病的那一版"，等于把修复冲掉了。
+是 `grep -c` 的读数（期望 0、读到 1）把它抓回来的——**"改过了"要用读数证明，不要用记忆证明**（本仓那条老律，这次兑现的对象是我自己的动作）。
+📌 这一句也说明：**那条通路今天确实跑过**（v1.0.0 那一次 tag 触发）。但这一句之外
+那一次的红绿仍然只在作者的眼睛里——收产物那一步（数量对账）过没过、`nsis` 与 `portable`
+会不会落到同一个文件名、Release 有没有建出来，今天仍然**没有读数**。
+
+**发布面这颗仓落地了（作者建的，本口最后一次改形）**：
+作者给回来的不是"我按你写的名字建了一个"，而是一个**改名的读数**——`NovelAI-public`（public、`size: 0` 空仓、`default_branch: main`）。
+名字与用途都按作者定形走：**就用这颗，只做纯产物发布面**，源码镜像仓继续私有。
+⇒ `build.publish.repo` 改成 `NovelAI-public`（产地只有 package.json 与上面那张登记表两处，
+`release.yml` 里那句仓名**已从注释里删掉**，因为"改了配置不会跟着改注释"正是这一族漂开的形状）。
+
+**顺带把"发布面是 public"这一句换成一次匿名读**（这是本口真正新增的能力，不是改名字带来的）：
+上面那条"发布面不许指回当前仓"的判据**管不到 public/private**——当前仓也可能本身是 public 的。
+而"用户点下载是 404 还是下得动"的分界恰恰就是 public/private。
+⇒ `ci-preflight.sh` 长出 2b：用**不带任何 token** 的一次 `GET /repos/{owner}/{repo}` 读 `private` 字段，
+四种读数分别处置（公开放行／`private:true` 红／`404` 红并念两条出路／`000` 红且明说"读不到不等于没问题，也不等于它是私有"）。
+⚠️ 这一格最容易被"修好"修死：看到 404 之后加个 token 就读得到了——那时请求不再是匿名的，
+而**用户下载用的正是匿名身份**，判据会继续绿而病照旧。所以 R 组有一条不看源码字符串、
+**看那次真发出去的 argv**（`STUB_ARGV_DUMP` 打桩假 curl 抄参数）：既不许有 `-H/--header/-u/--user/--netrc`，
+也不许让 token 的值漏进去。变异实测：把 `-H "Authorization: Bearer ..."` 加回那一行 ⇒ 当场红。
+另有一条把"红在夹具的临时文件命名上"的坑先堵了：鉴权参数按**整个参数**比，不做 substring 扫。
+📌 本机拿**真配置**跑通了这一次读：`🔓 发布面匿名可读（public）：Harrison-Yuan/NovelAI-public`，退出码 0。
+⇒ "用户直接下载"从今天起有一个**读数**，不再是我对 GitHub 行为的推断（它仍然是推断的话，我就该把这句话删掉而不是留着）。
+
+**推完之后远端的读数（这一口最后一次动作，作者配好 `RELEASE_PAT` 之后）**：
+`bash scripts/mirror_to_github.sh --remote git@github.com:Harrison-Yuan/NovelAI.git --push` ⇒
+811 个文件 / 15M、与源仓 HEAD `7f97d83bd` **逐字节相同**、预检绿、推完回读一致：
+`main = d5a08cb2d…`；远端 `main` 的 `.github/workflows/` 里**只有 `release.yml`**（`build-windows.yml` 确实没了）。
+⚠️ 同一次回读还念出一件我没有安排的事：`tags/v1.0.0 = 73e2c47` —— 上一口推的旧 tag **还指着那颗含 `build-windows.yml` 的树**。
+它不影响 dispatch 那一发（走 `main`），而 `--release` 会把 tag **强推**到新树，所以发第一发时它自己会挪过来；
+真要发之前先记住这件事，别让"tag 还在旧树上"变成一次无法解释的旧形状构建。
+私有仓的 releases 列表我**匿名读不到**（404），所以"旧 tag 有没有留下过 Release"这一格仍只有作者的眼睛能验；
+按那一版 yml 的形状应该没有（它只有 `upload-artifact`）。
+
+**第二次真跑（这一回是 `release.yml`，`workflow_dispatch` 点的那一发）念回来两句读数**——作者按上一口约定的三样念回来：job 名、红的那一步、日志原文。
+
+**第一句是红的**（job `Windows（Setup + 便携包）`）：
+
+    Error: No pnpm version is specified. Please specify it by one of the following ways:
+    - in the GitHub Action config with the key "version"
+    - in the package.json with the key "packageManager"
+
+根因**不是 pnpm，是地址**：`pnpm/action-setup` 默认读的是 `<仓根>/package.json` 的 `packageManager`，
+而本仓根**没有 package.json**（backend 与两个前端各自独立、也没有 pnpm workspace）⇒ 它什么都读不到，
+而那一段 yml 在 mac 上**永远执行不到**：写它的人看不见，跑它的人不在。
+⚠️ 最贵的是这一句：上一版那一格里我写的注释是"版本取自 `frontend-electron/package.json` 的
+`packageManager` 字段"——**那不是我声称的那个 action 的行为，是我以为的行为**。注释里那句话今天仍然
+"看起来是对的"（产地确实只有那个字段），错的是它描述的是**默认读法读不到的东西**。
+⇒ 修法只有一处，且产地不增：两个 build job 各加 `package_json_file: frontend-electron/package.json`，
+即"把地址给它"，而不是在这里再 pin 一个 pnpm 版本号（那是第二个家，改 `packageManager` 那天没人会想起它）。
+封条：`workflow_config_path_gaps`（门禁第十三步第五格）——它同时判"CI 配置里指向仓内文件的地址必须有落点"
+（`package_json_file` / `cache-dependency-path` / `python-version-file` / `cache-dependency-glob`）
+与"pnpm 的版本不许有两个家"。夹具六个形状（含今天这个裸写法），正路形状不许误报。
+
+**第二句不红**：`Node.js 20 is deprecated. The following actions target Node.js 20 but are being
+forced to run on Node.js 24: actions/checkout@v4, actions/setup-python@v5, pnpm/action-setup@v4`。
+本仓对"今天不红的读数"只有一种处置：**在它变红之前把它变成一条判据**。三层读数撑着这句话：
+· 官方 changelog（2025-09-19，2026-02-25 更新过迁移日期）写的移除点是 **2026 年秋**，今天（11-16）已过；
+· 它给的退路（`ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION=true`）自己注明只撑到 runner 删掉 Node 20 那天；
+· **上一代（node16 / node12）今天的形状是硬失败，不是 warning**——同一条路走到尽头就是这样。
+⇒ 不修的代价不是"日志多一行字"，是某一发**跑到一半的发布**红在 setup 那一步：那种红与代码无关，
+看起来却像交付通路坏了，而这条通路本机验证不到（与前两格同一个道理）。
+⚠️ 那份名单**只列到那次真跑到的步骤为止**（它死在 pnpm 那一步，后面的步骤根本没被加载），
+所以 `setup-node` / `upload-artifact` / `download-artifact` 的 v4 当时没被点名——它们同样绑 Node 20。
+补齐的办法不是猜：逐个 major tag 拉一次 `action.yml` 读 `runs.using`（今天拉了 14 个 tag）。
+
+| action | 改后用的号 | 实测第一个 `node24` 的 major（判据里的下限） | 来源 |
+|---|---|---|---|
+| `actions/checkout` | v4 → **v7** | v5（v4=node20） | runner 点名 + `runs.using` |
+| `actions/setup-python` | v5 → **v7** | v6（v5=node20） | runner 点名 + `runs.using` |
+| `pnpm/action-setup` | v4 → **v6** | v5（v4=node20） | runner 点名 + `runs.using` |
+| `actions/setup-node` | v4 → **v7** | v5（v4=node20） | 只有 `runs.using`（那次没念到它） |
+| `actions/upload-artifact` | v4 → **v7** | v6（v4·v5=node20） | 只有 `runs.using` |
+| `actions/download-artifact` | v4 → **v8** | v7（v4·v5·v6=node20） | 只有 `runs.using` |
+| `astral-sh/setup-uv` | **不动，留 v7** | v7（v5·v6=node20） | 见下面那句 |
+
+`astral-sh/setup-uv` 停在 v7 是有意的，两条读数：① v7 实测已经 `runs.using: node24` ⇒ 它不在这次射程里；
+② v10 那一边 `enable-cache` 的默认变成 `auto`，而 `auto` **明写不缓存 tag push**（正是发布那一发），
+且它**没有 `v10` 这个浮动 major tag**（实测 `refs/tags` 只到 `v7.6`，10.x 只有完整号）
+⇒ 升它等于把后端安装面挪到一个本机验证不了的写法上。**不在这次的读数里，就不在这里动**。
+封条：`workflow_action_runtime_gaps`（门禁第十三步第六格），台账里记的是**实测下限**而不是"必须是这个号"
+——记恰好号的那天（人家发 v8）这条会红在一条好配置上，而那种红的下场是那句道理被人删掉。
+每条 action 的下限**各自不同**（一张表全填同一个号会同时犯两种错：放绿 `download-artifact@v6`，
+或冤枉红 `setup-uv@v7`）。读不出 major 的写法（钉 commit／分支）会**念出来**而不是静默跳过。
+
+**顺手抓到两处我自己的病**（这两条比上面那两句更值得记，因为它们不会被 runner 念回来）：
+· `workflow_dead_cache_gaps` 里那张"setup-python 认识哪些缓存后端"的表，上一版写的是
+`pip/pipenv/npm/yarn/pnpm`——**文档印象**。实测读数（v5 与 v7 的 `action.yml` 里
+`inputs.cache.description` 那句 `Supported values: pip, pipenv, poetry`，两个 major 一模一样）
+说明它**双向错**：`cache: poetry` 会被冤枉成死配置，而 `cache: pnpm` 会被放绿——
+后者恰恰是这条判据生下来要抓的那个形状。改成 `pip/pipenv/poetry`，两个方向各钉一次夹具。
+· `test_the_release_is_published_by...` 里取 `notes:` 那一段用的是 `notes_at + 40` 的**定长窗口**：
+本轮往那一格加了两行**注释**，`github.ref_name` 就被挤出窗外 ⇒ 一条没动的配置红在别人的笔上。
+定长窗口的红没人看得出来（它的下场是被改成 `+ 200`，然后照样漂）。
+⇒ 这条律进注释：**判"最后一段"就取到末尾，判"某一段"要按缩进切，别按行数**。
+
+**变异实测**：把 `actions/setup-python@v7` 降回 `@v5` ⇒ 门禁当场念一条 gap（红话里带着 runner 那句原文
+与出路"实测第一个跑在 Node 24 的 major 是 `@v6`"），`test_today_ci_actions_are_all_off_the_node20_generation`
+跟着红；恢复后 `gaps: []`。⚠️ 这次恢复用的是编辑工具逐字改回 + 重跑读数，**不是 `git checkout`**
+（上一口那起"用 git checkout 把未 commit 的修复冲掉"的事故，这次是明知故犯的边缘，所以把动作记在这里）。
+
+**第三次真跑念回来的是**：`Run bash scripts/build-electron.sh` → `Process completed with exit code 1.`，
+正文两段 traceback：
+
+    Exception in thread Thread-3 (_readerthread): ... Lib\encodings\cp1252.py, line 23, in decode
+    UnicodeDecodeError: 'charmap' codec can't decode byte 0x81 in position 3252
+    File "D:\a\NovelAI\NovelAI\scripts\release_gate.py", line 194, in current_lint_counts
+      if not out2.strip():
+    AttributeError: 'NoneType' object has no attribute 'strip'
+
+**这次红的是"该说话的那个工具"**，所以它比前两次更贵：门禁死在自己的 `_run` 上，
+念出来的是一句 Python 栈，而它本来要报的病灶（哪一条 lint、哪一次构建）**一个字都没出来**。
+形状是"报错报错了"——上一口那两条"不报错的错误"是同族反面，处置一样：**变成一条判据**。
+
+根因一句话：`subprocess.run(..., text=True)` **不写 `encoding=`** 时，用的是**这台机器的默认编码**。
+mac 上那个默认恒是 UTF-8 ⇒ 同一段代码在本机跑一万次都不会红；Windows runner 上是 **cp1252**
+（traceback 里点的就是这个模块）⇒ ruff / eslint 把源码那一行原样印进 JSON（本仓源码里满是中文），
+读线程当场炸，炸完 `proc.stdout` 是 **None**，下一行 `.strip()` 再崩一次。两段 traceback 是同一个病的两段。
+
+⇒ 三层修法（缺一层，下一次红只是换一个字节位置）：
+· `scripts/release_gate.py` 长出**唯一的 subprocess 出口** `_capture()`：`encoding="utf-8"` +
+  `errors="replace"`（宁可坏字节念成 U+FFFD，也不许在"读别人的输出"这一步崩），
+  并把那 7 处 `subprocess.run` 都收过去；
+· `_need_text()`：读出 `None` 时**当场崩并说人话**——不许把"没接上"当成"空输出"往下走，
+  那正是这次第二条 traceback 干的事（`if not out2.strip()` 把 None 当一个空串用）；
+· `_force_utf8_stdio()`：门禁**自己往外写**也用同一个默认编码，`print("❌ …")` 在 cp1252 下是
+  `UnicodeEncodeError`。这一层是本口顺手补的（同一族的下一颗雷），并且**本机就复现得出来**：
+  `PYTHONIOENCODING=cp1252 python scripts/release_gate.py --lint-only` 在 mac 上也生效 ⇒
+  修前炸 `can't encode character '\u274c'`，修后照常念台账。
+
+封条：门禁第十三步第七格 `subprocess_locale_decoding_gaps`（AST 扫全仓 tracked `.py`：
+把输出当文字读却没写 `encoding=`/`errors=` 的调用逐个点名）。为什么只能这么判：
+**它判的是形状不是运行时**——本机那个默认编码永远不会暴露它，所以"跑一遍看看"在这里等于没看。
+夹具七个形状（裸写／只给 encoding／正路／bytes 模式不判／`text=False` 不判／`text=读不出的东西`
+按偏严判／扫描面为空不算通过），另外三条实测：
+`test_the_gate_still_talks_on_a_cp1252_console`（把 Windows 的编码条件搬到 mac 上跑真门禁）、
+`test_undecodable_bytes_in_a_childs_output_do_not_kill_the_reader`（坏字节要变 U+FFFD 而不是丢读数，
+真 UTF-8 中文必须原样回来）、`test_a_text_capture_without_an_explicit_encoding_is_a_shape_not_a_runtime`
+末尾还钉一次"本仓 0 处 + 扫描面 > 100 个文件"。
+变异实测两次：把 `_capture` 的两个关键字摘掉 ⇒ 判据点名 `scripts/release_gate.py:165`，
+而那条行为测试在本机直接复现出 `UnicodeDecodeError`（mac 的默认是 UTF-8 + strict，坏字节同样是非法字节）；
+把 `_force_utf8_stdio()` 那行注掉 ⇒ cp1252 那格红在 `UnicodeEncodeError`。两处都按读数改回。
+
+⚠️ 这一族**不止门禁**：同一次扫描在全仓另外 18 处也照出来了（`backend/app/core/license.py` 一处随安装包
+给 Windows 用户跑，其余在测试里——而测试是门禁在 runner 上跑的，所以它们同样在交付通路上）。
+一处一处补了同样的两个关键字，没有留下"只修门禁那一处"的半新半旧。
+📌 顺带说一句 `license.py` 那处：它上面本来就按 `darwin` 分过岔，今天走不到那条路——
+仍然补了，因为**形状判据不看运行时**；留一处不写的，下一个写的人就多一个可以抄的错形状。
+
+**第四次真跑念回来的是一句中文读数**——这一句本身是上一格修复的验收：门禁现在**说得出话了**
+（它没有死在 traceback 上，而是念出了"❌ lint 台账被突破（只减不增）"+ 64 行明细）。
+而这一次的红**不是债变多了**：
+
+    eslint:frontend-electron\src\api\client.ts|@typescript-eslint/no-explicit-any: 台账 0 → 现在 6（多了 6 条）
+    ruff:backend\app\core\settings.py|E721: 台账 0 → 现在 5（多了 5 条）
+    …（共 64 行）
+
+对着 `scripts/lint_baseline.json` 逐条核过：**计数一字不差**（6、15、2、5、4、1 全都对得上），
+唯一的差别是键里的分隔符——`str(Windows 的 Path)` 出来是 `frontend-electron\src\...`，
+而台账在 mac 上写的是 `frontend-electron/src/...` ⇒ **一条都对不上**，棘轮把每一条都读成"新增"。
+根因一句话：**台账的键是跨机器比对的唯一身份，而它的生产代码用了这台机器的分隔符**
+（`repo_relative()` 里那句 `str(p.resolve().relative_to(ROOT))`）。
+
+⇒ 这一条比前三条更值得记的地方在于**它引来的修法才是病**：对着"台账被突破"最自然的动作是
+`--update`，而那一次会把 Windows 形状的键**固化进台账**，从此 mac 这一侧每一条真债都读成"新增"
+而没人再看——棘轮就被一次看起来很合理的操作掏空了（与"台账不许手工加条目"防的是同一件事）。
+所以两层一起落：
+· `repo_relative()` 生产端改 `as_posix()`（`OUTSIDE_REPO/<文件名>` 那一头同一条律）；
+· 门禁第十三步第八格 `ledger_key_shape_gaps` **站在台账这一头**拦：每条键必须是
+  `<工具>:<相对路径，`/` 分隔>|<规则码>`，反斜杠／绝对路径／盘符／`..`／读不出的前缀都红，
+  而 `OUTSIDE_REPO/...` 这个合法例外不许被自己的判据判死。
+
+⚠️ 又一处"本机照不出来"：这台 mac 上 `str(Path(...))` **永远不会**产生反斜杠 ⇒ 把它改回 `str(...)`
+在本机也不会红。所以另一台机器的形状要**搬进来判**：`repo_relative(absolute_path, *, root, path_cls)`
+（与 `venv_python(system=...)`、`tool_command(system=...)` 同一个办法）——
+`test_a_ledger_key_is_the_same_string_on_either_machine` 用 `PureWindowsPath` 把
+`D:\a\NovelAI\NovelAI\frontend-electron\src\api\client.ts` 喂进来，断言它与 mac 那侧产出**同一个键**。
+变异实测：把 `as_posix()` 改回 `str(...)` ⇒ 这条测试当场复现出 runner 那句
+`'frontend-electron\\src\\api\\client.ts' ≠ 'frontend-electron/src/api/client.ts'`；改回后绿（按读数核）。
+
+另两条顺手钉住的：`subprocess`/`eslint` 两侧的键形状（`ruff_counts` 的夹具）与"扫描面为空不算通过"
+（台账不存在／`lint` 是空的都红）。夹具那侧照例**补夹具不动判据**：`_isolate_ledger` 现在可以带
+`seed=`（给"期望 `main` 走到绿"的两条测试一份形状合法的台账），而默认仍然不建文件——
+`test_update_creates_the_ledger_the_first_time` 要的正是"文件不存在"那个首次建台账的形状，
+把默认改成有文件会把它判死。
+
+**第五次真跑念回来的是一段 traceback，而它在 ✅ 中间**：门禁把第十三步一路念到绿
+（那一句里能看到"**这台机器是 windows**"——平台分支第一次在真 Windows 上被走到，
+`台账键与机器无关` 那半句也在），然后死在套件那一步：
+
+    File "D:\a\NovelAI\NovelAI\scripts\release_gate.py", line 335, in gate_test_suites
+      rc, out, err = _run(cmd, cwd)
+    ...
+    FileNotFoundError: [WinError 2] The system cannot find the file specified
+
+病在 `tool_command()` 那张表：它写的是"`npm` / `pnpm` / `npx` / `uv` 在 Windows 上发的是 `.cmd` 垫片"，
+于是门禁的第一条套件命令是 `uv.cmd lock --check`。前三个确实对（Node 装的确实是 `.cmd` 垫片），
+`uv` **不对**——astral-sh/setup-uv 放的是原生 `uv.exe`。这条与上一口 pnpm 那处同族：
+**代码里那张"某个工具在某台机器上长什么样"的表，出处必须是那台机器的读数，不是文档印象**。
+
+⇒ 修法不是把 `uv` 挪进另一张表，而是**不再有这样一张表**：
+`tool_command(name, system=None, locate=shutil.which)` 在 win32 上问这台机器（`PATH` + `PATHEXT`），
+它答什么用什么；问不到就把名字原样交出去。mac/linux 那一侧行为一字不变（读数：`['uv']`、`['npx']`）。
+`locate` 这个参数只为"把另一台机器的答案搬进来判一次"存在——mac 上 `shutil.which("uv")` 说的是 mac 的事，
+拿它冒充 Windows 的 PATH 就是把假读数写进测试（`_win32_readings` 现在注入的是夹具，注释里交底了：
+它不是对 runner 的声称）。
+
+⚠️ 这一条读数还暴露了**另一件**该修的事，而且它比病本身更容易被忽略：
+那段 traceback 里**没有说哪一条命令找不到**。`gate_test_suites` 是五条命令的循环，
+红了只念得到一个行号——下一次照样要再来一轮。⇒ `_capture` 现在把 `FileNotFoundError`
+转成 **rc=127 + 一句点名到人话**（命令、cwd、"这是这台机器的读数不是代码的"、两条出路），
+其余四条套件照样跑完各自念自己的红。这是本口第 N 次兑现同一句话：
+**红要红在能被读到的地方**；工具死了不许只留下一句栈。
+封条：`test_a_tool_that_is_not_installed_names_itself_instead_of_throwing_a_traceback`
+——mac 上拿一个不存在的可执行名就能真跑出这条分支，所以它是行为判不是字符串扫。
+
+变异实测：把 `tool_command` 改回 `return [f"{name}.cmd"]` ⇒ 两条测试当场红，
+念出来的正是 runner 那句 `uv.cmd`（`'C:\\tools\\uv\\0.9.9\\uv.exe' ≠ 'uv.cmd'` 与
+`uv 与 Node 那几个垫片**不是一种形状**：uv.cmd`）；按读数改回后 177 绿。
+📌 顺手把那条**旧断言的口径**也改了：`test_the_venv_and_tool_names_switch_on_the_platform...`
+原先断言"win32 上一律 `.cmd`"——那半条正是这次的红源。现在它断的是"分支换了一套值"，
+扩展名归 `locate=` 那条判据管（判据不许红在自己写的道理上，这一族第四次兑现）。
+
+**第六次真跑念回来的是整套件的分布**（上一轮那句"命令在这台机器上不存在"没有再出现 ⇒
+`uv.exe` 那个读数修对了；`✅ 依赖锁与声明同步（uv lock --check）（退出码 0）` 就是它的验收），
+红在两套测试上：
+
+    ❌ 后端测试全套（退出码 1）：… ValueError: 不是受保护的作者资产落点，不该走这条防线: 'conflicts' …
+        156 failed, 2281 passed, 390 warnings, 20 errors in 231.84s
+    ❌ 前端纯函数测试（退出码 1）：# skipped 0 / # todo 0 / # duration_ms 3772.8668
+
+这里有两个病，**第二个是第一个的放大器**，所以两个都修：
+
+**① 病：`PurePosixPath(str(relative))` 读的是这台机器的路径形状。**
+Windows 上 `str(Path)` 出来是 `.novelai\world_bible\conflicts.json`，而 `PurePosixPath`
+**不认反斜杠是分隔符** ⇒ 整串变成一段 ⇒ 前缀比对恒假 ⇒ `assets.target_from_relative_path`
+在这台机器上**每一次都认不出落点**。落在产品上是什么：`baseline_before_overwrite`
+（"AI 整份盖掉 `outline.json` 之前先把盘上那份存成有坐标的基线"，L0-8 那条防线）
+要么抛那句 `ValueError` 要么静默不留底——**装在 Windows 上的那份应用里，作者退不回去**。
+mac 上 `str(Path)` 恒是 `/`，所以这 2457 条测试在本机全绿。
+⇒ 修法两层：生产端两处 `str(_RELATIVE_WB / x)` 改 `as_posix()`（与门禁台账键 `repo_relative`
+同一条律），边界 `_relative_parts()` 显式把两种分隔符都折开——**因为账本里已经写下的路径**
+（`changes.py` / `transcript.py` 读的是 session events 里的 `path` 字符串）在 Windows 用户机器上
+就是反斜杠形状，读回不认=那张改动卡静默空。代价写在注释里：mac 上一个文件名里真写了反斜杠会被
+折成两段而认不出；换掉的是"整个 Windows 用户的作者资产没有基线"。
+
+**② 病：红了不点名。** 后端那 156 条经过 `splitlines()[-3:]` 只剩**两条**，还是同一个原因的两遍
+（散在哪些文件、有几种病，一个字没有）；node 那一侧更彻底——最后三行是三个**计数器**
+（`# skipped 0` / `# todo 0` / `# duration_ms`），连"哪一条挂了"都不说。
+⇒ `suite_tail()`：绿 = 最后三行不变；红 = 把 `FAILED|ERROR|not ok|# fail` 那些行捞出来
+**按文件归并**（`tests/x.py×14｜第一条原文`），带上总量那行 summary；
+捞不到可点名的行时退回最后十二行，**绝不退回空串**（空串读起来像"没问题"）。
+这是本口那条老律的第 N 次兑现，只不过这次的读者是下一次的我：读数不够，下一轮就还是"改一条、再跑一轮"。
+
+封条：`test_the_asset_guard_recognizes_the_same_target_on_a_windows_shaped_prefix`
+（把 `_RELATIVE_WB` 换成 `PureWindowsPath` 那一种形状，断言 Windows 形状下 `target_from_name("conflicts")`
+仍然是 `conflicts.json`，并且**账本里已写下的反斜杠路径**也认得；末尾把 mac 那一侧也钉一次——
+只钉新形状的话，第二天就有人把 mac 改坏）、
+`test_a_posix_read_of_an_os_path_is_a_shape_not_a_runtime`（门禁第九格
+`path_key_separator_gaps`：AST 扫全仓 `.py` 里 `PurePosixPath(str(...))` 这种写法；
+两种正路——`p.as_posix()` 与"显式 replace 两种分隔符"——都不许误报；扫描面为空不算通过）、
+`test_the_gate_names_which_tests_failed_instead_of_the_last_three_lines`（pytest 那种、node 那种、
+绿的那种、捞不到名字时退回那十二行、空输出）。
+变异实测：把 `_relative_parts` 改回 `PurePosixPath(str(value))` ⇒ 两条封条当场红，
+判据点名 `backend/app/services/world_bible/assets.py:115`；按读数改回。
+📌 顺手抓到一处自己的小毛病：新写的注释里 `` `\` `` 那个反斜杠加反引号是**非法转义**，
+`ast.parse` 扫全仓时念出 `SyntaxWarning: invalid escape sequence '\`'` ⇒ 改成文字写法，
+并把"全仓 `.py` 里不许有 SyntaxWarning"顺手验了一次读数（现在 0 处）。
+
+📌 `release.yml` 的红绿对照表（取代上面 v6.2 那张——那张的对象是已删除的 `build-windows.yml`）：
+
+| 红在哪一步 | 那是什么病 |
+|---|---|
+| `交付前提预检` | 不属于代码的那一类：tag 与 version 不等／发布面指回当前仓／发布面匿名读不到（404＝私有或不存在）／签名参数给了一半／tag 触发而 `RELEASE_PAT` 没配。**红在这里是好事**——它拦的是"全绿而用户下不到" |
+| `装后端依赖` / `装前端依赖` / `装官网依赖` | 锁与 runner 不匹配（`--frozen-lockfile` 拒绝现场解析），或 yml 少装一个目录（R 组有一条从门禁表倒推它） |
+| **各家 `Setup …` 那一步**（`pnpm/action-setup` 等） | 两种病：① `No pnpm version is specified`＝**地址没给**（那个 action 默认读仓根，而本仓根没有 package.json）；② action 的 major 还绑在 Node 20 上——**今天只是一句 warning**，GitHub 把 Node 20 从 runner 移除之后红在这里，而那种红与代码无关（两条封条见上面那一格） |
+| `打包（与本机同一条命令，含发布门禁）` 里的**门禁**念的是 `❌ …`（中文读数） | 代码/文档/资产真的坏了——与 CI 无关的那一类红，值得认真读 |
+| 同一步里的**门禁**念的是 `Traceback`／`UnicodeDecodeError`／`'NoneType' object has no attribute` | **不是病灶，是该说话的工具自己死了**（第三次真跑就是这样：默认编码 cp1252 读不动 ruff/eslint 输出里的中文，`stdout` 变 None 再崩一次）。先修工具再谈红——那种栈把真正的病灶整个盖住，而它一个字节都不指向病 |
+| 同一步里的**门禁**念的是 `❌ lint 台账被突破（只减不增）` + 一大片 `台账 0 → 现在 N` | 先别 `--update`！对着 `lint_baseline.json` 核**计数**：如果每条数字都对得上、只有键里的分隔符不一样（`\` vs `/`），那是一次跨机器的**假红**，病在 `repo_relative()` 的生产，不在代码（第四次真跑就是这个形状，64 条全是）。`--update` 会把另一台机器的键固化进台账，从此两侧的债都读不出来 |
+| 同一步里的**门禁**念的是 `❌ …（退出码 127）：命令在这台机器上不存在：\`uv\`` | 不是代码坏了，也不是"这工具没装"就一定对：那条红话点名的就是那条命令本身。两种病各自修法不同——**少装一步** ⇒ 补 CI；**名字按错误的形状写的** ⇒ `tool_command()` 会问这台机器（PATH/PATHEXT），别再往代码里加一张"某工具在某机器上叫什么"的表 |
+| `后端测试全套` 里成片同名原因的失败（这次是 `不是受保护的作者资产落点，不该走这条防线`） | 先按**数量级**读：一台机器上"某条判据恒假"会一次打倒几十条。这一类的产地是分隔符——`str(Path)` 与 `PurePosixPath` 在 Windows 上不是一种语言（第六次真跑那 156 条）。现在红会自己点名成 `点名 N 组：tests/x.py×14｜…`，按文件读分布，不要一条一条猜 |
+| `前端纯函数测试` 红而读数只有 `# skipped 0 / # todo 0 / # duration_ms…` | 那是**旧写法**的读数（三个计数器不指向任何一条测试）。现在同样的红会先列出 `not ok …` 与 `# fail N`；如果仍然只看到计数器，说明 `suite_tail` 被改回去了——那是病，不是测试的问题 |
+| 同一步里的 **后端 PyInstaller** | Windows/mac 上的运行时差异（本口验不到的那一类新债：mac-only 路径或测试） |
+| 同一步里的 **publish 那一段** | 发布面的写权限：401/403＝PAT 权限或范围不对；404＝那个仓不存在或指错了 |
+| `读交付证据`（`ci-signing-verdict.sh`） | `SIGNING.json` 不在／字段不是 signed 也不是 unsigned／**配了证书却读成 unsigned**（第三种最贵，那是"静默不签"） |
+| `收调试产物` | 清单为空（中途崩过）／清单与盘上文件名漂开／**tag 那一发没有 `latest*.yml`**＝自动更新是空话 |
+| `两个平台的产物都到了吗` | 两个 build job 都绿却少一份 ⇒ 那一格的 upload 没落到文件 |
+| `写 Release 正文` 里的 `gh release edit` | 发布面那个仓还没有这次 Release ⇒ **别改成 `gh release create` 兜底**（那是第二个决定"这一发对外叫什么"的地方） |
+| 全绿 | 去 `Harrison-Yuan/NovelAI-public` 的 Releases：应看到 Setup + Portable + dmg + zip 四个包、`latest.yml`/`latest-mac.yml`、正文第一段念的是**签名读数**而不是我写的保证 |
+
+**验证**（都是实测计数，不写"应该有多少条"）：`test_windows_delivery.py` **53 条**（本轮 pnpm、action major、
+子进程编码、台账键、工具名/缺失工具、路径分隔符与套件读数各长出一格）、`test_release_gate.py` **127 条**
+（合计 180 绿）、后端全量 **2460 passed**、ruff 对本次改动文件 0 条、台账 **171 不变**、
+`release_gate.py --lint-only` 绿、全仓 `.py` 的 SyntaxWarning **0 处**。
+☐ **本口结束时还欠的外部前提**（都不是代码能解决的）：① ~~发布面公开仓~~ ⇒ ✅ **作者已建** `NovelAI-public`，
+且预检已匿名读到它是 public；② ~~配 `RELEASE_PAT`~~ ⇒ ✅ **作者已配**；⚠️ 但它**今天还没有过一次
+真写成功的读数**——预检那一格只判"tag 触发了而它为空"这一种红，"给了 token 却范围不对/已过期"要等
+第一发 tag 的 publish 那一步才念得出来（这是今天唯一还挡在"打个 tag 就出 Release"前面的未知数）；
+③ 代码签名证书（缺了就出内测包，Release 正文会自己说清后果——这一条是**设计**，不是债）；
+④ `NovelAI-public` 今天**空着**：只放产物这件事目前靠"没有任何东西往里推源码"保证，而不是靠一条判据
+（要钉它得往发布面仓里放一个 CI 或 hook，而那一侧今天没有凭据，也不该有）；
+⑤ ~~**第七次 dispatch 还没跑**~~ ⇒ ✅ 已跑，读数是**点名 21 组 + 前端 5 组**（`suite_tail()` 第一次兑现），
+四族根因与它们的本机复现见下面那一格「第七次真跑」。前六次各念回一条红，六条都已修好并有封条
+（pnpm 地址、action major、子进程编码、台账键的分隔符、`uv` 的工具名形状、
+路径分隔符读成"不是作者资产"）。
+📌 进度：第六次已经跑到**五套套件**（依赖锁绿、后端红、前端构建两处绿、前端纯函数红）。
+⚠️ 诚实说一句：**那 156 条我只证明了其中一类**（`不是受保护的作者资产落点` 那一族，
+`PurePosixPath(str(...))` 是唯一有出处的一根因），其余的分布今天仍然只是猜测——
+这轮把 `suite_tail()` 改成"按文件归并点名"就是为了下一次不再猜。
+点法不变：`Run workflow`（`workflow_dispatch` 不发对外任何东西），
+回来念三样——哪个 job、红在哪一步、日志原文（现在红会自己点名成
+`点名 N 组：tests/x.py×14｜…`，那一整段就是我要的读数，越完整越省轮次）。
+📌 排在后面还没读数的：`PyInstaller 在 Windows 上`、`electron-builder 的 nsis/portable 产物名对账`、
+以及前端纯函数那一套在 Windows 上挂的是哪几条。
+本机 `bash scripts/build-electron.sh` 实跑**已跑过一次**（先被门禁挡在脏树——那是它在工作，
+不是它坏了；commit 之后才拿到读数）。第一次读数的收获与那处被打的脸，见上面
+「本机实跑打出来的那一格」。
+
+**第七次真跑念回来的是"点名"这件事本身兑现了**：上一轮写的 `suite_tail()` 第一次被用上，
+一段读数里同时有二十一个可下手的地点，而不是"156 failed"加一个问号。原文（节选）：
+
+    后端测试全套（退出码 1）：点名 21 组：
+      tests/test_app_roles.py×4｜assert 'AINOVEL_ROLE' in 'Traceback (most recent call l…
+      tests/test_asset_baseline.py×2｜AssertionError: ['characters_20261116_092028_3377…
+      tests/test_event_log.py×1｜AssertionError: 200
+      tests/test_conflict_delete.py×3｜UnicodeDecodeError: 'charmap' codec can't decode byt…
+      tests/test_asset_changes.py×1｜AssertionError: {'langgraph_agent\\transcript.py': 1…
+      tests/test_asset_label.py×1｜… ｜test_asset_proposal×1｜test_author_decisions×1｜test_chapter_numbering×2｜…
+    前端纯函数测试（退出码 1）：点名 5 组：
+      not ok 1 - `chapter_` 那个补零形状只在 lib/chapterRef.ts 里拼
+      not ok 11 - 封条：身份号→念法只有一个产地
+      not ok 1 - /api/project/normalize-punctuation 在 src 下只住在 api/project.api.ts
+      not ok 47 - 封条：路径只有一个构造点、回执键逐字对后端
+    （另有两条产物构建 ✅：`前端产物构建`、`官网产物构建`）
+
+二十一组归成**四族**，每一族都不是"测试太严"：
+
+**A 族：`%f` 是格式，不是分辨率。** `AssertionError: 200`（对 2000）与那句
+`['characters_20261116_092028_3377…` 量的是同一件事——Windows 上 `datetime.now()` 读的是
+系统时钟快照，刷新粒度是定时器 tick（默认 ≈15.6 ms）。⇒ `new_session_id` 发 2000 个号只有
+200 个不同串，而"µs 时间戳所以同进程内不可能撞"这句话在 `event_log.py` 的注释里写了两年——
+**它不是推断来的，是从 mac 那把 ns 级钟上"看"来的**。撞号的后果不是测试红：
+两个窗口把两条对话写进**同一个** `{session_id}.jsonl`，两条过程交错成一谈而界面每一格都正常；
+基线撞名的后果是落盘长出 `_1/_2` 这种第二种名字，而下游（`_cleanup_old_versions`、
+`baseline_diff`）排的是**文件名的字典序** ⇒ "保留最近 10 份"与"读最近那一版"都可能取错。
+⇒ `clock.unique_stamp(pattern)`：进程内单调（墙上钟往前走就用墙上钟，`<=` 上一个就 +1µs），
+两个调用点（会话号、基线名）都接上，格式仍是定宽所以"字典序=时间序"这个下游依赖原样保留；
+序号顺手补零到三位（`_001`，不补零时 `_10 < _9`）。代价写在 docstring 里：
+同一 tick 内连发上万次时串里的 µs 会略微超前墙上钟——顺序仍然真，绝对值仍然可读。
+封条：`conftest.windows_tick_clock`（把那台机器的 tick 量化成假钟）+
+`test_new_session_ids_do_not_collide_on_a_coarse_wall_clock` +
+`test_a_coarse_wall_clock_still_lands_ten_baselines_of_one_shape` +
+`test_the_one_producer_stays_unique_under_a_windows_tick_clock` +
+`test_a_microsecond_identity_has_exactly_one_producer`（AST 拦住第三个自拼 µs 身份的地方）。
+**每一把假钟都先断言它真的粗**（`len(raw) < 2000`）——假钟若没变粗，这些判据就是恒过。
+变异实测：① `storage` 那行换回裸 `datetime.now().strftime(…)` ⇒ 基线那条红，读数就是原文那个形状
+（`2 份而不是 10 份`）；② `event_log` 同样换回 ⇒ 会话号那条 + 静态封条一起红
+（点名 `langgraph_agent/event_log.py:1392`）；③ `unique_stamp` 里去掉单调那一步 ⇒ 三条粗钟封条一起红。
+
+**B 族：读那半边修过之后，红换到了写那半边。** `assert 'AINOVEL_ROLE' in 'Traceback…'`
+念的是"角色拼错那条报错里没有 AINOVEL_ROLE 这五个字"——因为进程根本没走到角色校验：
+`settings.py` import 期那句 `INFO: 创建应用配置单例` 走的是裸 `print`
+（`_get_settings_logger()` 因循环导入**必然**退到 SimpleLogger 那一条），写进 cp1252 的管道
+当场 `UnicodeEncodeError` ⇒ **整个 import 死在校验之前**。本机一行就复现：
+`PYTHONIOENCODING=cp1252 .venv/bin/python -c "import app.core.settings"`。
+症状不是"日志少了几个字"，是那台机器上的**后端起不来**。
+⇒ `settings._utf8_stdio()`（与门禁的 `_force_utf8_stdio()` 同一个形状：只给真有 `reconfigure`
+的流做）。顺手量的两条读数决定了取舍：loguru 在 cp1252 上自己是安全的（它用 backslashreplace，
+只是念成转义），会死的只有裸 `print` 那一族；而 `backend-manager.js` 是 `data.toString()`
+按 UTF-8 解的 ⇒ 桌面端从"一串 `\u` 转义"变回中文。
+封条：`test_the_role_still_answers_on_a_console_that_cannot_encode_chinese`
+（`_boot_settings` 多一个 `stdio=` 参数，把那台机器的默认编码搬进本机；除"没炸"之外还断言
+那句中文**真的到了**——悄悄不写了同样叫"没炸"）。变异实测：摘掉 `_utf8_stdio()` 那一行 ⇒
+本机红回三条，读数与原文逐字同形（`UnicodeEncodeError…position 6-13`）。
+⚠️ **读数里那一大片 `\u683c\u540d…` 也是这一族**：子进程写自己的 stdout 用的是**它的**默认编码，
+于是一句中文红话被折成六个 ASCII 字符一行，`suite_tail` 那 1600 字的点名窗口被吃掉六倍。
+⇒ `_CHILD_ENV = {"PYTHONIOENCODING": "utf-8"}`——**只钉 stdio，故意不开 PEP 540 的 UTF-8 模式**：
+后者会连 `locale.getpreferredencoding()` 一起改掉，于是 C 族那三条 `UnicodeDecodeError`
+在这台机器上的症状被顺手抹掉。封条把这两半各钉一次：
+`test_the_gate_hands_its_children_a_utf8_stdio_without_switching_utf8_mode`
+（判的是**门禁注入了哪两个环境变量**，不是这台机器的 locale 恰好让 `utf8_mode` 是几——
+第一版就是判后者，当场红在自己机器上：mac 的 locale 是 C ⇒ 解释器自己开了 UTF-8 模式）。
+
+**C 族：文字读写不写 `encoding=`。** `test_conflict_delete.py` 那三条红只有一个产地：
+`disk_ids()` 里那句 `(book / CONF_FILE).read_text()`，而盘上那一份是**作者资产**（满是中文）。
+⇒ 新判据 `text_io_without_encoding_gaps`：AST 找 `open()`（文字模式）/`read_text()`/`write_text()`
+不带 `encoding=`（`encoding=None` 与不写是同一件事；bytes 那一族不解码所以不在射程）。
+**扫描面含 `.sh` 里内嵌的那几段 python**（`_py_units` 把它们折成 AST 单元）——加这一步之后
+当场抓到 `scripts/mirror_to_github.sh` 里三处：两处 `json.load(open(sys.argv[1]))`
+与一处 `subprocess.run(…, text=True)`，而它跑的正是"把要构建的那棵树推给 CI"。
+只扫 `.py` 时这几处对判据整个是瞎的：**没人扫的射程等于没有那条判据**。
+全仓 376 个 python 单元读数：修前 9 处、修后 0 处、解不出 AST 的 0 处。
+封条 `test_reading_or_writing_text_without_an_encoding_is_a_shape_not_a_runtime`
+（红：三种出口 + `encoding=None`；绿：bytes、关键字正路、位置参数正路、`zipfile.open`；
+⑥ 那半单独钉"行号要折回 `.sh` 的那一行"；⑦ 扫描面为空不算通过）。
+
+**D 族：封条的那个「键」是这台机器造的。** 这是这一轮最不像 bug 的一族，六条后端红
+（五个读数：`{'langgraph_agent\transcript.py': 1}`、`格式名出现了第二个产地`、
+`改法的形状长出第二个…`、`埋点入口长出了第…`、`拿身份证号…`×2）与四条前端红
+念的都是"**长出了第二个产地**"，而产地一处都没多。病在尺子：`found[str(py.relative_to(APP))] = n`——
+键在 mac 上是 `langgraph_agent/transcript.py`，在 Windows 上是 `langgraph_agent\transcript.py`，
+与那些 posix 字面量永远对不上。前端同一件事的形状是 `.slice(SRC_ROOT.length)`：
+`fileURLToPath` 给的是这台机器的分隔符，于是 `rel !== 'lib/chapterRef.ts'` 这个
+"排除产地自己"的条件**一次都不会命中**，产地混进扫描集。
+⇒ 全仓 `str(x.relative_to(y))` **54 处**一律改 `.as_posix()`（产品侧：`file_tools` 交给模型再读回来的
+`file_path`、`readiness` 的 `rel_path`、`job_handlers` 的报告路径、`message_compactor` 的溢出路径、
+`watch_service` 的快照键、门禁喂 `git check-ignore --stdin` 的那一份；测试侧：所有封条的键）；
+前端三处（`chapterRef` / `punctuationNotice` / `conflictDelete`）收成 `relFrom(root, abs)` +
+`relOf(abs)`，第三个是**照着红过的两处顺手也修的**——它本轮没被叫到，同一把尺子坏的地方不必等它红过。
+⇒ `path_key_separator_gaps` 从一条长成三条（① `PurePosixPath(str(...))`、② `str(….relative_to(…))`、
+③ `.slice(<带 ROOT 的锚>.length)` 之后没紧跟折符），三条的出路是同一条：路径串一律 posix。
+封条：`test_a_posix_read_of_an_os_path_is_a_shape_not_a_runtime` 加了②③两段的正反夹具
+（含"嵌套一层括号"和"换成三行写法"两种形状——**我用一把正则做那 54 处机械改写时恰好漏掉的就是这两种**，
+判据按 AST 走把它们捞了回来，漏网的那三处是它念出来的，不是我看出来的）
++ 前端 `describe('封条的尺子本身…')` ×3（把 Windows 那一形的绝对路径喂进真的 `relFrom`）。
+
+**这一轮我自己的病，四条，都是同一族：**
+① 时钟那格我第一版留的是 `clock._wall_now()` 这个私有读数口，然后拿它做变异实测——
+把 `storage.py` 改回裸 `datetime.now().strftime(…)` 判据**照样绿**，因为回退的代码根本不经过那道缝。
+⇒ 缝拆掉，夹具改成 monkeypatch 各模块里 `datetime` **这个名字**（`raising=True`：哪天不 import 它就当场报错，
+不许静默不换、退化成恒过）。**"能被改回原来的写法打红"才叫在守那件事。**
+② 前端那条判据第一版按 `[A-Za-z_$]\w*\.length` 扫，当场红在两处与路径无关的产品代码上
+（`CharacterRelationshipGraph.tsx:116` 剥 `GHOST_PREFIX`、`select.tsx:366` 切数组）——
+`x.slice(PREFIX.length)` 在 TS 里是"剥前缀"的常规写法。⇒ 收窄到名字里带 `ROOT` 的那个锚，
+并把"这两处不许误报"钉成夹具。**误报的下一步一定是放宽判据，这条律第三次兑现。**
+③ 在编辑 `release_gate.py` 的同时跑全量测试，判据读到半份文件 ⇒
+一条假的"解不出 AST"红，而且报的是 `release_gate.py(第 1 行起的那一段)`——那是给 `.sh` 用的说法。
+⇒ 尾巴只给 `.sh` 带，并写下这条经历。
+④ SearchReplace 时又把 ASCII 双引号嵌进中文串里两次（`那"唯一"是…`），本口第三、四次犯同一个错；
+中文串里要引号就用「」。
+另记一条量出来的事实：**判据扫自己**是对的——变异 `_capture` 的关键字时红话点名
+`release_gate.py` 自己那一行，那不是判据坏了。
+
+红绿对照表补四行（都来自这一次的真实读数）：
+
+| 红在哪一格 | 那是什么病 |
+|---|---|
+| `AssertionError: 200`（对 2000）、或基线/快照名数出来比预期少 | **那台机器的钟没有那个精度**：`datetime.now()` 每 ≈15.6 ms 才动一次，`%f` 是格式不是分辨率。µs 时间戳当身份 ⇒ 必然撞。本机永远照不出来（ns 级钟）⇒ 判据是"把粗钟搬进来判一次"（`conftest.windows_tick_clock`） |
+| 某条测试断言"AINOVEL_ROLE / 某个关键字在 stderr 里"，读回来的却是一句与它无关的 `Traceback` | 进程**死在这句话之前**了。这一族的原产地是 import 期的中文 `print` 撞上 cp1252 的 stdio（B 族）——先确认后端在这台机器上起得来，再谈那条断言 |
+| 读数里一整片 `\u683c\u540d\u51fa\u73b0…` 反斜杠 u 转义 | 子进程写自己的 stdout 用的是**它的**默认编码。门禁读的那半边早就修了，写这半边由 `_CHILD_ENV` 钉 stdio；它**只**钉 stdio，所以 C 族那类红仍然会红出来（抹读数不是修病灶） |
+| 封条念"长出了第二个产地 / 第二个形状 / 只有一处却没匹配上"，而去代码里数只有一处 | **先怀疑尺子，再改代码。** 这一轮十条这种红（后端六条 + 前端四条）全部来自"键里带着这台机器的分隔符"（`str(relative_to)` 与 `.slice(ROOT.length)`）。最贵的不是那次假红，是它引来的修法：对着假红放宽判据或 `--update`，就是把棘轮掏空 |
+
+**验证**（本轮实测计数）：后端全量 **2467 passed / 0 failed**（上轮 2460，本轮 +7 条新封条）、
+`test_windows_delivery.py` **57 条**、`test_release_gate.py` **127 条**（合计 184 绿）、
+`npm run test:lib` **315 pass / 0 fail**（上轮 310，本轮 +5）、`tsc --noEmit` 干净、
+ruff 对本次改动文件 0 条、**台账 171 不变**（既没还掉一条，也没新增一条）、
+`release_gate.py --lint-only` 绿、门禁第十三步**十格**各自 0 条（`channel_gaps` 全绿：
+文字读写那一格是第十格）、全仓 python 单元 376 处解不出 AST 的 0 处。
+⚠️ 本机 `test_green_gate_needs_both_the_ledger_and_the_suites` 是拿真仓跑 `main()` 的，
+它绿 ⇒ 除"五套套件"以外的每一格都真绿过一遍。
+📌 推镜像的读数（第八次那一发的输入）：本轮为这一行字自己又推了一次之后放弃了记录具体号——
+现在推出去的这棵树与它对应的源仓 commit **逐字节相同**（脚本自己报这一句），
+且每一次都**回读远端**核对过 `main` ⇒ 镜像那一发对得上一次真实的 commit；只推 main、**不打 tag**，
+所以对外仍然什么都没有。
+⚠️ 这里故意不写"镜像 main = X"：这一行本身会再产生一次 commit，写死的号下一秒就漂
+（v6.2 记过一次这种漂）。要看当前那个号，`git ls-remote git@github.com:Harrison-Yuan/NovelAI.git main`
+一秒就有。
+
+⑤ **第八次 dispatch 还没跑**：前七次各念回一族红，七族都已修好并有封条（pnpm 地址、action major、
+子进程**读**侧编码、台账键的分隔符、`uv` 的工具名形状、`PurePosixPath` 读 OS 形状、
+这一轮的时钟假精度／子进程**写**侧编码／文字读写缺 encoding／封条的键与机器有关）。
+📌 进度：第七次已经跑到"红会自己点名"，四族根因**全部**有本机复现的读数（不再只有猜测）。
+⚠️ 诚实说一句：那 21 组我核到的是**上面写名的这十四组**（`test_app_roles×4`、`test_asset_baseline×2`、
+`test_event_log×1`、`test_conflict_delete×3`、`test_asset_changes×1`、`test_asset_label×1`、
+`test_asset_proposal×1`、`test_author_decisions×1`、`test_chapter_numbering×2`——原文被截断，
+剩下那七组的读数我**没有**看到）。四族之外若还藏着第五族，只有第八次能念出来。
+点法不变：`Run workflow`（`workflow_dispatch` 不发对外任何东西），
+回来念三样——哪个 job、红在哪一步、日志原文（**这次请把"点名 N 组"那一段整段贴全**，
+上一轮它截断在第十六组，剩下五组我只能猜）。
+
+### 第八次真跑（Windows runner，2026-11-17）：29 条红里无一条是产品坏了——除了一条真的
+
+原文（节选，作者念回）：
+
+    ❌ 后端测试全套（退出码 1）：点名 4 组：
+      tests/test_model_config.py×1｜FAILED …test_the_file_is_owner_only - AssertionError: 权限是 0o666，应该是 0o600
+      tests/test_module_imports.py×2｜…test_no_hardcoded_foreign_home_path_as_a_write_target - AssertionError:
+                                       这些代码把别人机器的路径当成写入/连接落点：['backend\\tests\\t
+      tests/test_release_gate.py×10｜FAILED …test_the_gate_uses_the_venv_interpreter_for_ruff -
+                                     AssertionError: assert WindowsPath('D:/a/NovelAI/NovelAI/backend
+      tests/test_windows_delivery.py×16｜FAILED …test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name
+                                     - AssertionError: 这台 bash 不再吞变量名了：本组判据的前…
+      收尾 assert 1 == 0 / + where 1 = CompletedProcess(args=['bash', 'C:\\Users\\runneradmin\\…\x00s\x00t\x00r\x00>'…
+      29 failed, 2438 passed, 591 warnings in 236.46s
+    ✅ 前端产物构建（0）  ✅ 官网产物构建（0）  ✅ 前端纯函数测试（0）
+
+先记两笔账：
+
+① **`suite_tail()` 只兑现了三面之一**。`×16` 说了数量、第一条原文说了性质，**名字没说位置**——
+29 条里我只拿到 4 条的名字，其余 25 条又回到猜（还派了个子代理去那两个文件里推断名单）。
+这正是上一轮立这条判据要终结的"改一条、再跑一轮"循环，所以它缺一维就还没成立。
+⇒ `suite_tail` 从"每组带第一条原文"长成"每组把名字列全"（`_failure_name()` + 每组 20 名 +
+行宽 110 + 总窗 2600），夹具两处：12 条 `tests/big.py::test_number_i` 必须**逐个**点得出名、
+node 那两条 `not ok` 的名字都要在。第九次念回来的读数应当一条都不用猜。
+
+② **作者的一句问**："test 文件应剔除出打包环节吧？"——实测对一半。
+`frontend-electron/package.json` 的 `files` 只有 `dist/electron/package.json`，
+`build_backend.spec` 的入口是 `app/main.py`、`datas`/`hiddenimports` 只含 `app/**` 与三方库，
+本机 `backend/dist` 里搜不到 tests ⇒ **把 tests 剔出打包是个空操作**，产物一个字节都不会少。
+红挡住产物不是因为测试被打进包里，而是**门禁就设在打包通路的第一步跑这些测试**。
+所以真正要回答的是另一问：这 29 条红，每一条的**性质**是什么。作者定的处置（本次照此执行）：
+**逐条判性质，修尺子，打包照旧阻断**——每条只允许三种结论之一：
+① 判据的前提在这台机器上不存在 ⇒ 判据自己说"判不了"并写原因（不报病灶、也不报通过）；
+② 豁免/键用了这台机器的分隔符 ⇒ 改形状判／注入判；③ 真是产品坏了 ⇒ 修产品。
+
+**六处的性质与处置**
+
+| 红在哪 | 性质 | 做了什么 |
+|---|---|---|
+| `test_module_imports.py×2` | ② **豁免条件**带了分隔符 | 那一格写的是 `rel = str(p)` + `if "/tests/" in rel`：Windows 上 `str(p)` 全是 `\` ⇒ 豁免**当场失效** ⇒ 测试里的输入样本（`/Users/harrison/**`）被当病灶抓。豁免也是判据的一部分，它瞎了就是整格瞎了。⇒ 提成 `_is_exempt_from_repo_scan(p)` 走 `p.as_posix()`，封条 `test_the_exemption_judges_a_path_by_its_shape_not_its_separator` 用 `PureWindowsPath` 把那台的形状搬进本机判一次（**不能用真 `Path`**：mac 上 `Path("D:\\a\\b")` 是一整段文件名，造不出那一形）；门禁 `path_key_separator_gaps` 从三条长成**四条**，第④条判"带段边界的 `/` 字面量 × `str(路径)`／它在本作用域喂出来的名字" |
+| `test_release_gate.py:534/545` | ① **测试**写死了 mac 落点 | `assert Path(seen[0][0]) == BACKEND/".venv"/"bin"/"python"`——产品 `venv_python(system=)` 的 win32 分支是对的，尺子把一台机器的布局当成了规矩。⇒ 改判**形状**（往上两格是 `.venv`、文件名是这台机器的那个解释器）。⚠️ 不写成 `== gate.venv_python()`：`_pick_python()` 的产地就是它，那是拿尺子量尺子，落点整个改错都不会红 |
+| `test_release_gate.py` 的 Mach-O 那格 | ① 夹具的平台前提 | 固定写 Mach-O 后端 + `.exe`，那只在 mac host 上后半段成立；Windows host 下 Mach-O 是**跨机器产物**，"删掉 .exe 应该 0"永远拿不到 0。⇒ 两边一起换（`_BACKEND_BINARY_FOR[host]` + 另一台的安装包 + "产不出"里那个平台名也跟着 host 走） |
+| `test_windows_delivery.py:234` | ① 同一族的第三条 | "两台的值不一样"的判据里，mac 那一行没传 `system=` ⇒ 读的是**这台机器**。⇒ 两台都用假平台读；任何一行沿用本机，那一行就只在一台机器上成立 |
+| `test_windows_delivery.py` 的 bash 吞字那格 | ① 前提在那台 bash 上不存在 | 红话自己念"这台 bash 不再吞变量名了"。它原本的作用是"不是我以为，是这台机器上的 bash 真这么干"——**"这台"从来不等于"那台"**。⇒ 与机器无关的两格（正确写法必须念对、形状判据 `shell_variable_swallow_gaps`）挪到前面真跑真断；"旧写法吞不吞"按读数分岔，不吞 ⇒ `skip` 并带上那台 bash 的版本号。⚠️ 反过来那条更贵：**Git Bash 上这个吞字仍然成立**，所以 mac 这一头的绿是**假绿**——形状判据才是挡住交付的那一格，本次把它留在原位没动 |
+| `test_windows_delivery.py` 那十几条 preflight | ① 前提没被自证 | `_run_script` 的假 `curl` 桩靠 `chmod(0o755)` + `os.pathsep` 挂进 PATH；NTFS 上 `chmod` 是空操作，那里的问题多半出在"那台 bash 认不认这个桩"。⇒ 不再假设：**跑之前先问 `bash -c 'command -v curl'` 说 curl 住在哪**，它说不是这个桩 ⇒ 整组 `skip` 并写清"出路是让桩在那台机器上真能被认出来，改的是那两行注入，不是放宽判据"。（第九次的读数会告诉我到底是"判不了"还是真红在别处——我不猜。） |
+| `test_model_config.py:82` | ③ **产品坏了**（本轮唯一一条） | `os.chmod(0o600)` 在 NTFS 上没有对应语义：Python 在 Windows 上的 `chmod` 只切「只读」一位，`stat()` 恒读回 `0o666` ⇒ 那三刀**砍在空处**，作者的个人 key 实际由"那个用户登录后跑的任意进程"可读。GitHub runner 上这条红是它的**第一次真读数**。⇒ 没有把判据改成"通过"（那会把一次漏报洗成"已验证"），也没有把它留在"数字不对"（那台机器的空操作与真有人 `chmod 0644` 会长得一模一样）。新增 `model_config.owner_only_verdict(path)`：**三态读数**——POSIX 真是 0600 ⇒ `""`；POSIX 被改宽 ⇒ 点名多开了哪几位；这台机器不认 POSIX mode ⇒ 明说没有那套语义 + 现在的保护只剩哪一层 + 出路（`icacls` / DPAPI / 凭据管理器），写盘时那句话进 `logger.warning`。封条 `test_the_owner_only_claim_says_which_machine_it_is_on` 三态各判一次（`os.name` 注入 = 把另一台搬进来判） |
+
+**这一轮我自己的病，四条：**
+① 新判据第④条第一版按"任何 `str(x)`"判，**全仓当场抓到 3 条与分隔符无关的误报**
+（`"pro/monthly" in str(exc.value.detail)` 这类**读异常消息**的断言）。⇒ 收窄成"另一半**证得出**与路径有关"
+（路径族调用／名字说着交文件的函数／这两者喂出来的名字），并把那 3 条原样钉成夹具。
+**误报的下一步一定是放宽判据——这条律第四次兑现。**
+② 第④条的调用我一开始挂进了**逐节点**的循环里 ⇒ 每个 AST 节点重扫一遍整棵树，
+全仓扫十几分钟不返回（`time` 实测修完 5.9 秒）。⇒ 按文件一次。
+**慢到没人跑的判据等于没有那条判据**，这一族以前只在"射程"上犯过，这次犯在复杂度上。
+③ docstring 里写 Windows 路径 `D:\a\NovelAI\…` 是**语法错误**（`\N` 在 Python 里是 named escape，
+要 `{...}`），报错的位置还指着下面一行。⇒ 中文说明里凡是反斜杠路径一律写双份；这是本口第一次栽在
+"把 Windows 的形状写进 docstring"这件事上——修尺子的轮子转到自己身上了。
+④ SearchReplace 一次误删了夹具里那两行 `script.write_text(...)`（把"重写脚本内容"的动作删掉了），
+一次留下一行 `if False else None` 的垃圾；两次都靠**读回整段**才发现。
+⇒ 本轮起：改完判据本体必须把整段读一遍再跑，不靠 diff 视图。
+
+红绿对照表补三行（都来自这一次的真实读数）：
+
+| 红在哪一格 | 那是什么病 |
+|---|---|
+| 一条判据红在"它豁免/过滤的那一类东西"上，而射程里根本没有该类代码 | **豁免条件也是判据的一部分**。`"/tests/" in str(p)` 在 Windows 上恒假 ⇒ 豁免失效 ⇒ 测试里的输入样本被当病灶。本轮起门禁第④条专门量这个形状 |
+| 断言里写死了 `bin/python`、`.venv/bin`、`Mach-O + .exe`、"mac 那一行" | **测试自己的平台前提**（本轮四条）。产品没错，是尺子把一台机器的布局当成了规矩。出路不是加分支，是判形状 + 用 `system=` / `PureWindowsPath` 把另一台搬进来各判一次 |
+| `权限是 0o666，应该是 0o600` | 这一条**是产品的**：NTFS 没有 POSIX mode 语义，那三刀砍在空处。区分"这台机器不报这个"与"这台机器上报出来的就是 0666"要一个**三态读数**，不是一句更宽的 assert |
+
+**验证**（本轮实测计数）：后端全量 **2469 passed / 0 failed**（上轮 2467，本轮 +2 条新封条）、
+`test_windows_delivery.py` **57 条**、`test_module_imports.py` **58 条**、`test_model_config.py` **30 条**、
+`npm run test:lib` **315 pass / 0 fail**（本轮没加 TS 判据）、ruff 对本次改动文件 0 条、
+**台账 171 不变**（既没还掉一条，也没新增一条）、`release_gate.py --lint-only` 绿、
+门禁第十三步十格（第②格 `path_key_separator_gaps` 现在量**四条**形状）全仓读数 **0 条**、
+`text_io_without_encoding_gaps` **0 条**。
+变异实测三条（每条都是"改回原来的写法必须打红"）：
+① `_is_exempt_from_repo_scan` 退回 `rel = str(p)` ⇒ 本机那条封条红，
+而**门禁第④条读数 0 条**——这条漏的形状（字面量存进常量表、比对的两半都成了名字）
+写在 `_separator_literal_gaps_in_tree` 的 docstring 里，不假装它守住了；
+② `owner_only_verdict` 的 Windows 那一格改成"权限是 0o666，应该是 0o600"（＝把空操作洗成数字不对）
+⇒ 三态封条当场红，红话里念出来的正是本轮原文那一句；
+③ `suite_tail` 退回"每组只带第一条" ⇒ 那 12 条点名夹具红（`test_number_2` 起就没了名字）。
+
+⑥ **第九次 dispatch 待跑**：本轮把 29 条按性质分完，**没有一条是靠放宽判据消掉的**；
+除 `0600` 那一处产品缺陷（已让它说真话，真正的 Windows 交付形态待定）之外，其余全是尺子的机器前提。
+点法不变：`Run workflow`（`workflow_dispatch` 不发对外任何东西）。
+这次请把"点名 N 组"那一段**整段**贴回——读数现在带名字，我需要知道
+`test_release_gate.py×10` 与 `test_windows_delivery.py×16` 到底是哪十条、哪十六条（上一轮我只能猜）。
+
+
+📌 排在后面还没读数的：`PyInstaller 在 Windows 上`、`electron-builder 的 nsis/portable 产物名对账`、
+`RELEASE_PAT` 那一次真写、mac runner 那一发。
+
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
 
@@ -3256,6 +3919,58 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   源仓那颗是 `2ea1d5bc5`，同一个号也推到了 gitee）⇒ Actions 已被触发。但本机 `gh` **未登录**、私有仓匿名 API 取到 404
   ⇒ **我读不到日志**，只能由作者去 `github.com/Harrison-Yuan/NovelAI/actions` 看那一条，或先 `gh auth login` 让我读。
   读到什么算哪一种病，对照表在文首 v6.2 最后一段。
+- [ ] **桌面交付改成"打个 tag 就自动出可下载的 Release"（v6.3，作者总体要求：使用最佳实践、方便 GitHub 自动打包 release、用户直接下载使用）**：
+  作者先问「我在 github 上怎么没看到打包成功的 release？」⇒ 量出来是**两件不同的事实叠在一起**，不是"CI 失败了"：
+  ① `build-windows.yml` **从未被触发**（远端实测只有 `refs/heads/main` 一个 ref、本地零 tag，而它只认 `workflow_dispatch` 与 `v*`）；
+  ② 那一版 yml 的收尾**只有 `upload-artifact`，没有任何建 Release 的步骤**（照抄 HGhub 时抄的是它的 Windows job 形状，没抄发布形状）。
+  我上一条说"通路建好了"时没把这两句分开说 ⇒ 这是我的边界没交代，不是读数变了。
+
+  **作者定形（四问一次答）**：平台矩阵 **Windows + macOS**／mac 包形 **zip + dmg 都要**／**连 electron-updater 一起上**／签名 **secrets 驱动，缺证书降级**。
+  实施中撞出一条**硬冲突**并摊开决策：`electron-updater` 与"用户直接下载"走的都是**匿名**下载，而**私有仓的 Release 资产对匿名请求返回 404**
+  ⇒ 这两件事要求发布面**必须公开**，与本仓那条"不许建 public 仓"（`backend/app/.secrets.toml` 15 项凭据仍在历史里）正面相撞。
+  新事实站在我们这边：**GitHub 那面是单 commit 镜像、它没有历史**，拦路的一直是 gitee。
+  ⇒ 作者定形：**另开一个纯产物公开仓** `Harrison-Yuan/NovelAI-releases`（只放产物、无源码无历史），源码镜像仓继续私有。
+
+  **发布面登记表**（这一格就是它的家，别处不许再抄一遍）：
+  | 项 | 值 |
+  |---|---|
+  | 仓库 | `Harrison-Yuan/NovelAI-public`（**public**，只放产物） |
+  | 里面放什么 | 只有 Release 与其资产：安装包 + `latest*.yml` + `*.blockmap` |
+  | 里面**绝对不许**出现 | 源码、`docs/`、任何 git 历史、任何 `.env`／`*.toml` 凭据 |
+  | 谁建的 | ✅ **作者建的**（2026-11-16 05:31）。当日读数：`visibility: public`、`size: 0`（**空仓，一个 commit 都没推过**）、`default_branch: main`。名字与我最初提的 `NovelAI-releases` 不同 ⇒ 作者定形：**就用这颗**，用途 = 纯产物发布面 |
+  | 需要配的 secret（配在**源码镜像仓**） | `RELEASE_PAT`（对 `NovelAI-public` 有 `Contents: Write`；自带 `GITHUB_TOKEN` 只管当前仓，跨仓必 401） |
+  | 将来签名用（缺了就出内测包，不红） | Win：`WIN_CSC_LINK`／`WIN_CSC_KEY_PASSWORD`；mac：`MAC_CSC_LINK`／`MAC_CSC_KEY_PASSWORD`／`MAC_CSC_NAME`／`MAC_APPLE_ID`／`MAC_APPLE_APP_SPECIFIC_PASSWORD`／`MAC_APPLE_TEAM_ID` |
+  | **本机验到的那一半** | ✅ 拿真配置跑 `bash scripts/ci-preflight.sh`：`🔓 发布面匿名可读（public）：Harrison-Yuan/NovelAI-public`，退出码 0 ⇒ "用户直接下载"第一次有一个**读数**，不再是我对 GitHub 行为的推断 |
+
+  **形状（逐条对上"最佳实践"那句；不写条数——那条律见上面 v6.1 段）**：
+  · `.github/workflows/release.yml` 一条通路（`build-windows.yml` 已 `git rm`：两条都监听 `v*` ⇒ 打一次 tag 起两份构建、
+    两份 publish 抢同一个 Release，后写的覆盖前写的**而它不红**）；
+  · **两个平台的 job 串行**（`macos needs: windows`）：两边 publish 的是同一个 tag，而"electron-builder 两个 runner 同时建同一个 Release
+    会怎样"这件事**本机验证不了**（这台是 mac）⇒ 不拿不可知的并发行为赌交付，多花几分钟换一个"该形状不存在"；
+  · `concurrency.cancel-in-progress: false`：取消点落在 `publish` 中间会留下一发**对外的半成品**（包在、元数据不全，页面看着是成功的）；
+  · **发布面的可见性是预检里唯一一次匿名网络读**（`ci-preflight.sh` 2b）：`setup-python` 那条"不等于当前仓"判据管不到 public/private，
+    而**私有仓的 Release 资产匿名下载是 404** ⇒ 发上去时 CI 全绿、Release 也建得出来，只有用户点下载那一刻才是假话。
+    这次请求**不许带任何 token**（带了就不是用户的匿名视图，判据会被"加个权限就好"这种修法掏空——R 组有一条按真发出去的 argv 钉它）；
+    四种读数各撞一次：`private:false` 放行／`private:true` 红／`404` 红并念出两条出路／`000`（出不了网、限流）红且**不折进任何一边**；
+  · **Release 由 electron-builder 的 `publish` 发，不由 CI 手拼**（这一条**改掉了**我上一条给作者的建议）：
+    `latest.yml`/`latest-mac.yml` 里的文件名与 sha512 必须与包出自**同一次产出**；`gh release create` 手传 = 第二套真相，
+    症状是"检测到新版本，下载失败"。CI 只补 publish 不会写的正文（签名读数、校验和、源仓出处）；
+  · **打包只有一条命令**：CI 里跑的仍是本机那条 `bash scripts/build-electron.sh`（第一件事是发布门禁）；
+  · 产物名**按 target 分开**（`nsis`/`portable`/`dmg`/`mac`/`win` 各自的 `artifactName`），**全局那一条删掉**——
+    它让 nsis 与 portable 两个 target 可能落到同一个文件名上，后写覆盖前写；
+  · **uv 的缓存只有一个产地**：`astral-sh/setup-uv` 的 `enable-cache`。`setup-python` 上原先那两行
+    `cache: uv` + `cache-dependency-path` 是**死配置**（那个 action 只实现 pip/pipenv/npm/yarn/pnpm），
+    runner 日志念的是 `Caching for 'uv' is not supported`——它不是红，那一步照样绿，
+    而那两行承诺的事情一次都没发生过。封条：门禁 `workflow_dead_cache_gaps`；
+  · **mac 加 dmg**：本机实测 `dmg` 曾在 target 里躺了 11 个月、盘上 0 个实测产物没人喊，这一格是同一条债的续账。
+
+  **本项目特有的那个坑（照抄任何模板都会漏）**：`extraResources` 把整个 PyInstaller 目录塞进包里，
+  而 electron-builder **只签它自己认识的那些文件** ⇒ `novelai-backend.exe` 躺在包里没被签过。
+  后果不是"提示不好看"：macOS 的公证要求包内**每一个**二进制都签名，漏一个整包被拒。
+  ⇒ `build-electron.sh` 新增 `sign_backend_binary()`：显式签那一个文件，并把"签了/没签"**写成读数**
+  （`dist-electron/SIGNING.json`），Release 正文的措辞由这份读数决定，而不是由某个人记得去改一句话。
+  两条规矩：① 配了证书就必须签成（签不上 ⇒ 红，不许改成"跳过"）；② 没证书也不许把沉默当通过。
+  ⚠️ `Set-AuthenticodeSignature` **返回状态而不抛错**（`NotSigned`/`HashMismatch` 照样返回），所以判的是 `$r.Status` 并再用 `Get-AuthenticodeSignature` 复读一遍。
 - [x] **Windows 那一侧的四处平台形状**（v6.2 实测逐条读过；**下半口已全部修掉**，封条在 `test_windows_delivery.py` W 组）：
   · ✅ `build-electron.sh:62` 要求 `backend/.venv/bin/python` **可执行** —— Windows 的 venv 是 `Scripts\python.exe`
     ⇒ 现在按 `uname -s` 选 `VENV_PYTHON`，缺 venv 时报的是**这台机器真正会去找的那个路径**；
@@ -3428,6 +4143,23 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
 ⚠️ 它的扫描面是 `git ls-files --cached --others --exclude-standard`——**与镜像、打包真正交出去的那份清单同一个产地**；
 只看 index 会漏掉"刚写完还没 add 的那个脚本"，而本口踩的正是这个（脚本带着自己的 bug 跑了两轮，判据一声不响）。
 明细、四处平台形状与本口四次变异见文首 v6.2 下半段。
+🔴 **v6.3 把第十三步从两格长到九格**：`release_tag_trigger_gaps`（一个 `v*` tag 只能有一条通路接着）+
+`workflow_dead_cache_gaps`（写了却不生效的缓存配置）+ `workflow_config_path_gaps`（CI 配置里指向仓内文件的
+地址必须有落点）+ `workflow_action_runtime_gaps`（引用的 action 不许停在**实测绑 Node 20** 的那一代）+
+`subprocess_locale_decoding_gaps`（把子进程输出当文字读却不写 `encoding=`/`errors=`——它用的是
+**这台机器的默认编码**，mac 恒 UTF-8 所以本机照不出，Windows 上是 cp1252）+
+`path_key_separator_gaps`（`PurePosixPath(str(...))`：把这台机器的路径形状当 posix 读，
+Windows 上的反斜杠会让整串变成一段，"是不是作者资产"当场恒假）+
+`ledger_key_shape_gaps`（台账的键必须与机器无关：`str(Windows 的 Path)` 出来的反斜杠会让 64 条债
+全读成"新增"，而对着它 `--update` 就把棘轮掏空了）。
+七格说的是同一句话：**这一段只在另一台机器上成立**——写它的人看不见，跑它的人不在，
+所以它错了也不会在本机留下任何痕迹（连"门禁自己"也算这一段：它自己也是会被换机器的那段代码）。
+⇒ 本机唯一能做的，是把它的**地址、形状与写它的人所依据的读数**核一遍（而不是相信配置，也不是相信"我跑过了"）；
+而当那个形状在本机**根本产生不出来**时（反斜杠、cp1252），就把另一台机器的条件**搬进来判一次**
+（`path_cls=` / `locate=` / `system=` 这类参数只为这件事存在）。
+🔴 同一轮还长出一条**读数的规矩**：套件红了不许只念最后三行（`suite_tail()` 按文件归并点名），
+因为"156 条压成 2 条"与"三个计数器"这两种读数都让下一次仍然不知道病有几种——
+**读数不够 = 轮次不够**。明细与六次 runner 读数见文首 v6.3 段。
 ⚠️ 新增的两条**文件/仓库级**判据刻意放在测试套件**之前**：它们红的时候，后面那五步绿不绿已经没有意义
 （答不出"打包的是哪棵树"、或"别人 clone 出来根本没有这棵树"）。`--lint-only` / `--update`
 两种开发动作不受"工作区干净"这条约束（理由与测试都写在 `test_the_two_ledger_modes_are_not_blocked_by_a_dirty_tree`）。

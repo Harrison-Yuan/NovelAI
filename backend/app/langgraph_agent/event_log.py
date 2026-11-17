@@ -38,6 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from app.core.clock import unique_stamp
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -1381,9 +1382,14 @@ def new_session_id(user_id: str = "") -> str:
 
     用 µs 时间戳而不是 uuid：可读（按时间排序、翻目录时看得出先后），
     而"同一进程内两个窗口同毫秒"的冲突在 µs 粒度上不再可能。
+    ⚠️ 后半句在 2026-11-16 之前是**推断**，第七次真跑（Windows runner）把它证伪了：
+    `assert 200 == 2000` —— 那台机器的 `datetime.now()` 只有系统 tick（≈15.6 ms）的粒度，
+    `%f` 是格式不是分辨率，2000 次发号只落在 200 个不同的串上。
+    ⇒ 现在走 `clock.unique_stamp`（进程内单调）。这一格不是为了让测试变绿：
+    撞号 = 两个窗口的对话写进**同一个** `{session_id}.jsonl`，两条过程交错成一谈而作者看不见。
     """
     owner = re.sub(r"\W", "", str(user_id or ""))[:16]
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
+    stamp = unique_stamp("%Y%m%d%H%M%S%f")
     return f"session_{owner}_{stamp}" if owner else f"session_{stamp}"
 
 

@@ -260,7 +260,7 @@ def test_zero_new_storage_on_disk(tmp_path, monkeypatch):
 
     known = set()
     for fp in book.rglob("*"):
-        known.add(str(fp.relative_to(book)))
+        known.add(fp.relative_to(book).as_posix())
     flow(book, 1)
-    after = {str(fp.relative_to(book)) for fp in book.rglob("*")}
+    after = {fp.relative_to(book).as_posix() for fp in book.rglob("*")}
     assert after == known, f"读一次视图就写盘了：{after - known}"

@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, safeStorage, session, shell, net } = require('electron')
 const path = require('path')
 const BackendManager = require('./backend-manager')
+const { startAutoUpdate } = require('./updater')
 
 // 是否为开发环境
 const isDev = !app.isPackaged
@@ -194,6 +195,14 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow()
     }
+  })
+
+  // 自动更新（打包态才生效；开发态直接不挂监听，见 electron/updater.js 文件头①）。
+  // 放在后端启动那段 try/catch **之外**：后端起不来时更新这条路仍然要走
+  // ——它坏不许把写作这条路一起带崩，反过来也不许。
+  startAutoUpdate({
+    stopBackend: () => backendManager.stopAndWait(5000),
+    getParentWindow: () => mainWindow,
   })
 })
 

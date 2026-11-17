@@ -58,6 +58,21 @@ function walk(dirUrl: URL): string[] {
 }
 
 const SRC_ROOT = fileURLToPath(new URL('../', import.meta.url))
+
+/** 绝对路径 → 根之下那个**与机器无关**的相对名（一律 `/` 分隔）。
+ *  下面那条封条拿它与 `'api/project.api.ts'` 这个字面量**逐字**比；Windows 上
+ *  `fileURLToPath` 给的是 `api\project.api.ts` ⇒ 第七次真跑念回的正是
+ *  `not ok 1 - /api/project/normalize-punctuation 在 src 下只住在 api/project.api.ts`，
+ *  而那时候构造点**仍然只有一处**（读数说的是尺子，不是被量的东西）。
+ *  ⚠️ `relFrom` 收根路径，是为了把那台机器的形状搬进本机判一次（见文件末尾那一格）。 */
+function relFrom(root: string, abs: string): string {
+  return abs.slice(root.length).split('\\').join('/')
+}
+
+function relOf(abs: string): string {
+  return relFrom(SRC_ROOT, abs)
+}
+
 const API = codeOnly(sourceOf('../api/project.api.ts'))
 const PALETTE = codeOnly(sourceOf('../components/layout/CommandPalette.tsx'))
 const BACKEND_ENDPOINT = new URL('../../../backend/app/api/endpoints/project.py', import.meta.url)
@@ -234,7 +249,7 @@ describe('封条：路径只有一个构造点、回执键逐字对后端', () =
     const files = walk(new URL('../', import.meta.url))
     const hits = files
       .filter((f) => readFileSync(f, 'utf8').includes(PUNCTUATION_PATH))
-      .map((f) => f.slice(SRC_ROOT.length))
+      .map((f) => relOf(f))
     assert.deepEqual(hits, ['api/project.api.ts'], `构造点有 ${hits.length} 处：${hits}`)
     const calls = API.match(/apiClient\.post\(\s*['"`]\/api\/project\/normalize-punctuation['"`]/g) || []
     assert.equal(calls.length, 1, 'POST 那一处不止一个：早晚只在一处加上参数')
@@ -266,6 +281,23 @@ describe('封条：路径只有一个构造点、回执键逐字对后端', () =
       `键名对不上：前端 ${tsKeys} / 后端 ${backendKeys}`
     )
     assert.equal(tsKeys.length, backendKeys.length, '同一个键写了两遍（前端这份字典就有两个家）')
+  })
+
+  test('这把尺子自己：Windows 那一形的绝对路径折出来还是同一个相对名', () => {
+    /**
+     * 上一格在 mac 上永远绿：`fileURLToPath` 在本机就是 `/` 分隔。
+     * 第七次真跑（Windows runner）它红了，读数是 `构造点有 1 处：api\project.api.ts` ——
+     * 构造点**一直**只有一处，坏的是那把用来点名的尺子。
+     * 所以把另一台机器的形状搬进来判一次（同一个办法见门禁的 `repo_relative(path_cls=)`）。
+     */
+    const winRoot = 'D:\\a\\NovelAI\\frontend-electron\\src\\'
+    assert.equal(relFrom(winRoot, `${winRoot}api/project.api.ts`), 'api/project.api.ts')
+    assert.equal(relFrom(winRoot, `${winRoot}api\\project.api.ts`), 'api/project.api.ts')
+    // 而"构造点只有一处"这条判据用的就是这个名字：折完必须等于那个 posix 字面量
+    const hits = walk(new URL('../', import.meta.url))
+      .filter((f) => readFileSync(f, 'utf8').includes(PUNCTUATION_PATH))
+      .map(relOf)
+    assert.deepEqual(hits, ['api/project.api.ts'], `尺子换了台机器就不认得同一个产地：${hits}`)
   })
 })
 

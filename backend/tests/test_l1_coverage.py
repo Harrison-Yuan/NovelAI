@@ -295,7 +295,7 @@ def test_only_one_place_in_the_app_globs_the_l1_directory():
                     and node.func.attr == "glob" and len(node.args) == 1
                     and isinstance(node.args[0], _ast.Constant)
                     and node.args[0].value == "chapter_*.json"):
-                hits.append(str(p.relative_to(root.parent)))
+                hits.append(p.relative_to(root.parent).as_posix())
 
     assert hits == ["app/services/summary/l1_coverage.py"], (
         f"有人又开始自己数这个目录了（判据留两个产地就会 drift 回两套答案）: {hits}"
@@ -588,7 +588,7 @@ def test_the_ghost_split_has_one_origin_and_every_reporter_uses_it():
     definers, sites = set(), []
     for p in sorted(root.rglob("*.py")):
         tree = _ast.parse(p.read_text(encoding="utf-8"))
-        rel = str(p.relative_to(root.parent))
+        rel = p.relative_to(root.parent).as_posix()
         for node in _ast.walk(tree):
             if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)) and node.name == "classify_orphans":
                 definers.add(rel)
