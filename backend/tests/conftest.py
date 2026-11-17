@@ -82,3 +82,10 @@ def windows_tick_clock(monkeypatch):
     # 发号状态归零：不许依赖"上一个测试恰好没在同一 tick 里发过号"
     monkeypatch.setattr(clock, "_LAST_STAMP", None)
     return CoarseDatetime
+
+# ⚠️ 判据的"读不到靶子就红"那一族**不放这里**，放在 `tests/target_read.py`。
+# 理由不是风格：conftest 由 pytest 以 `conftest` 为名导入，测试里再 `from tests.conftest import …`
+# 会让这个文件**被执行第二遍**——而它模块级干的第一件事就是 `mkdtemp()` 并**显式覆盖**
+# `USER_DATA_DIR`（见文件头那三行）。第二遍会把会话隔离换成另一个目录，
+# 于是"每条测试都碰不到作者真作品"这句话只在其中一半成立。共享工具挪出去即可，
+# 这一个坑值得留字：地基文件不许被当工具文件 import。

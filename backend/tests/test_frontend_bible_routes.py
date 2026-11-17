@@ -21,9 +21,11 @@
    （`router.py:59` 那句"前端 world-bible.api.ts 调用这些路由"就是抄来的说法，
    实测五组 api 里只有两组有读者，而那只零读者的 `characterApi` 里三条指向根本没挂的路径）。
 
-⚠️ 后端单独检出（没有 `frontend-electron/`）时 ② 与 ① 的对账会 skip。
-   **那条 skip 不是通过**：影子全量报数必须把它和真仓库的数字分开说，否则
-   "尺子读不到对象"会被读成"尺子说没问题"（契约 43）。
+⚠️ 读不到 `frontend-electron/` 时这一族**红**，不 skip（v6.3 尾巴上改的，见 `tests/target_read.py`）。
+   原先写的是 skip + 一句"这条 skip 不是通过"——话对，形状错：那个条件指的是
+   "仓里有没有那棵树"，本仓是单仓三面（门禁五步里两步就在那两棵树上），
+   把它写成 skip 等于用一条本仓不支持的检出形态给判据开后门；而真触发那天
+   （前端改名/搬目录）是一片判据集体失声、读数里只多一个计数器（契约 43）。
 """
 
 import re
@@ -40,6 +42,7 @@ from app.services.project.project_context import project_context
 from app.services.project.project_manager import ProjectManager
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.assets import ASSET_LABELS, ASSET_MODULES
+from tests.target_read import require_frontend_dir, require_frontend_text
 
 FRONTEND_SRC = Path(__file__).resolve().parents[2] / "frontend-electron" / "src"
 ADOPTION_FIELD = "adoption"
@@ -66,10 +69,11 @@ class Call:
 
 
 def _frontend_calls() -> list[Call]:
-    if not FRONTEND_SRC.exists():
-        pytest.skip(f"读不到前端 api 层（{FRONTEND_SRC}）——这条 skip 不是通过")
+    require_frontend_dir(FRONTEND_SRC, "前端 api 层")
     calls: list[Call] = []
-    for api_file in sorted((FRONTEND_SRC / "api").glob("*.ts")):
+    api_files = sorted((FRONTEND_SRC / "api").glob("*.ts"))
+    assert api_files, f"`{FRONTEND_SRC / 'api'}` 下一只 .ts 都没有 ⇒ 射程空了，不是通过"
+    for api_file in api_files:
         for line_no, line in enumerate(api_file.read_text(encoding="utf-8").splitlines(), 1):
             for verb, path in CALL_RE.findall(line):
                 calls.append(Call(api_file.name, line_no, VERB[verb], path))
@@ -306,10 +310,7 @@ def test_the_grid_names_the_panel_sends_are_the_ones_the_backend_recognises():
     键漂了后端回一句 400「未知的资产格」，中文名漂了作者在同一天里听到两个名字
     （`ASSET_LABELS` 那段注释记的正是作者批过的这一类）。
     """
-    if not FRONTEND_SRC.exists():
-        pytest.skip(f"读不到前端 lib（{FRONTEND_SRC}）——这条 skip 不是通过")
-
-    src = (FRONTEND_SRC / "lib" / "entryAdoption.ts").read_text(encoding="utf-8")
+    src = require_frontend_text(FRONTEND_SRC / "lib" / "entryAdoption.ts", "前端那份格子清单")
 
     union = re.search(r"export type BibleGrid\s*=\s*([^\n]+)", src)
     assert union, "没读到 `BibleGrid` 那一行——选择器失效了，这条封条就是摆设"
@@ -338,9 +339,7 @@ def test_the_sealed_grids_are_exactly_the_five_the_panel_offers():
 
     仍然成立的一半：两边的清单必须是**同一张**（"两边各加了一格而没人对齐"这种漂法照抓）。
     """
-    if not FRONTEND_SRC.exists():
-        pytest.skip(f"读不到前端 lib（{FRONTEND_SRC}）——这条 skip 不是通过")
-    src = (FRONTEND_SRC / "lib" / "entryAdoption.ts").read_text(encoding="utf-8")
+    src = require_frontend_text(FRONTEND_SRC / "lib" / "entryAdoption.ts", "前端那份格子清单")
     union = re.search(r"export type BibleGrid\s*=\s*([^\n]+)", src)
     assert union, "没读到 `BibleGrid` 那一行——选择器失效了，这条封条就是摆设"
     sent = set(re.findall(r"'([^']+)'", union.group(1)))
@@ -364,13 +363,9 @@ CONFLICT_FIELDS_TS = "lib/conflictFields.ts"
 
 
 def _conflict_fields_src() -> str:
-    if not FRONTEND_SRC.exists():
-        pytest.skip(f"读不到前端 lib（{FRONTEND_SRC}）——这条 skip 不是通过")
-    target = FRONTEND_SRC / CONFLICT_FIELDS_TS
-    assert target.is_file(), (
-        f"读不到 {CONFLICT_FIELDS_TS}：矛盾面板的取值表与格子清单没有产地了"
-    )
-    return target.read_text(encoding="utf-8")
+    require_frontend_dir(FRONTEND_SRC, "前端 lib")
+    return require_frontend_text(FRONTEND_SRC / CONFLICT_FIELDS_TS,
+                                 "矛盾面板的取值表（它的格子清单同源）")
 
 
 def _ts_string_array(src: str, const: str) -> list[str]:
@@ -534,13 +529,12 @@ def test_the_zero_reader_shadow_is_still_zero_reader(client):
     `characterApi` 上，那三条指向不存在路径的调用立刻会从死码变成活的报错，
     而这份豁免名单就成了谎。所以这里现数引用点：除了这只文件自己，别处一处都不许有。
     """
-    if not FRONTEND_SRC.exists():
-        pytest.skip(f"读不到前端源码（{FRONTEND_SRC}）——这条 skip 不是通过")
+    require_frontend_dir(FRONTEND_SRC, "前端源码")
     name = "world-bible.api"
     importers = []
-    for ts in FRONTEND_SRC.rglob("*.ts*"):
-        if ts.parent.name == "api":
-            continue
+    scanned = [ts for ts in FRONTEND_SRC.rglob("*.ts*") if ts.parent.name != "api"]
+    assert scanned, f"`{FRONTEND_SRC}` 里除 api 目录外一个 .ts/.tsx 都没有 ⇒ 这条判据射程空了"
+    for ts in scanned:
         text = ts.read_text(encoding="utf-8")
         for group in ("characterApi", "conflictApi", "worldbuildingApi"):
             if re.search(rf"\bimport\b[^\n]*\b{group}\b[^\n]*from ['\"]@/api/{name}", text):

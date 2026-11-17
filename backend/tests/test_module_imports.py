@@ -849,6 +849,58 @@ def test_no_dot_prefixed_python_files_in_the_repo():
     assert Path(fake).name.startswith("."), "谓词失效：合成的点开头文件名不被认出来"
 
 
+def _collected_test_count(source: str) -> int:
+    """一个源码字符串里 pytest **会收到**的测试条数（顶层 `test_*` / `async def test_*` / `Test*` 类）。
+
+    口径刻意与 pytest 一致而不是"数有几个 `assert`"：这一格要抓的正是"名字叫 test 而它收不到"，
+    数错东西就等于把假绿搬进判据里。解析不了的（语法错）按 0 条算——它同样收不到东西。
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return 0
+    n = 0
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            n += node.name.startswith("test_")
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            n += sum(1 for m in node.body
+                     if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and m.name.startswith("test_"))
+    return n
+
+
+def test_every_test_module_is_actually_collected_by_pytest():
+    """文件名是 `test_*.py` 而 pytest **一条也收不到** = 那里没有判据，而读的人会以为有。
+
+    产地：本轮（v6.3 尾巴）做测试审计时机械扫出来的 `tests/test_prompt_registry.py`——
+    里面是 `def main()` + `if __name__ == "__main__"`，`--collect-only` 实测收到 **0 条**，
+    于是它挂了两年没人碰过它一句话；更糟的是**另一条判据的注释指着它说"这个事实也钉着"**
+    （`test_craft_knowledge_single_source.py` 原 198 行，指针现已改到真有断言的那条）。
+    ⇒ 这一族的形状与 `app/.env.py`（上一格）是同一件事的两侧：
+      一个永远 import 不到，一个永远收集不到，而**名字**都在声称它是代码/是测试。
+    这不是"洁癖"：一个收不到测试的文件会让"prompt_registry 有测试"这句**假话**在仓里长期成立——
+    而本仓反复钉的就是"看起来完全正常的两句同时成立的话"。
+    """
+    modules = sorted((BACKEND_ROOT / "tests").glob("test_*.py"))
+    # 扫描面自证：扫错目录时的"全绿"是最贵的那种假（本口那条律，此处第二次兑现）
+    assert len(modules) > 100, (
+        f"只找到 {len(modules)} 个 test_*.py，这不像本仓的 tests/（今天 129 个）⇒ 扫错地方了")
+    empty = [p.name for p in modules if _collected_test_count(
+        p.read_text(encoding="utf-8", errors="replace")) == 0]
+    assert not empty, (
+        f"这些文件叫 test_ 而 pytest 一条也收不到（里面是脚本，不是判据）：{empty}"
+        "——要么改成真断言，要么挪出 tests/ 换个不叫 test 的名字；留着它就是让"
+        "「这块有测试覆盖」这句话继续当假话讲")
+
+    # 谓词自证：合成的"只有 main() 的文件"必须数出 0，"有一条测试的"必须数出 1
+    assert _collected_test_count("def main():\n    return 0\n") == 0, "谓词失效：脚本被当成测试"
+    assert _collected_test_count("def test_a():\n    assert 1\n"
+                                 "async def test_b():\n    assert 1\n") == 2, "谓词漏了 async"
+    assert _collected_test_count("class TestThing:\n    def test_inner():\n        pass\n") == 1, \
+        "谓词漏了类方法"
+
+
 def test_no_hardcoded_foreign_home_path_as_a_write_target():
     """把**别人机器的绝对路径**当写入/连接落点的代码不许存在。
 

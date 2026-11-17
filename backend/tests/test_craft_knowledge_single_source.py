@@ -195,7 +195,10 @@ def test_the_rules_stop_asking_for_scores_nothing_can_receive():
 
 def test_the_pressure_ladder_says_the_system_does_not_give_that_number():
     """「根据当前情绪张力值调整写作策略」是一处**悬空引用**：`tension_level` 那一族状态字段
-    的生产者早已整块删除（`state.py` 记着，`test_prompt_registry.py` 也钉着）。
+    的生产者早已整块删除（`state.py` 记着，判据是 `test_capability_registry.py::
+    test_plot_phase_is_not_coming_back`——原先这里指的是 `test_prompt_registry.py`，
+    那个文件是一个 pytest **一条也收不到**的 `main()` 诊断脚本，里面只有注释没有断言，
+    所以那句话是"指着一个不存在的东西说它钉着"，本轮删掉那个文件并把指针改到这里）。
     四档策略本身有用，所以不删 —— 改成明说"这个数你自己判断，系统不给"。"""
     assert "根据当前情绪张力值" not in RHYTHM, "又是「照着这个数写」，而这个数不存在"
     assert "不给你" in RHYTHM and "生产者早已整块删除" in RHYTHM, (

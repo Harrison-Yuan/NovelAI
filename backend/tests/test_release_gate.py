@@ -920,6 +920,56 @@ def test_the_shipped_site_has_no_unbacked_download_links() -> None:
     )
 
 
+def test_a_green_scan_says_whether_it_saw_anything(tmp_path: Path) -> None:
+    """`[]` 有两种：**每条链接都有产地**，与**一条链接都没有**。读数必须把它们分开。
+
+    产地是本轮（v6.3 尾巴）做测试审计时的一格实测：真仓 `frontend-web/src` 63 个源文件、
+    非注释里的站点链接命中 **0 条**（下载区与团队头像都撤稿了），而 `web_artifact_link_gaps`
+    返回 `[]` ⇒ 门禁念一句 ✅「链接都真有产地」。那句 ✅ 当时**不承载任何证据**，
+    而上一格的"扫描面自证"只数源文件数——它防的是"扫错地方"，防不住"扫对地方却什么都没看到"。
+    ⇒ 这是本仓那条律换了对象：分母自证 ≠ 命中自证。而 0 条是**合法状态**，
+      所以既不红（红在作者定形过的正确状态上 = 第二天就有人关掉整条判据），
+      也不许安静地绿：把分母念出来。
+    """
+    src = tmp_path / "src"
+    src.mkdir()
+    public = tmp_path / "public"
+
+    def pages(count: int) -> None:
+        # 20 是那条扫描面自证的门槛，这里给 21 个：让"零命中"发生在扫描面**正确**的时候
+        for i in range(count):
+            (src / f"p{i}.tsx").write_text('export const x = "无关正文";\n', encoding="utf-8")
+
+    # ① 扫对地方、零靶子：gaps 为空，但命中数说出来就是 0，且 note 非空
+    pages(21)
+    gaps, seen, hits = gate.web_artifact_link_scan(src, public)
+    assert gaps == [] and seen >= 20 and hits == 0, (gaps, seen, hits)
+    note = gate.web_artifact_link_note(seen, hits)
+    assert note and "没有靶子" in note and str(seen) in note, note
+
+    # ② 放一条**有产地**的链接：格子立刻自己闭上——不许凭空多出那一句
+    (public / "images").mkdir(parents=True)
+    (public / "images" / "cover.png").write_text("z", encoding="utf-8")
+    (src / "p0.tsx").write_text('export const i = "/images/cover.png";\n', encoding="utf-8")
+    gaps, seen, hits = gate.web_artifact_link_scan(src, public)
+    assert gaps == [] and hits == 1, (gaps, hits)
+    assert gate.web_artifact_link_note(seen, hits) == "", "有靶子还念零靶子，读数是假的"
+
+    # ③ 同一条链接但没产地：命中数与违规数必须来自**同一份射程**（不许一边数一边不数）
+    gaps, seen, hits = gate.web_artifact_link_scan(src, tmp_path / "empty-public")
+    assert len(gaps) == 1 and hits == 1, (gaps, hits)
+    assert gate.web_artifact_link_note(seen, hits) == ""
+
+    # ④ 真仓今天的状态：这条判据要么有靶子、要么必须把那句 ⚠️ 念出来（二者不许同时为空）
+    real_gaps, real_pages, real_hits = gate.web_artifact_link_scan(
+        WEB_ROOT / "src", WEB_ROOT / "public")
+    assert real_gaps == [], real_gaps
+    assert real_pages >= 20, f"扫描面都不对了：{real_pages}"
+    assert bool(real_hits) != bool(gate.web_artifact_link_note(real_pages, real_hits)), (
+        f"真仓读数自相矛盾：命中 {real_hits} 条，note={gate.web_artifact_link_note(real_pages, real_hits)!r}"
+        " ⇒ 要么这条判据在零靶子上绿着，要么它在有靶子时多念了一句")
+
+
 def _git_at(repo: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
     """在指定仓库里跑 git（上面 G 组那个 `_git` 是"在本仓跑"，两者不同：这个带 cwd）。
 
@@ -1124,7 +1174,12 @@ def test_the_gate_actually_runs_the_ignored_source_check() -> None:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
     ]
     assert "ignored_source_gaps" in called, f"main() 没调用源码被吃掉这条检查：{called}"
-    assert "web_artifact_link_gaps" in called, f"main() 没调用下载链接这条检查：{called}"
+    # ⚠️ 这里原先指的名字是 `web_artifact_link_gaps`。v6.3 尾巴上扫描器换成了
+    # `web_artifact_link_scan`（它要多交出一个**命中数**），旧写法会跟着红——那正是这一格的用处，
+    # 但指针要跟着改到真产地，否则"判据存在却没被调"这句假话就换了个位置继续讲。
+    # `note` 那一半也要在这里钉住：零靶子自己说出来这件事如果没人调，读数就只剩一句安静的 ✅。
+    assert "web_artifact_link_scan" in called, f"main() 没调用下载链接这条检查：{called}"
+    assert "web_artifact_link_note" in called, f"main() 不念零靶子那句 ⚠️：{called}"
 
 
 def test_every_aliased_import_resolves_to_a_tracked_file() -> None:

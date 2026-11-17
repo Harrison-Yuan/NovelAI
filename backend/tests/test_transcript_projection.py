@@ -19,6 +19,7 @@ from app.langgraph_agent.transcript import (
     NoticeNode, ToolNode, TurnProcess, fold, fold_session,
     merge_patch, new_state, patch_scalar_fields, Projector, state_to_transcript,
 )
+from tests.target_read import require_frontend_text
 
 
 def _log(tmp, name="sess"):
@@ -718,9 +719,7 @@ def test_the_frontend_merge_is_a_translation_not_a_second_design():
     import re
 
     store = Path(__file__).resolve().parents[2] / "frontend-electron/src/lib/transcriptStore.ts"
-    if not store.exists():
-        pytest.skip("没有前端目录（后端单独检出）时跳过对账")
-    src = store.read_text(encoding="utf-8")
+    src = require_frontend_text(store, "前端那份 transcriptStore")
 
     frontend_fields = set(re.findall(r"patch\.(\w+)\s*!=\s*null", src))
     assert frontend_fields == set(patch_scalar_fields()), (
@@ -770,9 +769,7 @@ def test_the_wire_shape_is_the_frontend_type_mirror():
     from app.llm.token_tracker import SessionTokenStats, build_turn_metadata
 
     ts = Path(__file__).resolve().parents[2] / "frontend-electron/src/types/transcript.types.ts"
-    if not ts.exists():
-        pytest.skip("没有前端目录（后端单独检出）时跳过对账")
-    src = ts.read_text(encoding="utf-8")
+    src = require_frontend_text(ts, "前端那份 transcript 类型镜像")
 
     def mirror(name: str) -> set:
         block = re.search(r"export interface %s \{(.*?)\n\}" % name, src, re.S)

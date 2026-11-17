@@ -1099,6 +1099,115 @@ SKIPPED 探针、行尾归属）、`test_windows_delivery + test_work_identity +
 命中、`git check-attr` 对 `scripts/ci-preflight.sh` 念 `text: set / eol: lf`）；
 "runner 上 checkout 出来不带 CR"仍然只有第十一次能证——我不把前者写成后者。
 
+## v6.3 尾巴：一次「这些测试还拦得住什么」的审计（作者问的是"tests 为什么还留着"）
+
+作者的原问题是"很少有可能重新使用，留着有什么用"。这个问题问错了对象——**测试的用途不是被复用，
+是被重复执行**（门禁五步的第二步就是整套 pytest，它红就不许打包）。所以我把口径换成四问，
+并按这四问做了一遍真审计：
+
+1. 它现在扫不扫得到**活靶子**？ 2. 它拦的是"做错"还是"**回来**"？ 3. 同一台机器上有没有**第二遍**？
+4. 它报绿的时候是**真扫到东西**，还是**零命中**？
+
+数据来源都是实测，不是印象：130 个 `test_*.py` / 55810 行 / 2472 条；全套 **302 秒**，
+其中最贵的是那五格真跑 lint 与门禁的（约 38 秒）。子代理给的名单**我没有照抄**：
+它按"靶子不存在"建议删的条目里，4 条我判为**不删**——它把"阴性判据（拦复活）"当成了废测试。
+
+### 档 0 · 看着最没用、其实要留（这一档是审计最容易误删的一类）
+
+`app/services/knowledge_graph` 实测已不存在（图存储整块撤稿），而
+`test_downstream_chapter_keys.py::test_graph_has_no_store_of_its_own` 恰恰是**唯一**拦它复活的东西；
+同族还有七个零读者启动件、四个撤掉的路径定位器、`get_subscription_plans`、`notice` 帧型、
+README 里那 17 个已删入口名。**"扫不到东西"与"没有东西可扫"是两件事**：
+后一种情况下判据的存在理由就是"它回来时我要响"。
+`test_release_gate.py:1987-1993` 那个 `if flags == ["true"]` 同理：子代理列成"删掉零损失"，
+它其实是"哪天把 `RELEASE_STATUS.available` 翻成 true"那天的闸门——实测那一位今天确实是 `false`。
+
+### 档 1 · 删掉一个文件（证据是硬的）
+
+`backend/tests/test_prompt_registry.py`：`--collect-only` 实测**收到 0 条**——
+里面是 `def main()` + `if __name__ == "__main__"`，它两年没跑过一句话。
+比"没用的测试"更坏的是两件事：① 名字叫 test，于是"prompt_registry 有判据"这句**假话**在仓里长期成立；
+② 另一条判据的注释指着它说"这个事实**也钉着**"（`test_craft_knowledge_single_source.py:198`），
+而那个文件里只有注释、没有断言。⇒ 删文件、把指针改到真有断言的
+`test_capability_registry.py::test_plot_phase_is_not_coming_back`，并新立一条判据：
+
+> `test_every_test_module_is_actually_collected_by_pytest`——每个 `test_*.py` 至少要有
+> **一条 pytest 收得到的测试**；扫描面自证（>100 个文件）+ 谓词自证（`main()` 数出 0、
+> async 与类方法各数得出）。**这一族的形状与 `app/.env.py` 是同一条律的两侧**：
+> 一个永远 import 不到，一个永远收集不到，而名字都在声称它是代码/是测试。
+
+本机变异实测：拿被删文件那个形状造一个探针（只有 `main()`）放进 `tests/` ⇒ 该格当场红并点名文件名。
+
+### 档 2 · 合并（7 处同机重复）——**本轮不做**
+
+`windows_workflow_gaps` 之外又对同一份 yml 做 substring（`test_windows_delivery.py:349-350`）、
+`repo_relative`/`ruff_counts` 在两处各判一遍、venv 落点判三次、非 win32 不改名判两次。
+都真实存在，但**刚立的判据还没过真机**：第十一次读数一旦回来，哪几条在 Windows 上其实是同一件事
+才有证据。这一档记在名下，等读数落定再动（先删合就又是"改一条算全部"那个老循环）。
+
+### 档 3-a · 零命中的绿：`扫描面为空不算通过`没覆盖到的那一半
+
+实测：真仓 `frontend-web/src` 63 个源文件、非注释里的站点链接命中 **0 条**（下载区 v4.1 撤、
+团队头像 v4.2 撤），而 `web_artifact_link_gaps` 返回 `[]` ⇒ 门禁每天念一句
+✅「链接与图片都真有产地」。那句 ✅ 当时**不承载任何证据**。
+已有的自证只数**源文件数**（`len(pages) < 20` 才报）——它防"扫错地方"，防不住
+"扫对地方却什么都没看到"。**分母自证 ≠ 命中自证**。
+
+处置（`scripts/release_gate.py`）：扫描器改成 `web_artifact_link_scan` 交出
+`(gaps, 源文件数, 命中数)`，原 `…_gaps` 保留成薄壳（调用点与既有夹具不许跟着改）；
+新增 `web_artifact_link_note`，零命中时念一句 ⚠️、**不红**。
+为什么不红：0 条链接是作者定形后的正确状态，红在它头上就是"红在自己写的道理上"，
+第二天就会有人把整条判据关掉。夹具四格：零命中/一条有产地/一条没产地/**真仓不变量**
+（"有靶子"与"念那句 ⚠️"不许同时成立、也不许同时为空）。
+变异实测：把 `web_artifact_link_note` 改成恒回 `""`（假装安静地绿）⇒ 该格当场红。
+
+### 档 3-b · 改名即**静默消失**：15 处 skip 换成红
+
+这批是审计里影响最大的一处。五个文件里 15 处写的是
+
+```python
+if not PANEL.exists():
+    pytest.skip(f"读不到面板（{PANEL}）——这条 skip 不是通过")
+```
+
+话是对的，**形状是错的**：条件不是"那台机器没有这个前提"，而是"**仓里这个路径在不在**"，
+今天恒假 ⇒ 本机从不触发；而它真触发的那一天，恰恰是前端改名/搬目录的那一天——
+那天 30+ 条判据**集体变成 skip**，而 `-q` 下 skip 连一行读数都不产生（这正是第十次刚吃过的账：
+`11 skipped` 而"判不了"那一栏一次也没出现），套件照样念绿。那种安静比一次红贵得多。
+
+⇒ 收成一处地基：`backend/tests/target_read.py`（`require_frontend_text` / `require_frontend_dir`），
+读不到靶子 = `AssertionError`，红话里只给两种出路：跟到新名字，或连判据一起撤并在这里记一笔。
+逐个改完 15 处（`test_outline_view.py` 5、`test_frontend_bible_routes.py` 5、
+`test_outline_canvas.py` 那个被整个文件复用的 `_skip_if_absent`、`test_transcript_projection.py` 2、
+`test_punctuation_boundary.py` 1），顺带把三处 `rglob` 空扫描面补了自证，
+并改掉 `test_frontend_bible_routes.py` 文件头那句"后端单独检出时会 skip"的说明——
+**本仓是单仓三面，用一条不支持的检出形态给判据开后门本身就是病根**。
+函数名也改了：留着 `_skip_if_absent` 这个名字，等于把"这条判据会安静地失声"继续写在名字里。
+
+⚠️ 一个坑记下来：这个共享工具**不能放 `conftest.py`**。pytest 以 `conftest` 为名导入它，
+测试里再 `from tests.conftest import …` 会让它**被执行第二遍**，
+而它模块级干的第一件事就是 `mkdtemp()` 并显式覆盖 `USER_DATA_DIR`——第二遍会把会话隔离换成另一个目录，
+"每条测试都碰不到作者真作品"那句话就只在其中一半成立。
+
+护栏本身实测：对"本轮真删掉的那个文件路径"与一个不存在的目录分别调用 ⇒ 抛的是
+`AssertionError`（红），不是 `Skipped`。
+
+### 这一轮我自己的病（三条）
+
+1. **SearchReplace 又把相邻函数吃掉了**：改 `_skip_if_absent` 时连 `_code_only` 一起替换掉，
+   六个调用点当场 Undefined name。⇒ 同一文件内多处相邻定义要**分两次改**，改完立刻读回。
+2. **嵌双引号的字符串/文档写了两次**（`web_artifact_link_note`、`conftest` 那版），都是语法错。
+   ⇒ 中文句子里要引用一句话，一律用「」，不用英文双引号（本仓文档早就是这个约定）。
+3. 删测试的理由我一度接受成"省时间"：合并那 7 处能省十几秒，但**清单的依据不是省时间**——
+   按这个删，等于把"能不能发布"改成"打包快不快"。
+
+**本机验证**：全量与门禁读数见下一次提交那一节；本轮改动文件的定向跑是
+`test_outline_view + test_outline_canvas + test_frontend_bible_routes + test_transcript_projection +
+test_punctuation_boundary + test_module_imports + test_release_gate` **337 条绿、0 skip**。
+⑧ **第十一次 dispatch 待跑**（不变，还是那三样读数），本轮这三格改动**一并带上**：
+它们全是判据侧的，不改产品行为，所以第十一次的红若落在这些文件上，
+先按本轮的口径判（"红在零靶子上"与"红在改名上"是两种新形状，别去改产品代码）。
+
 
 📌 排在后面还没读数的：`PyInstaller 在 Windows 上`、`electron-builder 的 nsis/portable 产物名对账`、
 `RELEASE_PAT` 那一次真写、mac runner 那一发。

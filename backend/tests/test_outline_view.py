@@ -56,6 +56,7 @@ from app.services.world_bible.outline_view import (
     read_outline_view,
     render_for_prompt,
 )
+from tests.target_read import require_frontend_text
 from tests.test_asset_unreadable import AGENT_INVENTED_OUTLINE, HEALTHY_OUTLINE
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
@@ -801,9 +802,7 @@ def test_the_panel_reads_the_projection_keys_not_the_old_shape():
     （三层树的 `parts`/`top_rows`/`dropped_keys`/`plot_points`）。
     封法仍然量**动作**而不是变量名：只要出现对这些键的读取就红，无所谓挂在谁身上。
     """
-    if not PANEL.exists():
-        pytest.skip(f"读不到面板（{PANEL}）——这条 skip 不是通过")
-    src = _code_only(PANEL.read_text(encoding="utf-8"))
+    src = _code_only(require_frontend_text(PANEL, "大纲面板"))
 
     forbidden = (r"\.arcs\b", r"\.plot_points\b", r"\.parts\b", r"\.top_rows\b",
                  r"\.dropped_keys\b", r"\.row_count\b", r"\.meta\b", r"\.slots\b",
@@ -820,9 +819,7 @@ def test_the_cell_labels_are_not_copied_into_the_frontend():
 
     抄一份出去，改一处忘一处，作者看到的和模型看到的早晚分叉。
     """
-    if not PANEL.exists():
-        pytest.skip("读不到面板——这条 skip 不是通过")
-    src = _code_only(PANEL.read_text(encoding="utf-8"))
+    src = _code_only(require_frontend_text(PANEL, "大纲面板"))
     for label in ("冲突形态", "目标"):
         assert f'"{label}"' not in src and f"'{label}'" not in src, \
             f"面板里硬写了格子名 {label}：产地在后端"
@@ -834,9 +831,7 @@ def test_the_api_layer_unwraps_exactly_two_layers():
     这不是格式洁癖，是本口那个病的另一半 —— 面板拿到 `{success,data}` 时，
     `view.exists` 是 `undefined`（falsy），界面就会对着一部有 6 卷的书说"还没有大纲文件"。
     """
-    if not API_FILE.exists():
-        pytest.skip(f"读不到 api 层（{API_FILE}）——这条 skip 不是通过")
-    src = API_FILE.read_text(encoding="utf-8")
+    src = require_frontend_text(API_FILE, "大纲的 api 层")
     block = src[src.index("async getOutline"):src.index("async getOutline") + 700]
     assert "response.data.data" in block, f"只剥了一层（或剥过头）：{block[:200]}"
     assert "Promise<OutlineView>" in block, "getOutline 没标明交回的是投影，接口就成了口头约定"
@@ -844,9 +839,7 @@ def test_the_api_layer_unwraps_exactly_two_layers():
 
 def test_the_types_declare_the_new_shape():
     """前端的类型必须声明**新本体**那两面：漏一格，界面上那一格就是 `undefined` 而不是"缺"。"""
-    if not TYPES_FILE.exists():
-        pytest.skip(f"读不到类型文件（{TYPES_FILE}）——这条 skip 不是通过")
-    src = _code_only(TYPES_FILE.read_text(encoding="utf-8"))
+    src = _code_only(require_frontend_text(TYPES_FILE, "大纲的类型文件"))
     for must in ("events", "edges", "groups", "threads", "missing_cells", "unknown_keys", "cell_labels"):
         assert must in src, f"类型里没有 {must}：面板读它等于读一个口头约定"
     for gone in ("plot_points", "dropped_keys", "top_rows", "volumes", "in_volumes"):
@@ -868,9 +861,7 @@ def test_the_panel_promises_nothing_it_cannot_do():
     画布那一侧的射程由 `test_the_canvas_never_rebuilds_the_whole_document` 与
     `test_frontend_bible_routes.py::test_the_sealed_grids_are_exactly_the_five_the_panel_offers` 各钉一头。
     """
-    if not PANEL.exists():
-        pytest.skip("读不到面板——这条 skip 不是通过")
-    src = _code_only(PANEL.read_text(encoding="utf-8"))
+    src = _code_only(require_frontend_text(PANEL, "大纲面板"))
     for forbidden in ("createArc", "updateArc", "deleteArc", "createPlotPoint",
                       "updateOutline", "patchEntry", "saveOutline"):
         assert forbidden not in src, f"这块只读列表还在调 {forbidden}：它不该发写请求"

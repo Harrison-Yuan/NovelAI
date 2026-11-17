@@ -33,6 +33,7 @@ from app.services.chapter.chapter_text import body_of, render
 from app.novel_services.data.chapter_version_manager import ChapterVersionManager
 from app.services.project.project_context import project_context
 from app.tools.atomic import file_tools
+from tests.target_read import require_frontend_text
 
 SESS = "sess_punct"
 
@@ -406,11 +407,10 @@ def test_an_already_clean_book_changes_nothing(book):
 
 
 def _read_frontend(rel_path: str) -> str:
+    """前端那份文件**必须在**（不在 ⇒ 红，原先 skip 的理由见 `tests/target_read.py`）。"""
     root = Path(__file__).resolve().parents[2]
-    target = root / "frontend-electron" / "src" / rel_path
-    if not target.is_file():
-        pytest.skip(f"前端文件不在场：{target}")
-    return target.read_text(encoding="utf-8")
+    return require_frontend_text(root / "frontend-electron" / "src" / rel_path,
+                                 f"标点那一族的前端文件 {rel_path}")
 
 
 def test_the_control_named_in_the_refusal_actually_exists_on_screen():

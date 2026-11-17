@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from app.services.world_bible.outline_edit import ENTRY_ACTIONS
+from tests.target_read import require_frontend_text
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend-electron" / "src"
 CANVAS = FRONTEND / "components" / "outline" / "canvas"
@@ -55,11 +56,6 @@ ONTOLOGY_BARE = [
 ]
 
 
-def _skip_if_absent(path: Path) -> None:
-    if not path.exists():
-        pytest.skip(f"读不到 {path} —— 这条 skip 不是通过（契约 43）")
-
-
 def _code_only(src: str) -> str:
     """只留代码：块注释与行注释都剥掉（认动作不认文本提及）。"""
     no_block = re.sub(r"/\*[\s\S]*?\*/", "", src)
@@ -67,8 +63,15 @@ def _code_only(src: str) -> str:
 
 
 def _read(path: Path) -> str:
-    _skip_if_absent(path)
-    return _code_only(path.read_text(encoding="utf-8"))
+    """契约 43 那批前端文件必须**在**；不在就是红（原先这里 skip，理由见 `tests/target_read.py`）。
+
+    ⚠️ 原先那是一个叫 `_skip_if_absent` 的函数：读不到就 `pytest.skip`，理由还写着
+    "这条 skip 不是通过"。话对，形状错——条件是"**仓里这个文件在不在**"，
+    今天恒假；真触发那天（前端改名/搬目录）是整个文件的判据集体失声而套件照样念绿。
+    函数名也不再留 `_skip_if_absent`：一个叫 skip 的东西不再 skip，
+    等于把"这条判据会安静地失声"继续写在名字里。
+    """
+    return _code_only(require_frontend_text(path, "大纲画布（契约 43）那份前端文件"))
 
 
 def _canvas_code(relative: str) -> str:
@@ -432,13 +435,14 @@ def test_the_canvas_ships_its_own_stylesheet():
     接回本仓设计标准的那一段写在 `src/index.css` 里**项目这一头**（`.oc-root { --oc-ink-1: var(--ink-primary) }`）。
     """
     css = CANVAS / "styles" / "outline-canvas.css"
-    _skip_if_absent(css)
-    text = css.read_text(encoding="utf-8")
+    text = require_frontend_text(css, "画布组件那份 CSS")
     assert "--oc-accent" in text and ".oc-node" in text, "组件那份 CSS 不见了"
     assert re.search(r"import ['\"]\./styles/outline-canvas\.css['\"]", _canvas_code("OutlineCanvas.tsx")), (
         "根组件没带自己的样式（那份 CSS 就成了没人读的装饰）"
     )
-    for path in CANVAS.rglob("*.tsx"):
+    scanned = sorted(CANVAS.rglob("*.tsx"))
+    assert scanned, f"画布组件目录里一个 .tsx 都没有（{CANVAS}）⇒ 这条判据的射程空了，不是通过"
+    for path in scanned:
         code = _code_only(path.read_text(encoding="utf-8"))
         for forbidden in ("text-ink-", "border-line-", "bg-white", "dark:", "bg-warning"):
             assert forbidden not in code, f"{path.name} 里还有 Tailwind/本仓的类 {forbidden}"

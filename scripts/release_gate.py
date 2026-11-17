@@ -986,12 +986,30 @@ def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
 
     `/src/` 开头的跳过：那是 Vite 的源码路径，构建期就被处理掉，不是运行期点出去的地址。
     扫描面本身也要自证：找不到足够多的源文件就报——扫错地方时的"全绿"是最贵的那种假。
+
+    ⚠️ 但"源文件数够多"**不等于**"这一格看到了东西"：自证管的是分母（扫对地方没有），
+    而一条链接都没扫到时返回值是 `[]`，读起来与"每条链接都有产地"**一模一样**。
+    那半边的谎由 `web_artifact_link_scan` 的**命中数**接（v6.3 尾巴上审计扫出来的：
+    真仓实测 63 个源文件、**0 条链接**、`gaps = []` ⇒ 这一格每天绿，而它什么也没判——
+    下载链接与团队头像都撤稿之后的必然状态，不是 bug，但**必须说出来**）。
+    """
+    gaps, _, _ = web_artifact_link_scan(src_dir, public_dir)
+    return gaps
+
+
+def web_artifact_link_scan(src_dir: Path, public_dir: Path
+                           ) -> Tuple[List[str], int, int]:
+    """同一棵树**只扫一遍**，同时交出 (gaps, 扫到的源文件数, 扫到的链接数)。
+
+    为什么不是一个新函数重新扫一遍：两个扫描器迟早漂开（本仓"判据只有一个产地"那条原话），
+    而漂开之后"命中数"会与"违规数"来自两棵不同的树——那正是我要抓的那种假。
     """
     pages = sorted(src_dir.rglob("*.tsx")) + sorted(src_dir.rglob("*.ts"))
     if len(pages) < 20:
-        return [f"扫描面不对：{src_dir} 下只找到 {len(pages)} 个源文件"]
+        return [f"扫描面不对：{src_dir} 下只找到 {len(pages)} 个源文件"], len(pages), 0
 
     gaps: List[str] = []
+    hits = 0
     for page in pages:
         text = page.read_text(encoding="utf-8", errors="ignore")
         for lineno, line in enumerate(text.splitlines(), 1):
@@ -1001,6 +1019,9 @@ def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
                 link = match.group(1)
                 if link.startswith("/src/"):
                     continue
+                # 射程内的才算靶子（`/src/` 那类构建期就被处理掉的不算，理由见上面）：
+                # 命中数与违规数必须来自**同一份射程定义**，否则"扫到 N 条"这句话是另一件事的数
+                hits += 1
                 if "${" in link:
                     gaps.append(
                         f"{page}:{lineno} 链接 {link} 是拼出来的 ⇒ 静态检查验不了它的产地"
@@ -1011,7 +1032,26 @@ def web_artifact_link_gaps(src_dir: Path, public_dir: Path) -> List[str]:
                         f"{page}:{lineno} 链接 {link} 在 {public_dir} 下没有对应文件"
                         "（作者点下去是 404）"
                     )
-    return gaps
+    return gaps, len(pages), hits
+
+
+def web_artifact_link_note(pages: int, links: int) -> str:
+    """零靶子要**自己说出来**——这不是违规，所以不许进 gaps；也不许留成一句安静的 ✅。
+
+    形状与本口另一条同族读数一样（交付平台那一格：⚠️ 但不红）。为什么不判红：
+    官网上今天**一条下载链接都没有**（v4.1 撤掉 `/downloads/*.dmg`、v4.2 撤掉团队头像），
+    那是作者定形后的正确状态；把它判成红就是"红在自己写的道理上"，
+    第二天就会有人把整条判据关掉——而这条判据要防的那件事（放了链接却没产地）一件没少。
+    反过来，安静地念 ✅ 也不诚实：读的人会以为"每条链接都核对过了"。
+    ⇒ 唯一的诚实形状是把**分母**念出来：这一格今天没看到东西，等它看到东西再说"核对过"。
+    """
+    if links:
+        return ""
+    return (
+        f"⚠️ 这一格今天**没有靶子**：{pages} 个源文件里扫到 0 条安装包/静态资产链接 ⇒ "
+        "「链接都真有产地」这句 ✅ 此刻不承载任何证据（官网撤掉下载区之后就该是这样）。"
+        "页面哪天再放 `/downloads/*.dmg` 或 `/images/*.png` 这类站点路径，它自动开始管——"
+        "所以别把这句 ⚠️ 读成「这一格可以不看」。")
 
 
 # ═══════════════════════════════════════════════════════════
@@ -2285,7 +2325,8 @@ def main(argv: List[str] | None = None) -> int:
             "还是把这条声明从交付面撤掉。"
         )
 
-    gaps = web_artifact_link_gaps(FRONTEND_WEB / "src", FRONTEND_WEB / "public")
+    gaps, page_count, link_count = web_artifact_link_scan(
+        FRONTEND_WEB / "src", FRONTEND_WEB / "public")
     if gaps:
         print("❌ 官网写给作者的下载链接或静态资产没有产地（点下去是 404、看起来是破图）：")
         for gap in gaps:
@@ -2293,6 +2334,10 @@ def main(argv: List[str] | None = None) -> int:
         print("   要么把文件真放到 frontend-web/public/ 对应路径下，要么别放这个引用。")
         return 1
     print("✅ 官网链接与静态资产对账（安装包链接与页面引用的图片都真有产地）")
+    # 零靶子要自己说出来：这一格绿过与判过是两件事（不红，理由见函数文档）
+    note = web_artifact_link_note(page_count, link_count)
+    if note:
+        print(note)
 
     broken_links = web_route_link_gaps(
         FRONTEND_WEB / "src", FRONTEND_WEB / "src" / "router" / "index.tsx"
