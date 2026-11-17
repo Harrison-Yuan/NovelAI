@@ -57,6 +57,7 @@
 import ast
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import tomllib
@@ -920,11 +921,32 @@ def test_the_shipped_site_has_no_unbacked_download_links() -> None:
 
 
 def _git_at(repo: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
-    """在指定仓库里跑 git（上面 G 组那个 `_git` 是"在本仓跑"，两者不同：这个带 cwd）。"""
-    return subprocess.run(
-        ["git", *args], cwd=repo, input=stdin, capture_output=True, text=True, check=True,
-        encoding="utf-8", errors="replace",
+    """在指定仓库里跑 git（上面 G 组那个 `_git` 是"在本仓跑"，两者不同：这个带 cwd）。
+
+    ⚠️ 第九次真跑之后 `input=` 交的是**字节**：`text=True` 时 Python 把 stdin 包成
+    `TextIOWrapper(newline=None)`，而 `newline=None` 在写那一头的语义是"`\\n` 换成 os.linesep"⇒
+    Windows 上 git 收到的是带 `\\r` 的一行路径，规则一条都不命中，判据读成"没有文件打脸"
+    （mac 的 `os.linesep` 就是 `\\n`，所以这条在本机永远照不出来）。
+    读那半边还是按 UTF-8 解——`encoding=` 与 bytes 的 `input=` 不能同用，所以自己解。
+    """
+    proc = subprocess.run(
+        ["git", *args], cwd=repo, input=None if not stdin else stdin.encode("utf-8"),
+        capture_output=True, check=True,
     )
+    proc.stdout = (proc.stdout or b"").decode("utf-8", errors="replace")
+    proc.stderr = (proc.stderr or b"").decode("utf-8", errors="replace")
+    return proc
+
+
+def _write_lf(path: Path, text: str) -> Path:
+    """写**给 git / bash 消费**的文件时必须钉行尾：`write_text` 默认 `newline=None` 也一样
+    会把 `\\n` 换成这台机器的行尾。夹具写出去的 `.gitignore` 若带着 `\\r`，那条规则就变成
+    `.secrets.toml\\r`，命中与否由机器决定——判据就红在它自己的夹具上。
+    """
+    path.write_text(text, encoding="utf-8", newline="\n")
+    assert b"\r" not in path.read_bytes(), (
+        f"夹具写出来的还是带了 CR（{path.name}）：这台机器的行尾是 {os.linesep!r}")
+    return path
 
 
 def _git_source_repo(tmp_path: Path, gitignore: str, files: dict) -> Path:
@@ -932,11 +954,11 @@ def _git_source_repo(tmp_path: Path, gitignore: str, files: dict) -> Path:
     _git_at(tmp_path, "init", "-q")
     _git_at(tmp_path, "config", "user.email", "t@t")
     _git_at(tmp_path, "config", "user.name", "t")
-    (tmp_path / ".gitignore").write_text(gitignore, encoding="utf-8")
+    _write_lf(tmp_path / ".gitignore", gitignore)
     for rel, body in files.items():
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body, encoding="utf-8")
+        _write_lf(target, body)
     return tmp_path
 
 
@@ -1740,9 +1762,25 @@ def test_the_policy_date_moves_with_the_policy_text() -> None:
         if out:                       # 还没进版本库的新文件没有"上次改动日"，跳过
             touched.append(f"{out} ← {rel.split('/')[-1]}")
     assert touched, "四个对外文本文件都没进过版本库：这条判据在空转"
+
+    # ⚠️ 第九次真跑（Windows runner）这条红念的是"对外文本最后一次改动在 <今天>"。
+    # 病不在文本，也不在日期——**在这条判据把自己站在哪儿当成了事实**：
+    # CI 跑的是 GitHub 上那份**单 commit 的镜像仓**（`mirror_to_github.sh` 每次都造一个
+    # 全新 commit），于是每个文件的"最后一次改动"都等于镜像那一刻的时间，
+    # 而页首的日期写的是**内容**上一次真正改动的那天。两个数不在一个口径上，必红。
+    # 这不是"镜像坏了"（单 commit 正是它的规矩：产物对得上一次真实 commit），
+    # 是这条判据的前提（这里有一段真实历史）在那棵树上不存在 ⇒ 自己说"判不了"并写原因。
+    rc, depth = _git(["rev-list", "--count", "HEAD"])
+    assert rc == 0 and depth.isdigit(), f"连 commit 数都没数出来（`{depth}`）：这条判据在空转"
+    if int(depth) <= 1:
+        pytest.skip(
+            f"这棵树只有 {depth} 个 commit（镜像仓的形状）⇒ 「最后一次改动在哪天」"
+            f"在这棵树上不存在，判不了，不是通过。页首日期是 {declared}，"
+            "真正的核对只能在源仓做一次（那里有完整历史）")
     latest = max(day.split(" ")[0] for day in touched)
     assert declared >= latest, (
         f"对外文本最后一次改动在 {latest}，而页首日期还写着 {declared} ⇒ 改了正文没改日期"
+        f"（这棵树有 {depth} 个 commit，所以这个日期是**历史**给的，不是镜像那一发给的）"
     )
 
 
@@ -3228,7 +3266,7 @@ def test_a_negated_rule_is_not_a_hit(tmp_path: Path) -> None:
 
     # 同一条规则**没有**反选时它必须报（否则上面那个"绿"可能只是判据整个失灵）
     _git_at(repo, "commit", "-q", "-m", "base")
-    (repo / ".gitignore").write_text(".env.production\n", encoding="utf-8")
+    _write_lf(repo / ".gitignore", ".env.production\n")
     assert [p for p, _ in gate.tracked_but_ignored_paths(repo)] == ["frontend-web/.env.production"]
 
 
@@ -3246,15 +3284,23 @@ def test_the_question_is_about_the_rule_not_about_what_git_now_watches(tmp_path:
     _git_at(repo, "add", "-f", "backend/app/.secrets.toml", "backend/app/main.py")
 
     blind = subprocess.run(
-        ["git", "check-ignore", "--stdin"], cwd=repo, capture_output=True, text=True,
-        input="backend/app/.secrets.toml\n", encoding="utf-8", errors="replace",
+        ["git", "check-ignore", "--stdin"], cwd=repo, capture_output=True,
+        input=b"backend/app/.secrets.toml\n",
     )
     asked = subprocess.run(
         ["git", "check-ignore", "--no-index", "--stdin"], cwd=repo, capture_output=True,
-        text=True, input="backend/app/.secrets.toml\n", encoding="utf-8", errors="replace",
+        input=b"backend/app/.secrets.toml\n",
     )
-    assert blind.stdout.strip() == "", "这台 git 的行为与实测不符：口径封条的前提要重测"
-    assert asked.stdout.strip() == "backend/app/.secrets.toml", asked.stdout
+    # ⚠️ 这里的 `input=` 交的是**字节**（第九次真跑）：文字模式下 Python 会把 `\n` 换成
+    # 这台机器的行尾，Windows 上那句就成了 `…toml\r`——git 两条问法都会一声不响，
+    # 而这个测试的**前提**正是"两种问法答得不一样"。前提被机器改掉时，红话必须念得出机器。
+    blind_out = (blind.stdout or b"").decode("utf-8", errors="replace")
+    asked_out = (asked.stdout or b"").decode("utf-8", errors="replace")
+    assert b"\r" not in b"backend/app/.secrets.toml\n", "夹具坏了：喂进去的那一行带了 CR"
+    assert blind_out.strip() == "", "这台 git 的行为与实测不符：口径封条的前提要重测"
+    assert asked_out.strip() == "backend/app/.secrets.toml", (
+        f"这台 git 对同一条路径没答上（喂进去 b'…toml\\\\n'，收回 {asked.stdout!r}）："
+        "这一格的前提是 git 会念回原样，念不回来就该改这里，不是改判据")
     assert gate.tracked_but_ignored_paths(repo), "判据必须用后者那一种问法"
 
 

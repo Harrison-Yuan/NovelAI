@@ -112,8 +112,14 @@ def test_the_owner_only_claim_says_which_machine_it_is_on(monkeypatch) -> None:
     model_config.set_api_key("deepseek", DEEPSEEK_KEY)
     path = model_config.config_path()
 
-    # ① 这台机器（POSIX）照着真读数判一次：0600 ⇒ 没有原因可念
-    assert model_config.owner_only_verdict(path) == "", "本机明明是 0600 却念出了原因"
+    # ① 这台机器**报得出** POSIX 位时，照着真读数判一次：0600 ⇒ 没有原因可念。
+    #    ⚠️ 第九次真跑（Windows runner）红的就是这一格，而且是我上一轮自己写下的：
+    #    `assert verdict == ""` 未加条件，等于把"本机是 POSIX"又当了一遍前提——
+    #    Windows 上 `verdict` 正是那句"这台机器不报这个"，于是它念出来的是
+    #    「本机明明是 0600 却念出了原因」，**红在自己写的道理上**（判据不许那样）。
+    #    修法不是放宽成"两种都算过"：那台机器的读数归 ② 管，这里只在报得出时判。
+    if os.name != "nt":
+        assert model_config.owner_only_verdict(path) == "", "本机明明是 0600 却念出了原因"
 
     # ② 那台机器的形状：NTFS 上没有这套语义 ⇒ 必须明说"判不了 + 出路"，不许冒充病灶也不许冒充通过
     monkeypatch.setattr(model_config.os, "name", "nt")
@@ -124,11 +130,15 @@ def test_the_owner_only_claim_says_which_machine_it_is_on(monkeypatch) -> None:
     assert "任意进程都读得到" in said, f"没把后果说给作者：{said}"
     monkeypatch.undo()
 
-    # ③ POSIX 那一头的真病灶：有人把权限开宽了，红话要点名是哪几位
-    os.chmod(path, 0o644)
-    widened = model_config.owner_only_verdict(path)
-    assert "0o644" in widened and "其它任何人" in widened, f"改宽了却点名不出谁多开了：{widened}"
-    os.chmod(path, 0o600)
+    # ③ POSIX 那一头的真病灶：有人把权限开宽了，红话要点名是哪几位。
+    #    同样只在"这台机器报得出 POSIX 位"时判——Windows 上 ③ 与 ② 是同一段代码的返回值，
+    #    在那里判 ③ 就是让它替 ② 再红一次。
+    if os.name != "nt":
+        os.chmod(path, 0o644)
+        widened = model_config.owner_only_verdict(path)
+        assert "0o644" in widened and "其它任何人" in widened, (
+            f"改宽了却点名不出谁多开了：{widened}")
+        os.chmod(path, 0o600)
 
 
 def test_the_stored_shape_is_per_provider_not_per_alias() -> None:

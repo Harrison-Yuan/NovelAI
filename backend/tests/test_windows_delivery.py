@@ -47,7 +47,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 
@@ -97,6 +97,40 @@ def _bash_version() -> str:
     return (out.stdout or out.stderr).splitlines()[0] if out.stdout or out.stderr else "bash ?"
 
 
+def _machine_note(path: Optional[Path] = None) -> str:
+    """把"这台机器"的三件事挤进红话：**行尾、那台 bash 的版本、盘上的前几个字节**。
+
+    第九次真跑那 6 条 `test_windows_delivery.py` 红我只拿到名字与一句断言，
+    而它们全是"真跑 bash / 真跑 git"的判据——同一个形状既可能是脚本被写成了 CRLF、
+    也可能是那台 bash 不认某个旗标、还可能是 PATH 上没有 bash。三种病的修法完全不同，
+    一句 `SyntaxError` 分不出来 ⇒ 读数必须自己把这三样带回来，不然又是一轮猜测。
+    """
+    head = ""
+    if path is not None:
+        try:
+            raw = path.read_bytes()[:48]
+            head = f"、盘上 `{path.name}` 的前 48 字节={raw!r}（含 CR={b'\\r' in raw}）"
+        except OSError as exc:
+            head = f"、盘上读不到 `{path.name}`（{exc}）"
+    return f"〔linesep={os.linesep!r}、{os.name}、{_bash_version()}{head}〕"
+
+
+def _write_lf(path: Path, text: str) -> Path:
+    """写**给 bash / git 消费**的文件必须钉行尾（v6.3，第九次真跑）。
+
+    `write_text` 与 `open(..., "w")` 默认 `newline=None`，其语义是"写的时候把 `\\n` 换成
+    `os.linesep`"：mac 上那恰好就是 `\\n`，所以本机的每一次绿都不算数；Windows 上
+    `set -euo pipefail` 会变成 `set -euo pipefail\\r`，bash 报的是"invalid option"，
+    而红话念出来像代码坏了。写完之后**当场读字节**——这一半在 runner 上才是真判据。
+    """
+    path.write_text(text, encoding="utf-8", newline="\n")
+    raw = path.read_bytes()
+    assert b"\r" not in raw, (
+        f"夹具写出去的文件带了 CR：`{path.name}` {_machine_note(path)}"
+        "——那不是脚本坏了，是这台机器的行尾被 `write_text` 顺手换掉了（出路：`newline=\"\\n\"`）")
+    return path
+
+
 def test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name(tmp_path: Path) -> None:
     """① 的**行为**判据：不是我以为，是这台机器上的 bash 真这么干——而"这台"只是一个读数。
 
@@ -113,26 +147,26 @@ def test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name(tmp_p
     **判不了**并带上那台 bash 的版本号。`skipped` 不是 `passed`：读数里不许把"没验"洗成"已验"。
     """
     # 与机器无关：正确写法在两边的 bash 上都必须念对（这条不许被下面的分岔带走）
-    script = tmp_path / "p.sh"
-    script.write_text('set -euo pipefail\nname="AINovel"\necho "[${name}（tail）]"\n',
-                      encoding="utf-8")
+    script = _write_lf(tmp_path / "p.sh",
+                       'set -euo pipefail\nname="AINovel"\necho "[${name}（tail）]"\n')
     fixed = _bash(script)
-    assert fixed.returncode == 0 and fixed.stdout.strip() == "[AINovel（tail）]", fixed.stdout
+    assert fixed.returncode == 0 and fixed.stdout.strip() == "[AINovel（tail）]", (
+        f"修好的写法在那台 bash 上没念对：stdout={fixed.stdout!r} stderr={fixed.stderr!r}"
+        f"{_machine_note(script)}")
 
-    script.write_text('set -euo pipefail\nname="AINovel"\necho "[$name（tail）]"\n',
-                      encoding="utf-8")
+    _write_lf(script, 'set -euo pipefail\nname="AINovel"\necho "[$name（tail）]"\n')
     with_error = _bash(script)
     if with_error.returncode == 0 and "unbound variable" not in with_error.stderr:
         pytest.skip(
             f"这台 bash 没把非 ASCII 字节吞进变量名（读数 {with_error.stdout!r}，"
-            f"{_bash_version()}）⇒ 「旧写法会炸」这一半在这台机器上判不了，不是通过。"
+            f"{_machine_note(script)}）⇒ 「旧写法会炸」这一半在这台机器上判不了，不是通过。"
             "与机器无关的那两格在上面已经真跑过；挡住交付的是形状判据 `shell_variable_swallow_gaps`。")
     assert with_error.returncode != 0 and "unbound variable" in with_error.stderr, (
         f"这台 bash 说它不吞变量名，那本组判据的前提要重测：{with_error.stderr!r}")
 
     # 没开 `set -u` 时（本仓的打包脚本就是这种）同一个错误**不报错，只念空**
-    quiet = tmp_path / "q.sh"
-    quiet.write_text('name="AINovel"\necho "产物目录: $name（本次）"\n', encoding="utf-8")
+    quiet = _write_lf(tmp_path / "q.sh",
+                      'name="AINovel"\necho "产物目录: $name（本次）"\n')
     silent = _bash(quiet)
     assert silent.returncode == 0, "它不该崩——它静默"
     # 断言的是**那一格没了**，不是它变成了什么样子：被吃进去的是 `（` 的头一个字节，
@@ -539,23 +573,21 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
     形状是"读到私有 / 读不到"，不是"读到公开"。
     """
     dst = tree / "scripts" / script.name
-    dst.write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
+    _write_lf(dst, script.read_text(encoding="utf-8"))
 
     stub_dir = tree / "_stubbin"
     stub_dir.mkdir(parents=True, exist_ok=True)
-    (stub_dir / "curl").write_text(
-        "#!/bin/bash\n"
-        "# 假 curl：只认 `-o <file>` 与 `-w %{http_code}` 这两样（预检用的就是这两样）\n"
-        "out=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n"
-        "  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n"
-        "  prev=\"$a\"\ndone\n"
-        "if [ -n \"$out\" ]; then printf '%s' \"${STUB_BODY}\" > \"$out\"; fi\n"
-        # 把收到的 argv 抄一份出来：有一条判据要核的是"这次请求**没带** token"
-        "if [ -n \"${STUB_ARGV_DUMP:-}\" ]; then printf '%s\\n' \"$@\" > \"$STUB_ARGV_DUMP\"; fi\n"
-        "if [ \"${STUB_HTTP_CODE}\" = \"000\" ]; then exit 6; fi\n"
-        "printf '%s' \"${STUB_HTTP_CODE}\"\n",
-        encoding="utf-8",
-    )
+    _write_lf(stub_dir / "curl",
+              "#!/bin/bash\n"
+              "# 假 curl：只认 `-o <file>` 与 `-w %{http_code}` 这两样（预检用的就是这两样）\n"
+              "out=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n"
+              "  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n"
+              "  prev=\"$a\"\ndone\n"
+              "if [ -n \"$out\" ]; then printf '%s' \"${STUB_BODY}\" > \"$out\"; fi\n"
+              # 把收到的 argv 抄一份出来：有一条判据要核的是"这次请求**没带** token"
+              "if [ -n \"${STUB_ARGV_DUMP:-}\" ]; then printf '%s\\n' \"$@\" > \"$STUB_ARGV_DUMP\"; fi\n"
+              "if [ \"${STUB_HTTP_CODE}\" = \"000\" ]; then exit 6; fi\n"
+              "printf '%s' \"${STUB_HTTP_CODE}\"\n")
     (stub_dir / "curl").chmod(0o755)
 
     full = dict(os.environ)
@@ -583,7 +615,7 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
     if got != want and not got.endswith("_stubbin/curl"):
         pytest.skip(
             f"这台 bash 把 `curl` 认成了 {got!r}，不是这里的桩（{want}）⇒ "
-            "这一组「预检读发布面」的判据在这台机器上判不了，不是通过。"
+            f"这一组「预检读发布面」的判据在这台机器上判不了，不是通过。{_machine_note()} "
             "出路不是放宽判据，是让桩在那台机器上真能被认出来（名字/扩展名/PATH 形状），"
             "改的应该是上面那两行注入。")
     return subprocess.run(["bash", str(dst)] + list(args or []), capture_output=True,
@@ -1524,6 +1556,24 @@ def test_the_gate_names_which_tests_failed_instead_of_the_last_three_lines() -> 
                            "# fail 2\n", "", 1)
     assert "封条：路径只有一个构造点" in node and "防抖那段界" in node, node
 
+    # ⚠️ 第九次真跑吃的第二笔账：`14 failed, 2445 passed, 10 skipped`。
+    # 那 10 条 skipped 是**上一轮我亲手改出来的**（前提在那台机器上不存在的红 ⇒ `skip` + 理由），
+    # 而读数只给了我一个计数器——哪 10 条、各自说了什么"为什么判不了"，一个字都没有。
+    # 这与 `# skipped 0 / # todo 0 / # duration_ms` 是同一个病，只是换了主体：
+    # 这一族的"判不了"本来就**只有那句理由**是读数，念不出来等于这一格白改。
+    mixed = "\n".join([
+        "FAILED tests/test_a.py::test_one - AssertionError: 真病灶",
+        "SKIPPED tests/test_b.py::test_two - 这台 bash 不吞非 ASCII 字节〔linesep='\\r\\n』",
+        "SKIPPED tests/test_c.py::test_three - 这棵树只有 1 个 commit ⇒ 日期判不了",
+        "1 failed, 2 passed, 10 skipped in 236.46s",
+    ])
+    both = gate.suite_tail(mixed, "", 1)
+    assert "判不了 2 条" in both, both
+    assert "test_two" in both and "test_three" in both, f"skipped 没点名：{both}"
+    assert "个 commit" in both, f"skipped 的理由没带回来（只有名字等于没说）：{both}"
+    # 而"一条都没跳过"时不许凭空多出这一栏（读数里不许有编出来的格子）
+    assert "判不了" not in gate.suite_tail("FAILED tests/test_a.py::test_one - x\n", "", 1)
+
 
 def test_the_workflow_has_no_cache_config_that_does_nothing(tmp_path: Path) -> None:
     """`cache:` 写在**不认它的 action** 上 = 死配置。这一格的产地是作者从 Actions 日志念回来的那句。
@@ -1888,8 +1938,7 @@ def test_every_bash_step_in_the_workflow_parses_as_bash(tmp_path: Path) -> None:
     )
 
     for n, script in enumerate(blocks, 1):
-        probe = tmp_path / f"probe{n}.sh"
-        probe.write_text(script, encoding="utf-8")
+        probe = _write_lf(tmp_path / f"probe{n}.sh", script)
         # 显式编码：`text=True` 不给 encoding 时用的是这台机器的默认编码。mac 上那个默认恒是
         # UTF-8 ⇒ 本机照不出；Windows runner 上是 cp1252，而这些 bash 的 stderr 里全是中文，
         # 于是"测试红了"会变成"测试自己崩了"（2026-11-16 门禁就是这么死的）。
@@ -1897,9 +1946,8 @@ def test_every_bash_step_in_the_workflow_parses_as_bash(tmp_path: Path) -> None:
         proc = subprocess.run(["bash", "-n", str(probe)], capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
         assert proc.returncode == 0, (
-            f"CI 里第 {n} 段 inline bash 语法不过：{proc.stderr.strip()}\n"
-            f"---- 那段 ----\n{script}"
-        )
+            f"CI 里第 {n} 段 inline bash 语法不过：{proc.stderr.strip()}"
+            f"{_machine_note(probe)}\n---- 那段 ----\n{script}")
 
 
 def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
@@ -1917,9 +1965,18 @@ def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
         "加一个就要在这里一起加，因为它同样只会在 runner 上第一次被执行"
     )
     for script in scripts:
+        # 先分清"盘上这棵树被 checkout 成了 CRLF"与"脚本真的坏了"——那是两种病，
+        # 而 `bash -n` 只念一句语法错，人就会去改脚本（第九次真跑我没有这一格的读数）。
+        raw = script.read_bytes()
+        assert b"\r" not in raw, (
+            f"{script.name} 在这台机器上是**带 CR 的**（前 48 字节={raw[:48]!r}）："
+            "那台机器的 checkout 或写它的工具把行尾换了 ⇒ bash 的每一行末尾多一个 `\\r`。"
+            f"{_machine_note()}——这一条不是脚本坏了，先修 checkout（`.gitattributes`），"
+            "别去改脚本正文")
         proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
-        assert proc.returncode == 0, f"{script.name} 语法不过：{proc.stderr.strip()}"
+        assert proc.returncode == 0, (
+            f"{script.name} 语法不过：{proc.stderr.strip()}{_machine_note(script)}")
 
 
 def test_the_release_flag_tags_from_the_version_origin_and_refuses_a_dirty_tree() -> None:
@@ -1970,9 +2027,9 @@ def test_the_mirror_preflight_refuses_a_tree_that_still_carries_credentials(
     """
     tree = tmp_path / "tree"
     (tree / "app").mkdir(parents=True)
-    (tree / ".gitignore").write_text(".secrets.toml\n", encoding="utf-8")
-    (tree / "app" / ".secrets.toml").write_text("SECRET_KEY = 'x'\n", encoding="utf-8")
-    (tree / "app" / "main.py").write_text("x = 1\n", encoding="utf-8")
+    _write_lf(tree / ".gitignore", ".secrets.toml\n")
+    _write_lf(tree / "app" / ".secrets.toml", "SECRET_KEY = 'x'\n")
+    _write_lf(tree / "app" / "main.py", "x = 1\n")
     subprocess.run(["git", "init", "-q"], cwd=tree, check=True)
     subprocess.run(["git", "add", "-f", "."], cwd=tree, check=True)
 

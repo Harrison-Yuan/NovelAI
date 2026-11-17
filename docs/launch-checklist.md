@@ -889,6 +889,80 @@ node 那两条 `not ok` 的名字都要在。第九次念回来的读数应当�
 这次请把"点名 N 组"那一段**整段**贴回——读数现在带名字，我需要知道
 `test_release_gate.py×10` 与 `test_windows_delivery.py×16` 到底是哪十条、哪十六条（上一轮我只能猜）。
 
+### 第九次真跑（Windows runner）：名字维度兑现了，14 条全部有位置；根因换到了**写侧行尾**
+
+原文（作者念回，节选）：
+
+    ❌ 后端测试全套（退出码 1）：点名 3 组：
+      tests/test_model_config.py×1｜test_the_owner_only_claim_says_which_machine_it_is_on｜
+        AssertionError: 本机明…
+      tests/test_release_gate.py×7｜test_the_policy_date_moves_with_the_policy_text,
+        test_a_tracked_file_hit_by_an_ignoring_rule_is_reported, test_a_negated_rule_is_not_a_hit,
+        test_the_question_is_about_the_rule_not_about_what_git_now_watches,
+        test_the_two_seals_cover_the_same_fact_from_opposite_sides,
+        test_the_index_scope_is_not_a_claim_that_the_history_is_clean,
+        test_main_refuses_a_tracked_credential_file｜… AssertionError: 对外文本最后一次改…
+      tests/test_windows_delivery.py×6｜test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name,
+        test_tool_command_asks_the_machine_for_the_extension_instead_of_guessing_it,
+        test_the_artifact_reconciliation_is_judged_by_running_it,
+        test_every_bash_step_in_the_workflow_parses_as_bash,
+        test_every_ci_script_in_scripts_dir_parses_as_bash,
+        test_the_mirror_preflight_refuses_a_tree_that_still_carries_credentials｜…
+      收尾 -     'app/.secrets.toml', / - ] / 14 failed, 2445 passed, 10 skipped in 278.67s
+
+`1 + 7 + 6 = 14` 与总数逐条对上——**上一轮补的那一维生效了**：这一轮我没有派子代理去猜名单，
+每一条都是拿着名字去读代码判的性质。收尾那两行 `- 'app/.secrets.toml',` / `- ]` 也第一次能用：
+本机实测 pytest 的 `-` 是**实际那一边**（写了两个反向夹具量出来），所以那是"实际多出一条路径"，
+指到的正是镜像预检那一格喂给 git 的清单。
+
+**这一轮浮出来的是同一个老病根的第三条通路**：前两次修的是子进程的**读**侧编码与**写**侧编码，
+这次红的是**把文字交给子进程 stdin 时的那一半**。
+`subprocess.run(..., text=True, input=<str>)` 与 `write_text(...)` 默认都是 `newline=None`，
+而 `newline=None` 在**写**那一头的语义是"把 `\n` 换成 `os.linesep`"：mac 上两者同一个字节，
+所以本机一万次绿都不算数；Windows 上 `git check-ignore --stdin` 收到的是
+`backend/app/.secrets.toml\r` ⇒ git 拿它当一个带 CR 的文件名去比规则 ⇒ **一条都不命中** ⇒
+判据读成"没有文件与规则打脸"。门禁 `tracked_but_ignored_paths` 就是靠这份 stdin 判的，
+V 组那 6 条与镜像预检那条红的都是它。**这条通路以前没有任何判据看着**——
+上一轮的 `text_io_without_encoding_gaps` 只管读那半边。
+
+| 红 | 性质 | 处置 |
+|---|---|---|
+| `test_model_config×1` | ① 尺子的机器前提，而且是**我上一轮自己写下的** | 那条封条 ① 写的是 `assert verdict == ""` 不加条件——Windows 上 `verdict` 恰恰是那句"这台机器不报这个"，于是它念出「本机明明是 0600 却念出了原因」：**红在自己写的道理上**。⇒ ①③ 都收进"这台机器报得出 POSIX 位"的条件里，那台机器的读数仍归 ② 管（不放宽成"两种都算过"） |
+| `test_release_gate×7` 里的 6 条 | ② 喂给 git 的文字带上了这台机器的行尾 | `_capture` 改成**自己编码成 bytes 再交**（交出去的就是那串字节）；测试侧 `_git_at` 同改；夹具写 `.gitignore` / 脚本一律 `_write_lf(...)`（写完**当场读字节**，`b"\r"` 在场就点名机器）。⇒ 新形状判：`text`/`encoding` 模式的 `subprocess` 调用带 str 的 `input=` ⇒ 红。全仓扫出 **3 处，正是这三处**，零误报 |
+| 上面那 7 条里的 `test_the_policy_date…` | ① **前提换成了"仓"而不是"机器"** | 这条判据要的是"正文最后一次改在哪天"，而 CI 跑的是**单 commit 的镜像仓**（`mirror_to_github.sh` 每次造一个全新 commit）⇒ 每个文件的"最后一次改动"都等于镜像那一刻，与页首日期不同口径，必红。⇒ 先数 `git rev-list --count HEAD`，只有 1 个 commit 就明说"这一天在这棵树上不存在 ⇒ 判不了"并写原因（源仓才是核对的地方）。这是本口第一次出现"**这个仓**没有那个前提"，不只是"那台机器" |
+| `test_windows_delivery×6` 里的 bash 吞字那条 | ①（上一轮的分岔没兜住） | 它仍在红，说明分岔走的是**前面那条与机器无关的断言**（`${name}` 该念回 `[AINovel（tail）]`）——夹具写脚本时那半个 `\r` 会让 `set -euo pipefail` 变成 `set -euo pipefail\r`，bash 报"invalid option"。⇒ 改走 `_write_lf`，红话带上 `_machine_note()`（行尾 / `os.name` / 那台 bash 的版本 / 盘上前 48 字节） |
+| 另外 5 条（`parses_as_bash` 两条、`tool_command`、产物对账、镜像预检） | **性质我没有证到** | 它们跑的是**仓里的脚本与真 git**，不是夹具写的文件 ⇒ 同一个 CRLF 解释**不能顺手套上去**（那正是"改一条算全部"的老错）。⇒ 这一轮做的是让读数自己回来：`bash -n` 前先判"盘上这棵树是不是带 CR 的"，红话分头念"checkout 换了行尾"与"脚本真坏了"；`_run_script` 的假 curl 桩那条 skip 的理由也补上同一份机器读数。**第十次会告诉我是哪一种，我不猜** |
+
+**读数侧补的第二笔账（这一轮的真正收获）**：`14 failed, 2445 passed, **10 skipped**`——
+那 10 条 skipped 是**上一轮我亲手改出来的**（前提不存在的红 ⇒ `skip` + 原因），
+而读数只给了我一个计数器。这与第七次那三个 `# skipped 0 / # todo 0 / # duration_ms` 是**同一个病**：
+这一族的"判不了"本来就**只有那句理由是读数**，念不出来等于那一格白改。
+⇒ `suite_tail` 加了「判不了 N 条（skipped ≠ passed）」那一栏，每条带名字 + 理由前 170 字；
+夹具钉三条（含"一条都没跳过时不许凭空多出这一栏"）。
+
+**这一轮我自己的病，三条：**
+① 上一轮写的三态封条自己带了未加条件的 POSIX 前提——**修尺子的人第二次在同一件事上犯错**，
+说明"分岔要写在全部分支上"不是显而易见的，得靠"那台机器也跑一遍"来撞。
+② `tracked_but_ignored_paths` 里有三个 `return []` 把"git 没答话"与"没有文件打脸"读成同一件事——
+本仓那条"扫描面为空不算通过"只管了射程，**没管错误处理**。⇒ 现在 `blind` 通道把"问不到"
+单独念出来（带 `os.linesep`、`os.name`、git 版本、喂进去几条路径与第一条是什么），并写进 gaps。
+③ 我在文档里想插一段，SearchReplace 误把另一段的两行合成了一行（靠 diff 视图发现后已还原）。
+⇒ 插入类改动一律先读回上下文再改，不靠"锚点唯一"的假设。
+
+**验证**：后端全量 **2469 passed / 0 failed**（与上一轮同数——本轮改的是判据本体与夹具，
+只新增了一栏读数、没有新增测试条数）、`test_windows_delivery + test_release_gate + test_model_config`
+**214 条绿**、ruff 0 条、台账 **171 不变**、门禁十格全 0
+（`text_io_without_encoding_gaps` 现在量**三条**形状：读、写、交给子进程 stdin）。
+变异实测两条：① `_capture` 退回 `text=True, input=<str>` ⇒ 新形状判**当场点名 `release_gate.py:213`**
+（判据扫自己，红得对）；而行为测试在本机**照样绿**——这条恰好证明"本机照不出来"是真的，
+形状判在这一族里是唯一能挡住回退的那一半。② `suite_tail` 去掉 `判不了` 那一栏 ⇒ 新夹具红。
+
+⑦ **第十次 dispatch 待跑**。这次我需要三样读数，缺一样就要再猜一轮：
+① 每条红的**原文**（尤其 `test_windows_delivery.py×6` 里除吞字那条之外的五条）；
+② 「判不了 N 条」那一栏的**整段**（现在它会自己出现，别截断）；
+③ `bash -n` 那两条的红话里 `_machine_note()` 念出来的 `linesep` / `os.name` / bash 版本。
+点法不变：`Run workflow`（`workflow_dispatch` 不发对外任何东西）。
+
 
 📌 排在后面还没读数的：`PyInstaller 在 Windows 上`、`electron-builder 的 nsis/portable 产物名对账`、
 `RELEASE_PAT` 那一次真写、mac runner 那一发。

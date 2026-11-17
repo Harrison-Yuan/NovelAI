@@ -201,11 +201,18 @@ def _capture(cmd: List[str], *, cwd: Path, input: Optional[str] = None) -> subpr
     全是反斜杠 u 转义。子进程（pytest）往它自己的 stdout 写中文时用的是**它那台机器的**
     默认编码，于是每一句中文读数都被折成六个 ASCII 字符：不丢命，但**丢可读性**
     （一串转义把 1600 字的点名窗口吃掉六倍，红话捞不全）。⇒ 子进程的 stdio 由 `_CHILD_ENV` 钉死。
+    ⚠️ 第九次真跑补的是**第三条**：`input=` 这条通路（把路径清单喂给 `git check-ignore --stdin`）。
+    `text=True` 时 Python 把 stdin 包成 `TextIOWrapper(newline=None)`，而 `newline=None` 的语义是
+    "**写的时候把 `\\n` 换成这台机器的行尾**"——mac 上 `os.linesep` 就是 `\\n`，所以本机照不出来；
+    Windows 上那句喂进去的是 `backend/app/.secrets.toml\\r`，git 拿它当一个**带 CR 的文件名**去比规则 ⇒
+    一条都不命中 ⇒ 判据读成"没有文件被规则命中"。⇒ 现在**自己编码成 bytes 再交**：
+    交出去的就是那串字节，`\\n` 就是 `\\n`，与跑在哪台无关（`_capture` 的调用方全都不知道
+    子进程会拿到几个字节，这本身就是不该有的状态）。
     """
     try:
-        proc = subprocess.run(cmd, cwd=str(cwd), input=input, capture_output=True,
-                              env={**os.environ, **_CHILD_ENV},
-                              text=True, encoding="utf-8", errors="replace")
+        proc = subprocess.run(cmd, cwd=str(cwd),
+                              input=None if input is None else input.encode("utf-8"),
+                              capture_output=True, env={**os.environ, **_CHILD_ENV})
     except FileNotFoundError:
         return subprocess.CompletedProcess(
             cmd, 127, "",
@@ -220,13 +227,20 @@ def _capture(cmd: List[str], *, cwd: Path, input: Optional[str] = None) -> subpr
     return proc
 
 
-def _need_text(value: Optional[str], cmd: List[str]) -> str:
-    """捕获没接上时**不许**静默成空串（空输出与"根本没读到"是两种病，混起来第二种就消失了）。"""
+def _need_text(value: Any, cmd: List[str]) -> str:
+    """捕获没接上时**不许**静默成空串（空输出与"根本没读到"是两种病，混起来第二种就消失了）。
+
+    第九次起这里是 bytes：`_capture` 不再让 Python 顺手挑编码（读那半边）与行尾（写那半边）。
+    解不出来不崩——`errors="replace"` 把坏字节念成 U+FFFD，真因此解析不了 JSON，
+    会走到调用方那句"工具没跑起来"的**有人话**的红。
+    """
     if value is None:
         raise RuntimeError(
             f"`{cmd[0]}` 的输出读不出来（stdout/stderr 是 None）⇒ 这次调用没把捕获接上，"
             "别把『没读到』当成『没有内容』继续往下判"
         )
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
     return value
 
 
@@ -390,6 +404,8 @@ _NAMED_FAILURE_RE = re.compile(r"^(FAILED|ERROR|not ok|# fail|✖|×)\b")
 _NAMED_LINE_CHARS = 110
 _NAMED_PER_GROUP = 20
 _NAMED_TAIL_CHARS = 2600
+#: 「判不了」那一栏每条留多少字（理由本身是一句话，比红话短，但必须含那句"为什么判不了"）
+_SKIPPED_LINE_CHARS = 170
 
 
 def _failure_name(line: str) -> str:
@@ -461,7 +477,18 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
             listed += f"…+{len(names) - _NAMED_PER_GROUP}"
         parts.append(f"{key}×{len(hits)}｜{listed}｜{hits[0][:_NAMED_LINE_CHARS]}")
     tail = f"（另有 {len(order) - 25} 组未列）" if len(order) > 25 else ""
-    return f"点名 {len(order)} 组：{ ' ;; '.join(parts) }{tail} ;; 收尾 {' / '.join(lines[-3:])}"[:_NAMED_TAIL_CHARS]
+    # ⚠️ 「判不了」也要点名（第九次真跑）。上一轮把六条"前提在这台机器上不存在"的红改成了
+    # `skip`，读数于是变成 `10 skipped` ——**一个计数器**。它与 `# skipped 0` 那个病一模一样：
+    # 那 10 条是哪几条、各自说了什么理由，日志里一个字都没有。而按本口的规矩，
+    # skip 的理由**就是**这一族唯一的读数（病灶在那台机器上看不见，能看见的只有这句话）。
+    skips = [ln for ln in lines if ln.startswith("SKIPPED")]
+    skip_note = ""
+    if skips:
+        shown = "; ".join(s[:_SKIPPED_LINE_CHARS] for s in skips[:_NAMED_PER_GROUP])
+        more = f"…+{len(skips) - _NAMED_PER_GROUP}" if len(skips) > _NAMED_PER_GROUP else ""
+        skip_note = f" ;; 判不了 {len(skips)} 条（skipped ≠ passed）：{shown}{more}"
+    return (f"点名 {len(order)} 组：{ ' ;; '.join(parts) }{tail}"
+            f"{skip_note} ;; 收尾 {' / '.join(lines[-3:])}")[:_NAMED_TAIL_CHARS]
 
 
 #: 官网页面上"点出去或看得到就为了拿一个文件"的那类链接的扩展名。这张表是判据的**射程**，不许清空。
@@ -606,8 +633,28 @@ def ignored_source_gaps(repo_root: Path, source_roots=SOURCE_ROOTS) -> List[str]
     return gaps
 
 
-def tracked_but_ignored_paths(repo_root: Path) -> List[Tuple[str, str]]:
+def _machine_shape_note(cmd: List[str], proc) -> str:
+    """"这一格在这台机器上没问到东西"时，把**机器的形状**一起念出来。
+
+    第九次真跑（Windows runner）那 6 条 git 判据红了，而我拿到的只有名字与一句 diff——
+    到底是"喂进去的路径 git 不认"还是"git 崩了"，日志里一个字都没有，于是这一轮又要猜。
+    ⇒ 凡是"问不到"的红都必须自带 `linesep`、`os.name` 与那台 git 的版本号。
+    """
+    ver = subprocess.run(["git", "--version"], capture_output=True).stdout.decode(errors="replace")
+    return (f"（这台机器的形状：os.name={os.name}、linesep={os.linesep!r}、"
+            f"{ver.strip().splitlines()[0] if ver.strip() else 'git 版本没念出来'}；"
+            f"命令 `{' '.join(cmd[:4])}`）")
+
+
+def tracked_but_ignored_paths(repo_root: Path,
+                              *, blind: Optional[List[str]] = None) -> List[Tuple[str, str]]:
     """已被 git **跟踪**、却同时被某条忽略规则**正面命中**的文件 ⇒ `(路径, 命中它的规则)`。
+
+    ⚠️ `blind`：调用方给一个列表，这一格**问不到东西**时把原因写进去（而不是悄悄返回空表）。
+    第九次真跑之前这里有三个 `return []`：`git ls-files` 崩了 ⇒ 空；`check-ignore` rc 不是 0/1 ⇒ 空；
+    解析不出命中 ⇒ 空。三种"空"里前两种是"什么都没问到"，却被读成"没有文件打脸"——
+    本仓那条律（**扫描面为空不算通过**）在错误处理那一头同样成立：判据分不清
+    "没问题"与"没问到"，它绿的时候就没有人知道是哪种。
 
     这条补的是两条既有判据之间那个**谁的射程都不覆盖**的洞（v6.2 实测）：
 
@@ -646,18 +693,39 @@ def tracked_but_ignored_paths(repo_root: Path) -> List[Tuple[str, str]]:
     tracked = _capture(
         ["git", "ls-files"], cwd=str(repo_root)
     )
-    if tracked.returncode != 0 or not tracked.stdout.strip():
+    cmd_ls = ["git", "ls-files"]
+    if tracked.returncode != 0:
+        if blind is not None:
+            blind.append(
+                f"`git ls-files` 没跑起来（rc={tracked.returncode}）⇒ 「规则与库互相打脸」这一格"
+                f"**什么都没问到**，不等于没问题：{tracked.stderr.strip()[:200]}"
+                f"{_machine_shape_note(cmd_ls, tracked)}"
+            )
         return []
     names = tracked.stdout
+    if not names.strip():
+        # 空仓是 git **答上了**的一种正常读数（`test_the_mirror_preflight…` 就靠它验"空树不算通过"
+        # 那一头由调用方看条数），所以这里不写进 blind——写进去就是把"没有跟踪的文件"报成病。
+        return []
 
     ignored = _capture(
         ["git", "check-ignore", "--no-index", "--stdin"],
         cwd=str(repo_root), input=names,
     )
+    cmd_ci = ["git", "check-ignore", "--no-index", "--stdin"]
     if ignored.returncode not in (0, 1):  # 1 = 没有任何命中，那是正常的绿
+        if blind is not None:
+            fed = [ln for ln in names.splitlines() if ln.strip()]
+            blind.append(
+                f"`git check-ignore --no-index --stdin` 没答话（rc={ignored.returncode}）⇒ "
+                f"这一格什么都没问到，不等于没问题：{ignored.stderr.strip()[:200]}；"
+                f"喂进去 {len(fed)} 条路径，第一条是 {fed[0]!r}（bytes 里带不带 `\\r` 由 `_capture` 决定）"
+                f"{_machine_shape_note(cmd_ci, ignored)}"
+            )
         return []
     hit_paths = {line.strip() for line in ignored.stdout.splitlines() if line.strip()}
     if not hit_paths:
+        # rc==1：git 明确说了"这些路径一条规则都没命中"。那是**答话**，不是问不到。
         return []
 
     # 规则串只为"说出是哪一条"服务；读不出（比如这次调用崩了）不影响判定本身。
@@ -682,9 +750,11 @@ def tracked_ignore_gaps(repo_root: Path) -> List[str]:
     为什么单独一层（而不是让 `main` 直接格式化）：判据要能拿临时仓测（`test_release_gate.py` V 组），
     而临时仓里没有任何真凭据——被测的必须是"路径 + 规则"这两格都在话里，不然测不出它有没有念错人。
     """
-    return [
+    blind: List[str] = []
+    hits = tracked_but_ignored_paths(repo_root, blind=blind)
+    return blind + [
         f"{path} 已被跟踪，而 {rule} 说它该被忽略"
-        for path, rule in tracked_but_ignored_paths(repo_root)
+        for path, rule in hits
     ]
 
 
@@ -1703,6 +1773,33 @@ def text_io_without_encoding_gaps(repo_root: Path) -> List[str]:
                 continue
             name = node.func.attr if isinstance(node.func, ast.Attribute) \
                 else getattr(node.func, "id", "")
+            # 第三种形状（第九次真跑）：把**文字**交给子进程的 stdin，却让这台机器决定行尾。
+            # `text=True` / `encoding=` 时 Python 把 stdin 包成 `TextIOWrapper(newline=None)`，
+            # 而 `newline=None` 在**写**那一头的语义是"`\n` 换成 os.linesep"⇒ Windows 上
+            # 喂给 `git check-ignore --stdin` 的每行末尾多一个 `\r`，git 把它当带 CR 的文件名 ⇒
+            # 一条规则都不命中，而判据读成"没有文件打脸"。本机恒不成立（mac 的 linesep 就是 `\n`）。
+            if name in ("run", "Popen", "check_output", "check_call") and any(
+                    k.arg == "input" for k in node.keywords):
+                kws = {k.arg: k.value for k in node.keywords if k.arg}
+                textish = any(k.arg in ("text", "universal_newlines", "encoding") for k in node.keywords)
+                given = kws.get("input")
+                as_bytes = isinstance(given, ast.Call) and (
+                    getattr(given.func, "attr", "") == "encode"
+                    or getattr(given.func, "id", "") in ("bytes", "bytearray")) \
+                    or (isinstance(given, ast.Constant) and isinstance(given.value, bytes)) \
+                    or (isinstance(given, ast.IfExp) and any(
+                        isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "encode"
+                        for c in (given.body, given.orelse)))
+                if textish and not as_bytes:
+                    gaps.append(
+                        f"{rel}:{node.lineno + base - 1}: `{name}(…, input=…)` 在**文字模式**下把文字"
+                        "交进子进程的 stdin，却没自己编码 ⇒ 行尾由这台机器决定（`newline=None` 写的时候"
+                        "把 `\\n` 换成 `os.linesep`）：mac 上照不出来，Windows 上 git/bash 收到的是带 "
+                        "`\\r` 的一行 ⇒ 规则不命中、脚本认不出，而读数看起来是『没有问题』。"
+                        "出路二选一：`input=text.encode(\"utf-8\")`（门禁 `_capture` 就是这个写法），"
+                        "或者干脆别开文字模式、自己按 UTF-8 解输出"
+                    )
+                    continue
             if name not in _TEXT_IO_ENCODING_POS:
                 continue
             if (name == "open" and isinstance(node.func, ast.Attribute)
