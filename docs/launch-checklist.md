@@ -1090,6 +1090,15 @@ SKIPPED 探针、行尾归属）、`test_windows_delivery + test_work_identity +
 ③ CRLF 那一族是否随 `.gitattributes` 整族消失（这既是对 ⑤ 的证实，也是对"机器配置决定行尾"
 这条根因的第一次真机读数）。点法不变：`Run workflow`（`workflow_dispatch` 不发对外任何东西）。
 
+**提交后的本机读数**（对 `095fce0e1` 那棵干净的树跑，本节正文之后只多这一格）：
+门禁**十格全 0**、五套套件全部退出码 0（`uv lock --check` / 后端全套 / 前端 build / 官网 build /
+`test:lib`），台账 171。镜像：813 个文件、与源仓 HEAD 逐字节相同、预检"没有规则与库打脸的东西"、
+远端回读 `main = a538a5b`。
+⚠️ 这一条是我这轮新判据要防的那种"看起来完全正常"：`eol=lf` 到底在不在那 813 个文件里、
+在那台 runner 上生效不生效，本机说的只是**清单里有**（实测 `git ls-files … | grep gitattributes`
+命中、`git check-attr` 对 `scripts/ci-preflight.sh` 念 `text: set / eol: lf`）；
+"runner 上 checkout 出来不带 CR"仍然只有第十一次能证——我不把前者写成后者。
+
 
 📌 排在后面还没读数的：`PyInstaller 在 Windows 上`、`electron-builder 的 nsis/portable 产物名对账`、
 `RELEASE_PAT` 那一次真写、mac runner 那一发。
