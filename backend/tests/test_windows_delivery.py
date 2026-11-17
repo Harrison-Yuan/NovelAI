@@ -1967,7 +1967,11 @@ def test_the_collect_step_ships_the_reconciled_list_not_a_glob(tmp_path: Path) -
         t = _fake_delivery_tree(tmp_path / name)
         out = t / "frontend-electron" / "dist-electron"
         out.mkdir(parents=True, exist_ok=True)
-        (out / "ARTIFACTS.txt").write_text(listing, encoding="utf-8")
+        # ⚠️ 清单是**给 bash 按行读**的（`while IFS= read -r name`），行尾必须钉成 `\n`：
+        # `write_text` 的默认 `newline=None` 在 Windows 上写出 `\r\n`，于是每个文件名都带一个
+        # 尾随 `\r`，`[ -f "$out_dir/$name" ]` 恒假——症状是「清单里写着 X，盘上却没有」，
+        # 读起来像产物漂开，其实是夹具的行尾。与 `_write_lf` 那条同一个原因。
+        _write_lf(out / "ARTIFACTS.txt", listing)
         (out / "AINovelEditor-1.0.0-arm64.zip").write_text("z", encoding="utf-8")
         (out / "AINovelEditor-1.0.0-arm64.dmg").write_text("d", encoding="utf-8")
         if signing:
