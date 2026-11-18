@@ -1220,8 +1220,43 @@ test_punctuation_boundary + test_module_imports + test_release_gate` **337 条�
 先按本轮的口径判（"红在零靶子上"与"红在改名上"是两种新形状，别去改产品代码）。
 
 
+### 第一次 tag 触发（v1.0.1，2026-11-18）：门禁根本没跑，凭据那一格先红
+
+`638dc10b2` 之后从另一头推上来 6 条真修复（`05528da24` 交付夹具清单行尾钉 LF——**同一族根因的
+第四条通路**：`ci-collect-artifacts.sh` 按行读清单，Windows 上每个文件名尾随一个 `\r` ⇒
+`[ -f "$out_dir/$name" ]` 恒假，症状是"清单里写着 X，盘上却没有"；`f749edb98` node_modules 改
+hoisted 布局治 NSIS 的 265 字符路径；`62d3db9e6` 版本号 → 1.0.1；`8615e6ebd`/`12e6c6c9d`/`97431a85a`
+仓根一键入口、复用已构建前端、MSYS2 rsync）。合并后本机重跑门禁：**十格全 0、五套全部退出码 0**。
+
+于是打 tag：`v1.0.1 → d70729e`（镜像单 commit，源仓 `1f9250998`，817 文件逐字节相同，预检通过，
+远端回读一致）。Actions 念回来的只有一段：
+
+    Error: tag 触发要发 Release，而 GH_TOKEN / GITHUB_TOKEN 都是空的。
+      这一步需要的是发布面那个仓（Harrison-Yuan/NovelAI-public）的 Contents: Write 权限，
+      而自带 token 只管当前仓 ⇒ 请在本仓的 secrets 里配 RELEASE_PAT。
+    Error: 没有它，electron-builder 报的是 GitHub API 的 401/404，读起来像仓不存在——所以在这里先说清。
+
+**这一发记三笔账**：
+
+1. **那条判据第一次在真机上兑现，而且兑现得对**。产地 `scripts/ci-preflight.sh:104-113`。
+   它拦的是"带着空 token 去撞 401/404"——那两种病的现场指纹是一样的（都念"仓不存在"），
+   而修法完全不同；先把话说清比让 API 猜便宜得多。**这是 v6.3 立的凭据格第一次有读数**。
+2. **这一发不算第十一次读数**。preflight 第 3 格在打包之前退出 ⇒ 门禁那格（后端全套 2474 条）
+   **一次也没跑**，本轮的 `.gitattributes`、`-rs`、`_failure_body`、粗钟修复**仍然没有真机凭据**。
+   配好 `RELEASE_PAT` 后 Re-run 这一发，一次能同时拿到"发布链路"与"第十一次"两份账。
+3. **签名那几组 secret 现在仍然不用配**（`ci-preflight.sh:118-120`）：没证书只是出未签名内测包，
+   措辞由 `SIGNING.json` 那份读数决定；危险的是**只配一半**（本体与口令缺一，electron-builder
+   会静默跳过签名）。
+
+**下一发最可能红的地方（预告，不是断言）**：跨仓 publish 时 electron-builder 会把
+`target_commitish` 取自本地 git——那个 sha 属于**镜像仓**，`NovelAI-public` 里没有它，
+API 有可能回 422。这一格从没成功跑过，所以我**没有**凭据说它会或不会；红了就把原文念回来。
+若真红，也不许改成 `gh release create` 兜底（`release.yml:320-321` 的理由原文就在：那等于在第二个
+地方重新决定"这一发对外叫什么"，而产物名与哈希才是真发出去的东西）。
+
 📌 排在后面还没读数的：`PyInstaller 在 Windows 上`、`electron-builder 的 nsis/portable 产物名对账`、
-`RELEASE_PAT` 那一次真写、mac runner 那一发。
+`RELEASE_PAT` 那一次真写（本次红了在打包之前，仍未真写过）、mac runner 那一发、
+`target_commitish` 跨仓那一跳。
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
