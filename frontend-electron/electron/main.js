@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, safeStorage, session, shell, net } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, safeStorage, session, shell, net } = require('electron')
 const path = require('path')
 const BackendManager = require('./backend-manager')
 const { startAutoUpdate } = require('./updater')
 const { isDev } = require('./runtime')
+const locale = require('./locale')
 
 // 🔥 修复：开发模式下对 auth.cosvast.com 的过期证书忽略验证
 // 原因：auth.cosvast.com SSL 证书已过期，Electron 会拒绝跳转并显示白屏
@@ -46,7 +47,7 @@ const backendManager = new BackendManager() // 后端管理器
  * @param {string|null} workId 关联的作品 ID（null 表示非作品窗口）
  * @param {'editor'|'canvas'} kind 窗口种类：决定进哪张归属表、开多大
  */
-function createWindow(route = '', title = '作家助手', workId = null, kind = 'editor') {
+function createWindow(route = '', title = locale.dict().appName, workId = null, kind = 'editor') {
   const canvas = kind === 'canvas'
   const win = new BrowserWindow({
     // 画布窗口给一块更大的默认画布（作者要的就是"更大更灵活的空间"），
@@ -69,6 +70,10 @@ function createWindow(route = '', title = '作家助手', workId = null, kind = 
   win.__workId = workId
   win.__kind = kind
   if (workId) table.set(workId, win)
+
+  // 标题由主进程管：页面里的 `<title>` 不许覆盖窗口标题。
+  // 否则界面标题永远压在"语言切换"上（Web 页一加载就把标题改回 index.html 那份）。
+  win.on('page-title-updated', (event) => event.preventDefault())
 
   // 加载应用
   if (isDev) {
@@ -134,11 +139,109 @@ function createWindow(route = '', title = '作家助手', workId = null, kind = 
 
 // 创建主窗口（启动窗口：默认直达编辑器，由前端按最近作品水合）
 function createMainWindow() {
-  mainWindow = createWindow('', '作家助手')
+  mainWindow = createWindow('', locale.dict().appName)
+}
+
+/**
+ * 原生菜单（Windows 上就是窗口顶部那条系统栏）。
+ *
+ * 为什么要自己建：Electron 的默认菜单是英文的 File / Edit / View / Window / Help，
+ * 而这款应用界面全中文 —— 用户第一眼看到的就是四个英文单词。
+ * 菜单里带「语言」一项：切换后立即重建菜单，并把主窗口标题一起换掉。
+ */
+function buildMenuTemplate() {
+  const t = locale.dict().menu
+  const template = [
+    { label: t.file, submenu: [{ role: 'quit', label: t.quit }] },
+    {
+      label: t.edit,
+      submenu: [
+        { role: 'undo', label: t.undo },
+        { role: 'redo', label: t.redo },
+        { type: 'separator' },
+        { role: 'cut', label: t.cut },
+        { role: 'copy', label: t.copy },
+        { role: 'paste', label: t.paste },
+        { role: 'selectAll', label: t.selectAll },
+      ],
+    },
+    {
+      label: t.view,
+      submenu: [
+        { role: 'reload', label: t.reload },
+        { role: 'toggleDevTools', label: t.devTools },
+        { type: 'separator' },
+        { role: 'resetZoom', label: t.resetZoom },
+        { role: 'zoomIn', label: t.zoomIn },
+        { role: 'zoomOut', label: t.zoomOut },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: t.fullscreen },
+      ],
+    },
+    {
+      label: t.window,
+      submenu: [
+        { role: 'minimize', label: t.minimize },
+        { role: 'close', label: t.close },
+      ],
+    },
+    {
+      label: t.language,
+      submenu: [
+        {
+          label: t.chinese,
+          type: 'radio',
+          checked: locale.get() === 'zh',
+          click: () => switchLocale('zh'),
+        },
+        {
+          label: t.english,
+          type: 'radio',
+          checked: locale.get() === 'en',
+          click: () => switchLocale('en'),
+        },
+      ],
+    },
+    { label: t.help, submenu: [{ label: t.about, click: showAboutDialog }] },
+  ]
+
+  // macOS 的第一项必须是应用菜单（Cmd+Q / 隐藏 / 关于都在它下面）
+  if (process.platform === 'darwin') template.unshift({ role: 'appMenu' })
+
+  return template
+}
+
+function installMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate()))
+}
+
+function switchLocale(next) {
+  if (next === locale.get()) return
+  locale.set(next)
+  installMenu()
+  // 只改"还没有作品"的窗口：作品窗口的标题是作品名，不该被语言切换改掉
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.__workId) win.setTitle(locale.dict().appName)
+  }
+}
+
+function showAboutDialog() {
+  const { dialog } = require('electron')
+  const t = locale.dict()
+  dialog.showMessageBox({
+    type: 'info',
+    title: t.menu.about,
+    message: t.appName,
+    detail: `版本 ${app.getVersion()}\nElectron ${process.versions.electron}`,
+  })
 }
 
 // 应用准备就绪
 app.whenReady().then(async () => {
+  // 先把原生文案定下来：后面创建的窗口标题与菜单都用这一份
+  locale.load()
+  installMenu()
+
   // 开发期：认证服务的证书已过期（见文件头那段放行）。
   // `app.on('certificate-error')` 只对 webContents 生效，而主进程的 `net.fetch`
   // 走 Chromium 网络栈、不吃那一条 —— 所以这里给默认 session 装一个只对认证域名放行的校验
@@ -260,7 +363,7 @@ function openWorkWindowById(workId, workTitle) {
     return { success: true, focused: true }
   }
 
-  createWindow(`#/?work=${encodeURIComponent(workId)}`, workTitle || '作家助手', workId)
+  createWindow(`#/?work=${encodeURIComponent(workId)}`, workTitle || locale.dict().appName, workId)
   return { success: true, focused: false }
 }
 
