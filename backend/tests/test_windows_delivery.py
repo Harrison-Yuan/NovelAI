@@ -621,9 +621,28 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
     got = (reach.stdout or "").strip().replace("\\", "/").lower()
     want = str(stub_dir / "curl").replace("\\", "/").lower()
     if got != want and not got.endswith("_stubbin/curl"):
+        # 这一发在 Windows runner 上真遇见过（第十一次读数：`curl` 被认成 WSL 那句
+        # `windows subsystem for linux has no installed distributions`，而且吐的是 **UTF-16**，
+        # 于是这一条 skip 的理由把整份门禁读数挤掉了一段）。
+        # 光念"认成了什么"修不动它——下一次点的人还得再猜一轮。所以这次把**能定位的形状**一起取回来：
+        # `type -a curl` 分得开"文件 / alias / 函数"，PATH 前三段说清是谁赢的，
+        # `-x` 与 `uname` 说清这台 bash 到底把那个桩当不当可执行。
+        diag = subprocess.run(
+            ["bash", "-c",
+             'echo "TYPE=[$(type -a curl 2>&1)]"; echo "UNAME=[$(uname -s)]"; '
+             'echo "PATH3=[$(echo "$PATH" | tr ":" "\\n" | head -3 | tr "\\n" "|")]"; '
+             'echo "STUB_X=[$([ -x "$0" ] && echo yes || echo no)]"; '
+             'echo "LS=[$(ls -l "$0" 2>&1)]"', str(stub_dir / "curl")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=full, cwd=str(tree)
+        ).stdout.strip()
         pytest.skip(
-            f"这台 bash 把 `curl` 认成了 {got!r}，不是这里的桩（{want}）⇒ "
-            f"这一组「预检读发布面」的判据在这台机器上判不了，不是通过。{_machine_note()} "
+            # ⚠️ 语序是刻意的：门禁的 `suite_tail` 每条 SKIPPED 只留 170 字，
+            # 所以**能定位的现场必须排在前面**——上一发那句"{got!r} 开头"把整段 UTF-16 垃圾
+            # 顶在最前，真正有用的信息一个字都读不到，而读数被它挤掉了一整格。
+            f"curl 桩没被这台 bash 认出：{diag.replace(chr(10), ' | ')[:240]} ⇒ "
+            f"`command -v curl` 念到 {got[:50]!r}，期望的是 `{stub_dir.name}/curl`。"
+            f"这一组「预检读发布面」的判据在这台机器上**判不了，不是通过**。{_machine_note()} "
             "出路不是放宽判据，是让桩在那台机器上真能被认出来（名字/扩展名/PATH 形状），"
             "改的应该是上面那两行注入。")
     return subprocess.run(["bash", str(dst)] + list(args or []), capture_output=True,
