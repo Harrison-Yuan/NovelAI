@@ -130,12 +130,18 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     获取当前登录用户（本地 JWT 验证，零远程调用）
 
     返回 User ORM 对象：id 为 Integer，与数据库外键/业务代码天然兼容
+
+    本地形态（ENV=development）下**没有 token 也算本地用户**：桌面端单机单用户，
+    没登录时稿子照样得能写。这与 `_verify_token` 是同一档信任（那边"token 存在即信任"），
+    否则本地未登录会一条一条地 401 —— 作品接口修好了，大纲/世界书又各报一次。
     """
     authorization = request.headers.get("Authorization", "")
     # 剥 "Bearer " 的规则只写一处（`app/core/gateway.py`）：
     # 两处各写一遍迟早会漂成"一处认一处不认"（那前缀大小写并不敏感）。
     token = bearer_from_authorization(authorization)
     if not token:
+        if ENV == "development":
+            return ensure_local_user(db)
         raise _UNAUTHORIZED
     return _verify_token(token, db)
 

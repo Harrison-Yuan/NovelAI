@@ -17,6 +17,7 @@
 import asyncio
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -131,6 +132,31 @@ def test_verify_token_in_local_mode_ignores_the_token(db, monkeypatch):
 
     assert user.email == LOCAL_USER_EMAIL
     assert count_users(db) == 1
+
+
+def test_missing_token_in_local_mode_maps_to_the_local_user(db, monkeypatch):
+    """本地未登录也得能写稿：没有 Authorization 头不是 401，而是本地镜像用户。
+
+    2026-11-18 的真事：本地没登录时 `POST /api/outline/entry` 答
+    401「无效的身份验证凭据」，画布上那一次拖动就这么丢了。
+    """
+    monkeypatch.setattr(deps, "ENV", "development")
+
+    user = deps.get_current_user(_FakeRequest(), db)
+
+    assert user.email == LOCAL_USER_EMAIL
+    assert count_users(db) == 1
+
+
+def test_missing_token_outside_local_mode_is_still_rejected(db, monkeypatch):
+    """非本地形态不跟着放宽：没有 token 仍然 401。"""
+    monkeypatch.setattr(deps, "ENV", "production")
+
+    with pytest.raises(HTTPException) as exc:
+        deps.get_current_user(_FakeRequest(), db)
+
+    assert exc.value.status_code == 401
+    assert count_users(db) == 0
 
 
 # ==================== 3. 安全中间件不得把请求跑两遍 ====================
