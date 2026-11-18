@@ -17,7 +17,7 @@ from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import chapter_ref
 from app.services.chapter.chapter_store import VersionBackupFailed
 from app.services.summary.storage_config import StorageConfig
-from app.api.deps import get_db, get_current_user, get_optional_current_user
+from app.api.deps import get_db, get_optional_current_user
 from app.core.entitlements import require_feature
 from app.core.settings import ENV
 from app.models import User, UserLocalProject
@@ -400,9 +400,12 @@ async def open_project(
         understanding.ensure_understanding(request.project_path, reason="open", delay_s=0)
 
         # 绑定本地项目到当前账号（幂等）——本地形态未登录也绑到镜像用户，不影响打开
-        owner = _owner_or_local(db, current_user)
-        if owner:
-            try:
+        # ⚠️ 取 owner 也必须落在 try **里面**。`921a7144e` 把它写在 try 之前，于是
+        # "这一次根本没有数据库会话"这种形状不再是一句 warning，而是 /open 直接 500，
+        # 而它上面那行注释写的恰恰是"不影响打开"：绑定在这个端点里始终是尽力而为。
+        try:
+            owner = _owner_or_local(db, current_user)
+            if owner:
                 bind_local_project(
                     db,
                     owner.id,
@@ -410,8 +413,8 @@ async def open_project(
                     work_id=config.get("work_id", ""),
                     work_name=config.get("work_name", ""),
                 )
-            except Exception as bind_err:
-                logger.warning(f"绑定项目到账号失败（不影响打开）: {bind_err}")
+        except Exception as bind_err:
+            logger.warning(f"绑定项目到账号失败（不影响打开）: {bind_err}")
 
         return {
             "success": True,
@@ -2361,9 +2364,10 @@ async def create_empty_project(
             raise HTTPException(status_code=500, detail="作品已创建但打开失败，请从作品列表重新打开")
 
         # 绑定到当前账号（本地形态未登录也绑到镜像用户，否则重启后列表里没有它）
-        owner = _owner_or_local(db, current_user)
-        if owner:
-            try:
+        # ⚠️ 同 /open：取 owner 也在 try 里面，拿不到会话只该留下一行 warning。
+        try:
+            owner = _owner_or_local(db, current_user)
+            if owner:
                 bind_local_project(
                     db,
                     owner.id,
@@ -2371,8 +2375,8 @@ async def create_empty_project(
                     work_id=work_id,
                     work_name=work_name,
                 )
-            except Exception as bind_err:
-                logger.warning(f"绑定新建作品到账号失败（不影响创建）: {bind_err}")
+        except Exception as bind_err:
+            logger.warning(f"绑定新建作品到账号失败（不影响创建）: {bind_err}")
 
         logger.info(f"✅ 新建空白作品: {work_name} ({project_path})")
 
@@ -2574,8 +2578,6 @@ async def import_txt_file(
     🔥 不强制登录：桌面端本地导入不依赖 token；已登录时自动绑定到账号。
     """
     raw_data = await file.read()
-    owner = _owner_or_local(db, current_user)
-    user_id = owner.id if owner else None
     # 作品名只进 project.json，不进目录名，因此不再需要文件系统清洗；strip 即可
     work_name_clean = (work_name or "").strip()
     if not work_name_clean:
@@ -2724,18 +2726,23 @@ async def import_txt_file(
 
             understanding.ensure_understanding(project_path, reason="import", delay_s=0)
 
-            # 已登录时绑定导入的项目到当前账号（未登录跳过，不影响导入）
-            if user_id:
-                try:
+            # 已登录时绑定导入的项目到当前账号（本地形态未登录也绑到镜像用户，不影响导入）
+            # ⚠️ owner 必须在**这里**取，不能在函数开头取：`921a7144e` 把它写在最前面，
+            # 于是"作品名称不能为空"这种 400 会被一次 owner 查询抢在前面（会话拿不到就是 500），
+            # 而本文件那条规矩是"有效性检查排在前面，不让新规则抢走更基础的那个错误信息"。
+            # 与 /open、/create 同一口径：绑定是尽力而为，失败只留一行 warning。
+            try:
+                owner = _owner_or_local(db, current_user)
+                if owner:
                     bind_local_project(
                         db,
-                        user_id,
+                        owner.id,
                         str(project_path),
                         work_id=config.get("work_id", ""),
                         work_name=config.get("work_name", ""),
                     )
-                except Exception as bind_err:
-                    logger.warning(f"绑定导入项目到账号失败（不影响导入）: {bind_err}")
+            except Exception as bind_err:
+                logger.warning(f"绑定导入项目到账号失败（不影响导入）: {bind_err}")
 
             yield await _sse_event({
                 "type": "progress",

@@ -17,6 +17,7 @@ from app.api.endpoints import project as api
 from app.services.project.project_context import project_context
 from app.services.project.project_manager import ProjectManager
 from app.services.summary.storage_config import StorageConfig
+from tests.local_db import bindings_of, local_db, mirror_user
 
 
 def call(coro):
@@ -97,6 +98,71 @@ def test_create_then_list_projects_returns_name_not_directory(works_root):
     assert entry["work_name"] == "标题与目录"
     assert work_id != "标题与目录"
     assert ProjectManager.get_work_name(Path(res["project"]["path"])) == "标题与目录"
+
+
+# ==================== 归属：未登录也要绑到镜像用户 ====================
+
+
+def test_unauthenticated_local_create_binds_the_work_to_the_mirror_user(works_root):
+    """本地形态未登录新建 ⇒ 绑定落在镜像用户名下，`/list` 因此不是空手回来。
+
+    这条语义是随 `921a7144e` 进来的，而**那一次没带任何测试**（只改了 project.py 那 40 行）。
+    没有产地会怎样：下一次有人把 `_owner_or_local` 挪进 try 的更深处、或把绑定条件改回
+    `if current_user:`，全仓没有一条会红，而用户看到的又回到"新建的作品重启后不见了"。
+    ⇒ `db=None` 那 25 处**不能**替代这条：它们验的是别的端点在没有会话时不炸，
+    而这里验的正是"有会话时它真的写了那一行"。
+    """
+    db = local_db()
+    res = call(api.create_empty_project(
+        api.CreateProjectRequest(work_name="未登录新建"), db=db, current_user=None
+    ))
+    path = res["project"]["path"]
+
+    mirror = mirror_user(db)
+    assert mirror is not None, "development 形态未登录该落回镜像用户（local@local.dev）"
+    assert bindings_of(db, mirror.id) == [(path, res["project"]["work_id"], "未登录新建")], \
+        "新建的作品没写进绑定表：重启后它就不在列表里"
+
+    listed = api.list_user_projects(db=db, current_user=None, _=None)
+    titles = [p["title"] for p in listed["data"]]
+    assert titles == ["未登录新建"], f"未登录时 /list 该把这部作品念回来，读到 {titles}"
+
+
+def test_binding_without_a_session_is_a_warning_not_a_failure(works_root, monkeypatch):
+    """拿不到会话时绑定只该留下一行 warning，不许把入口本身变成失败。
+
+    钉的是两处被分开的东西：`/create`、`/open`、`/import-txt` 各自那句"不影响创建/打开/导入"
+    （所以取 owner 必须在 try 里面——`921a7144e` 第一版写在外面，一次会话缺失就是 500），
+    与"失败不许静默"（所以那一行必须真被念出来——把它改成 `except Exception: pass`
+    会让运维只剩"作品怎么没进列表"，而现场什么都没有）。
+
+    为什么不用 caplog：本项目的 logger 来自 `logging_config.get_logger`，
+    不经过 pytest 的 root handler（同 `test_chapter_version_ledger.py:248` 那句）。
+    """
+    seen: list = []
+
+    class _Recorder:
+        def warning(self, msg, *args, **kwargs):
+            seen.append(str(msg))
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    monkeypatch.setattr(api, "logger", _Recorder())
+
+    res = call(api.create_empty_project(
+        api.CreateProjectRequest(work_name="没有会话的新建"), db=None, current_user=None
+    ))
+    assert res["success"] is True, "拿不到会话不该让新建失败（绑定是尽力而为）"
+    assert len(seen) == 1, f"绑定失败要么被静默了，要么喊了两遍：{seen}"
+    assert "绑定" in seen[0] and "不影响创建" in seen[0], seen[0]
+
+    path = Path(res["project"]["path"])
+    project_context.close_project()
+    opened = call(api.open_project(api.OpenProjectRequest(project_path=str(path)),
+                                   db=None, current_user=None))
+    assert opened["success"] is True, "同一条律在 /open 那一头也要成立"
+    assert any("不影响打开" in s for s in seen[1:]), f"/open 的绑定失败没留痕迹：{seen}"
 
 
 # ==================== 导入 ====================
