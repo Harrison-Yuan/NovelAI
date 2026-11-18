@@ -159,6 +159,32 @@ def test_missing_token_outside_local_mode_is_still_rejected(db, monkeypatch):
     assert count_users(db) == 0
 
 
+def test_local_mode_maps_no_token_and_a_stale_token_to_the_same_user(db, monkeypatch):
+    """本地形态的两条入口必须落在**同一个**用户上：没 token 与带旧 token 不许一处认一处不认。
+
+    `get_current_user` 的注释写着"这与 `_verify_token` 是同一档信任"，而这句话今天是靠两个
+    分支各写一遍维持的——两处各写一遍迟早会漂（本仓在 `bearer_from_authorization` 那里记的就是
+    这条律）。漂开的那个症状不是崩，是**登录过的客户端反而 401、没登录的照样能写稿**：
+    桌面端一登录就带上旧 token，那一次拖动又丢了，而这次连"未登录"这个提示都没有。
+
+    变异读数（两次，都是本机实跑）：
+    · 撤掉 `_verify_token` 里 `if ENV == "development": return ensure_local_user(db)` 那两行
+      ⇒ **2 failed**：本条与 `test_verify_token_in_local_mode_ignores_the_token` 同时红；
+    · 只让**带 token 的那一条**收紧（本地形态下对某一个 token 单独 401）
+      ⇒ **恰本条红**，上面三条照绿 —— 这一发才是它存在的理由：两条入口各测一半的测试已经有了，
+      把它们**对上**的只有这一条。
+    """
+    monkeypatch.setattr(deps, "ENV", "development")
+
+    anonymous = deps.get_current_user(_FakeRequest(), db)
+    stale = _FakeRequest()
+    stale.headers = {"Authorization": "Bearer stale-or-expired"}
+    with_token = deps.get_current_user(stale, db)
+
+    assert with_token.id == anonymous.id
+    assert count_users(db) == 1, "两条入口各自播种了一次镜像用户"
+
+
 # ==================== 3. 安全中间件不得把请求跑两遍 ====================
 
 
