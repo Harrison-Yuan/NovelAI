@@ -97,6 +97,19 @@ jobs:
       - name: 交付前提预检（版本号与发布面）
         id: preflight
         shell: bash
+        env:
+          # ⚠️ 这两行是本格存在的理由，也是 v1.0.1 那一发真正的病灶：
+          # `run:` 步骤**不会**自动拿到任何 secret——不写 `env:` 时脚本读到的是空串。
+          # 于是预检念出「GH_TOKEN / GITHUB_TOKEN 都是空的，请去配 RELEASE_PAT」，
+          # 而作者照做、重跑，读数一字未变：那条红话在一根没接的线上是**不可达的出路**。
+          # 门禁的 `workflow_secret_delivery_gaps` 现在盯的就是这个形状。
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          # 签名这一组不是"没配就红"（未配 = 出未签名内测包，是定形过的合法态），
+          # 但不递进来，预检那句"签名前提：CSC_LINK=未配"就永远为真，
+          # `ci-preflight.sh` 里 `require_together` 那三行也永远看不见事实。
+          # 名字必须与下面打包那一步**逐项同映射**，两处的读数才说的是同一件事。
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: bash scripts/ci-preflight.sh
 
       # ⚠️ uv 的缓存只有**一个产地**：`astral-sh/setup-uv` 的 `enable-cache`（它认 backend/uv.lock）。
@@ -193,6 +206,15 @@ jobs:
       - name: 交付前提预检（版本号与发布面）
         id: preflight
         shell: bash
+        # `env:` 的每一项与 Windows 那一格同一个道理、同一份映射
+        # （`run:` 步骤不写 `env:` 就拿不到 secret ⇒ 预检里那一格恒空）。
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.MAC_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.MAC_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.MAC_APPLE_TEAM_ID }}
         run: bash scripts/ci-preflight.sh
 
       # 与 Windows 那一格同一个口径：uv 的缓存只认 setup-uv 的 enable-cache（见上面那段），

@@ -1180,6 +1180,11 @@ def test_the_gate_actually_runs_the_ignored_source_check() -> None:
     # `note` 那一半也要在这里钉住：零靶子自己说出来这件事如果没人调，读数就只剩一句安静的 ✅。
     assert "web_artifact_link_scan" in called, f"main() 没调用下载链接这条检查：{called}"
     assert "web_artifact_link_note" in called, f"main() 不念零靶子那句 ⚠️：{called}"
+    # v6.3 第一次 tag 触发那一发的判据（`workflow_secret_delivery_gaps`）：
+    # 它拦的是"红话念了一句够不着的出路"——那条判据只有在门禁真的调它时才会替作者挡住第二次。
+    assert "workflow_secret_delivery_gaps" in called, (
+        f"main() 没调用凭据接线这条检查，下一次还会有人照着一句修不好的红话去配 secret：{called}"
+    )
 
 
 def test_every_aliased_import_resolves_to_a_tracked_file() -> None:

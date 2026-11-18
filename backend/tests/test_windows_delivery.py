@@ -1717,6 +1717,159 @@ def test_the_workflow_has_no_cache_config_that_does_nothing(tmp_path: Path) -> N
     assert gate.workflow_dead_cache_gaps(ROOT) == [], gate.workflow_dead_cache_gaps(ROOT)
 
 
+#: 一份"形状与 `ci-preflight.sh` 同一族"的最小脚本：读的是发布面 token 那一族。
+#: 注释里那句 `GITHUB_TOKEN` 是给"注释不算读取"这一半当靶子用的。
+_PREFLIGHTISH_SCRIPT = (
+    "#!/usr/bin/env bash\n"
+    "# 注释里提一句 GITHUB_TOKEN 不算它在读\n"
+    'publish_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"\n'
+    'if [[ "${GITHUB_REF:-}" == refs/tags/v* ]] && [ -z "$publish_token" ]; then\n'
+    '    echo "::error::去配 RELEASE_PAT"; exit 1\n'
+    "fi\n"
+)
+
+
+def _delivery_gaps(tmp_path: Path, workflow_text: str, script_text: str = _PREFLIGHTISH_SCRIPT,
+                   script_name: str = "p.sh") -> List[str]:
+    """摆一个"workflow + 它调的那条脚本"的最小现场，把判据的读数原样交回去。"""
+    wd = tmp_path / ".github" / "workflows"
+    sd = tmp_path / "scripts"
+    wd.mkdir(parents=True, exist_ok=True)
+    sd.mkdir(parents=True, exist_ok=True)
+    for stale in wd.glob("*.yml"):
+        stale.unlink()
+    (sd / script_name).write_text(script_text, encoding="utf-8")
+    (wd / "a.yml").write_text(workflow_text, encoding="utf-8")
+    return gate.workflow_secret_delivery_gaps(tmp_path)
+
+
+def test_a_step_that_runs_a_credential_script_but_never_gets_the_secret_is_red(
+        tmp_path: Path) -> None:
+    """**这一格生下来的那一天就抓到了它要抓的东西**：v1.0.1 那一发的预检步骤只有 `run:`。
+
+    `run:` 步骤不会自动拿到 secret —— 不写 `env:` 时脚本读到的是空串。
+    于是那条判据念的「请去配 RELEASE_PAT」是一句**够不着的出路**：作者照做、重跑，
+    读数一字未变。这一族红比漏判贵，因为它把"照着红话做事的人"挡在门外，
+    而第二天就会有人嫌这一格碍事把它关掉。
+    正反两半一起钉：给了任意一个同通道别名就算递到（脚本本来就写成一级 fallback），
+    job 级 `env:` 同样算（步骤继承它），多行 `run: |` 里的脚本引用也照样看得见。
+    """
+    head = "name: x\njobs:\n  windows:\n    runs-on: windows-latest\n    steps:\n"
+    step = ("      - name: 交付前提预检\n        id: preflight\n        shell: bash\n"
+            "        run: bash scripts/p.sh\n")
+
+    bad = _delivery_gaps(tmp_path, head + step)
+    assert len(bad) == 1, f"一步一次只该念一条（GH_TOKEN/GITHUB_TOKEN 是同一条通道）：{bad}"
+    assert "交付前提预检" in bad[0] and "scripts/p.sh" in bad[0], bad[0]
+    assert "release_face_token" in bad[0], f"红话没点出是哪条通道：{bad[0]}"
+    assert "env:" in bad[0], f"红话没给出路（先把名字递进这一步）：{bad[0]}"
+
+    # 出路写了就绿：两个别名各试一次，因为脚本读的是 `${GH_TOKEN:-${GITHUB_TOKEN:-}}`
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        assert _delivery_gaps(tmp_path, head +
+                              f"      - name: 交付前提预检\n        env:\n"
+                              f"          {name}: ${{{{ secrets.RELEASE_PAT }}}}\n"
+                              "        shell: bash\n        run: bash scripts/p.sh\n") == [], \
+            f"误报了：{name} 正是脚本读的那个名字"
+
+    # job 级 env 同样算递到（步骤继承 job 的环境）
+    assert _delivery_gaps(tmp_path,
+                          "name: x\njobs:\n  windows:\n    runs-on: windows-latest\n"
+                          "    env:\n      GITHUB_TOKEN: ${{ github.token }}\n    steps:\n"
+                          "      - name: 交付前提预检\n        run: bash scripts/p.sh\n") == [], \
+        "误报了 job 级 env：步骤继承它，脚本读得到"
+
+    # 多行 `run: |`：脚本引用在正文里而不在 `run:` 那一行——漏了它这一格就等于没在看
+    bad = _delivery_gaps(tmp_path, head +
+                         "      - name: 交付前提预检\n        shell: bash\n        run: |\n"
+                         "          set -euo pipefail\n          bash scripts/p.sh\n")
+    assert len(bad) == 1, f"多行 run 里的脚本引用没被看见，这一格是假绿：{bad}"
+
+    # 单行 `- run: bash scripts/p.sh`（没有 `name:`）：正文在这一行本身。
+    # 第一版把整条当 `name` 收，`run` 恒空 ⇒ 这种最常见的简写在这一格里是**静默盲区**；
+    # 照出它的是既有夹具 `_git_repo_with_source_roots`，不是我为自己写的形状。
+    bad = _delivery_gaps(tmp_path, head + "      - run: bash scripts/p.sh\n")
+    assert len(bad) == 1 and "scripts/p.sh" in bad[0], (
+        f"单行 `- run:` 没被看见 ⇒ 这一格对这种写法什么都没扫：{bad}")
+
+    # 不读凭据的脚本不许被牵连：否则下一次没人敢在 workflow 里跑 scripts/*.sh
+    assert _delivery_gaps(tmp_path, head + step,
+                          script_text="#!/usr/bin/env bash\necho 只念版本号\n") == [], \
+        "误报了：这条脚本一个凭据变量都不读"
+
+    # 本仓今天的读数：两处预检都接了线（v1.0.1 那一发缺的就是这两行）
+    assert gate.workflow_secret_delivery_gaps(ROOT) == [], gate.workflow_secret_delivery_gaps(ROOT)
+
+
+def test_the_credential_scope_deliberately_excludes_the_signing_family(tmp_path: Path) -> None:
+    """射程是判据的**命门**：签名那一组"未配"是定形过的合法态，不许被这条判据判成病。
+
+    `ci-preflight.sh:140-145` 对 `CSC_LINK` / `APPLE_*` 只判**成对**，未配就出未签名内测包；
+    而发布面 token 未配时脚本**直接 exit 1**。两种"未配"不是同一件事，
+    把它们套进同一条判据，这条判据就会红在自己写的道理上——本仓那条律说的正是：
+    不许让判据红在一条好配置上。
+    `*_PAT` 这一族必须在射程内（它就是发布面 token 的另一种写法）。
+    """
+    reads = gate._credential_env_read_by
+
+    sd = tmp_path / "scripts"
+    sd.mkdir(parents=True, exist_ok=True)
+
+    def probe(body: str) -> List[str]:
+        p = sd / f"s{len(list(sd.glob('*.sh')))}.sh"
+        p.write_text(body, encoding="utf-8")
+        return sorted(reads(p))
+
+    assert probe('x="${GH_TOKEN:-${GITHUB_TOKEN:-}}"\n') == ["GH_TOKEN", "GITHUB_TOKEN"]
+    # 签名组：脚本真的读了它们（`:144` 那一行就是），而这条判据刻意不收
+    assert probe('echo "CSC_LINK=${CSC_LINK:-}" "APPLE_ID=${APPLE_ID:-}"\n') == []
+    # 注释里的名字不算读取（否则每个解释性注释都会把自己判成有病）
+    assert probe("# GH_TOKEN 这里没接线\nx=1\n") == []
+    # 脚本自己赋值的变量不算"需要从外面递进来"
+    assert probe('export GH_TOKEN="现场拼的"\nif [ -n "$GH_TOKEN" ]; then :; fi\n') == []
+    # 另一种写法：以 `_PAT` 结尾的都在射程内
+    assert probe('t="${RELEASE_PAT:-}"\n') == ["RELEASE_PAT"]
+
+    # 端到端再走一次：`*_PAT` 没接线必须红（它是发布面 token 的正主写法）
+    head = "name: x\njobs:\n  windows:\n    runs-on: windows-latest\n    steps:\n"
+    step = ("      - name: 交付前提预检\n        shell: bash\n"
+            "        run: bash scripts/p.sh\n")
+    bad = _delivery_gaps(tmp_path, head + step, script_text='t="${RELEASE_PAT:-}"\n')
+    assert len(bad) == 1 and "RELEASE_PAT" in bad[0], bad
+
+
+def test_a_credential_check_with_nothing_to_look_at_says_so(tmp_path: Path) -> None:
+    """分母自证之外还要**命中自证**：扫不到任何"跑脚本的步骤"时不许念成"没问题"。
+
+    这一格有过一次前科（`web_artifact_link_gaps` 返回 `[]` 有两种含义），
+    所以这里把第二种含义单独钉住：解析器切不出步骤、或者 workflow 里根本没跑 `scripts/*.sh`
+    ⇒ 必须红一句"扫描面不对"，而不是安安静静绿着。
+    """
+    gaps = _delivery_gaps(tmp_path,
+                          "name: x\njobs:\n  windows:\n    runs-on: windows-latest\n    steps:\n"
+                          "      - uses: actions/checkout@v7\n")
+    assert len(gaps) == 1 and "扫描面不对" in gaps[0], gaps
+
+    # 反面对照一：通路在、只是**引用的那条脚本不在这棵树上** ⇒ 不许念"没在看东西"。
+    # 这一半是既有夹具 `_git_repo_with_source_roots` 替我照红的：它的 workflow 引用
+    # `scripts/build-electron.sh`，而那棵假树里没有这个文件 ⇒ 第一版把分母定义成
+    # "存在且被引用"，于是别人的好夹具红在我这句话上。扫描面的分母是**步骤里的引用**。
+    wd = tmp_path / ".github" / "workflows"
+    (wd / "a.yml").write_text(
+        "name: x\njobs:\n  w:\n    runs-on: windows-latest\n    steps:\n"
+        "      - name: 打包\n        run: bash scripts/not-in-this-tree.sh\n", encoding="utf-8")
+    assert gate.workflow_secret_delivery_gaps(tmp_path) == [], (
+        "误报了：路径写错那一族由 runner 自己报，这一格管的是"
+        "「脚本读凭据而那一步没把凭据递进去」")
+
+    # 反面对照二：整棵树上**一个 workflow 都没有** ⇒ 没有这条通路，不判
+    # （与 `workflow_dead_cache_gaps` 同一律；误报的代价是下一个人把整格关掉）
+    empty = tmp_path / "clean"
+    (empty / ".github" / "workflows").mkdir(parents=True)
+    assert gate.workflow_secret_delivery_gaps(empty) == []
+    assert gate.workflow_secret_delivery_gaps(tmp_path / "no-such-repo") == []
+
+
 def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() -> None:
     """`--publish` 必须被**显式**说定：本机默认 `never`，CI 只在 tag 上给 `always`。
 

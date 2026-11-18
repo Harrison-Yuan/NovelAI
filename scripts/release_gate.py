@@ -513,6 +513,179 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
             f"{skip_note} ;; 收尾 {' / '.join(lines[-3:])}")[:_NAMED_TAIL_CHARS]
 
 
+#: 脚本会读、而 Actions **不会自动放进 `run:` 步骤环境**的那几个变量名。
+#: `GITHUB_TOKEN` 也在这一列不是笔误：它只有写成 `${{ secrets.GITHUB_TOKEN }}` 或
+#: `${{ github.token }}` 才进得了 `run` 步骤的环境，什么也不写时它是**空的**。
+#: 产地是第一次 tag 触发（v1.0.1）的 runner 读数：预检念出「GH_TOKEN / GITHUB_TOKEN 都是空的」，
+#: 而那一步的 yml 里连一个 `env:` 都没有 ⇒ 这一格无论谁去配 secret 都不可能过。
+_CREDENTIAL_ENV_ALIASES = {"GITHUB_TOKEN": "release_face_token", "GH_TOKEN": "release_face_token"}
+#: 射程**只有"发布面 token"这一族**，签名那组（`CSC_LINK` / `CSC_KEY_PASSWORD` / `APPLE_*`）
+#: 刻意不收：它们的"未配"是作者定形过的合法状态（出未签名内测包），脚本对它只判"成对不成对"
+#: （`ci-preflight.sh:140-145` 的 `require_together`）。把"未配就是错"这套口径套到它们身上，
+#: 这条判据就会红在自己写的道理上——而本仓那条律说的是：不许让判据红在一条好配置上。
+#: 为什么 token 这一族不同：它"未配"时脚本会**直接 exit 1**，那一步就永远过不了。
+_CREDENTIAL_ENV_RE = re.compile(
+    r"^(?:GH_TOKEN|GITHUB_TOKEN)$"
+    r"|^[A-Z][A-Z0-9_]*_PAT$"
+)
+
+
+def _credential_env_read_by(script: Path) -> Set[str]:
+    """一个 shell 脚本**真的展开读了**哪些凭据环境变量（注释与它自己的赋值不算）。"""
+    names: Set[str] = set()
+    try:
+        lines = script.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return names
+    assigned: Set[str] = set()
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        own = re.match(r"^(?:export\s+)?([A-Z][A-Z0-9_]*)=", stripped)
+        if own:
+            assigned.add(own.group(1))
+        for match in re.finditer(r"\$\{?([A-Z][A-Z0-9_]*)", line):
+            name = match.group(1)
+            if _CREDENTIAL_ENV_RE.match(name):
+                names.add(name)
+    return {n for n in names if n not in assigned}
+
+
+def _iter_workflow_steps(yml: Path) -> List[Dict[str, Any]]:
+    """按缩进把 workflow 切成 [{job, name, env_names, run}]（与其余几格同一个"按步骤切"的口径）。
+
+    这里不引 yaml 库（本门禁全程不新增依赖），也不追求解析所有合法 yml：
+    它只要能分出**步骤级与 job 级的 env**、以及 `run:` 的正文就够了。
+    切不出来就交回空表——那种情况下由下面那个 `scanned` 自证把这一格念成红，而不是念成"没问题"。
+    """
+    try:
+        lines = yml.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    steps: List[Dict[str, Any]] = []
+    job = ""
+    job_env: Set[str] = set()
+    current: Optional[Dict[str, Any]] = None
+    mode = ""
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 2 and stripped.endswith(":") and not stripped.startswith("- "):
+            job, job_env, current, mode = stripped[:-1], set(), None, ""
+            continue
+        if indent == 4 and stripped == "env:":
+            mode = "job_env"
+            continue
+        if mode == "job_env":
+            if indent >= 6 and ":" in stripped and not stripped.startswith("- "):
+                job_env.add(stripped.split(":", 1)[0].strip())
+                continue
+            mode = ""
+        if indent == 6 and stripped.startswith("- "):
+            head = stripped[2:]
+            key = head.split(":", 1)[0].strip() if ":" in head else ""
+            value = head.split(":", 1)[1].strip() if ":" in head else head
+            # ⚠️ 单行写法 `- run: bash scripts/x.sh` 的正文在**这一行**，不在后续行。
+            # 第一版把它整条当成 `name` 收，于是 `run` 恒为空 ⇒ 这种写法下这一格其实什么都没看
+            # （是既有夹具 `_git_repo_with_source_roots` 里那条 workflow 替我照出来的：
+            # 它用的正是 `- run:` 单行式，而那句话念的是"没有一步在跑 scripts/*.sh"）。
+            current = {"job": job, "name": value, "env_names": set(job_env),
+                       "run": value if key == "run" else ""}
+            steps.append(current)
+            mode = "run" if key == "run" else "step"
+            continue
+        if current is None:
+            continue
+        if stripped == "env:":
+            mode = "step_env"
+            continue
+        if mode == "step_env":
+            if indent >= 10 and ":" in stripped:
+                current["env_names"].add(stripped.split(":", 1)[0].strip())
+                continue
+            mode = "step"
+        if stripped.startswith("run:"):
+            current["run"] = stripped.split(":", 1)[1].strip()
+            mode = "run"
+            continue
+        if mode == "run" and indent >= 10:
+            current["run"] += " " + stripped
+            continue
+        if stripped.startswith(("with:", "uses:", "if:", "id:", "shell:", "name:")):
+            mode = "step"
+    return steps
+
+
+def workflow_secret_delivery_gaps(repo_root: Path) -> List[str]:
+    """脚本读一个凭据变量，而**调用它的那一步没把那个变量递进去** ⇒ 红。
+
+    这一格的存在理由就是 v1.0.1 那一发读回来的东西：`ci-preflight.sh:106` 读
+    `${GH_TOKEN:-${GITHUB_TOKEN:-}}`，而 `release.yml` 两个 job 的预检步骤
+    （`:97-100`、`:193-196`）只有 `shell: bash` + `run:`，**一个 `env:` 都没有**。
+    于是那条判据念的是"请你去配 RELEASE_PAT"，而无论谁去配，它下一次还是同一句红——
+    **红在自己没接好的一根线上**，比漏判贵得多：人照它做了动作却修不好，第二天就会有人整格关掉。
+
+    形状口径：`GH_TOKEN` 与 `GITHUB_TOKEN` 算同一条通道（脚本本来就写成一级 fallback），
+    给了任意一个就算递到了。注释里提到名字不算，脚本自己赋值的变量不算。
+    扫描面自证在调用方那一格（与 `workflow_dead_cache_gaps` 同一族）。
+    """
+    wf_dir = repo_root / ".github" / "workflows"
+    scripts_dir = repo_root / "scripts"
+    if not wf_dir.is_dir():
+        return []
+    ymls = sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml")))
+    if not ymls:
+        # ⚠️ 这一句是既有测试 `test_main_refuses_a_tracked_credential_file` 抓出来的误报：
+        # 那种夹具把 `ROOT` 指到一个**没有 CI 面**的临时仓上，"扫不到东西"在那里是正常形状。
+        # 口径要分开：**仓里没有这条通路**（不判，与 `workflow_dead_cache_gaps` 同一律）
+        # 与**通路在而判据没在看**（必须红）不是同一件事；后者才是"安静绿"那种病。
+        return []
+    gaps: List[str] = []
+    scanned = 0
+    for yml in ymls:
+        for step in _iter_workflow_steps(yml):
+            run = step.get("run", "")
+            if not run:
+                continue
+            for match in re.finditer(r"scripts/([\w.-]+\.sh)", run):
+                script = scripts_dir / match.group(1)
+                # 扫描面数的是**步骤里的引用**，不是"引用且文件恰好在盘上"。
+                # 这个口径是被既有夹具抓出来的（`_git_repo_with_source_roots` 里那条 workflow
+                # 引用 `scripts/build-electron.sh`，而那棵假树没有这个文件）：按"文件在不在"计数，
+                # 那种树会念成"这一格没在看东西"——可它明明在看，只是射程里没东西可读。
+                # ⚠️ 这与"把判据放宽让夹具过"不是一回事：那条律（红在夹具上就补夹具）管的是
+                # **通路不存在**；这里通路的形状是对的，错的是我把分母定义成了另一件事。
+                # 路径写错、脚本真缺失那一族由 runner 自己报（`bash: …: No such file`），不在这一格。
+                scanned += 1
+                if not script.is_file():
+                    continue
+                delivered = {_CREDENTIAL_ENV_ALIASES.get(n, n)
+                             for n in step.get("env_names") or set()}
+                # 按**通道**归堆，不按变量名：脚本把 `GH_TOKEN` 写成
+                # `${GH_TOKEN:-${GITHUB_TOKEN:-}}` 是一级 fallback，同一条通道。
+                # 不归堆的后果是这一步一次念两条一模一样的红，而这俩说的是同一件事。
+                missing: Dict[str, List[str]] = {}
+                for name in sorted(_credential_env_read_by(script)):
+                    canonical = _CREDENTIAL_ENV_ALIASES.get(name, name)
+                    if canonical not in delivered:
+                        missing.setdefault(canonical, []).append(name)
+                for canonical in sorted(missing):
+                    names = " / ".join(missing[canonical])
+                    gaps.append(
+                        f"{yml.name} [{step['job']}] `{step['name'][:48]}` 跑了 "
+                        f"scripts/{match.group(1)}，而那个脚本读凭据变量 `{names}`"
+                        f"（通道 `{canonical}`），**这一步与它所属 job 的 env 里都没有它**"
+                        " ⇒ 脚本里那一格恒空。"
+                        "红话念的「去配 secret」只有在变量被递进来之后才是出路："
+                        "先在步骤上写 `env:` 把那个名字交给脚本，再谈配没配")
+    if scanned == 0:
+        return [f"扫描面不对：{wf_dir} 下没有一步在跑 scripts/*.sh ⇒ 这一格没在看东西"]
+    return gaps
+
+
 #: 官网页面上"点出去或看得到就为了拿一个文件"的那类链接的扩展名。这张表是判据的**射程**，不许清空。
 ARTIFACT_SUFFIXES = (".dmg", ".exe", ".msi", ".apk", ".blockmap", ".zip")
 
@@ -2381,6 +2554,7 @@ def main(argv: List[str] | None = None) -> int:
     channel_gaps = (shell_variable_swallow_gaps(ROOT) + windows_workflow_gaps(ROOT)
                     + release_tag_trigger_gaps(ROOT) + workflow_dead_cache_gaps(ROOT)
                     + workflow_config_path_gaps(ROOT) + workflow_action_runtime_gaps(ROOT)
+                    + workflow_secret_delivery_gaps(ROOT)
                     + subprocess_locale_decoding_gaps(ROOT)
                     + text_io_without_encoding_gaps(ROOT)
                     + path_key_separator_gaps(ROOT)

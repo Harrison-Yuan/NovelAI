@@ -1258,6 +1258,70 @@ API 有可能回 422。这一格从没成功跑过，所以我**没有**凭据�
 `RELEASE_PAT` 那一次真写（本次红了在打包之前，仍未真写过）、mac runner 那一发、
 `target_commitish` 跨仓那一跳。
 
+### 配了 secret 还是同一句红：尺子没接线（v1.0.1 第二发，2026-11-18）
+
+作者照上一条的操作流程配完 `RELEASE_PAT`、重跑，tag 那一发的读数**一字未变**：
+
+    Run bash scripts/ci-preflight.sh
+    ✅ tag 与版本产地一致：1.0.1
+    Error: tag 触发要发 Release，而 GH_TOKEN / GITHUB_TOKEN 都是空的。… exit code 1
+
+同一时间另一发 `workflow_dispatch`（`GITHUB_REF=refs/heads/main`）念的是 `✅ 交付前提预检通过`——
+非 tag 时那一格根本不判，所以这一句**不构成**"配成功了"的证据，两发读数放一起才把范围缩到一处：
+脚本没问题、tag 判定没问题、**那个变量在 tag 那一发里根本没进到这一步**。
+
+**判定（先怀疑尺子，第 5 次兑现）**：`run:` 步骤**不会**自动拿到任何 secret——不写 `env:` 时脚本
+读到的是空串。`release.yml` 两个 job 的预检步骤（`:97-100`、`:193-196`）只有 `shell: bash` + `run:`，
+而 `ci-preflight.sh:106` 读 `${GH_TOKEN:-${GITHUB_TOKEN:-}}` ⇒ 这一格**无论谁去配都不可能过**。
+同文件的打包步（`:161-166`、`:236-244`）与贴正文那步（`:312-313`）**都**规规矩矩写了
+`GH_TOKEN: ${{ secrets.RELEASE_PAT }}`——漏的恰好只有预检这两处，所以这不是"忘了 secret 存在"，
+是"忘了预检也要读它"。
+
+⚠️ **这一发我的第一笔账记在自己头上**：上一轮给作者的"去配 RELEASE_PAT"那套操作流程，
+建立在**一个我没验过的假设**上（secrets 会自动流到那一步）。纪律是"改过了要用读数证明"，
+它对"我让人去做的动作"同样成立：**给操作步骤之前，先在尺子上确认这个动作能改变读数**。
+一句够不着的出路比漏判贵——它把照做的人挡在门外，而第二天就会有人嫌这一格碍事把它关掉。
+
+**同时也要记一笔正分**：那条凭据判据本身是对的。非 tag 念"跳过"、tag 念"token 恒空"，
+两半都按设计在工作；坏的不在判据，在它射程里那根没接的线。
+
+修法三处：
+
+1. `release.yml` 两个预检步骤补 `env:`。签名那一组（`CSC_LINK`/`CSC_KEY_PASSWORD`/`APPLE_*`）**一并**
+   按打包步的同一映射接上——它们"未配"是合法态、不拦路，但不接的话 `ci-preflight.sh:144` 那句
+   "签名前提：未配"就**永远为真**，`:140-142` 那三行 `require_together` 也永远看不见事实。
+   两处映射必须逐项一致，否则同一个 secret 会在一个读数里"已配"、在另一个里"未配"。
+2. 新判据 `workflow_secret_delivery_gaps`（`scripts/release_gate.py`，挂在"交付通路形状自洽"那一格）：
+   某一步跑了 `scripts/*.sh`、那个脚本读了凭据变量，而**这一步与它所属 job 的 `env:` 里都没有它** ⇒ 红。
+   射程**只有发布面 token 这一族**（`GH_TOKEN|GITHUB_TOKEN|*_PAT`），签名组刻意不收——
+   收了就会红在自己写的道理上（本仓那条律：不许让判据红在一条好配置上）。
+   `GH_TOKEN` 与 `GITHUB_TOKEN` 按**同一条通道**归堆，一步只念一条。
+3. 新判据被**既有**夹具照出两个真盲区（都不是我给自己写的形状）：
+   · 分母定义错过一次：按"引用的脚本文件在不在盘上"计数 ⇒ `_git_repo_with_source_roots` 那棵假树
+     引用 `scripts/build-electron.sh` 而没有那个文件，于是别人的好夹具红在我这句话上。
+     **扫描面的分母是步骤里的引用**；路径真写错由 runner 自己报（`No such file`），不在这一格。
+   · `- run: bash scripts/x.sh` 这种单行简写的正文在**那一行本身**，第一版整条读成 `name`、
+     `run` 恒空 ⇒ 这种最常见写法在这一格里是**静默盲区**。两条都已各钉一次测试。
+
+**自证两半（本机读数）**：修前 `GAP COUNT 2`（windows/macos 各一条，通道 `release_face_token`）
+⇒ 修后 `GAPS = []`，且简易解析器看到的 env 与 `yaml.safe_load` **逐项一致**（证明转绿不是漏判）。
+夹具三条：`test_a_step_that_runs_a_credential_script_but_never_gets_the_secret_is_red`
+（红 / 两个别名各绿 / job 级 env 绿 / 多行 `run:` / 单行 `- run:` / 不读凭据的脚本不受牵连 / 真仓封条）、
+`test_the_credential_scope_deliberately_excludes_the_signing_family`（注释不算读取、脚本自赋值不算、
+签名组不收、`*_PAT` 收）、`test_a_credential_check_with_nothing_to_look_at_says_so`
+（**命中自证**：一个引用都扫不到必须红一句"扫描面不对"，外加两个反面对照）。
+调用点封条 `test_the_gate_actually_runs_the_ignored_source_check` 也加上了这个名字。
+
+📌 与"分母自证"并立新口径：**分母自证 ≠ 命中自证**；以及**红话给的出路也要有产地**
+——那句"请去配 X"必须真的能改变读数，否则它不叫出路，叫第二次故障。
+
+**下一发的前提变了**：workflow 是钉在 commit 上的，已打的 `v1.0.1` 用的仍是没接线的 yml ⇒
+这次修复**不会**被 Re-run 吃到，必须重打 tag（删远端 tag 后 `mirror_to_github.sh --push --release`
+沿用 1.0.1，或升版本号）。不可逆动作，等作者选。
+另：作者贴的那发 **main 触发**若继续往下走到了打包步，它本身就是一份第十一次读数
+（`.gitattributes` 的 CRLF 族、`-rs` 的"判不了 N 条"栏、`_failure_body` 的断言正文）——
+`workflow_dispatch` 不受 tag 那一格的阻断，所以那份账可以**先于**重打 tag 拿到。
+
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
 
