@@ -1,5 +1,22 @@
 # 打包脚本说明
 
+## 仓库根目录的统一入口
+
+在仓库根目录用 `pnpm` 调用；它们只是转发到下面这些同一份脚本。
+
+| 命令 | 作用 |
+|---|---|
+| `pnpm setup` | 首次：`pnpm install`（frontend-electron）+ `uv sync`（backend） |
+| `pnpm dev` | 后端 + Vite + Electron（Electron 负责后端的启动与退出清理） |
+| `pnpm dev:frontend` | 只起前端，后端自己管 |
+| `pnpm dev:backend` | 只起后端（`uvicorn --reload`） |
+| `pnpm package` | 打当前平台安装包（调用 `build-electron.sh`） |
+| `pnpm package:clean` | 先清旧构建再打 |
+| `pnpm release -- --remote <url> [--push] [--release]` | 调用 `mirror_to_github.sh` 触发 GitHub 多平台发布 |
+
+Windows 上由 `scripts/run-bash.mjs` 自动寻找 Git Bash（`C:\Program Files\Git\bin\bash.exe`），
+不需要把 bash 加进 PATH。发布脚本额外需要 `rsync`（Git Bash 默认不带）。
+
 ## 📦 build-electron.sh
 
 一键打包 Electron 项目安装包的完整脚本。

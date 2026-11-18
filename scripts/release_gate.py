@@ -1499,8 +1499,8 @@ def workflow_config_path_gaps(repo_root: Path) -> List[str]:
         - in the package.json with the key "packageManager"
 
     根因不是 pnpm，是**地址**：`pnpm/action-setup` 默认读 `<仓根>/package.json` 的
-    `packageManager`，而本仓根**没有 package.json**（backend 与两个前端各自独立，
-    也没有 pnpm workspace）⇒ 那个产地它读不到，于是那一步在装依赖之前就红。
+    `packageManager`，而仓根那份 package.json 只是统一入口（不装依赖、也不 pin pnpm；
+    真正的产地是 `frontend-electron/package.json`）⇒ 那个产地它读不到，于是那一步在装依赖之前就红。
     而这一段 yml 在 mac 上**永远执行不到**——写它的人看不见，跑它的人不在。
 
     与 `cache: uv` 同一族：**配置写着一件它其实不会做的事**。区别是这一次它红了
@@ -1570,8 +1570,8 @@ def workflow_config_path_gaps(repo_root: Path) -> List[str]:
                     if not pkg:
                         gaps.append(
                             f"{yml.name}: `pnpm/action-setup` 没给 `version`，也没给 `package_json_file` ⇒ "
-                            "它只会在**仓根**找 package.json，而本仓根没有那个文件"
-                            "（backend 与两个前端各自独立、没有 pnpm workspace）。"
+                            "它只会在**仓根**找 packageManager，而仓根那份 package.json 只是入口、"
+                            "不 pin 版本（backend 与两个前端各自独立、没有 pnpm workspace）。"
                             "runner 上念回来的是「No pnpm version is specified」"
                         )
                     elif not target.is_file():

@@ -1,0 +1,14 @@
+{
+  "name": "novelai",
+  "private": true,
+  "description": "AINovel 仓库统一入口：一条命令起开发环境、打当前平台安装包、触发 GitHub 多平台发布",
+  "scripts": {
+    "setup": "pnpm -C frontend-electron install && uv sync --directory backend",
+    "dev": "pnpm -C frontend-electron dev",
+    "dev:frontend": "pnpm -C frontend-electron dev:frontend",
+    "dev:backend": "uv run --directory backend uvicorn app.main:app --host 127.0.0.1 --port 18888 --reload --reload-exclude .venv/* --reload-exclude _*.py",
+    "package": "node scripts/run-bash.mjs scripts/build-electron.sh",
+    "package:clean": "node scripts/run-bash.mjs scripts/build-electron.sh --clean",
+    "release": "node scripts/run-bash.mjs scripts/mirror_to_github.sh"
+  }
+}

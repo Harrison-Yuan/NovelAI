@@ -5,10 +5,38 @@
  * 参考 Cursor 的架构：在 Electron 中启动本地服务
  */
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const { app } = require('electron');
 const os = require('os');
+
+/**
+ * 结束整棵进程树。
+ *
+ * 开发态用 `uv run uvicorn --reload`：uv 会再拉起 uvicorn 的 reloader 与 worker。
+ * Windows 上 `proc.kill()` 只结束 uv 自己，子进程会继续占着 18888，下一次启动
+ * 表现成"端口被占用"而找不到占用者。`taskkill /T` 才是那条通路上的正确动作。
+ */
+function killProcessTree(proc) {
+  if (!proc) return;
+
+  // pid 存在才谈得上"进程树"；没有 pid 的对象（测试夹具、已经脱离的句柄）
+  // 退回普通 kill，别让退出路径静默地什么都不做。
+  if (process.platform === 'win32' && proc.pid) {
+    try {
+      spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+    } catch (error) {
+      // 进程可能已经退出：退出路径上不值得再抛一次
+    }
+    return;
+  }
+
+  try {
+    proc.kill('SIGTERM');
+  } catch (error) {
+    // 同上
+  }
+}
 
 // 计算线程限制（使用物理核心的一半，避免过多占用）
 const totalCores = os.cpus().length;
@@ -86,7 +114,11 @@ class BackendManager {
           'app.main:app',
           '--host', '127.0.0.1',
           '--port', this.port.toString(),
-          '--log-level', 'info'
+          '--log-level', 'info',
+          // 开发态热重载：改后端代码不必重启 Electron。退出时由 killProcessTree 清整棵树。
+          '--reload',
+          '--reload-exclude', '.venv/*',
+          '--reload-exclude', '_*.py'
         ], {
           cwd: backendPath,
           env: env
@@ -146,15 +178,20 @@ class BackendManager {
         this.process.stderr.removeAllListeners();
         this.process.removeAllListeners();
 
-        // 发送 SIGTERM 信号
-        this.process.kill('SIGTERM');
+        // 结束整棵进程树（Windows 上是 uv → uvicorn reloader → worker）
+        const proc = this.process;
+        killProcessTree(proc);
 
-        // 等待一段时间后强制杀死
+        // 等待一段时间后强制杀死（上面已把 this.process 置空，这里必须抓住局部引用）
         setTimeout(() => {
-          if (this.process && !this.process.killed) {
-            this.process.kill('SIGKILL');
+          if (proc && proc.exitCode === null && proc.signalCode === null) {
+            try {
+              proc.kill('SIGKILL');
+            } catch (error) {
+              // 已经退出
+            }
           }
-        }, 2000);
+        }, 2000).unref();
 
         this.process = null;
         this.isReady = false;

@@ -52,6 +52,14 @@ if [ -z "$REMOTE_URL" ]; then
     exit 2
 fi
 
+# Windows 的 Git Bash **不自带 rsync**；缺了它下面第 1 步会以 "rsync: command not found"
+# 退出 127，而那读起来像仓库坏了。这里提前把"这台机器不具备发布条件"说清楚。
+if ! command -v rsync > /dev/null 2>&1; then
+    echo "❌ 找不到 rsync：这条发布通路需要它（macOS/Linux 自带，Windows 的 Git Bash 默认没有）。"
+    echo "   换一台带 rsync 的机器触发发布，或先给 Git Bash 安装 rsync 再重试。"
+    exit 1
+fi
+
 # venv 的落点按这台机器算（与 `build-electron.sh` 顶部那一格同一个形状，v6.2 修的四处之一）。
 # ⚠️ 写死 mac 路径的后果不是崩，是那一句**假话**：Windows 上真正该找的是 `Scripts/python.exe`，
 # 而报出来的会是"缺 backend/.venv，先去跑 uv sync"——照着做的人白跑一趟。

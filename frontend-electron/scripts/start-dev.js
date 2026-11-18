@@ -5,6 +5,10 @@ const util = require('util');
 const execPromise = util.promisify(exec);
 
 const PORT = 5888;
+// 后端端口与 electron/backend-manager.js 同源：AINOVEL_PORT > 18888
+const BACKEND_PORT = Number(process.env.AINOVEL_PORT || 18888);
+// --no-backend：只起前端，后端由使用者自己管（对应根目录 pnpm dev:frontend）
+const NO_BACKEND = process.argv.includes('--no-backend');
 
 // 颜色定义
 const colors = {
@@ -68,18 +72,46 @@ async function killPort(port) {
   }
 }
 
+async function checkUv() {
+  try {
+    const { stdout } = await execPromise('uv --version');
+    log(`✅ ${stdout.trim()}`, 'green');
+    return true;
+  } catch (error) {
+    log('❌ 找不到 uv，后端无法启动。', 'red');
+    log('   安装：https://docs.astral.sh/uv/getting-started/installation/', 'yellow');
+    log('   或只起前端：pnpm dev:frontend', 'yellow');
+    return false;
+  }
+}
+
 async function startDev() {
   try {
     // 清理端口
     await killPort(PORT);
-    
+
+    if (!NO_BACKEND) {
+      // 自动启动后端时，才需要 uv 与后端端口；只起前端时这两件事都不碰
+      log('🔍 检查后端启动条件...', 'yellow');
+      if (!(await checkUv())) {
+        process.exit(1);
+      }
+      await killPort(BACKEND_PORT);
+    }
+
     // 启动开发服务器
     log('🚀 启动开发服务器...', 'green');
-    
-    const child = spawn('npm', ['run', 'dev:unsafe'], {
+
+    // 项目包管理器是 pnpm：用 npm run 会在有 pnpm 特定配置时绕开锁与 workspace 语义
+    const child = spawn('pnpm', ['run', 'dev:unsafe'], {
       stdio: 'inherit',
       shell: true,
-      cwd: process.cwd()
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        // 默认由 Electron 拉起后端；--no-backend 时显式关闭
+        ENABLE_AUTO_BACKEND: NO_BACKEND ? 'false' : 'true'
+      }
     });
     
     child.on('error', (error) => {

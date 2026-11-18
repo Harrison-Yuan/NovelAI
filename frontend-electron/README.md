@@ -42,40 +42,34 @@ VITE_API_BASE_URL=http://localhost:18888
 ### 开发模式
 
 ```bash
-npm run dev
+pnpm dev
 ```
+
+推荐在仓库根目录执行（根目录还有 `pnpm setup` 负责首次装依赖）。在
+`frontend-electron/` 目录内跑的是同一条命令。
 
 这将同时启动：
-1. Vite 开发服务器 (http://localhost:5173)
+
+1. Vite 开发服务器 (http://localhost:5888)
 2. Electron 应用窗口
+3. 本地后端（uvicorn，开发态 `--reload`，由 Electron 主进程拉起并负责退出清理）
 
-#### 开发环境后端启动说明
-
-**重要**：开发模式**默认不自动启动后端服务**，需要手动启动。
-
-**手动启动后端服务**：
+#### 只起前端 / 只起后端
 
 ```bash
-# 在 backend 目录下
-cd ../backend
-./start-dev.sh
-# 或
-uv run uvicorn app.main:app --host 127.0.0.1 --port 18888
+# 仓库根目录
+pnpm dev:frontend   # 只起 Vite + Electron，后端不由 Electron 拉起
+pnpm dev:backend    # 手动起后端（uvicorn --reload）
 ```
 
-**如果需要 Electron 自动启动后端**（不推荐）：
-
-在 `.env` 文件中添加：
-```env
-ENABLE_AUTO_BACKEND=true
-```
-
-然后重启 Electron 应用。
+后端是否自动拉起由**主进程**环境变量 `ENABLE_AUTO_BACKEND` 控制（默认 `true`）。
+它**不从 `.env` 读**：要关闭时用 `pnpm dev:frontend`，或在启动 Electron 的
+shell / IDE 配置里设 `ENABLE_AUTO_BACKEND=false`。
 
 **注意**：
-- 确保已安装 `uv`：`curl -LsSf https://astral.sh/uv/install.sh | sh`
-- 确保后端依赖已安装：在 `backend` 目录运行 `uv sync`
-- 确保后端路径正确：`frontend-electron/electron/backend-manager.js` 中的路径配置
+- 确保已安装 `uv`：https://docs.astral.sh/uv/getting-started/installation/
+- 后端依赖由 `uv run` 自动同步，不需要手工 `uv pip install`
+- 后端路径来自 `electron/backend-manager.js` 的 `getBackendPath()`（`../backend`）
 
 ### 构建生产版本
 

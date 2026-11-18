@@ -120,9 +120,8 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           # ⚠️ 必须**显式指过去**：这个 action 默认读的是 `<仓根>/package.json` 的 `packageManager`，
-          # 而本仓根**没有 package.json**（backend 与两个前端各自独立、也没有 pnpm workspace），
-          # 于是它什么都不读。第一次真跑（Windows runner，2026-11-16）念回来的就是这句：
-          # `No pnpm version is specified`。
+          # 而本仓根那份 package.json 只是**统一入口**（scripts 转发，不装依赖、也不 pin pnpm），
+          # 真正的产地仍是 frontend-electron/package.json。不指过去它就读不到版本。
           # 上一行注释原先写的是"版本取自 frontend-electron/package.json 的 packageManager 字段"——
           # 那**不是它自己的行为**，是我以为的行为；产地仍然只有一个（那个字段），这里只是把地址给它。
           package_json_file: frontend-electron/package.json
@@ -205,7 +204,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: pnpm/action-setup@v6        # 同 Windows 那一格：仓根没有 package.json，地址必须给
+      - uses: pnpm/action-setup@v6        # 仓根 package.json 只是入口、不 pin pnpm ⇒ 地址必须给
         with:
           package_json_file: frontend-electron/package.json
       - uses: actions/setup-node@v7

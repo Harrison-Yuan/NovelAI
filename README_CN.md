@@ -46,6 +46,21 @@ LangGraph 图（2 个节点）:
 - [uv](https://github.com/astral-sh/uv) (Python 包管理器)
 - DeepSeek API key
 
+### 一键启动（推荐）
+
+```bash
+pnpm setup   # 首次：装桌面端依赖 + 同步后端虚拟环境
+pnpm dev     # 后端 + Vite + Electron，Ctrl+C 一起停
+```
+
+后端由 Electron 主进程拉起，与打包态走同一条启动路径；开发态已开 `--reload`，
+改后端代码不用重启 Electron。需要单独调试时：
+
+```bash
+pnpm dev:frontend   # 只起前端，后端自己管
+pnpm dev:backend    # 只起后端（uvicorn --reload）
+```
+
 ### 后端（一个进程）
 
 模型调用走 **BYOK**：你自己的 DeepSeek key，桌面后端直连厂商，**不经过任何我们的服务器**。
@@ -107,11 +122,41 @@ BYOK 之后这件事不再挡模型调用（出网要的是本机那份模型 ke
 ### 前端（桌面端）
 
 ```bash
-cd frontend-electron
-npm install
-cp env.example .env
-npm run dev   # 启动 Electron + HMR（后端由 Electron 自己拉起，不需要再配任何网关地址）
+# 在仓库根目录
+pnpm setup                                   # 首次：pnpm install + uv sync
+cp frontend-electron/env.example frontend-electron/.env
+pnpm dev                                     # 启动 Electron + HMR（后端由 Electron 自己拉起）
 ```
+
+只改前端、后端已在别处跑着时，用 `pnpm dev:frontend`。
+
+---
+
+## 打包与发布
+
+产物只能在**目标平台本机**构建：后端是 PyInstaller 现场产出的，不能交叉编译。
+所以多平台发布由 GitHub Actions 的两台原生 runner 完成，本机只负责打当前平台的包或扣发布扳机。
+
+```bash
+# 本机打包当前平台（含发布门禁、后端可执行文件、前端构建、electron-builder）
+pnpm package
+pnpm package:clean        # 先清旧构建
+
+# 触发 GitHub 多平台发布（Windows + macOS，产物发到 build.publish 指的那个仓）
+# 1) 先改 frontend-electron/package.json 的 version 并提交（tag 名 = v<version>）
+# 2) dry-run：只打印这次要交出去的内容
+pnpm release -- --remote <github-mirror-url>
+# 3) 真发：推单 commit 镜像 + 打 tag ⇒ 触发 .github/workflows/release.yml
+pnpm release -- --remote <github-mirror-url> --push --release
+```
+
+说明：
+
+- `pnpm package` / `pnpm release` 复用仓库里同一份 bash 脚本（CI 也跑它），Windows 上由
+  `scripts/run-bash.mjs` 自动找 Git Bash。
+- 发布脚本还需要 `rsync`；Windows 的 Git Bash 默认不带它。没有时脚本会在第一步直接说明，
+  不会留下"推到一半"的状态。发布建议在 macOS/Linux 或装了 rsync 的 Git Bash 上触发。
+- 签名、公证、`RELEASE_PAT` 这些 secrets 见 [release.yml](.github/workflows/release.yml) 顶部说明。
 
 ---
 

@@ -153,14 +153,14 @@ app.whenReady().then(async () => {
     })
   }
 
-  // 开发环境默认不自动启动后端（需要手动启动）
-  // 生产环境仍然自动启动后端
-  const shouldAutoStartBackend = app.isPackaged || process.env.ENABLE_AUTO_BACKEND === 'true'
+  // 开发环境默认由 Electron 拉起后端：与打包态走同一条启动路径（BackendManager），
+  // 这样启动参数、就绪判断、退出清理都只有一份实现。
+  // 需要自己起后端调试时，用 `pnpm dev:frontend`（或设 ENABLE_AUTO_BACKEND=false）显式关掉。
+  const shouldAutoStartBackend = app.isPackaged || process.env.ENABLE_AUTO_BACKEND !== 'false'
 
   if (!shouldAutoStartBackend) {
-    console.log('ℹ️  开发模式：不自动启动后端服务')
-    console.log('💡 提示：请手动启动后端服务（cd backend && ./start-dev.sh）')
-    console.log('💡 如需自动启动，设置环境变量: ENABLE_AUTO_BACKEND=true')
+    console.log('ℹ️  开发模式：已关闭后端自动启动（ENABLE_AUTO_BACKEND=false）')
+    console.log('💡 提示：请手动启动后端服务（pnpm dev:backend）')
     createMainWindow()
     return
   }
