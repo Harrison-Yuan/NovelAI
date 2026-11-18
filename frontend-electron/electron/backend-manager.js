@@ -7,7 +7,6 @@
 
 const { spawn, spawnSync } = require('child_process');
 const path = require('path');
-const { app } = require('electron');
 const os = require('os');
 const { isPackaged } = require('./runtime');
 
@@ -62,9 +61,14 @@ class BackendManager {
     return new Promise((resolve, reject) => {
       console.log('🚀 启动后端服务...');
 
-      // 用户数据目录
+      // 用户数据目录的唯一事实源是后端的 app/core/settings.py。这里只透传显式覆盖，
+      // 不再复制一份 `%APPDATA%/.novelai` 的拼路径规则 —— Windows 的 Roaming 可能被
+      // 域策略/安全软件设成只读，在 Electron 侧拼死路径等于把那个坑固化进来。
       const userDataDir = this.getUserDataDir();
-      console.log(`   数据目录: ${userDataDir}`);
+      console.log(userDataDir
+        ? `   数据目录（覆盖）: ${userDataDir}`
+        : '   数据目录: 由后端按 app/core/settings.py 的规则决定');
+      const userDataEnv = userDataDir ? { USER_DATA_DIR: userDataDir } : {};
 
       // 启动后端服务
       // 生产环境：直接运行打包后的可执行文件
@@ -81,8 +85,8 @@ class BackendManager {
           env: {
             ...process.env,
             ...threadsEnv,
+            ...userDataEnv,
             PYTHONUNBUFFERED: '1',
-            USER_DATA_DIR: userDataDir,
             AINOVEL_DATABASE_TYPE: 'sqlite',
             ENV: 'dev'  // Disable Cognee telemetry
           }
@@ -100,8 +104,8 @@ class BackendManager {
         // 构建环境变量，确保包含必要的配置
         const env = {
           ...process.env,
+          ...userDataEnv,
           PYTHONUNBUFFERED: '1',
-          USER_DATA_DIR: userDataDir,
           AINOVEL_DATABASE_TYPE: 'sqlite',
           ...threadsEnv,
           ENV: 'dev'  // 本地模式（宽松鉴权） + Disable Cognee telemetry
@@ -315,21 +319,13 @@ class BackendManager {
   }
 
   /**
-   * 获取用户数据目录
+   * 用户数据目录的显式覆盖（没有就返回 null，交给后端决定）
+   *
+   * 默认路径只在 `app/core/settings.py::get_user_data_dir` 里定义一次：
+   * macOS/Linux 是 `~/.novelai`，Windows 是 `%LOCALAPPDATA%\.novelai`。
    */
   getUserDataDir() {
-    // 使用 Electron 的 userData 路径
-    const userDataPath = app.getPath('userData');
-
-    // 或者使用自定义路径
-    const platform = process.platform;
-    if (platform === 'win32') {
-      return path.join(process.env.APPDATA || os.homedir(), '.novelai');
-    } else if (platform === 'darwin') {
-      return path.join(os.homedir(), '.novelai');
-    } else {
-      return path.join(os.homedir(), '.novelai');
-    }
+    return process.env.AINOVEL_USER_DATA_DIR || process.env.USER_DATA_DIR || null;
   }
 
   /**

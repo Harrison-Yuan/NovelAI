@@ -11,7 +11,7 @@ from app.core.settings import (
     PROJECT_NAME, DESCRIPTION, VERSION, API_V1_STR, 
     CORS_ORIGINS, CORS_ALLOW_METHODS, CORS_ALLOW_HEADERS, 
     CORS_ALLOW_CREDENTIALS, CORS_EXPOSE_HEADERS,
-    ENV, ROLE, SERVER_PORT
+    ENV, ROLE, SERVER_PORT, USER_DATA_DIR
 )
 
 # 导入数据库模型以确保在启动时加载
@@ -22,6 +22,9 @@ from app.middlewares.security_middleware import SecurityMiddleware
 
 # 导入新的异常处理器
 from app.core.exceptions import setup_exception_handlers
+
+# 用户数据目录的唯一入口：启动期验证可写（见 startup_event）
+from app.core.paths import PROJECTS_ROOT, UserDataDirError, ensure_user_data_dirs
 
 # 导入日志配置
 from app.core.logging_config import setup_logging, get_logger
@@ -267,7 +270,18 @@ def create_app() -> FastAPI:
     async def startup_event():
         """应用启动时执行的操作"""
         # 静默启动，只在有问题时输出
-        
+
+        # 数据目录先验证再谈建表：目录不可写时，后面的 mkdir / SQLite 会以各种
+        # 难懂的形式失败（WinError 5、"database is locked"、500 "数据库操作失败"），
+        # 用户看到的却只是"新建作品失败"。这里一次性把话说清楚。
+        try:
+            ensure_user_data_dirs()
+        except UserDataDirError as exc:
+            logger.error(f"❌ 启动中止：{exc}")
+            raise
+        logger.info(f"📂 用户数据目录: {USER_DATA_DIR}")
+        logger.info(f"📚 作品目录: {PROJECTS_ROOT}")
+
         setup_db()
         
         # 预热HTTP客户端连接池

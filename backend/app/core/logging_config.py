@@ -10,6 +10,7 @@
 """
 
 import functools
+import os
 import sys
 from pathlib import Path
 from loguru import logger
@@ -23,7 +24,12 @@ logger.remove()
 # 以前是本模块自己 Path("logs")：跟着进程 CWD 漂移，桌面端从哪儿启动日志就落在哪儿，
 # 跑一次测试还会往 backend/logs 追加一份。
 _LOG_DIR = Path(LOG_DIR)
-_LOG_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    _LOG_DIR.mkdir(parents=True, exist_ok=True)
+except OSError as exc:
+    # 建不出来也不能让 import 直接死：控制台日志是最后的可观测性，
+    # 文件 sink 由 _file_sinks_usable() 统一跳过并给出提示。
+    print(f"[novelai] 日志目录不可建：{_LOG_DIR}（{exc}）", file=sys.stderr)
 
 # 日志格式
 CONSOLE_FORMAT = (
@@ -56,6 +62,26 @@ def _should_log(record) -> bool:
     return True
 
 
+def _file_sinks_usable() -> bool:
+    """文件日志能不能写：先写一个探针，不能写就只留控制台。
+
+    为什么必须探：目录被安全软件/沙箱拦下时，`logger.add()` 打开文件能成功，
+    之后每次写入都抛 `OSError: [Errno 9] Bad file descriptor`。loguru 不会崩，
+    但每条日志都会多打一段 "Logging error in Loguru Handler"，而
+    `logger.error(traceback.format_exc())` 这种"把异常念出来"的调用连自己的写入
+    都失败 —— 真实异常就此被吞掉（实测日志里只剩 401 那几条）。
+    """
+    probe = _LOG_DIR / f".write-probe-{os.getpid()}"
+    try:
+        with open(probe, "w", encoding="utf-8") as fh:
+            fh.write("ok")
+        probe.unlink()
+        return True
+    except OSError as exc:
+        print(f"[novelai] 日志目录不可写，文件日志已关闭：{_LOG_DIR}（{exc}）", file=sys.stderr)
+        return False
+
+
 def setup_logging():
     """配置日志系统"""
     
@@ -78,6 +104,10 @@ def setup_logging():
             colorize=False,
             filter=_should_log
         )
+
+    # 文件 sink 只在目录真能写时才挂：挂上去写不动，反而会把真实异常吞掉。
+    if not _file_sinks_usable():
+        return
     
     # 2. 文件输出 - 普通日志（带轮转）
     logger.add(

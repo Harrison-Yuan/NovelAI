@@ -97,6 +97,13 @@ cp .env.example .env      # 里面没有模型 key 这一项了——模型 key 
 > 厂商没回话 / 本机还没存上——八档各说一句，合成一句"配置有误"会让人去查错的地方）。
 > 判据与施工次序见 [docs/launch-checklist.md](docs/launch-checklist.md) 的 v3.0–v3.2 与 L0-2。
 
+> **数据目录**（作品、数据库、日志）只认一个配置项：`AINOVEL_USER_DATA_DIR`
+> （旧名 `USER_DATA_DIR` 仍然认）。不设时：macOS/Linux 是 `~/.novelai`，
+> Windows 是 `%LOCALAPPDATA%\.novelai` —— **不用 `%APPDATA%`**：Roaming 在域策略、
+> 漫游配置或安全软件下常被设成只读，建作品目录会直接报 `[WinError 5] 拒绝访问`。
+> Windows 上首次启动会把旧目录 `%APPDATA%\.novelai` 原子改名到新位置；改不动
+> （被占用/无权限）就继续用旧目录并打一行提示，不会留下半份数据。
+
 验链路是否接通，看这一条就够了：
 
 ```bash

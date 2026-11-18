@@ -19,6 +19,11 @@ relationships / outlines 四个"索引目录"和 cache/embeddings、cache/analys
 而每个消费方自己也带 `mkdir(parents=True, exist_ok=True)`（幂等），
 于是那两个"一次性把目录摆好"的入口全仓零调用方，第 3 刀之后一起撤掉。
 死因由 `tests/test_module_imports.py` 那条封条钉住。
+
+现在只有一个 `ensure_user_data_dirs()`，它和死掉的 `ensure_all_dirs()` 不是一回事：
+后者是"凭空 mkdir 一堆没人写的目录"，这里只碰下面这几个**真有消费者**的目录，
+而且不只是建出来，还要**验证可写** —— 目录不可写时，错误会在某个业务调用里
+冒成 500（"作品创建失败"），看不出是权限问题。启动期验证一次，报错才能说清是哪个目录。
 """
 
 import os
@@ -42,3 +47,39 @@ PROJECTS_ROOT = os.path.join(USER_DATA_DIR, "projects")
 # 落在作品库里就会被任何"扫一遍作品库"的逻辑当成第二部真作品 ——
 # 实测：刚迁完再跑一次 dry-run，它说要迁的正是那份备份。
 MIGRATION_BACKUP_ROOT = os.path.join(USER_DATA_DIR, "migration-backups")
+
+
+class UserDataDirError(RuntimeError):
+    """用户数据目录不可用。消息直接面向用户：指出目录与改法。"""
+
+
+def _unusable(directory: str, exc: OSError) -> str:
+    return (
+        f"用户数据目录不可写：{directory}（{exc}）。"
+        "请检查该目录权限，或设置 AINOVEL_USER_DATA_DIR 指向一个可写目录。"
+    )
+
+
+def ensure_user_data_dirs() -> None:
+    """启动期建齐用户数据目录并验证可写（幂等）。
+
+    只处理下面这几个真有消费者的目录。验证方式是真的写一个探针文件：
+    `mkdir(exist_ok=True)` 成功不代表写得进去（Windows 上目录可以是只读的）。
+    """
+    for directory in (USER_DATA_DIR, LOG_DIR, PROJECTS_ROOT, MIGRATION_BACKUP_ROOT):
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except OSError as exc:
+            raise UserDataDirError(_unusable(directory, exc)) from exc
+
+    probe = os.path.join(PROJECTS_ROOT, f".write-probe-{os.getpid()}")
+    try:
+        with open(probe, "w", encoding="utf-8") as fh:
+            fh.write("ok")
+    except OSError as exc:
+        raise UserDataDirError(_unusable(PROJECTS_ROOT, exc)) from exc
+    finally:
+        try:
+            os.remove(probe)
+        except OSError:
+            pass

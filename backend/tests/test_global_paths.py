@@ -14,8 +14,13 @@
 """
 
 import ast
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 import app.core.paths as paths
 
@@ -97,6 +102,59 @@ def test_log_dir_lives_under_user_data_dir():
 
     assert Path(paths.LOG_DIR).is_absolute()
     assert Path(paths.LOG_DIR).parent == Path(USER_DATA_DIR)
+
+
+def _isolate_roots(monkeypatch, root: Path, projects_root: Path) -> None:
+    """把四个真实消费者目录都指到 tmp，别碰开发机上的 ~/.novelai"""
+    monkeypatch.setattr(paths, "USER_DATA_DIR", str(root))
+    monkeypatch.setattr(paths, "LOG_DIR", str(root / "logs"))
+    monkeypatch.setattr(paths, "PROJECTS_ROOT", str(projects_root))
+    monkeypatch.setattr(paths, "MIGRATION_BACKUP_ROOT", str(root / "migration-backups"))
+
+
+def test_ensure_user_data_dirs_creates_every_consumer_root(monkeypatch, tmp_path: Path) -> None:
+    """启动期把那几个真有消费者的目录一次建齐，并且探针文件不留在盘上"""
+    root = tmp_path / "data"
+    _isolate_roots(monkeypatch, root, root / "projects")
+
+    paths.ensure_user_data_dirs()
+
+    for name in ("logs", "projects", "migration-backups"):
+        assert (root / name).is_dir()
+    assert not list((root / "projects").glob(".write-probe-*"))
+
+
+def test_ensure_user_data_dirs_says_which_directory_is_unusable(monkeypatch, tmp_path: Path) -> None:
+    """目录不可写时，错误要指到**那一个**目录，而不是笼统的「作品创建失败」"""
+    root = tmp_path / "data"
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    _isolate_roots(monkeypatch, root, blocker)
+
+    with pytest.raises(paths.UserDataDirError) as excinfo:
+        paths.ensure_user_data_dirs()
+
+    assert str(blocker) in str(excinfo.value)
+    assert "AINOVEL_USER_DATA_DIR" in str(excinfo.value)
+
+
+def test_user_data_dir_env_override_wins(tmp_path: Path) -> None:
+    """统一配置项优先于任何平台默认：桌面端/脚本/CI 都只改这一个变量"""
+    custom = tmp_path / "custom-data"
+    env = {**os.environ, "AINOVEL_USER_DATA_DIR": str(custom)}
+    env.pop("USER_DATA_DIR", None)
+    result = subprocess.run(
+        [sys.executable, "-c", "import app.core.settings as s; print(s.USER_DATA_DIR)"],
+        cwd=BACKEND_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8", errors="replace",
+    )
+    assert result.returncode == 0, result.stderr
+    last = [line for line in result.stdout.splitlines() if line.strip()][-1]
+    assert Path(last.strip()).resolve() == custom.resolve()
+    assert custom.is_dir()
 
 
 def test_no_global_artifact_uses_a_cwd_relative_path():

@@ -406,13 +406,18 @@ def test_mask_of_nothing_is_nothing() -> None:
     assert mask("   ") == ""
 
 
-def test_the_default_home_of_this_config_is_outside_the_repository() -> None:
+def test_the_default_home_of_this_config_is_outside_the_repository(tmp_path: Path) -> None:
     """key 不进版本库的**根**：默认位置在仓库之外（`~/.novelai`），不在 `backend/` 里。
 
     用一条干净的子进程验默认值——本进程的 `USER_DATA_DIR` 已被 `conftest` 改过，
     照它断言等于什么都没验（这正是"测试把开发机的状态当前提"那一族）。
+    APPDATA/LOCALAPPDATA 也指向 tmp：`get_user_data_dir()` 会把旧的 Windows
+    数据目录改名到新位置，那是**用户数据迁移**，绝不能让跑测试顺带做掉。
     """
     env = {key: value for key, value in os.environ.items() if key != "USER_DATA_DIR"}
+    env.pop("AINOVEL_USER_DATA_DIR", None)
+    env["APPDATA"] = str(tmp_path / "roaming")
+    env["LOCALAPPDATA"] = str(tmp_path / "local")
     result = subprocess.run(
         [sys.executable, "-c", "import app.core.settings as s; print(s.USER_DATA_DIR)"],
         cwd=BACKEND_DIR,

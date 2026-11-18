@@ -32,8 +32,9 @@
 ### 系统要求
 - Python 3.12+
 - [uv](https://github.com/astral-sh/uv) - 快速的 Python 包管理器
-- 数据库：**开发/桌面形态不需要任何外部服务** —— 默认 SQLite（`~/.novelai/novelai.db`，
-  由 `app/core/settings.py:220` 的 `AINOVEL_DATABASE_TYPE` 决定，默认值就是 `sqlite`）。
+- 数据库：**开发/桌面形态不需要任何外部服务** —— 默认 SQLite（`{USER_DATA_DIR}/novelai.db`，
+  macOS/Linux 是 `~/.novelai/novelai.db`，Windows 是 `%LOCALAPPDATA%\.novelai\novelai.db`，
+  由 `app/core/settings.py` 的 `AINOVEL_DATABASE_TYPE` 决定，默认值就是 `sqlite`）。
   PostgreSQL 只在服务器形态用（见下面「数据库配置」那一节的前提）
 
 ### 安装 uv
@@ -94,8 +95,10 @@ export AINOVEL_PORT=28888 && ./start-dev.sh
 
 ### 数据库配置
 
-**默认是 SQLite，不是 PostgreSQL。** `app/core/settings.py:220` 那个 `AINOVEL_DATABASE_TYPE` 的默认值
-就是 `sqlite`，库文件落在 `USER_DATA_DIR`（默认 `~/.novelai/novelai.db`，可由环境变量 `USER_DATA_DIR` 改家）。
+**默认是 SQLite，不是 PostgreSQL。** `app/core/settings.py` 那个 `AINOVEL_DATABASE_TYPE` 的默认值
+就是 `sqlite`，库文件落在 `USER_DATA_DIR`（默认 macOS/Linux `~/.novelai/novelai.db`、
+Windows `%LOCALAPPDATA%\.novelai\novelai.db`）。要换位置只设一个变量 `AINOVEL_USER_DATA_DIR`
+（旧名 `USER_DATA_DIR` 仍然认）：作品、日志、库文件都跟着它走。
 桌面端与本地开发到这一步就够了，**下面那些 PostgreSQL 的键在默认形态下根本不会被读**。
 
 要切到 PostgreSQL（服务器形态）必须显式设 `AINOVEL_DATABASE_TYPE=postgresql`，`settings.py:228-239`

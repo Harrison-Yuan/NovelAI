@@ -224,25 +224,59 @@ SECURITY_PASSWORD_SALT = settings.get("SECURITY_PASSWORD_SALT", "dev-password-sa
 # 数据库配置 - 默认使用 PostgreSQL
 # ==================== 用户数据目录配置 ====================
 
+def _legacy_windows_data_dir() -> str:
+    """旧版 Windows 数据目录：`%APPDATA%\\.novelai`（Roaming）。"""
+    base_dir = os.environ.get('APPDATA') or os.path.expanduser('~')
+    return os.path.join(base_dir, '.novelai')
+
+
+def _migrate_legacy_windows_dir(data_dir: str) -> str:
+    """把旧版 `%APPDATA%\\.novelai` 改名到新目录；改不动就继续用旧目录。
+
+    为什么不用 `shutil.move`：跨卷时它是"复制完再删源"，复制到一半失败会留下半份
+    新目录 + 完整旧目录，下一次启动就会把半份当成全部。`os.rename` 是原子操作，
+    同卷瞬时完成（APPDATA / LOCALAPPDATA 正常就在同一个用户目录下）。
+    """
+    legacy_dir = _legacy_windows_data_dir()
+    if (os.path.isdir(data_dir) or not os.path.isdir(legacy_dir)
+            or os.path.normcase(legacy_dir) == os.path.normcase(data_dir)):
+        return data_dir
+    try:
+        os.rename(legacy_dir, data_dir)
+    except OSError as exc:
+        print(
+            f"[novelai] 旧数据目录迁移失败（{exc}），继续使用 {legacy_dir}；"
+            "如需换到新目录，请手动移动它或设置 AINOVEL_USER_DATA_DIR",
+            file=sys.stderr,
+        )
+        return legacy_dir
+    print(f"[novelai] 数据目录已迁移：{legacy_dir} -> {data_dir}", file=sys.stderr)
+    return data_dir
+
+
 def get_user_data_dir() -> str:
-    """获取用户数据目录（跨平台）"""
-    import os
-    from pathlib import Path
-    
-    # 优先使用环境变量
-    if 'USER_DATA_DIR' in os.environ:
-        data_dir = os.environ['USER_DATA_DIR']
+    """获取用户数据目录（跨平台唯一事实源）。
+
+    优先级：
+      1. `AINOVEL_USER_DATA_DIR` —— 统一配置项
+      2. `USER_DATA_DIR` —— 旧名字，继续认
+      3. 平台默认：Windows `%LOCALAPPDATA%\\.novelai`；macOS/Linux `~/.novelai`
+
+    Windows 为什么不用 `%APPDATA%`（Roaming）：那里在域策略、漫游配置或安全软件
+    接管后经常变成只读/被重定向，建作品目录时直接 `[WinError 5] 拒绝访问`
+    （实测同一台机器：`%APPDATA%\\.novelai` 被拦，`%LOCALAPPDATA%` 可写）。
+    """
+    override = os.environ.get('AINOVEL_USER_DATA_DIR') or os.environ.get('USER_DATA_DIR')
+    if override:
+        data_dir = os.path.expanduser(override)
+    elif os.name == 'nt':
+        base_dir = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
+        data_dir = _migrate_legacy_windows_dir(os.path.join(base_dir, '.novelai'))
     else:
-        # 根据操作系统选择默认目录
-        if os.name == 'nt':  # Windows
-            base_dir = os.environ.get('APPDATA', os.path.expanduser('~'))
-        elif os.name == 'posix':  # macOS/Linux
-            base_dir = os.path.expanduser('~')
-        else:
-            base_dir = os.path.expanduser('~')
-        
-        data_dir = os.path.join(base_dir, '.novelai')
-    
+        data_dir = os.path.join(os.path.expanduser('~'), '.novelai')
+
+    data_dir = os.path.abspath(data_dir)
+
     # 确保目录存在
     Path(data_dir).mkdir(parents=True, exist_ok=True)
     return data_dir
