@@ -19,6 +19,7 @@ from app.services.chapter.chapter_store import VersionBackupFailed
 from app.services.summary.storage_config import StorageConfig
 from app.api.deps import get_db, get_current_user, get_optional_current_user
 from app.core.entitlements import require_feature
+from app.core.settings import ENV
 from app.models import User, UserLocalProject
 
 logger = get_logger(__name__)
@@ -47,6 +48,26 @@ def bind_local_project(db: Session, user_id: int, project_path: str, work_id: st
         )
         db.add(binding)
     db.commit()
+
+
+def _owner_or_local(db: Session, current_user: Optional[User]) -> Optional[User]:
+    """作品归属：本地桌面形态未登录时也落到镜像用户。
+
+    作品列表读的是 `user_local_projects` 绑定表，而桌面端的登录态活在前端
+    （token/刷新令牌）；一旦它丢了（过期、浏览器存储被清、沙箱写不了 userData），
+    `/list` 就会 401，前端只剩一份可能过期的本地缓存 —— 用户看到的是
+    "新建的作品重启后不见了"。本地库本来就只有 `local@local.dev` 一个用户，
+    没有"别人的作品"需要隔离，所以 development 形态直接落回镜像用户。
+
+    服务器形态（ENV != development）保持原语义：未登录就是未登录。
+    """
+    if current_user is not None:
+        return current_user
+    if ENV != "development":
+        return None
+    from app.api.deps import ensure_local_user
+
+    return ensure_local_user(db)
 
 
 # ==================== 章节接口公共前置 ====================
@@ -378,12 +399,13 @@ async def open_project(
 
         understanding.ensure_understanding(request.project_path, reason="open", delay_s=0)
 
-        # 绑定本地项目到当前账号（幂等）——未登录跳过绑定，不影响打开
-        if current_user:
+        # 绑定本地项目到当前账号（幂等）——本地形态未登录也绑到镜像用户，不影响打开
+        owner = _owner_or_local(db, current_user)
+        if owner:
             try:
                 bind_local_project(
                     db,
-                    current_user.id,
+                    owner.id,
                     request.project_path,
                     work_id=config.get("work_id", ""),
                     work_name=config.get("work_name", ""),
@@ -460,7 +482,7 @@ async def get_current_project(
 @router.get("/list")
 def list_user_projects(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     _: None = Depends(require_feature("本地作品存储")),
 ):
     """
@@ -468,13 +490,20 @@ def list_user_projects(
 
     作品只存本地文件系统，账号通过绑定关系确认"该账号可打开的本地作品"。
     返回项目实时元数据（读取本地 project.json），已删除的项目自动过滤。
+
+    本地形态未登录时落到镜像用户（见 `_owner_or_local`）：桌面端登录态一丢，
+    作品列表不能跟着变成 401 —— 那在用户眼里就是"作品没了"。
     """
+    owner = _owner_or_local(db, current_user)
+    if owner is None:
+        raise HTTPException(status_code=401, detail="未登录")
+
     try:
         import json
         from pathlib import Path
 
         bindings = db.query(UserLocalProject).filter(
-            UserLocalProject.user_id == current_user.id
+            UserLocalProject.user_id == owner.id
         ).order_by(UserLocalProject.last_opened_at.desc()).all()
 
         projects = []
@@ -2331,12 +2360,13 @@ async def create_empty_project(
         if not project_context.open_project(str(project_path)):
             raise HTTPException(status_code=500, detail="作品已创建但打开失败，请从作品列表重新打开")
 
-        # 绑定到当前账号（未登录跳过，不影响创建）
-        if current_user:
+        # 绑定到当前账号（本地形态未登录也绑到镜像用户，否则重启后列表里没有它）
+        owner = _owner_or_local(db, current_user)
+        if owner:
             try:
                 bind_local_project(
                     db,
-                    current_user.id,
+                    owner.id,
                     str(project_path),
                     work_id=work_id,
                     work_name=work_name,
@@ -2544,7 +2574,8 @@ async def import_txt_file(
     🔥 不强制登录：桌面端本地导入不依赖 token；已登录时自动绑定到账号。
     """
     raw_data = await file.read()
-    user_id = current_user.id if current_user else None
+    owner = _owner_or_local(db, current_user)
+    user_id = owner.id if owner else None
     # 作品名只进 project.json，不进目录名，因此不再需要文件系统清洗；strip 即可
     work_name_clean = (work_name or "").strip()
     if not work_name_clean:
