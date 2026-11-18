@@ -41,13 +41,23 @@ const canvasWindows = new Map()
 const backendManager = new BackendManager() // 后端管理器
 
 /**
+ * 窗口标题：作品窗口是「作品名 - 产品名」，主窗口只有产品名。
+ * 产品名跟着语言走，所以这里每次现取，不在建窗时算死。
+ * @param {string|null} baseTitle 标题前半段（作品名/画布名）；null 表示主窗口
+ */
+function windowTitle(baseTitle) {
+  const appName = locale.dict().appName
+  return baseTitle ? `${baseTitle} - ${appName}` : appName
+}
+
+/**
  * 创建窗口
  * @param {string} route 路由（主窗口传 ''；作品窗口传 `#/?work=xxx`，生产环境经 hash 传递）
- * @param {string} title 窗口标题
+ * @param {string|null} baseTitle 标题前半段（作品名）；null 表示主窗口（标题只有产品名）
  * @param {string|null} workId 关联的作品 ID（null 表示非作品窗口）
  * @param {'editor'|'canvas'} kind 窗口种类：决定进哪张归属表、开多大
  */
-function createWindow(route = '', title = locale.dict().appName, workId = null, kind = 'editor') {
+function createWindow(route = '', baseTitle = null, workId = null, kind = 'editor') {
   const canvas = kind === 'canvas'
   const win = new BrowserWindow({
     // 画布窗口给一块更大的默认画布（作者要的就是"更大更灵活的空间"），
@@ -56,7 +66,7 @@ function createWindow(route = '', title = locale.dict().appName, workId = null, 
     height: canvas ? 1000 : 900,
     minWidth: canvas ? 1100 : 1024,
     minHeight: canvas ? 700 : 768,
-    title: title,
+    title: windowTitle(baseTitle),
     titleBarStyle: 'hiddenInset', // 隐藏标题栏，保留红绿灯按钮
     trafficLightPosition: { x: 10, y: 13 }, // 红绿灯按钮位置
     webPreferences: {
@@ -69,6 +79,8 @@ function createWindow(route = '', title = locale.dict().appName, workId = null, 
   const table = canvas ? canvasWindows : editorWindows
   win.__workId = workId
   win.__kind = kind
+  // 标题前半段留着：切换语言时要用它重算「作品名 - 产品名」
+  win.__baseTitle = baseTitle
   if (workId) table.set(workId, win)
 
   // 标题由主进程管：页面里的 `<title>` 不许覆盖窗口标题。
@@ -139,7 +151,7 @@ function createWindow(route = '', title = locale.dict().appName, workId = null, 
 
 // 创建主窗口（启动窗口：默认直达编辑器，由前端按最近作品水合）
 function createMainWindow() {
-  mainWindow = createWindow('', locale.dict().appName)
+  mainWindow = createWindow('', null)
 }
 
 /**
@@ -219,9 +231,9 @@ function switchLocale(next) {
   if (next === locale.get()) return
   locale.set(next)
   installMenu()
-  // 只改"还没有作品"的窗口：作品窗口的标题是作品名，不该被语言切换改掉
+  // 标题里的产品名也要跟着换：作品窗口保留自己的前半段
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed() && !win.__workId) win.setTitle(locale.dict().appName)
+    if (!win.isDestroyed()) win.setTitle(windowTitle(win.__baseTitle))
   }
 }
 
@@ -363,7 +375,7 @@ function openWorkWindowById(workId, workTitle) {
     return { success: true, focused: true }
   }
 
-  createWindow(`#/?work=${encodeURIComponent(workId)}`, workTitle || locale.dict().appName, workId)
+  createWindow(`#/?work=${encodeURIComponent(workId)}`, workTitle || '作品', workId)
   return { success: true, focused: false }
 }
 
@@ -400,7 +412,10 @@ ipcMain.handle('window:set-work', (event, { workId, workTitle }) => {
 
     win.__workId = workId
     editorWindows.set(workId, win)
-    if (workTitle) win.setTitle(workTitle)
+    if (workTitle) {
+      win.__baseTitle = workTitle
+      win.setTitle(windowTitle(workTitle))
+    }
     return { success: true }
   } catch (error) {
     return { success: false, error: error.message }
