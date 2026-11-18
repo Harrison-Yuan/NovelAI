@@ -1430,6 +1430,86 @@ tiptap 的传递依赖 = 隐式依赖）。上一轮为治 NSIS 的 265 字符�
 3. Windows 那 265 字符到底有没有被 hoisted 治好——这次红在构建，**还没走到 makensis**；
 4. `PyInstaller 在 Windows 上`、mac runner 那一发、`target_commitish` 跨仓那一跳（原样欠着）。
 
+### 第十二次拉取（2026-11-18）：三条别人代码进来，两条被既有判据当场抓住，一条留下 30 条红
+
+作者定形：**拉取默认用 rebase**（本轮实际是 fast-forward——本地不多，无需换形状）。
+进来三条：`ad6470e35`（Windows 数据目录改 `LOCALAPPDATA` + 启动期校验可写）、
+`921a7144e`（本地形态未登录也绑定作品）、`6f255de90`（认证地址走 `.env.production` 构建期内联）。
+
+**第一条被既有判据抓住，红话逐字点名**：`6f255de90` 为了让 `frontend-electron/.env.production`
+能提交，在**根** `.gitignore` 加了一条 `!frontend-electron/.env.production` ⇒
+`test_the_gitignore_holds_no_local_negations` 红：`又有人用反向豁免盖住病根而不是改它`。
+病根是它上面那族**无前导斜杠**的裸模式（`.env.production` 在任意深度命中——与吃掉 `src/lib/` 的
+`lib/`/`public`/`downloads/` 同一家族，见 v4.1 那条）。修法：这一族全部锚到仓根 + 撤掉豁免；
+`/list` 那类"深层该挡的"本来就在下面按目录逐条列着。
+
+影响面是**数出来的**（不靠印象）：全仓 8 个 `.env*` 逐条问"现在谁在挡它"——
+`backend/.env`、`frontend-electron/.env`、`frontend-web/.env` 仍各自被**自己目录**的规则挡着；
+`deepseek-harness/**` 被 `.gitignore:396` 那条目录规则挡着；`frontend-web/.env.production`
+由它自己那条**带注释**的反选放行（先例形状，不在根文件里）；
+`frontend-electron/.env.production` 从此不需要豁免就自然可提交；跟踪清单 4 个文件不变；
+`git status` 没有新冒出来的未跟踪文件。两半自证：修前那条测试红 ⇒ 修后 2 passed。
+
+**第二条是 30 条红，而且既不是尺子病也不是"新功能写坏了"**：`921a7144e` 在四个端点前加了
+`_owner_or_local(db, current_user)`，其中三处写在 `try` **外面**——而那三处的注释写的恰恰是
+"不影响打开 / 不影响创建 / 不影响导入"；`/import-txt` 那一处更写在参数校验**前面**，
+于是"作品名称不能为空"那句 400 被一次 owner 查询抢走（本文件另一头写着那条规矩：
+"有效性检查排在前面，不让新规则抢走更基础的那个错误信息"）。
+本机全量读数：**12 failed + 18 errors**，指纹全是 `500: 'NoneType' object has no attribute 'query'`
+（errors 全在夹具——那些夹具直接调端点协程，用 `db=None` 表示"未登录"）。
+
+测试调用点**一个都没改**（25 处 `db=None` 原地留着）：改的是代码里那三处归位，`/list` 的 401
+语义是正当的、没跟着放宽。⚠️ 这里有一条新口径：
+
+> **注释写着"不影响 X"的代码，它的失败必须落在 `try` 里面。** 那句注释不是文档，是那条路径的契约；
+> 把取 owner 写在外面，注释就在骗下一个读它的人。
+
+配套的还有半条：`db=None` 这种占位参数表达的**前提必须写出来**——它这次没写，
+所以它变假的那天 30 条一起红，而红话念的是 `'NoneType' object has no attribute 'query'`，离病灶很远。
+
+**最贵的一笔账**：那 40 行产品语义进来时**没带任何测试**——"未登录也绑定到镜像用户"这件事
+在全仓没有读者。补了两条产地（新模块 `backend/tests/local_db.py`：一座每次调用独立的内存库；
+放独立模块而不进 `conftest.py` 是上一轮那个双执行坑，见 `target_read.py` 的理由）：
+
+· `test_unauthenticated_local_create_binds_the_work_to_the_mirror_user`：未登录新建 ⇒ 绑定行落在
+  镜像用户名下，且 `/list` 能把这部作品念回来（不再 401、不再空列表）；
+· `test_binding_without_a_session_is_a_warning_not_a_failure`：没有会话 ⇒ 入口照成功**且必须留下
+  那一行 warning**（把 `except` 改成 `pass` 会红在这里——不许拿沉默当通过）。
+
+两次变异各杀在它自己的点上（读数）：
+
+| 变异 | 结果 |
+|---|---|
+| 绑定条件改回 `owner = current_user`（= 撤掉新功能） | **2 红**：新语义那条（`development 形态未登录该落回镜像用户`）+ warning 那条（会话在、绑定成功 ⇒ 没有那行） |
+| `except … : logger.warning(...)` 改成 `except Exception: pass` | **恰 1 红**：`绑定失败要么被静默了，要么喊了两遍：[]` |
+| （第一版原样 = 取 owner 在 try 外） | 已经红过：**12 failed + 18 errors**，不必再造 |
+
+**顺带第三条既有判据也兑现了**：`921a7144e` 留下一个未用 import（F401），而门禁的**台账格排在套件之前**，
+所以本机先念到的是 `ruff:backend/app/api/endpoints/project.py|F401: 台账 0 → 现在 1`，不是那 30 条。
+修的是代码（删那一行），不是台账——棘轮这一族的第三次兑现。
+
+并树后的本机读数：门禁**十一格全 0、五套全部退出码 0、台账 171 不变**，全量 **2484** 收条目
+（拉进来净 +3、本轮补 +2）、0 failed / 0 skipped；ruff 对本次四个文件 0 条。
+📌 `test_global_paths.py` 那 7 条用的全是硬断言（含一句 `assert constants, "解析不到模块级常量，测试本身需要重写"`
+的自证），没踩"读不到靶子就 skip"那一族——这条记为对方的正分。
+
+欠账（在这一发之后新增的）：
+
+5. 拉进来的 `ad6470e35` 把 Windows 数据目录改到 `LOCALAPPDATA` 并加了启动期可写校验：
+   **这条今天只有 mac 读数**，`LOCALAPPDATA` 那一支与"目录不可用时说清是哪一个"都还没在真 Windows 上证过；
+6. `6f255de90` 的 `.env.production` 构建期内联——**这一条本机已经结掉**（读数）：
+   `dist/assets` 里 `auth.cosvast.com`、`www.cosvast.com`、`localhost:18888` 各命中 **1** 个 bundle，
+   而 `src/api/auth-client.ts:19` 写的是 `import.meta.env.VITE_AUTH_API_BASE_URL || API_BASE_URL`
+   ⇒ 生产构建里那个 `||` 兜底是被替换掉的死支，"发布机上没有 `.env` 就登录不了"这个形状不存在。
+   还欠的只剩：**打包后**（electron-builder 把 `dist/` 装进包）那份 bundle 与本机这份是否逐字节相同——
+   那要等一次真跑产出的 `.exe`/`.zip` 才能验，与"包里的后端二进制是哪个平台"同一格。
+
+📌 另记一笔正分与一条待办：`.env.production` 里只有公开 URL、无密钥（逐行看过），
+   所以它进公开发布面的构建产物不泄露凭据；但 `VITE_COMMUNITY_API_BASE_URL` 与
+   `VITE_AUTH_API_BASE_URL` 现在是**同一个域名**（`auth.cosvast.com`），
+   社区接口真是这个家还是临时借用，需要在下一次改认证面时说清——否则"社区"与"认证"两个名字
+   指着同一个 host，下一个人会不知道哪个才是产地。
+
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
 
