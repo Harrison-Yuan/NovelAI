@@ -15,7 +15,9 @@
 | `pnpm release -- --remote <url> [--push] [--release]` | 调用 `mirror_to_github.sh` 触发 GitHub 多平台发布 |
 
 Windows 上由 `scripts/run-bash.mjs` 自动寻找 Git Bash（`C:\Program Files\Git\bin\bash.exe`），
-不需要把 bash 加进 PATH。发布脚本额外需要 `rsync`（Git Bash 默认不带）。
+不需要把 bash 加进 PATH。发布脚本额外需要 `rsync`：装了 MSYS2 后
+（`winget install --id MSYS2.MSYS2 -e`，再 `C:\msys64\usr\bin\pacman.exe -S --needed rsync`），
+启动器会自动把 MSYS2 的 rsync 挂进 PATH。
 
 ## 📦 build-electron.sh
 

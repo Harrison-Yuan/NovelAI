@@ -43,8 +43,22 @@ function findBash() {
 const bash = findBash()
 const scriptPath = path.resolve(repoRoot, script).replace(/\\/g, '/')
 
+// Git Bash 不自带 rsync；MSYS2 装了就把它挂到 PATH 前面（rsync.exe 的 DLL 就在同一个目录）。
+// ⚠️ 两边的 /tmp 不是同一个目录：Git Bash 的 mktemp 会产出 MSYS2 看不见的路径。
+// 所以同时把 TMPDIR 钉到 MSYS2 的临时目录（POSIX 写法，rsync 才不会把 C: 当远端主机名）。
+const msysRoot = 'C:/msys64'
+const msysBin = `${msysRoot}/usr/bin`
+const env = { ...process.env }
+if (existsSync(path.join(msysBin, 'rsync.exe'))) {
+  env.PATH = [msysBin, process.env.PATH || ''].filter(Boolean).join(path.delimiter)
+  if (existsSync(path.join(msysRoot, 'tmp'))) {
+    env.TMPDIR = '/c/msys64/tmp'
+  }
+}
+
 const result = spawnSync(bash, [scriptPath, ...args], {
   cwd: repoRoot,
+  env,
   stdio: 'inherit',
 })
 

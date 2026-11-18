@@ -154,8 +154,9 @@ pnpm release -- --remote <github-mirror-url> --push --release
 
 - `pnpm package` / `pnpm release` 复用仓库里同一份 bash 脚本（CI 也跑它），Windows 上由
   `scripts/run-bash.mjs` 自动找 Git Bash。
-- 发布脚本还需要 `rsync`；Windows 的 Git Bash 默认不带它。没有时脚本会在第一步直接说明，
-  不会留下"推到一半"的状态。发布建议在 macOS/Linux 或装了 rsync 的 Git Bash 上触发。
+- 发布脚本需要 `rsync`。Windows 上先装 MSYS2 与 rsync（`scripts/run-bash.mjs` 会自动识别）：
+  `winget install --id MSYS2.MSYS2 -e`，然后 `C:\msys64\usr\bin\pacman.exe -S --needed rsync`。
+  没装时脚本会在第一步直接说明，不会留下"推到一半"的状态。
 - 签名、公证、`RELEASE_PAT` 这些 secrets 见 [release.yml](.github/workflows/release.yml) 顶部说明。
 
 ---
