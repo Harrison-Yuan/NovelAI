@@ -1327,6 +1327,89 @@ windows/macos 两个 build job 在 main 上照跑，而 `ELECTRON_BUILDER_PUBLIS
 ⇒ 这一发既走得**到**打包步（门禁那格因此会真跑），也**不会**对外发出任何东西。
 作者选定：先不重打 tag，先在 main 上点一发。（`v1.0.1` 仍钉在没接线的 `d70729e`，Re-run 它没有意义。）
 
+### 第十一次真跑（main 触发，2026-11-18）：判不了栏第一次活在读数里；根因换到"配置钉死安装布局"
+
+三格读数，一格与上一发相同、两格红。先说相同的那格：预检念的还是 `ℹ️ 非 tag 触发…版本号对账跳过` +
+`✅ 交付前提预检通过` ⇒ 我这轮往预检里接 `env:` 的那几行没把它带坏（非 tag 那一格本来也不判 token）。
+
+**读数二 · `后端测试全套（退出码 1）`——`-rs` 兑现了，"判不了 4 条"这一栏第一次出现在真机读数里**
+（第十次那轮的账在这里结清：那 15 处静默 skip 换成红之后，读数必须能说出"哪些条今天判不了"）：
+
+1. `tests\test_model_config.py:95` 这台机器的文件系统不报 POSIX 权限位（`stat` 恒 `0o666`）⇒ **合法的判不了**；
+2. `tests\test_release_gate.py:1836` 这棵树只有 1 个 commit（镜像仓的形状）⇒ **合法的判不了**，
+   页首日期只能在源仓核；
+3+4. `tests\test_windows_delivery.py:624` ×2 —— 这台 bash 把 `curl` 认成了
+   `w\x00i\x00n\x00d\x00o\x00w\x00s\x00 \x00s\x00u\x00b\x00s\x00y\x00s\x00t\x00e\x00m\x00…`（WSL 那句 UTF-16 输出），
+   而不是 `_stubbin/curl` 那个桩 ⇒ **不合法的判不了**：病在"桩在那台机器上认不出来"，
+   而 skip 的理由文本已经把出路写好了（名字 / 扩展名 / PATH 形状）。这条排在欠账里。
+
+   ⚠️ 两笔形状上的正分：位置用的是 `文件:行号`（**没有** `::测试名`）——上一轮我手写夹具时编的那个
+   形状今天自己兑现了；路径是反斜杠 `tests\test_…` ⇒ Windows 上的读数照样可点读。
+   ⚠️ 这一格还欠一次读数：作者粘贴截断在 UTF-16 那一段，**FAILED 正文没拿到**（数量与性质两维还空着）。
+
+**读数三 · `前端产物构建（退出码 1）`——这条不是尺子病，是代码病，而且是上一轮那次改动的一半没做**
+
+    [vite:load-fallback] Could not load D:\a\NovelAI\NovelAI\frontend-electron\node_modules\
+      .pnpm\prosemirror-state@1.4.4\node_modules\prosemirror-state
+      (imported by node_modules/@tiptap/pm/state/dist/index.js): ENOENT: no such file or directory
+
+诊断链三段，每段都有读数：
+
+1. 先怀疑尺子（本机 0 skipped、Windows 4 skipped，方向像"新格红在自己的新格上"）⇒
+   读 `release_gate.py:502-511` 坐实 `skips` 只**念**不判、退出码来自真失败 ⇒ 这条洗清。
+2. 前端这条本机跑不出来，我第一反应是"Windows 的 link 语义特殊"——**这个推断收回**：
+   在 `/tmp` 用同一把锁干净装一份（读数是 `nodeLinker: hoisted`），mac 上**一模一样地红**，
+   而且点名的是我们自己的源码：`(imported by src/components/editor/SearchBar.tsx)`。
+3. 那本机为什么一直绿？`node_modules/.modules.yaml` 念的是 `nodeLinker: isolated` ⇒
+   **本机那份 node_modules 是 hoisted 改动之前装的，从没按新声明重算过**。
+   于是门禁那句"前端产物构建 ✅"检验的是上一代布局，而交付面用的是新一代。
+
+根因：`vite.config.ts:13-20` 与 `tsconfig.json:27-32` 把 `prosemirror-state` / `prosemirror-view`
+alias / paths 到 `./node_modules/.pnpm/<包>@<版本>/node_modules/<包>`。**一行同时钉死三件事**：
+① pnpm 的安装布局（只有 isolated 才有那棵树），② 具体版本号（1.4.4 / 1.41.3 写死在字符串里），
+③ "这两个包不必声明"这件事（`SearchBar.tsx:14-15`、`proposalDecorations.ts:44-46` import 的是
+tiptap 的传递依赖 = 隐式依赖）。上一轮为治 NSIS 的 265 字符把布局改成 `node-linker=hoisted`
+（`frontend-electron/.npmrc:6`）的那天，这四行必然断——而 hoisted 下 `node_modules/.pnpm/` 里
+**只有 `lock.yaml`**。坏的方式还不是"少一个包"：vite 拿一个**目录路径**去 `fs.readFile`，
+报出来是 ENOENT，读起来像依赖装坏了。
+
+修法（改代码，不放宽判据）：
+
+· `frontend-electron/package.json` 声明 `prosemirror-state: ^1.4.4`、`prosemirror-view: ^1.41.3`
+  ——源码 import 的东西要有产地，三种布局都能解析，不必指路径；
+· 撤掉 vite 的两条 alias 与 tsconfig 的两条 paths，各留一段"为什么撤"的注释；
+· 锁文件跟着更新（`pnpm install --no-frozen-lockfile`）。⚠️ 顺带记一笔：本机 `CI=true`
+  让 pnpm **默认走 frozen**，第一次 `pnpm install` 直接以 `ERR_PNPM_OUTDATED_LOCKFILE` 拒绝——
+  这条环境差异本身就是这一族的亲戚（同一份命令在终端里与在 CI 里行为不同）；
+· 本机 `rm -rf node_modules && pnpm install --frozen-lockfile` 对齐布局。中途还抓到一次
+  **半新半旧**：就地转换装完，`.pnpm` 里残留 1086 条旧布局目录（干净装只有 1 条 `lock.yaml`）
+  ——这正是本仓那句"半新半旧比没更新上贵"的现场。
+
+自证两半（本机读数）：
+
+| 判据 | 修前 | 修后 |
+|---|---|---|
+| `install_layout_hardcode_gaps`（新） | **4 条**：`tsconfig.json:28/31`、`vite.config.ts:15/19`（从 `HEAD` 那一版取的文件喂进去） | **0**，而撤稿注释里仍写着那个路径 ⇒ 不误报这一半也是读数 |
+| `node_linker_layout_scan`（新） | **1 条**：声明 `hoisted` 而 `.modules.yaml` 记 `isolated`（`checked=1`） | **0**（本机对齐后 `checked=1`） |
+| 干净安装 + 构建 | `/tmp/hoist-repro`：红，与 Windows 同一条 | `/tmp/hoist-verify`（新锁 + `--frozen-lockfile`）`✓ built in 20.78s`；本机 `✓ built in 26.28s` |
+
+两条新判据的口径：
+
+· **本机绿 ≠ 声明生效**——与"在盘上 ≠ 在库里"同一枚硬币的另一面。改了安装/构建配置的账，
+  必须同时问一句"这台机器上装的那棵树是按新声明装的吗"，否则门禁那句 ✅ 检验的是上一代。
+  读数口径与 `web_artifact_link_scan` 同族：**声明了而没装依赖**不红，但那句话必须念出来
+  （`skipped ≠ passed` 的机器版：没证据 ≠ 一致）。
+· **判据的射程必须遮注释**——解释撤稿的那段注释里就写着被撤掉的路径（这条律的先例是
+  `_LINK_SUFFIXES` 那格的"行首是注释的一行不算链接"），今天是第二次兑现；行注释、块注释的
+  **续行**、行尾注释三种形状各钉一次。
+
+欠账（下一发要拿的）：
+
+1. `后端测试全套` 的 **FAILED 正文**（这次只贴回判不了栏）；
+2. `curl` 桩那一格按它自己 skip 里写好的出路改，让那 2 条从"判不了"变"判得了"；
+3. Windows 那 265 字符到底有没有被 hoisted 治好——这次红在构建，**还没走到 makensis**；
+4. `PyInstaller 在 Windows 上`、mac runner 那一发、`target_commitish` 跨仓那一跳（原样欠着）。
+
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
 

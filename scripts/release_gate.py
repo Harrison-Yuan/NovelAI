@@ -686,6 +686,151 @@ def workflow_secret_delivery_gaps(repo_root: Path) -> List[str]:
     return gaps
 
 
+#: 构建配置里**不许钉**的第三份真相：pnpm 的安装布局内部路径。
+#: 会出现这种行的地方，通常是"源码 import 了一个没声明的包，于是在配置里替它指一条路"。
+_INSTALL_LAYOUT_RE = re.compile(r"node_modules[/\\]+\.pnpm[/\\]")
+_CONFIG_SUFFIXES = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".yaml", ".yml", ".npmrc")
+_SKIP_DIRS = {"node_modules", "dist", "out", "build", "release", ".git"}
+
+
+def _iter_frontend_config_lines(pkg_root: Path) -> List[Tuple[Path, int, str]]:
+    """一个前端包里"会被构建读到"的配置行；**注释不进射程**（行注释与块注释都遮掉）。
+
+    这条遮注释不是客气：本文件与 `vite.config.ts` 里解释这次撤稿的注释**就写着那个路径**，
+    判据红在自己写的道理上，第二天就有人把它关掉（本仓那条律）。
+    """
+    found: List[Tuple[Path, int, str]] = []
+    for path in sorted(pkg_root.rglob("*")):
+        if not path.is_file() or path.suffix not in _CONFIG_SUFFIXES:
+            continue
+        if _SKIP_DIRS & set(path.relative_to(pkg_root).parts[:-1]):
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        in_block = False
+        for no, raw in enumerate(lines, 1):
+            stripped = raw.strip()
+            if in_block:
+                in_block = "*/" not in stripped
+                continue
+            if stripped.startswith("/*"):
+                in_block = "*/" not in stripped[2:]
+                continue
+            if stripped.startswith(("//", "#", "*")):
+                continue
+            # 行尾注释也遮掉（`code // 那里写着 node_modules/.pnpm/…` 不该算命中）
+            for marker in (" // ", " /* ", " # "):
+                if marker in stripped:
+                    stripped = stripped.split(marker, 1)[0]
+            found.append((path, no, stripped))
+    return found
+
+
+def install_layout_hardcode_gaps(repo_root: Path) -> List[str]:
+    """配置里钉了 `node_modules/.pnpm/<包>@<版本>/…` 这种**安装布局的内部路径** ⇒ 红。
+
+    产地是第十一次真机读数（Windows runner，2026-11-18）：
+    `[vite:load-fallback] Could not load …\\node_modules\\.pnpm\\prosemirror-state@1.4.4\\node_modules\\prosemirror-state:
+    ENOENT`，读起来像"依赖装坏了"，而实际是 `vite.config.ts:13-20` 与 `tsconfig.json:27-32`
+    那四条手写路径没了产地。三件事被同一行同时钉死：
+    ① **pnpm 的布局**（isolated 才有 `.pnpm/<包>@<版本>/node_modules/<包>` 这棵树），
+    ② **具体版本号**（1.4.4 / 1.41.3 写死在字符串里），
+    ③ **这个包不必被声明**这件事（源码 import 它而 `package.json` 里没有它 = 隐式依赖）。
+    上一轮为了治 NSIS 的 265 字符路径把布局改成 `node-linker=hoisted`（`frontend-electron/.npmrc:6`），
+    ⇒ 那次改动的**另一半没做**：改布局的人没动这两处指路径的配置，而本机那份 node_modules
+    还是旧布局装的，所以本机一直到这一次都没红（见 `node_linker_layout_scan`）。
+
+    出路只有"把包声明成直接依赖"或"走 tiptap 自己的 re-export（`@tiptap/pm/state`）"这一条。
+    ⚠️ **不许**用另外两条"看起来能修好"的路：把 `.npmrc` 改回 isolated（那是拿 NSIS 那条红换这条红，
+    而 265 字符那条是实测撞过的），或者再钉一条新的手写路径（第三个家）。
+    """
+    gaps: List[str] = []
+    seen_files: Set[str] = set()
+    surface = 0
+    for pkg in ("frontend-electron", "frontend-web"):
+        pkg_root = repo_root / pkg
+        if not pkg_root.is_dir():
+            continue
+        surface += 1
+        for path, no, line in _iter_frontend_config_lines(pkg_root):
+            seen_files.add(path.relative_to(repo_root).as_posix())
+            if _INSTALL_LAYOUT_RE.search(line):
+                gaps.append(
+                    f"{path.relative_to(repo_root).as_posix()}:{no} 把 pnpm 的**安装布局内部路径**钉进了配置："
+                    f"`{line[:90]}` —— `.pnpm/<包>@<版本>/…` 只在 isolated 布局里存在，"
+                    "而布局的产地是 `frontend-electron/.npmrc` 的 `node-linker`（现在写的是 hoisted），"
+                    "版本号也不该出现在字符串里。⇒ 要么把这个包声明成直接依赖（源码 import 的东西要有产地），"
+                    "要么走 tiptap 的 re-export；不许改回 isolated，也不许再钉一条新路径")
+    if not surface:
+        # **通路不存在**与**通路在而判据没在看**是两件事（与 `workflow_secret_delivery_gaps`
+        # 同一口径）：`main()` 的那几条夹具测试把 `ROOT` 指到一棵只有 backend 与 scripts 的
+        # 临时树上，那里根本没有前端两个包——那种情况下喊"扫描面不对"是红在夹具上。
+        return []
+    if not seen_files:
+        return [f"扫描面不对：{surface} 个前端包目录里没扫到任何一个配置源文件 ⇒ 这一格没在看东西"]
+    return gaps
+
+
+def node_linker_layout_scan(repo_root: Path) -> Tuple[List[str], int, str]:
+    """`.npmrc` **声明**的安装布局 ↔ `node_modules/.modules.yaml` 记录的**实际**布局。
+
+    为什么这一格值得单独存在：第十一次读数那条红我在 mac 上**跑不出来**，第一反应是
+    "那是 Windows 特有的 link 语义"。真去干净装一份才发现本机根本不是那个形状——
+    `node_modules/.modules.yaml` 念的是 `nodeLinker: isolated`，也就是**本机那份
+    node_modules 是 hoisted 改动之前装的，从来没按新声明重算过**。
+    ⇒ 门禁里"前端产物构建 ✅"那一句检验的是上一代布局，而交付面用的是新一代；
+    这与"在盘上 ≠ 在库里"是同一枚硬币：**本机绿 ≠ 声明生效**。
+    没有这一格，下一次任何"改了安装配置而本机照旧绿"的账还是要到 runner 上才爆。
+
+    读数口径：只有一边读得到就不判（没装依赖 ≠ 布局不符），但那句话必须**念出来**；
+    `checked` 交出核过几个包，供调用方自证分母。
+    """
+    gaps: List[str] = []
+    unchecked: List[str] = []
+    checked = 0
+    for pkg in ("frontend-electron", "frontend-web"):
+        pkg_root = repo_root / pkg
+        npmrc = pkg_root / ".npmrc"
+        if not npmrc.is_file():
+            continue          # 这个包没声明布局 = 吃 pnpm 默认，不在这一格射程
+        declared = ""
+        for line in npmrc.read_text(encoding="utf-8", errors="replace").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            match = re.match(r"^node-linker\s*=\s*(\S+)", stripped)
+            if match:
+                declared = match.group(1)
+        if not declared:
+            continue
+        modules = pkg_root / "node_modules" / ".modules.yaml"
+        if not modules.is_file():
+            unchecked.append(f"{pkg}（声明 {declared}，但这棵树上没装依赖）")
+            continue
+        actual = ""
+        for line in modules.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = re.match(r"^nodeLinker:\s*(\S+)", line.strip())
+            if match:
+                actual = match.group(1)
+        checked += 1
+        if actual and actual != declared:
+            gaps.append(
+                f"{pkg}：`{npmrc.relative_to(repo_root).as_posix()}` 声明 `node-linker={declared}`，"
+                f"而 `node_modules/.modules.yaml` 记录的实际布局是 `{actual}`"
+                " ⇒ 这棵树是在声明变更**之前**装的，从没重算过。"
+                "后果不是报错，是**门禁里那两格前端检查绿在上一代布局上**，"
+                "而真正交付的那台机器用的是新一代（这次就是这么错过 prosemirror 那四条手写路径的）。"
+                f"出路：`cd {pkg} && rm -rf node_modules && pnpm install --frozen-lockfile`")
+    note = ""
+    if unchecked:
+        note = (f"⚠️ 这一格对 {len(unchecked)} 个包**没有证据**（声明了布局而 node_modules 不在）："
+                + "、".join(unchecked)
+                + " ⇒ 别把那句 ✅ 读成「这台机器的布局和声明一致」，它只覆盖核过的那几个包")
+    return gaps, checked, note
+
+
 #: 官网页面上"点出去或看得到就为了拿一个文件"的那类链接的扩展名。这张表是判据的**射程**，不许清空。
 ARTIFACT_SUFFIXES = (".dmg", ".exe", ".msi", ".apk", ".blockmap", ".zip")
 
@@ -2555,6 +2700,7 @@ def main(argv: List[str] | None = None) -> int:
                     + release_tag_trigger_gaps(ROOT) + workflow_dead_cache_gaps(ROOT)
                     + workflow_config_path_gaps(ROOT) + workflow_action_runtime_gaps(ROOT)
                     + workflow_secret_delivery_gaps(ROOT)
+                    + install_layout_hardcode_gaps(ROOT)
                     + subprocess_locale_decoding_gaps(ROOT)
                     + text_io_without_encoding_gaps(ROOT)
                     + path_key_separator_gaps(ROOT)
@@ -2569,8 +2715,25 @@ def main(argv: List[str] | None = None) -> int:
     print("✅ 交付通路形状自洽（*.sh 的变量插值读得出值；Windows 那一步落在真 Windows 机器上"
           "且走同一条打包命令；`v*` tag 只有一条通路接着；没有写了不生效的缓存配置；"
           "CI 配置里的地址都有落点；引用的 action 不在实测绑 Node 20 的那一代；"
+          "构建配置里没有钉死 pnpm 安装布局的路径；"
           "子进程的文字捕获都写明了编码，不靠这台机器的默认；文字读写也都写明了编码；"
           "判据用的路径串与分隔符无关；台账键与机器无关）")
+
+    # 上面那一格管的是"仓里写的东西自不自洽"，这一格管的是"**这台机器上装的**那棵树
+    # 是不是按声明装的"——两者会分家，而分家时的症状是**绿**：
+    # 第十一次读数那条 prosemirror 的红我在 mac 上跑不出来，查下去是本机 node_modules
+    # 还停在 hoisted 之前的 isolated 布局（`.modules.yaml` 念 `nodeLinker: isolated`），
+    # 于是"前端产物构建 ✅"检验的是上一代布局，交付面用的是新一代。
+    layout_gaps, layout_checked, layout_note = node_linker_layout_scan(ROOT)
+    if layout_gaps:
+        print("❌ 这台机器上的 pnpm 安装布局与 `.npmrc` 声明的不是同一种"
+              "（前端那两格检查因此不承载证据）：")
+        for line in layout_gaps:
+            print("   " + line)
+        return 1
+    print(f"✅ 前端安装面与声明对账（核过 {layout_checked} 个包的实际布局）")
+    if layout_note:
+        print(layout_note)
 
     failed = False
     for name, code, tail in gate_test_suites():

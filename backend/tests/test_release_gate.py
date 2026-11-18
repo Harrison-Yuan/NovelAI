@@ -56,6 +56,7 @@
 
 import ast
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -1185,6 +1186,13 @@ def test_the_gate_actually_runs_the_ignored_source_check() -> None:
     assert "workflow_secret_delivery_gaps" in called, (
         f"main() 没调用凭据接线这条检查，下一次还会有人照着一句修不好的红话去配 secret：{called}"
     )
+    # 第十一次读数那一族的两条：一条挡"配置钉死安装布局"，一条挡"本机布局与声明分家"
+    assert "install_layout_hardcode_gaps" in called, (
+        f"main() 没调用安装布局硬编码这条检查，下一次改布局的人还会只做一半：{called}"
+    )
+    assert "node_linker_layout_scan" in called, (
+        f"main() 不念那句「这台机器上的布局与声明不是同一种」，前端两格的绿就会继续冒充证据：{called}"
+    )
 
 
 def test_every_aliased_import_resolves_to_a_tracked_file() -> None:
@@ -1231,6 +1239,136 @@ def test_every_aliased_import_resolves_to_a_tracked_file() -> None:
                 broken.append(f"{file.name}: {match.group(1)}")
     assert checked > 50, f"扫描面不对：只解析到 {checked} 个 @/ import"
     assert not broken, f"这些站内 import 在版本库里没有对应文件（clone 出来构建必挂）：{broken}"
+
+
+def test_a_build_config_that_pins_the_install_layout_internals_is_red(tmp_path: Path) -> None:
+    """构建配置里钉 `node_modules/.pnpm/<包>@<版本>/…` = 同时钉住**布局**与**版本号**（第十一次真跑）。
+
+    这四行原本是 `vite.config.ts:13-20` 与 `tsconfig.json:27-32`，为的是让源码里那两个
+    **没在 package.json 声明**的包（`prosemirror-state` / `prosemirror-view`，tiptap 的传递依赖）
+    能被解析到。上一轮 `frontend-electron/.npmrc` 把布局改成 `node-linker=hoisted`（治 NSIS 的
+    265 字符路径）那天，这四行就必然断了——hoisted 下 `node_modules/.pnpm/` 里只有 `lock.yaml`。
+    ⚠️ 而它坏的方式不是"少一个包"：vite 拿一个**目录路径**去 `fs.readFile`，报出来是
+    `[vite:load-fallback] Could not load … ENOENT`，读起来像依赖装坏了（我在 mac 上第一次
+    跑没红，因为本机那份 node_modules 还是旧布局装的——那一半由
+    `test_the_installed_layout_must_be_the_one_the_declaration_declares` 钉）。
+    反向也要钉住：这次留下的**解释性注释里就写着那个路径**，注释不许进射程，
+    否则判据红在自己写的道理上（本仓那条律），而第二天就有人把它关掉。
+    """
+    # 每一次都换一棵独立的树：`shape` 会写两个文件，复用同一 root 时上一次的
+    # `tsconfig.json` 会留在盘上，于是"只该有 1 条"的那几个断言读到 2 条（本轮实测撞过一次）。
+    n = itertools.count()
+
+    def shape(vite_body: str, tsconfig_body: str = "") -> List[str]:
+        root = tmp_path / f"repo{next(n)}"
+        for pkg in ("frontend-electron", "frontend-web"):
+            (root / pkg / "src").mkdir(parents=True, exist_ok=True)
+            (root / pkg / "package.json").write_text('{"name": "x"}\n', encoding="utf-8")
+        (root / "frontend-electron" / "vite.config.ts").write_text(vite_body, encoding="utf-8")
+        if tsconfig_body:
+            (root / "frontend-electron" / "tsconfig.json").write_text(
+                tsconfig_body, encoding="utf-8")
+        return gate.install_layout_hardcode_gaps(root)
+
+    bad = shape("export default {\n  resolve: { alias: {\n"
+                "    'prosemirror-state': path.resolve(__dirname,\n"
+                "      './node_modules/.pnpm/prosemirror-state@1.4.4/node_modules/prosemirror-state'),\n"
+                "  } } };\n")
+    assert len(bad) == 1, bad
+    assert "vite.config.ts:4" in bad[0], f"位置维度没点名到行：{bad[0]}"
+    assert "声明成直接依赖" in bad[0], f"红话没给出路：{bad[0]}"
+    # 另一条"看起来能修好"的出路必须当场堵住：改回 isolated 会撞 NSIS 那条实测红
+    assert "不许改回 isolated" in bad[0], bad[0]
+
+    # 两个家同时钉：tsconfig 的 paths 是同一件事的第二份真相
+    both = shape("export default {};\n",
+                 '{"compilerOptions": {"paths": {"prosemirror-view": ['
+                 '"./node_modules/.pnpm/prosemirror-view@1.41.3/node_modules/prosemirror-view"]}}}\n')
+    assert len(both) == 1 and "tsconfig.json" in both[0], both
+
+    # Windows 那一族写的是反斜杠，同一个病换了分隔符不许溜过（本仓那条"路径串与分隔符无关"）
+    bs = shape('const p = "./node_modules\\\\.pnpm\\\\prosemirror-state@1.4.4\\\\node_modules";\n')
+    assert len(bs) == 1, f"反斜杠形状没被抓到，Windows 那一份配置就没人看：{bs}"
+
+    # 不误报：普通 alias
+    assert shape("export default { resolve: { alias: "
+                 "{ '@': path.resolve(__dirname, './src') } } };\n") == [], \
+        "误报了：一条指向 src 的 alias 与安装布局无关"
+
+    # 不误报：注释里的路径（行注释、块注释的**续行**、行尾注释）——这次的撤稿说明就长这样
+    commented = shape(
+        "// 这里原先写着 ./node_modules/.pnpm/prosemirror-state@1.4.4/node_modules/x\n"
+        "/* 块注释开头\n"
+        "   ./node_modules/.pnpm/prosemirror-view@1.41.3/node_modules/y\n"
+        "   下一行也还是注释\n"
+        "*/\n"
+        "export default { a: 1 } // 尾巴注释 ./node_modules/.pnpm/z@1.0.0/node_modules/z\n")
+    assert commented == [], f"注释里的路径被当成配置了，判据红在自己写的道理上：{commented}"
+
+    # 命中自证：包目录在、而一个配置源文件都扫不到 ≠ 没问题
+    hollow = tmp_path / "hollow"
+    (hollow / "frontend-electron").mkdir(parents=True)
+    naked = gate.install_layout_hardcode_gaps(hollow)
+    assert len(naked) == 1 and "扫描面不对" in naked[0], naked
+
+    # 而**通路不存在**不红（一棵根本没有前端包的树）：`main()` 那几条夹具测试就是这种树，
+    # 让它们红在夹具上等于逼下一个人把这一格关掉（与 `workflow_secret_delivery_gaps` 同一口径）
+    assert gate.install_layout_hardcode_gaps(tmp_path / "no-frontend-at-all") == []
+
+    # 真仓今天的读数（这四条已撤掉，解释性注释留着且不该红）
+    assert gate.install_layout_hardcode_gaps(ROOT) == [], gate.install_layout_hardcode_gaps(ROOT)
+
+
+def test_the_installed_layout_must_be_the_one_the_declaration_declares(tmp_path: Path) -> None:
+    """`.npmrc` 声明的布局 ↔ 这台机器上**实际装着**的布局（"本机绿 ≠ 声明生效"那一半）。
+
+    这一格是被第十一次读数逼出来的：那条 prosemirror 的红我在 mac 上**跑不出来**，
+    第一反应是"Windows 的 link 语义特殊"。真去干净装一份才看清本机形状——
+    `node_modules/.modules.yaml` 念的是 `nodeLinker: isolated`，
+    也就是本机那份 node_modules 是 hoisted 那次改动**之前**装的，从没重算过。
+    ⇒ 门禁的"前端产物构建 ✅"当时检验的是上一代布局，而交付面用的是新一代；
+    这不是洁癖，是"下一次任何改了安装配置的账，还是要到 runner 上才爆"的唯一本机挡板。
+
+    读数口径与 `web_artifact_link_scan` 同一族：**声明了而没装依赖**不红，但那句话必须念出来
+    （`skipped ≠ passed` 的机器版：没证据不等于一致）。
+    """
+    n = itertools.count()
+
+    def shape(npmrc_body: str, modules_body: Optional[str]) -> Tuple[List[str], int, str]:
+        root = tmp_path / f"r{next(n)}"
+        pkg = root / "frontend-electron"
+        pkg.mkdir(parents=True)
+        (pkg / ".npmrc").write_text(npmrc_body, encoding="utf-8")
+        if modules_body is not None:
+            nm = pkg / "node_modules"
+            nm.mkdir()
+            (nm / ".modules.yaml").write_text(modules_body, encoding="utf-8")
+        return gate.node_linker_layout_scan(root)
+
+    gaps, checked, note = shape("# 治 NSIS 265 字符\nnode-linker=hoisted\n",
+                                "nodeLinker: isolated\nstoreDir: /x\n")
+    assert len(gaps) == 1 and checked == 1, (gaps, checked)
+    assert "hoisted" in gaps[0] and "isolated" in gaps[0], f"两个值都该念出来：{gaps[0]}"
+    assert "rm -rf node_modules" in gaps[0], f"红话没给可执行的出路：{gaps[0]}"
+
+    assert shape("node-linker=hoisted\n", "nodeLinker: hoisted\n") == ([], 1, ""), \
+        "误报了：声明与实际一致就该闭嘴"
+
+    # 没装依赖：不红，但必须自己说出来（这一格对它的读数没有证据）
+    gaps, checked, note = shape("node-linker=hoisted\n", None)
+    assert gaps == [] and checked == 0, (gaps, checked)
+    assert note and "没有证据" in note and "hoisted" in note, note
+
+    # 没声明布局 = 吃 pnpm 默认，不在射程；注释里那行也不算声明
+    assert shape("shamefully-hoist=true\n# node-linker=hoisted\n",
+                 "nodeLinker: isolated\n") == ([], 0, "")
+
+    # 真仓：这台机器装过就该一致；没装过也不许红（红的是"装了而布局不同"）
+    real_gaps, real_checked, real_note = gate.node_linker_layout_scan(ROOT)
+    assert real_gaps == [], real_gaps
+    assert (real_checked > 0) != bool(real_note), (
+        f"真仓读数自相矛盾：核过 {real_checked} 个包，note={real_note!r}"
+        " ⇒ 要么这一格在有证据时多念了一句，要么它在没证据时安静地绿着")
 
 
 # ═══════════════════════════════════════════════════════════
