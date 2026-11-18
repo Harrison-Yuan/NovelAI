@@ -25,8 +25,9 @@
 //
 // 下载失败/检查失败**只记日志，不打扰作者**：更新是一条旁路，它坏不许把写作这条路一起带崩。
 
-const { app, dialog } = require('electron')
+const { dialog } = require('electron')
 const { autoUpdater } = require('electron-updater')
+const { isDev } = require('./runtime')
 
 // 检查节奏：启动后推迟一会儿再查（不占冷启动那几秒），之后每隔一天查一次。
 const FIRST_CHECK_DELAY_MS = 15_000
@@ -40,7 +41,7 @@ let promptShown = false
  *   `stopBackend` 必须是**可等待**的那一条（装新版前的顺序靠它，不靠 best-effort 的退出钩子）。
  */
 function startAutoUpdate(hooks) {
-  if (!app.isPackaged) {
+  if (isDev) {
     // ①：开发态直接退出，连监听都不挂。
     return { enabled: false }
   }

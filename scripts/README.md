@@ -8,6 +8,7 @@
 |---|---|
 | `pnpm setup` | 首次：`pnpm install`（frontend-electron）+ `uv sync`（backend） |
 | `pnpm dev` | 后端 + Vite + Electron（Electron 负责后端的启动与退出清理） |
+| `pnpm dev:nosandbox` | 同上；受限环境（虚拟机/远程桌面/容器）没有窗口时用 |
 | `pnpm dev:frontend` | 只起前端，后端自己管 |
 | `pnpm dev:backend` | 只起后端（`uvicorn --reload`） |
 | `pnpm package` | 打当前平台安装包（调用 `build-electron.sh`） |

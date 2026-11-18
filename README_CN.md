@@ -53,6 +53,10 @@ pnpm setup   # 首次：装桌面端依赖 + 同步后端虚拟环境
 pnpm dev     # 后端 + Vite + Electron，Ctrl+C 一起停
 ```
 
+如果命令跑起来但**没有弹出窗口**，且 Electron 进程立刻以 `3221225477` 退出：这是受限环境
+（虚拟机 / 远程桌面 / 容器）里 Chromium sandbox 起不来，改用 `pnpm dev:nosandbox`。
+普通桌面优先用 `pnpm dev`。
+
 后端由 Electron 主进程拉起，与打包态走同一条启动路径；开发态已开 `--reload`，
 改后端代码不用重启 Electron。需要单独调试时：
 

@@ -48,6 +48,10 @@ pnpm dev
 推荐在仓库根目录执行（根目录还有 `pnpm setup` 负责首次装依赖）。在
 `frontend-electron/` 目录内跑的是同一条命令。
 
+如果进程启动后**没有窗口**并且以 `3221225477`（`0xC0000005`）退出，说明当前受限环境里
+Chromium sandbox 起不来（虚拟机 / 远程桌面 / 容器常见）。用 `pnpm dev:nosandbox`
+（或在本目录 `pnpm dev:nosandbox`）绕开；普通桌面不要用它。
+
 这将同时启动：
 
 1. Vite 开发服务器 (http://localhost:5888)

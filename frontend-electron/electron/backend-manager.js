@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const { app } = require('electron');
 const os = require('os');
+const { isPackaged } = require('./runtime');
 
 /**
  * 结束整棵进程树。
@@ -68,7 +69,7 @@ class BackendManager {
       // 启动后端服务
       // 生产环境：直接运行打包后的可执行文件
       // 开发环境：使用 Python + uvicorn
-      if (app.isPackaged) {
+      if (isPackaged) {
         // 生产环境：运行打包后的可执行文件
         // 可执行文件已经包含了所有依赖和 Python 运行时
         const backendExecutable = this.getBackendExecutable();
@@ -286,7 +287,7 @@ class BackendManager {
    */
   getPythonPath() {
     // 开发环境：使用系统 Python 或 uv
-    if (process.env.NODE_ENV === 'development' || !app.isPackaged) {
+    if (!isPackaged) {
       // 优先使用 uv run python
       if (process.platform !== 'win32') {
         return 'python3';
@@ -304,7 +305,7 @@ class BackendManager {
    */
   getBackendPath() {
     // 开发环境
-    if (process.env.NODE_ENV === 'development' || !app.isPackaged) {
+    if (!isPackaged) {
       // 假设后端在 ../backend
       return path.join(__dirname, '..', '..', 'backend');
     }

@@ -5,6 +5,7 @@
   "scripts": {
     "setup": "pnpm -C frontend-electron install && uv sync --directory backend",
     "dev": "pnpm -C frontend-electron dev",
+    "dev:nosandbox": "pnpm -C frontend-electron dev:nosandbox",
     "dev:frontend": "pnpm -C frontend-electron dev:frontend",
     "dev:backend": "uv run --directory backend uvicorn app.main:app --host 127.0.0.1 --port 18888 --reload --reload-dir app",
     "package": "node scripts/run-bash.mjs scripts/build-electron.sh",

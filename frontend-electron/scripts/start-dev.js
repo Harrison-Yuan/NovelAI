@@ -9,6 +9,8 @@ const PORT = 5888;
 const BACKEND_PORT = Number(process.env.AINOVEL_PORT || 18888);
 // --no-backend：只起前端，后端由使用者自己管（对应根目录 pnpm dev:frontend）
 const NO_BACKEND = process.argv.includes('--no-backend');
+// --no-sandbox：受限环境（虚拟机/远程桌面/容器）里 Chromium sandbox 起不来时用
+const NO_SANDBOX = process.argv.includes('--no-sandbox');
 
 // 颜色定义
 const colors = {
@@ -103,7 +105,8 @@ async function startDev() {
     log('🚀 启动开发服务器...', 'green');
 
     // 项目包管理器是 pnpm：用 npm run 会在有 pnpm 特定配置时绕开锁与 workspace 语义
-    const child = spawn('pnpm', ['run', 'dev:unsafe'], {
+    const unsafeScript = NO_SANDBOX ? 'dev:unsafe:nosandbox' : 'dev:unsafe';
+    const child = spawn('pnpm', ['run', unsafeScript], {
       stdio: 'inherit',
       shell: true,
       cwd: process.cwd(),

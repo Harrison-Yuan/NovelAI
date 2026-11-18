@@ -2,9 +2,7 @@ const { app, BrowserWindow, ipcMain, safeStorage, session, shell, net } = requir
 const path = require('path')
 const BackendManager = require('./backend-manager')
 const { startAutoUpdate } = require('./updater')
-
-// 是否为开发环境
-const isDev = !app.isPackaged
+const { isDev } = require('./runtime')
 
 // 🔥 修复：开发模式下对 auth.cosvast.com 的过期证书忽略验证
 // 原因：auth.cosvast.com SSL 证书已过期，Electron 会拒绝跳转并显示白屏
@@ -145,7 +143,7 @@ app.whenReady().then(async () => {
   // `app.on('certificate-error')` 只对 webContents 生效，而主进程的 `net.fetch`
   // 走 Chromium 网络栈、不吃那一条 —— 所以这里给默认 session 装一个只对认证域名放行的校验
   // （其他域名 `callback(-3)`，仍走 Chromium 的默认判断）。
-  if (!app.isPackaged) {
+  if (isDev) {
     session.defaultSession.setCertificateVerifyProc((request, callback) => {
       const host = request.hostname || ''
       if (host === 'auth.cosvast.com' || host.endsWith('.cosvast.com')) callback(0)
@@ -156,7 +154,7 @@ app.whenReady().then(async () => {
   // 开发环境默认由 Electron 拉起后端：与打包态走同一条启动路径（BackendManager），
   // 这样启动参数、就绪判断、退出清理都只有一份实现。
   // 需要自己起后端调试时，用 `pnpm dev:frontend`（或设 ENABLE_AUTO_BACKEND=false）显式关掉。
-  const shouldAutoStartBackend = app.isPackaged || process.env.ENABLE_AUTO_BACKEND !== 'false'
+  const shouldAutoStartBackend = !isDev || process.env.ENABLE_AUTO_BACKEND !== 'false'
 
   if (!shouldAutoStartBackend) {
     console.log('ℹ️  开发模式：已关闭后端自动启动（ENABLE_AUTO_BACKEND=false）')
