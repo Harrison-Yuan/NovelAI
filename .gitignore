@@ -52,19 +52,21 @@ venv.bak/
 .env/
 
 # Environment variables
-.env
-.env.local
-.env.prod
-.env.production
-.env.development
-.env.development.local
-.env.test.local
-.env.production.local
-
-# 例外：桌面端打包产物必须靠它内联接口/认证地址（只含公开 URL，无密钥）。
-# Vite 在构建期内联，发布机上没有 .env 时这就是唯一来源；
-# 忽略它等于让每个平台各自手填，漏一个就是"打包后登录不了"。
-!frontend-electron/.env.production
+# ⚠️ 这一族全部**锚到仓根**（前导斜杠）。不锚的话它们是"任意深度命中"的裸模式，
+# 会连子项目里**该提交**的构建期配置一起吃掉——这次撞的就是 `frontend-electron/.env.production`
+# （Vite 在构建期内联接口/认证地址，发布机上没有 `.env`，这份文件是唯一来源；
+# 它被吞掉的形状是"打包后登录不了"，而 `git status` 连"未跟踪"都不显示）。
+# 同一条律的先例是 `lib/`、`public`、`downloads/` 那三条裸模式吃掉 `src/lib/`（v4.1，
+# 那次留下的教训原话：豁免看起来是在修问题，实际是替坏规则找一个允许它存在的理由）。
+# 深层目录该挡的那些，下面 70 行起是按目录逐条列出来的（那才是它们该有的产地）。
+/.env
+/.env.local
+/.env.prod
+/.env.production
+/.env.development
+/.env.development.local
+/.env.test.local
+/.env.production.local
 
 # Backend environment files
 backend/.env
