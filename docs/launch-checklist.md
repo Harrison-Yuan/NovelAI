@@ -1321,6 +1321,11 @@ API 有可能回 422。这一格从没成功跑过，所以我**没有**凭据�
 另：作者贴的那发 **main 触发**若继续往下走到了打包步，它本身就是一份第十一次读数
 （`.gitattributes` 的 CRLF 族、`-rs` 的"判不了 N 条"栏、`_failure_body` 的断言正文）——
 `workflow_dispatch` 不受 tag 那一格的阻断，所以那份账可以**先于**重打 tag 拿到。
+✅ 这句话这次是**先核过再说**的（上一条那笔账的教训）：`:65-68` 的 `workflow_dispatch` 没有分支过滤，
+三个 job 里只有 `notes` 被 `if: startsWith(github.ref, 'refs/tags/v')`（`:291`）挡住，
+windows/macos 两个 build job 在 main 上照跑，而 `ELECTRON_BUILDER_PUBLISH` 在非 tag 上是 `never`
+⇒ 这一发既走得**到**打包步（门禁那格因此会真跑），也**不会**对外发出任何东西。
+作者选定：先不重打 tag，先在 main 上点一发。（`v1.0.1` 仍钉在没接线的 `d70729e`，Re-run 它没有意义。）
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
