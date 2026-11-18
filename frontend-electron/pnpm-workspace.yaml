@@ -6,6 +6,8 @@
 packages:
   - "."
 
+# ⚠️ electron **不能**放进来：它的 postinstall 负责下载 dist/electron.exe，
+# 跳过之后 `pnpm install` 看起来成功，而 `electron .` 直接报
+# "Electron failed to install correctly"。esbuild 由可选平台包提供二进制，可以继续跳过。
 ignoredBuiltDependencies:
-  - electron
   - esbuild

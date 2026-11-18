@@ -61,13 +61,8 @@ class BackendManager {
     return new Promise((resolve, reject) => {
       console.log('🚀 启动后端服务...');
 
-      // 获取后端可执行文件路径
-      const backendExecutable = this.getBackendExecutable();
-
       // 用户数据目录
       const userDataDir = this.getUserDataDir();
-
-      console.log(`   后端可执行文件: ${backendExecutable}`);
       console.log(`   数据目录: ${userDataDir}`);
 
       // 启动后端服务
@@ -76,6 +71,8 @@ class BackendManager {
       if (app.isPackaged) {
         // 生产环境：运行打包后的可执行文件
         // 可执行文件已经包含了所有依赖和 Python 运行时
+        const backendExecutable = this.getBackendExecutable();
+        console.log(`   后端可执行文件: ${backendExecutable}`);
         this.process = spawn(backendExecutable, [
           '--host', '127.0.0.1',
           '--port', this.port.toString(),
@@ -115,10 +112,10 @@ class BackendManager {
           '--host', '127.0.0.1',
           '--port', this.port.toString(),
           '--log-level', 'info',
-          // 开发态热重载：改后端代码不必重启 Electron。退出时由 killProcessTree 清整棵树。
+          // 开发态热重载：只盯 app/ 目录（避开 .venv 的扫描；也不依赖 shell 通配符）。
+          // 退出时由 killProcessTree 清整棵树。
           '--reload',
-          '--reload-exclude', '.venv/*',
-          '--reload-exclude', '_*.py'
+          '--reload-dir', 'app'
         ], {
           cwd: backendPath,
           env: env
@@ -126,23 +123,27 @@ class BackendManager {
       }
 
       // 监听输出
+      // ⚠️ uvicorn 把 "Uvicorn running" / "Application startup complete" 写在 **stderr**，
+      // 只盯 stdout 会让启动判定永远等 10 秒超时（开发态表现为每次先弹一句"启动超时"）。
+      // ⚠️ 这两个字只代表"进程起来了"，不代表端口已经在 accept：`--reload` 下先打印它们的是
+      // reloader 父进程。真正的就绪仍由 `waitForReady()` 的健康检查判定。
+      const markStarted = (output) => {
+        if (output.includes('Application startup complete') ||
+          output.includes('Uvicorn running')) {
+          resolve();
+        }
+      };
+
       this.process.stdout.on('data', (data) => {
         const output = data.toString();
         console.log(`[Backend] ${output}`);
-
-        // 检测服务是否启动成功
-        if (output.includes('Application startup complete') ||
-          output.includes('Uvicorn running')) {
-          if (!this.isReady) {
-            this.isReady = true;
-            console.log(`✅ 后端服务已启动: http://127.0.0.1:${this.port}`);
-            resolve();
-          }
-        }
+        markStarted(output);
       });
 
       this.process.stderr.on('data', (data) => {
-        console.error(`[Backend Error] ${data}`);
+        const output = data.toString();
+        console.error(`[Backend Error] ${output}`);
+        markStarted(output);
       });
 
       this.process.on('error', (error) => {
@@ -347,6 +348,7 @@ class BackendManager {
         const response = await fetch(`http://127.0.0.1:${this.port}/health`);
         if (response.ok) {
           this.isReady = true;
+          console.log(`✅ 后端健康检查通过: http://127.0.0.1:${this.port}`);
           return true;
         }
       } catch (e) {
