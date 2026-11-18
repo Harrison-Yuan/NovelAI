@@ -1403,10 +1403,30 @@ tiptap 的传递依赖 = 隐式依赖）。上一轮为治 NSIS 的 265 字符�
   `_LINK_SUFFIXES` 那格的"行首是注释的一行不算链接"），今天是第二次兑现；行注释、块注释的
   **续行**、行尾注释三种形状各钉一次。
 
+**并树复验（作者指定 rebase）**：推 gitee/dev 时被拒（非 fast-forward）——远端躺着别人那 2 条
+（`26f0c02fb` 本地启动链路、`0382e4f96` `process.defaultApp` + `--no-sandbox`）。
+先数差再决定：两边各 2 条、交点 `1489ccd02` ⇒ 用 `reset --hard` 退到并树前 + `git rebase gitee/dev`，
+**并且用一条读数证明换法不改交付物**：`git diff --stat <并树那一发> HEAD` 为空。
+他们的改动里有两件与本节直接相关：
+
+· `frontend-electron/pnpm-workspace.yaml` 把 `electron` 从 `ignoredBuiltDependencies` 里**放回去**
+  （它的 postinstall 负责下载 `dist/electron.exe`，跳过之后 `pnpm install` 看起来成功、
+  `electron .` 报 "Electron failed to install correctly"）；
+· 这会让锁文件的 settings 面变动 ⇒ 本机跑 `CI=true pnpm install --frozen-lockfile` 复验，
+  念回来的是 **`Lockfile is up to date, resolution step is skipped`**（零解析、零版本漂移）。
+  ⚠️ 这一条不是可选项：runner 那一步用的正是 `--frozen-lockfile`，settings 对不上它是**直接拒装**，
+  而红会红在"装依赖"那一格，读起来像仓坏了。
+
+并树后在干净树上重跑门禁：**十一格全 0、五套全部退出码 0、台账 171 不变**
+（第十一格 = 本轮新加的 `✅ 前端安装面与声明对账（核过 1 个包的实际布局）`）。
+
 欠账（下一发要拿的）：
 
 1. `后端测试全套` 的 **FAILED 正文**（这次只贴回判不了栏）；
-2. `curl` 桩那一格按它自己 skip 里写好的出路改，让那 2 条从"判不了"变"判得了"；
+2. `curl` 桩那一格：本轮已把**能定位的现场**（`type -a curl` / `uname` / PATH 前三段 / 桩在不在 `-x`）
+   取进 skip 理由里，并把语序换成"现场在前"——上一发那段 UTF-16 垃圾顶在最前，
+   门禁每条 SKIPPED 只留 170 字，结果最没用的占满了预算、最有用的一个字没读到。
+   ⇒ 下一次那一发应是一条就能定形的读数，而不是再猜一轮；
 3. Windows 那 265 字符到底有没有被 hoisted 治好——这次红在构建，**还没走到 makensis**；
 4. `PyInstaller 在 Windows 上`、mac runner 那一发、`target_commitish` 跨仓那一跳（原样欠着）。
 
