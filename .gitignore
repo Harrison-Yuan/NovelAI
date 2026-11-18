@@ -61,6 +61,11 @@ venv.bak/
 .env.test.local
 .env.production.local
 
+# 例外：桌面端打包产物必须靠它内联接口/认证地址（只含公开 URL，无密钥）。
+# Vite 在构建期内联，发布机上没有 .env 时这就是唯一来源；
+# 忽略它等于让每个平台各自手填，漏一个就是"打包后登录不了"。
+!frontend-electron/.env.production
+
 # Backend environment files
 backend/.env
 backend/.env.local

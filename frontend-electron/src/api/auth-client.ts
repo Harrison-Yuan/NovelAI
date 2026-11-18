@@ -2,16 +2,21 @@ import axios, { AxiosInstance, AxiosError } from 'axios'
 import { useAuthStore } from '@/stores/auth.store'
 import { toast } from '@/stores/toast.store'
 import { handleApiError } from '@/api/error-handler'
+import { API_BASE_URL } from '@/api/client'
 
 /**
  * 认证服务 API 客户端
- * 统一通过 backend 服务访问认证接口（backend 会转发到 auth-service）
+ * 统一通过 backend 的 `/api/auth/*` 完成登录/注册/微信扫码。
+ * 微信扫码依赖服务端配置（`AINOVEL_WECHAT_APP_ID` / `APP_SECRET` 与公网回调域名），
+ * 本地后端没配时接口会明确返回"微信登录未配置"，而不是网络错误。
  * 所有登录、注册、微信登录等认证相关接口都使用此客户端
  */
 
-// 认证服务 API 配置
-// 统一使用 backend 服务地址（backend 会转发到 auth-service）
-const AUTH_API_BASE_URL = import.meta.env.VITE_AUTH_API_BASE_URL || 'http://localhost:8887'
+// 认证接口默认跟业务接口同一个后端（`VITE_API_BASE_URL`，默认 18888）。
+// 这里原来兜底是 `http://localhost:8887` —— 那个独立认证服务早已并入 backend，
+// 没有 .env 的机器上每次登录都会变成 "Network Error"（该端口没人监听）。
+// 需要把认证打到远端服务时，再用 VITE_AUTH_API_BASE_URL 单独覆盖。
+const AUTH_API_BASE_URL = import.meta.env.VITE_AUTH_API_BASE_URL || API_BASE_URL
 
 // 创建认证服务专用的 axios 实例
 export const authClient: AxiosInstance = axios.create({
