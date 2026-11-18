@@ -512,7 +512,11 @@ build_electron() {
     # ⚠️ 中间**不许加 `--`**：实测 `pnpm run x -- --publish never` 会把那个 `--` 原样
     # 传给子进程（`GOT: ["--","--publish","never"]`），electron-builder 收到的是带分隔符的参数；
     # pnpm 本身就会把脚本名之后的参数转过去（`GOT: ["--publish","never"]`）。
-    pnpm run build:electron --publish "${publish_mode}"
+    # ⚠️ 这里调的是 `pack` 而不是 `build:electron`：前端在上面「步骤 2」已经构建并验过
+    # `dist/index.html`，而 `build:electron` = `npm run build && electron-builder` 会把同一次
+    # tsc + vite 再跑一遍（实测 40–47 秒纯重复）。`pack` 是 electron-builder 的唯一入口，
+    # 人手动跑 `build:electron` 时仍是"构建 + 打包"的完整形状。
+    pnpm run pack --publish "${publish_mode}"
     
     cd "$PROJECT_ROOT"
     
