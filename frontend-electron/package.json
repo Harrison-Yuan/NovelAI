@@ -1,6 +1,6 @@
 {
   "name": "ainovel-editor",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "AI Novel Editor - Desktop application built with Electron, React, TipTap",
   "main": "electron/main.js",
   "author": "AINovel Team",
