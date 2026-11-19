@@ -1674,6 +1674,70 @@ def test_the_gate_pytest_command_actually_produces_skipped_lines(tmp_path: Path)
         f"读数里的位置/理由与真输出对不上形状：{tail}")
 
 
+def test_a_real_failure_gets_named_by_the_gate_reading(tmp_path: Path) -> None:
+    """一次真红必须**点到名**。这一格的产地是第一次 tag 触发（v1.0.4）的 Windows 读数。
+
+    那一发 `后端测试全套` 退出码 1，念回来的一整串却用 ` / ` 分隔——那是 `suite_tail` 的
+    兜底分支（"捞不到可点名的行 ⇒ 最后十二行"），里面只有 warning 与 SKIPPED，
+    **一条红都没点到**。根因与第十次那笔账一模一样，只是换了个面：`-q -rs` 不会把
+    `FAILED 文件::测试 - 原因` 写进 stdout，而 `_NAMED_FAILURE_RE` 只认那个开头。
+    上一轮我给 SKIPPED 补了 `-rs`，却没给 FAILED 补 `-rf` ⇒ **同一枚硬币只翻了一面**。
+
+    所以这一格不喂手写样本（那样只验"怎么念"，不验"有没有"，正是上一轮的病）：
+    拿门禁表里那一串**真参数**去跑一个真会红的探针文件，再问三件事——
+    ① stdout 里有没有 `FAILED ` 行（`-rsf` 里那一维的产地自证）；② `suite_tail` 有没有点到那个名字；
+    ③ 总量那一维在不在最前（被 `_NAMED_TAIL_CHARS` 截掉就等于没说）。
+    最后把 `FAILED ` 行**全删**模拟"那一维哪天不生效"：那也必须还能点名
+    （FAILURES 段的标题行 `___ 测试名 ___` 是第二层产地）。
+
+    变异读数（三发，都是本机实跑，各红在自己的点上）：
+    · 把命令里的 `-rsf` 拆成 `-rs -rf` ⇒ **本格与 `..._produces_skipped_lines` 一起红**
+      ——`-r` 的字符集是**覆盖**不是叠加，两面旗写法会让 SKIPPED 那一栏永远消失；
+    · 撤掉 `suite_tail` 的段标题兜底 ⇒ 最后那一断言红；
+    · 第一版把总量写成"必须带 `=+` 装饰"⇒ 本格红在 `没数到总量那一行`（`-q` 不给装饰）。
+    """
+    rows = [r for r in _gate_checks_table() if "pytest" in " ".join(r[1])]
+    assert rows, f"门禁检查表里没有后端套件那一行：{[r[0] for r in _gate_checks_table()]}"
+    cmd = rows[0][1]
+    flags = cmd[cmd.index("pytest") + 1:]
+
+    probe = _write_lf(
+        tmp_path / "test_probe_red_reading.py",
+        "def test_the_one_that_is_red():\n"
+        '    assert 1 == 2, "探针：这条必须红"\n\n\n'
+        "def test_the_one_that_passes():\n    assert True\n",
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
+    proc = subprocess.run([sys.executable, "-m", "pytest", *flags, str(probe)],
+                          cwd=str(tmp_path), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env)
+    out = proc.stdout + proc.stderr
+    # 自证零：探针**真的**红了（否则"点名到了"是拿一段什么都没发生的安静造出来的绿）
+    assert proc.returncode != 0 and "1 failed" in out, (
+        f"夹具失效：探针没红。rc={proc.returncode}，尾部：{out[-300:]!r}")
+
+    failed_lines = [ln for ln in out.splitlines() if ln.strip().startswith("FAILED ")]
+    assert failed_lines, (
+        f"门禁的 pytest 参数 {flags} 跑出来的 stdout 里**没有一行 FAILED** ⇒ "
+        "`suite_tail` 无米下锅，一轮真红只会退回『最后十二行』（v1.0.4 那一发的病）")
+
+    tail = gate.suite_tail(out, "", proc.returncode)
+    assert "test_the_one_that_is_red" in tail, f"一次真红没被点到名：{tail}"
+    assert tail.startswith("总量：") and "1 failed" in tail.split(";;")[0], (
+        f"总量那一维没排在最前：{tail}")
+    assert "这条必须红" in tail, f"点到了名却没说性质（断言正文丢了）：{tail}"
+
+    stripped = "\n".join(ln for ln in out.splitlines()
+                         if not ln.strip().startswith("FAILED "))
+    assert not any(ln.strip().startswith("FAILED ") for ln in stripped.splitlines())
+    tail2 = gate.suite_tail(stripped, "", proc.returncode)
+    # ⚠️ 只断"名字在读数里"是**假绿**：本机实测过一次——撤掉段标题那一层之后本格仍然通过，
+    # 因为兜底的"最后十二行"里恰好印着 `def test_the_one_that_is_red():` 那行源码。
+    # 所以要断的是**来路**：点名必须写明它取自 FAILURES 段标题，而不是撞上的。
+    assert "取自 FAILURES 段标题" in tail2 and "test_the_one_that_is_red" in tail2, (
+        f"`-rsf` 的 f 缺席时没走第二层产地（或走了却没自报来路）：{tail2}")
+
+
 def test_the_workflow_has_no_cache_config_that_does_nothing(tmp_path: Path) -> None:
     """`cache:` 写在**不认它的 action** 上 = 死配置。这一格的产地是作者从 Actions 日志念回来的那句。
 

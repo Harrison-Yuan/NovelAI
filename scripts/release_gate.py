@@ -382,8 +382,17 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
         # 的理由就此永远读不到）。上一轮修的是"怎么念 SKIPPED 行"，这一轮修的是"SKIPPED 行从哪来"：
         # 判据不许红在一段根本没有读数的文本上（`suite_tail` 认不到格子就等于判不了）。
         # 形状由 `test_the_gate_pytest_command_actually_produces_skipped_lines` 钉住。
+        # ⚠️ `-rsf` 是**一个** `-r`，不是 `-rs -rf` 两面旗。这个坑是我本轮自己踩的：先写 `-rs`
+        # 再补 `-rf`，而 `-r` 的字符集是**覆盖**不是叠加 ⇒ short summary 只剩 FAILED，
+        # SKIPPED 那一栏从此永远消失。是新加的那格（拿真参数跑真探针）当场念红的，不是我想起的。
+        # ⚠️ `f` 这一维是**同一笔账的第二遍**，产地是第一次 tag 触发（v1.0.4）的 Windows 读数：
+        # 那一格退出码 1，而念回来的整串用 ` / ` 分隔——那是 `suite_tail` 的**兜底分支**
+        # （"捞不到可点名的行 ⇒ 最后十二行"）。原因：`-q -rs` 的 short summary 只列 SKIPPED，
+        # **没有 `FAILED 文件::测试 - 原因` 这种行**，而 `_NAMED_FAILURE_RE` 只认那个开头 ⇒
+        # 一轮真红一个字都没点到，落回"最后十二行"里捞到的全是 warning 与 SKIPPED。
+        # 上一轮我给 SKIPPED 补了产地，却没给 FAILED 补——**同一枚硬币只翻了一面**。
         ("后端测试全套",
-         [_pick_python(), "-m", "pytest", "-q", "-rs", "-p", "no:randomly"], BACKEND),
+         [_pick_python(), "-m", "pytest", "-q", "-rsf", "-p", "no:randomly"], BACKEND),
         # 跑的是**打包脚本将要跑的那条命令**，不是它的一个子集。
         # 实测教训（2026-10-16）：这里原先是 `npx tsc --noEmit`，而 `build-electron.sh` 跑的是
         # `pnpm run build`——那条因为 pnpm-workspace.yaml 缺 `packages` 直接挂掉，而门禁五步全绿。
@@ -413,6 +422,20 @@ _NAMED_PER_GROUP = 20
 _NAMED_TAIL_CHARS = 2600
 #: 「判不了」那一栏每条留多少字（理由本身是一句话，比红话短，但必须含那句"为什么判不了"）
 _SKIPPED_LINE_CHARS = 170
+
+
+#: 一次红跑**总量**那一行的形状。**两个形状都得认**（真读数，不是想象）：
+#: · `-q`（门禁用的就是它）：`1 failed, 1 skipped in 0.10s` —— 行首**没有** `=` 装饰；
+#: · 非 `-q`：`============ 1 failed, 1 passed in 1.23s ============`。
+#: 我第一版只写了带 `=+` 的那种，于是自家探针（跑的是门禁那串真参数）当场念出
+#: "没数到总量那一行"——这正是本口反复记的那笔账：**手写夹具按想象中的输出形状写**。
+#: 它必须在读数里、而且排在最前：`v1.0.4` 那一发被 `_NAMED_TAIL_CHARS` 截断时，
+#: 丢掉的恰恰是"一共红了几条"这一维，而那正是决定下一轮要不要改尺子的数。
+_SUITE_COUNTS_RE = re.compile(r"^(?:=+\s+)?\d+ (?:failed|error)\b")
+#: pytest FAILURES 段的标题行：`_______ test_name _______`（`-q` 下也印）。
+#: 这是**兜底的第二层**：`f` 那一维哪天不生效（旧版 pytest、别处的 addopts、有人手改参数）时，
+#: 还有一维能把"红在哪"点出来，而不是落回"最后十二行 = 全是 warning"。
+_FAILURE_SECTION_RE = re.compile(r"^_{4,}\s+(?P<name>[^\s_].*?)\s+_{4,}$")
 
 
 def _failure_name(line: str) -> str:
@@ -471,6 +494,12 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
     if rc == 0:
         return " / ".join(lines[-3:])
 
+    # 总量那一维**排在最前**：它是"下一轮要不要动尺子"的唯一依据，而它以前混在
+    # `收尾` 的三行里，一旦被 `_NAMED_TAIL_CHARS` 截掉就等于没说。
+    counts = next((ln for ln in reversed(lines) if _SUITE_COUNTS_RE.match(ln)), "")
+    head = (f"总量：{counts} ;; " if counts
+            else "总量：没数到 `N failed …` 那一行（读数不完整，不是没有红）;; ")
+
     groups: Dict[str, List[str]] = {}
     order: List[str] = []
     for line in lines:
@@ -488,7 +517,24 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
         groups[key].append(line)
 
     if not groups:
-        return " / ".join(lines[-12:])[:_NAMED_TAIL_CHARS]
+        # 退回"最后十二行"是 v1.0.4 那一发的病危现场：那十二行里全是 warning 与 SKIPPED，
+        # 一个字都没点红在哪。所以在退回之前，先认 FAILURES 段的标题行（`___ 测试名 ___`）——
+        # 它是 `f` 那一维缺席时仍然存在的产地，形状由真 pytest 钉（见 test_windows_delivery 那格）。
+        section_names: List[str] = []
+        for ln in lines:
+            hit = _FAILURE_SECTION_RE.match(ln)
+            if hit and hit.group("name") not in section_names:
+                section_names.append(hit.group("name"))
+        if section_names:
+            listed = ", ".join(section_names[:_NAMED_PER_GROUP])
+            if len(section_names) > _NAMED_PER_GROUP:
+                listed += f"…+{len(section_names) - _NAMED_PER_GROUP}"
+            # ⚠️ 这句话**必须**出现在读数里：它是"点名从哪儿来"的产地标注。
+            # 少了它，兜底的最后十二行也可能碰巧含同名（traceback 里就印着函数定义那一行），
+            # 于是测试绿了，绿的却是"撞上的"，不是"认出来的"——本机实测踩过一次。
+            return (head + f"点名 {len(section_names)} 条（取自 FAILURES 段标题 ⇒ `-rsf` 的 f 没生效）："
+                    f"{listed} ;; 收尾 {' / '.join(lines[-3:])}")[:_NAMED_TAIL_CHARS]
+        return (head + " / ".join(lines[-12:]))[:_NAMED_TAIL_CHARS]
 
     parts: List[str] = []
     for key in order[:25]:
@@ -509,7 +555,7 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
         shown = "; ".join(s[:_SKIPPED_LINE_CHARS] for s in skips[:_NAMED_PER_GROUP])
         more = f"…+{len(skips) - _NAMED_PER_GROUP}" if len(skips) > _NAMED_PER_GROUP else ""
         skip_note = f" ;; 判不了 {len(skips)} 条（skipped ≠ passed）：{shown}{more}"
-    return (f"点名 {len(order)} 组：{ ' ;; '.join(parts) }{tail}"
+    return (head + f"点名 {len(order)} 组：{ ' ;; '.join(parts) }{tail}"
             f"{skip_note} ;; 收尾 {' / '.join(lines[-3:])}")[:_NAMED_TAIL_CHARS]
 
 

@@ -1612,6 +1612,88 @@ tiptap 的传递依赖 = 隐式依赖）。上一轮为治 NSIS 的 265 字符�
   PATH 前三段 / `-x` / `ls`）取进了 skip 理由并排在最前，下一发那一栏应当够定形；
 · 修完 yml 之后 `RELEASE_PAT` 的**真写入**与 tag 触发的整链（本机只能验形状）。
 
+### 第十四次（2026-11-19）：第一次 tag 真发出去了；红**仍然没点名**——这一回的锅是自家读数窗口
+
+**发射读数**（`3a37ba7c0` 那棵树，含别人今早进来的菜单跟随语言那一改）：
+
+| 项 | 读数 |
+|---|---|
+| 发射前门禁 | 十一格全 0、五套全部退出码 0；`main.js`/`locale.js` 各过 `node --check` |
+| `--release` 取的 tag 产地 | `frontend-electron/package.json` 的 `version = 1.0.4` ⇒ `v1.0.4`（与产物名同源，脚本没有手打第二个号） |
+| 镜像仓 | `main`：`6dcc164 → 98e3f9a`；tag `refs/tags/v1.0.4 = 98e3f9a`（我另跑一次 `ls-remote` 独立回读，不只信脚本那句） |
+| 发布面 `NovelAI-public` | 发射瞬间 `releases/tags/v1.0.4` 与 `tags/v1.0.4` 仍 **404**（两台 runner 刚起跑，还没往外写） |
+| 附带发现 | 推之前镜像仓的 `v1.0.0`/`v1.0.1` **已不在远端**（别人清的，我这一发只新增）⇒ 挂着那笔"`v1.0.1` 处置"自动结掉 |
+
+**作者贴回来的读数**（`后端测试全套（退出码 1）`）露出的是这些：
+`json.dump(foreshadowing.dict(), …)` / `tests/test_project_flows.py::test_reimport_same_name_reuses_identity` /
+`watch_service.py:144: RuntimeWarning: coroutine … was never awaited` / 三条 `SKIPPED` 理由 /
+`SKIPPED [9] tests\test_windows_delivery.p…`（又断在这里）。
+
+**定性：这一次读不到正文不是粘贴的锅，是我们自己那把尺子的锅。** 证据就在读数里——
+整串用 ` / ` 分隔，那是 `suite_tail` 的**兜底分支**（"捞不到可点名的行 ⇒ 最后十二行"），
+也就是说 `_NAMED_FAILURE_RE` **一条都没捞到**。根因和第十次那笔账一模一样，只是换了个面：
+
+> `-q -rs` 的 short summary 只列 `SKIPPED …`，**不会**产生 `FAILED 文件::测试 - 原因` 这种行；
+> 而点名那一族行只认 `FAILED/ERROR/not ok` 开头 ⇒ 一轮真红退回"最后十二行"，
+> 里面全是 warning 与 SKIPPED。**上一轮我给 SKIPPED 补了产地（`-rs`），却没给 FAILED 补——同一枚硬币只翻了一面。**
+
+修法三处（`scripts/release_gate.py`）+ 一条新判据：
+
+| 改动 | 为什么 |
+|---|---|
+| 命令 `-rs` → **`-rsf`** | 给 `FAILED ` 行造产地。⚠️ 必须是**一个** `-r`：先写 `-rs` 再补 `-rf` 会**覆盖**（`-r` 收的是字符集，不是开关），那样 SKIPPED 那一栏反而永远消失 |
+| 红读数最前加**总量**那一维（`总量：1 failed, …`） | 它以前混在 `收尾` 三行里，一旦被 `_NAMED_TAIL_CHARS` 截掉就等于没说；而"一共红了几条"恰是决定下一轮要不要动尺子的那个数 |
+| `suite_tail` 认 **FAILURES 段标题**（`___ 测试名 ___`）作为第二层产地 | `f` 哪天不生效（旧 pytest、别处 addopts）时还能点名，而不是退回全是 warning 的十二行 |
+| 新格 `test_a_real_failure_gets_named_by_the_gate_reading` | **不喂手写样本**：拿门禁表里那串真参数去跑一个真会红+真会跳的探针，再验 `FAILED ` 行有没有、名字有没有被点到、总量在不在最前、以及抠掉 `FAILED ` 行之后第二层产地还在不在 |
+
+**这一发我自己踩了四个坑，全部记在这里**（都是同一族：按想象中的形状写，而不是先拿真输出）：
+
+| 坑 | 怎么暴露的 |
+|---|---|
+| 写成 `-rs -rf`（以为两面旗叠加） | **被新格子当场念红**——它报"stdout 里没有一行 SKIPPED"，把上一轮那格也带红 |
+| 总量行写成"必须带 `=+` 装饰" | 新格子红在 `没数到总量那一行`：`-q` 打的是裸的 `1 failed, 1 passed in 0.04s`，**不带装饰**（我拿非 `-q` 的形状当了通用形状） |
+| 第二层产地只断"名字在读数里" | 撤掉段标题那一层后**它仍然通过**——兜底的最后十二行里恰好印着 `def test_the_one_that_is_red():` 那行源码 ⇒ 假绿。改成断**来路**（读数必须自报"取自 FAILURES 段标题"）才咬得住 |
+| 撤销变异用 `git checkout -- scripts/release_gate.py` | 把同一文件里**三处未提交改动一起冲掉**（我花了一轮才发现文件回到 HEAD）。口径：**变异之前先 commit**，或精确补丁撤销；不许对整文件 checkout |
+
+三次变异读数（本机实跑）：拆成 `-rs -rf` ⇒ 本格 + 上一轮那格**一起红**；撤段标题兜底 ⇒ 红在那条断来路的断言上；
+把总量写回"带 `=+`"⇒ 红在 `总量：没数到…`。改完的读数：`ruff` 0 条，`test_windows_delivery.py` +
+`test_release_gate.py` **193 passed**。
+
+**另一件事：桌面端"mac 不弹"定性完了，跟签名没关系。**
+
+| 那条门 | 里面做什么 | 弹不弹桌面端 |
+|---|---|---|
+| `bash backend/start-dev.sh` | 清端口 →（有 `auth-service/` 才起）→ **只有 uvicorn** | ❌ 从来不启动 Electron（脚本第 150-151 行自己就写着"前端开发：cd ../frontend-electron && npm run dev"） |
+| `pnpm dev`（仓根，README 第 53 行的正门） | `concurrently "dev:vite" "dev:electron"`，`dev:electron = wait-on http://localhost:5888 && electron .` | ✅ 实测弹（进程 38998/39611，DevTools 连上） |
+| `pnpm dev:frontend` | 同上但 `ENABLE_AUTO_BACKEND=false`，后端自己管 | ✅ 现在这副能用的就是它 |
+
+对照读数（同机、同 shell、同用户）：我从 shell 直接起 uvicorn ⇒ `Application startup complete`（`ensure_user_data_dirs()` 那个写探针过了）；
+Electron 通过 `uv run` 拉的子孙进程 ⇒ `用户数据目录不可写：~/.novelai/projects（[Errno 13] Permission denied: '.write-probe-39026'）`。
+**边界**：这条只在 agent shell 里成立，没在作者的终端复现 ⇒ 更像**尺子的上下文**（无 GUI 会话归属），不是机器的病。
+
+两条我写下又收回的嫌疑（记着，免得下一个人再捡）：
+· `localhost`→`::1` 而 vite 只听 127.0.0.1 导致 `wait-on` 干等 ⇒ **收回**（实测 vite 听 `127.0.0.1:5888`、Node 22 首选 `127.0.0.1`、`wait-on` 过了）；
+· `node_modules/electron` 未签名 ⇒ **收回为病灶**：这台是 **x64 mac**，@electron/get 的 ad-hoc 重签只对 Apple Silicon 做，**x64 的 dev 壳本来就不签名**；签名是打包期由 electron-builder 用 `CSC_*` 在 runner 上做的事。同一条 `node_modules` 还被 `frontend-electron/.gitignore:11` 挡着、镜像清单来自 `git ls-files`（821 个文件）⇒ **本机那份 electron 与 release 产物无关**。
+
+> ⇒ 又一枚本口的律：**读数为真不等于归因为真**。三条同向的噪音（写缓存失败、钥匙串 `userCanceledErr`、EACCES）
+> 撑不起一个结论——撑得起的只有"同一台机器上换个上下文再量一次"。
+
+新增欠账：
+
+9. `frontend-electron/.npmrc` 里那行 `ELECTRON_MIRROR=http://npm.taobao.org/mirrors/electron/`：**跟着仓库上 runner**，
+   而今天**实测不生效**（`.modules.yaml` 的 `pendingBuilds: []` ⇒ electron 的 postinstall 跑完了；那个域名今天 `HTTP 404`，
+   真按它下载必装不上）。所以它是"写了不生效"的死配置 + 一个埋在 release 通路上的陷阱（哪天键名被认，runner 就去 404 的域名下载）。
+   删它要连着复验一次 `CI=true pnpm install --frozen-lockfile`。
+10. **由语言驱动的原生菜单在全仓没有读者**：`appMenu` / `buildMenuTemplate` / `installMenu` 在 `backend/tests` 里零命中
+    ⇒ `3a37ba7c0` 那行 `label: locale.dict().appName` 写错了不会有任何判据红。
+11. `pnpm dev` 那条 `wait-on http://localhost:5888` **没有超时也不报错**（vite 不在就永远干等），而它的 `killPort(18888)`
+    会**静默吃掉使用者自己起的后端**（本轮作者的 `start-dev.sh` 后端就这么没了，日志里只有一句"已清理"）；
+    还有一个现场：停掉 `pnpm dev` 之后有一个 Electron **被 launchd 收养没死**（PID 39321，PPID 1），要手工 kill。
+
+**下一发要拿的**：这一发的正文已经拿不回来了（跑的是旧尺子）。要么①作者去 Actions 把那一步的 `FAILURES` 段
+与末尾 `N failed, M passed` 人肉念回来，要么②**在新镜像上 `workflow_dispatch` 一次**（main 触发、`publish=never`，
+不对外）——新尺子会把红点到名。
+
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
 
