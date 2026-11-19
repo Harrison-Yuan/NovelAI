@@ -101,6 +101,40 @@ case "$face_code" in
         ;;
 esac
 
+# ── 2c. 本次的号必须在**发布面**也存在：那是 Release 唯一的挂点 ──────────
+# 产地是 v1.0.5 那一发：包建出来了（`building target=nsis …-Setup-1.0.5-x64.exe`），
+# 红在 `PublishManager.awaitTasks`，而日志里 dump 的是一段 GitHub API **响应头**
+# （`x-ratelimit-limit: 5000 / used: 1` ⇒ 那次请求带着一个**被接受**的 token）。
+# 同日另一条独立读数把病定死：`GET /repos/{发布面}/git/refs` 念回 409「Git Repository is empty」
+# ⇒ 那个仓里连一颗 commit 都没有，而 Release 必须挂在指向**该仓内 commit** 的 ref 上。
+# ⚠️ 这一格刻意**不带 token**：判的是"对外看得见的那个号在不在"，带上 token 就读成了
+#   "有权限的人看得见"——那是上一格（2b）已经吃过一次的同一个形状。
+if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+    want_ref="${GITHUB_REF_NAME:-${GITHUB_REF#refs/tags/}}"
+    ref_code="$(curl -sS --max-time 20 -o "$face_body" -w '%{http_code}' \
+        "https://api.github.com/repos/${publish}/git/ref/tags/${want_ref}" 2>/dev/null || echo "000")"
+    case "$ref_code" in
+        200)
+            echo "🔗 发布面上有 ref「${want_ref}」⇒ 这一发的 Release 有地方挂（由 prepare 那一格落上去）"
+            ;;
+        404 | 409)
+            echo "::error::发布面（${publish}）上读不到 ref「${want_ref}」：HTTP ${ref_code}。"
+            echo "::error::  ⇒ electron-builder 那个 `POST /releases {tag_name}` 一定建不出来，"
+            echo "::error::    而红会长成一段 GitHub 响应头（v1.0.5 那一发就是这样，读起来像代码或网络坏了）。"
+            echo "::error::  ⚠️ 这条红不是没配 token：这一行请求没带任何 token，而 v1.0.5 那次带着被接受的认证 token。"
+            echo "::error::  两种可能，按顺序看：① 上面那个 prepare job（scripts/ci-ensure-publish-tag.sh）没跑或红了；"
+            echo "::error::    ② 发布面还是个空仓 ⇒ 一次性往它推一颗 commit（哪怕只有一份说明产物仓用途的 README）。"
+            exit 1
+            ;;
+        *)
+            echo "::error::读不到发布面的 ref「${want_ref}」：HTTP 码念回来是「${ref_code}」。"
+            echo "::error::  可能是这台 runner 出不了网，也可能是限流（403）——两者都不等于「号不在」，"
+            echo "::error::  但也不等于它在那儿。宁可红一次让人手工确认，不许拿沉默当通过。"
+            exit 1
+            ;;
+    esac
+fi
+
 # ── 3. 跨仓发布要的是发布面的写权限 ─────────────────────────
 # workflow 自带的 GITHUB_TOKEN 只对当前仓有效 ⇒ 必须有 PAT。
 publish_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"

@@ -57,6 +57,7 @@ BUILD_SCRIPT = ROOT / "scripts" / "build-electron.sh"
 DESKTOP_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 MIRROR_SCRIPT = ROOT / "scripts" / "mirror_to_github.sh"
 PREFLIGHT_SCRIPT = ROOT / "scripts" / "ci-preflight.sh"
+ENSURE_SCRIPT = ROOT / "scripts" / "ci-ensure-publish-tag.sh"
 VERDICT_SCRIPT = ROOT / "scripts" / "ci-signing-verdict.sh"
 NOTES_SCRIPT = ROOT / "scripts" / "ci-release-notes.sh"
 COLLECT_SCRIPT = ROOT / "scripts" / "ci-collect-artifacts.sh"
@@ -869,7 +870,8 @@ def _fake_delivery_tree(tmp_path: Path, *, version: str = "1.0.0",
 
 def _run_script(tree: Path, script: Path, env: Dict[str, str],
                 args: List[str] | None = None, *,
-                http_code: str = "200", body: str = '{"private": false}') -> subprocess.CompletedProcess:
+                http_code: str = "200", body: str = '{"private": false}',
+                seq: str | None = None) -> subprocess.CompletedProcess:
     """把交付脚本搬进假树的 `scripts/` 再跑（脚本自己按 `BASH_SOURCE` 找 PROJECT_ROOT）。
 
     ⚠️ 清掉 `GITHUB_*` 与签名那几样：本机 shell 里万一带着它们，判据会红在环境上而不是
@@ -880,6 +882,11 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
     （限流、断网、以及最糟的一种：那个仓哪天真被建成 public 了，红就变成了绿）。
     打桩之后"网络说了什么"由判据自己决定，而**默认值是公开**——因为那件事要被拦的
     形状是"读到私有 / 读不到"，不是"读到公开"。
+
+    `seq`（第十二次加）：一个脚本会**按顺序发好几次不同的请求**（`ci-ensure-publish-tag.sh`
+    就是 仓→heads→tags→POST→回读 五次），单一的 `http_code` 分不开它们。给了 `seq` 就按顺序
+    逐次回放 `"200:{...}|404:|201:{...}"` 这样的条目；**序列用完**回 599 并留一句人话——
+    因为"请求比预想的多了一次"本身就是要被读出来的事，不能悄悄复用最后一条糊过去。
     """
     dst = tree / "scripts" / script.name
     _write_lf(dst, script.read_text(encoding="utf-8"))
@@ -892,11 +899,20 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
               "out=\"\"\nprev=\"\"\nfor a in \"$@\"; do\n"
               "  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi\n"
               "  prev=\"$a\"\ndone\n"
-              "if [ -n \"$out\" ]; then printf '%s' \"${STUB_BODY}\" > \"$out\"; fi\n"
-              # 把收到的 argv 抄一份出来：有一条判据要核的是"这次请求**没带** token"
-              "if [ -n \"${STUB_ARGV_DUMP:-}\" ]; then printf '%s\\n' \"$@\" > \"$STUB_ARGV_DUMP\"; fi\n"
-              "if [ \"${STUB_HTTP_CODE}\" = \"000\" ]; then exit 6; fi\n"
-              "printf '%s' \"${STUB_HTTP_CODE}\"\n")
+              "code=\"${STUB_HTTP_CODE}\"; payload=\"${STUB_BODY}\"\n"
+              "if [ -n \"${STUB_SEQ:-}\" ]; then\n"
+              "  n=0; [ -f \"${STUB_SEQ_IDX}\" ] && n=\"$(cat \"${STUB_SEQ_IDX}\")\"\n"
+              "  i=$((n+1)); printf '%s' \"$i\" > \"${STUB_SEQ_IDX}\"\n"
+              "  entry=\"$(printf '%s' \"${STUB_SEQ}\" | awk -F'|' -v k=\"$i\" '{print $k}')\"\n"
+              "  if [ -z \"$entry\" ]; then code=599; payload=\"假 curl 的序列用完了：第 $i 次请求没有对应读数\"; "
+              "else code=\"${entry%%:*}\"; payload=\"${entry#*:}\"; fi\n"
+              "fi\n"
+              "if [ -n \"$out\" ]; then printf '%s' \"$payload\" > \"$out\"; fi\n"
+              # 把收到的 argv 抄一份出来（**逐次追加**）：有一条判据要核的是"这些请求都没带 token"，
+              # 覆盖写就只能看到最后一次请求，那等于把判据缩到"最后一次没带"
+              "if [ -n \"${STUB_ARGV_DUMP:-}\" ]; then printf '%s\\n' \"$@\" >> \"$STUB_ARGV_DUMP\"; fi\n"
+              "if [ \"$code\" = \"000\" ]; then exit 6; fi\n"
+              "printf '%s' \"$code\"\n")
     (stub_dir / "curl").chmod(0o755)
 
     full = dict(os.environ)
@@ -908,6 +924,13 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
     full["PATH"] = str(stub_dir) + os.pathsep + full["PATH"]
     full["STUB_HTTP_CODE"] = http_code
     full["STUB_BODY"] = body
+    if seq is not None:
+        # 每次调用都从序列第一条重放：同一个 tmp_path 里连跑两次判据（绿一头 + 红一头）时，
+        # 计数器若延续，第二次会从"第 3 条"开始 ⇒ 红在夹具的游标上而不是红在被测的事上
+        # （本机实测：`假 curl 的序列用完了：第 6 次请求`）。
+        (tree / "_stubseq").unlink(missing_ok=True)
+        full["STUB_SEQ"] = seq
+        full["STUB_SEQ_IDX"] = str(tree / "_stubseq")
     full.update(env)
 
     # ⚠️ 桩**必须真的被这台 bash 认作 curl**，否则预检读的是真 curl（或根本没有 curl），
@@ -1143,6 +1166,136 @@ def test_the_preflight_refuses_a_half_configured_certificate(tmp_path: Path) -> 
 
     notarize_half = _run_script(tree, PREFLIGHT_SCRIPT, {"APPLE_ID": "a@b.c"})
     assert notarize_half.returncode != 0, "公证只给了 Apple ID：会静默跳过公证"
+
+
+def _workflow_job_block(job: str) -> List[str]:
+    """取 release.yml 里某个 job 的那一段（**按缩进切**，不是定长窗口）。
+
+    为什么不用 `+40` 那种窗口：本文件已经吃过一次——往别处加几行注释就把要读的那几行挤出窗外，
+    于是一条没动的配置红在别人的笔上（而且漂得无声）。job 键恒在缩进 2，下一个 job 键也在缩进 2，
+    这一段就到那里为止。
+    """
+    lines = DESKTOP_WORKFLOW.read_text(encoding="utf-8").splitlines()
+    starts = [i for i, ln in enumerate(lines) if re.match(r"^  [\w-]+:$", ln)]
+    hit = [i for i in starts if lines[i].strip() == f"{job}:"]
+    assert hit, f"release.yml 里没有 job「{job}」：它要么被改名要么被删了，这条判据的靶子没了"
+    begin = hit[0]
+    after = [i for i in starts if i > begin]
+    return lines[begin:after[0]] if after else lines[begin:]
+
+
+def test_both_build_jobs_wait_for_the_publish_prep(tmp_path: Path) -> None:
+    """两个 build job 都必须 `needs: prepare`：号没落到发布面之前，一次构建都不该开始。
+
+    这条接线是 v1.0.5 那一发的红教出来的（`PublishManager.awaitTasks` + 发布面空仓 409），
+    而**接线本身没有读数**：撤掉 `needs: prepare`，本机全绿、下一发 Windows 也照样能构建成功——
+    只是 prepare 与构建**并行**了，谁先跑完变成看运气，输的那一发就回到那段响应头 dump。
+    ⚠️ 今天两个 build job 之间已经是串行的（macOS `needs: windows`），所以"只建一次 ref"
+    目前**同时**依赖 prepare→windows 与 windows→macos 两条边；少钉第一条就等于把
+    "对外动作只发生一次"押在别人的顺序上（本仓那条"不拿不可知的并发行为赌交付"）。
+    """
+    for job in ("windows", "macos"):
+        block = _workflow_job_block(job)
+        needs = next((ln.strip() for ln in block if ln.strip().startswith("needs:")), "")
+        assert "prepare" in needs, f"{job} 没有等 prepare（读到的是 {needs or '（没有 needs 行）'}）：" \
+            "发布面的号还没落上去就开始构建 = 白烧一次分钟，红还落在看不懂的 publish 上"
+
+    prep = _workflow_job_block("prepare")
+    joined = "\n".join(ln for ln in prep if not ln.strip().startswith("#"))
+    assert "ubuntu-latest" in joined, "prepare 占的是贵的那台机器：建一个 ref 用不着 Windows/macOS"
+    assert "scripts/ci-ensure-publish-tag.sh" in joined, "prepare 那一格跑的不是那个脚本（第二套说法）"
+    assert "secrets.RELEASE_PAT" in joined, (
+        "prepare 的 `run:` 步骤没把发布面 token 递进 env ⇒ 它读到的永远是空串"
+        "（v1.0.1 那一发的病灶：作者照红话去配 secret，重跑读数一字未变）")
+
+
+def test_the_preflight_fires_when_the_face_cannot_host_the_release(tmp_path: Path) -> None:
+    """tag 触发而**发布面上没有那个号** ⇒ 预检必须红，并把"这不是 token 的锅"写进红话。
+
+    产地是 v1.0.5 那一发：包建出来了（`building target=nsis …-Setup-1.0.5-x64.exe`），
+    死在 `PublishManager.awaitTasks`，日志里只有一段 GitHub 响应头
+    （`x-ratelimit-limit: 5000 / used: 1` ⇒ token 是被接受的），而真因是同日读回来的
+    `GET /repos/{发布面}/git/refs → 409 Git Repository is empty`。
+    那一发的成本是十几分钟 Windows 分钟 + 一次没人看得懂的红；这一格把它挪到第一分钟。
+
+    ⚠️ 这里**必须**用按序回放（`seq`）而不是单一 http_code：预检现在出门两次（可见性、号在不在），
+    给同一个码会把两次请求混成一件事——第一次 404 红的是"私有仓"那一格，
+    于是这条判据会绿在它根本没测的那件事上（本机踩过同族：定长窗口把 `github.ref_name` 挤出窗外）。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
+                                                  "repo": "NovelAI-public"})
+    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0", "GH_TOKEN": "x"}
+
+    # 绿的那一头：可见性 OK（匿名 public）+ 那个号在发布面存在
+    ok = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                     seq='200:{"private": false}|200:{"object":{"sha":"aaaa"}}')
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "Release 有地方挂" in ok.stdout, ok.stdout
+
+    missing = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                          seq='200:{"private": false}|404:{"message":"Not Found"}')
+    assert missing.returncode != 0, "发布面上没有那个号却放行：下一步就是那段响应头 dump"
+    assert "不是没配 token" in missing.stdout, (
+        f"红话没把最贵的那句错误归因堵住（人会去改 secret，而 secret 没问题）：{missing.stdout}")
+    assert "ci-ensure-publish-tag.sh" in missing.stdout, (
+            f"红话没念出该看哪个 job：{missing.stdout}")
+    assert "空仓" in missing.stdout, f"红话没念出 v1.0.5 那一发的真形状：{missing.stdout}"
+
+    empty_face = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                             seq='200:{"private": false}|409:{"message":"Git Repository is empty."}')
+    assert empty_face.returncode != 0, "409「空仓」也拦下（它读起来像 API 出错，其实是没初始化）"
+
+    # 读不到（限流/断网）那一支：既不放行，也不当成"号不在"
+    unreadable = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                             seq='200:{"private": false}|403:{"message":"rate limited"}')
+    assert unreadable.returncode != 0, "读不到不等于号不在，但也不等于号在——必须红"
+    assert "不许拿沉默当通过" in unreadable.stdout, unreadable.stdout
+
+
+def test_ensure_publish_tag_creates_once_idempotently_and_reads_back(tmp_path: Path) -> None:
+    """`ci-ensure-publish-tag.sh` 的四个形状，全部**真跑**（它只在 CI 上第一次被执行）。
+
+    判的是四件不同的事，少一件就有一种坏法没人读：
+    ① 号不在 ⇒ POST 建它，且**回读一致**才算成（本仓那条"推上去要回远端确认"）；
+    ② 号已经在 ⇒ 不动它、**也不再 POST**（seq 只给三条：脚本若多发一次就拿 599 而红）；
+    ③ 发布面是空仓 ⇒ 红并把一次性出路念出来（推一颗 README commit），而不是"重试看看"；
+    ④ 回读到的 sha 与刚建的不一样 ⇒ 红（那个号在发布面另有其树，不能继续发）。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
+                                                  "repo": "NovelAI-public"})
+    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0", "GH_TOKEN": "x"}
+
+    fresh = _run_script(tree, ENSURE_SCRIPT, env, seq="|".join([
+        '200:{"default_branch":"main"}',
+        '200:{"object":{"sha":"aaaa"}}',
+        '404:{"message":"Not Found"}',
+        '201:{"ref":"refs/tags/v1.0.0","object":{"sha":"aaaa"}}',
+        '200:{"object":{"sha":"aaaa"}}',
+    ]))
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    assert "已建" in fresh.stdout and "回读一致" in fresh.stdout, fresh.stdout
+
+    again = _run_script(tree, ENSURE_SCRIPT, env, seq="|".join([
+        '200:{"default_branch":"main"}',
+        '200:{"object":{"sha":"aaaa"}}',
+        '200:{"object":{"sha":"aaaa"}}',
+    ]))
+    assert again.returncode == 0, f"号已存在时该幂等退出，却红了：{again.stdout}"
+    assert "不动它" in again.stdout, again.stdout
+
+    blank = _run_script(tree, ENSURE_SCRIPT, env, seq='200:{"default_branch":null,"size":0}')
+    assert blank.returncode != 0, "空仓放行了：那正是 v1.0.5 那一发的下场"
+    assert "空仓" in blank.stdout and "README" in blank.stdout, blank.stdout
+
+    drifted = _run_script(tree, ENSURE_SCRIPT, env, seq="|".join([
+        '200:{"default_branch":"main"}',
+        '200:{"object":{"sha":"aaaa"}}',
+        '404:{"message":"Not Found"}',
+        '201:{"ref":"refs/tags/v1.0.0","object":{"sha":"aaaa"}}',
+        '200:{"object":{"sha":"bbbb"}}',
+    ]))
+    assert drifted.returncode != 0, "回读指向另一棵树却继续发：Release 会挂到与本次构建无关的 commit 上"
+    assert "另有其树" in drifted.stdout, drifted.stdout
 
 
 def test_only_one_workflow_listens_for_a_version_tag(tmp_path: Path) -> None:
@@ -2584,7 +2737,10 @@ def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
     scripts = sorted((ROOT / "scripts").glob("*.sh"))
     assert len(scripts) >= 5, f"scripts/ 下的脚本少到 {len(scripts)} 个：这条判据的射程空了"
     ci_scripts = [s for s in scripts if s.name.startswith("ci-")]
-    assert len(ci_scripts) == 4, (
+    # 第五个是 `ci-ensure-publish-tag.sh`（2026-11-19，产地 v1.0.5 那一发红在发布：
+    # 发布面是空仓 ⇒ Release 无处可挂）。它同样只会在 runner 上第一次被执行，
+    # 所以它的读者在这里，而不是"本机能跑就算数"。
+    assert len(ci_scripts) == 5, (
         f"CI 专属的脚本有 {len(ci_scripts)} 个（{[s.name for s in ci_scripts]}）："
         "加一个就要在这里一起加，因为它同样只会在 runner 上第一次被执行"
     )

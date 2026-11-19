@@ -79,6 +79,35 @@ env:
   CI: "true"
 
 jobs:
+  # ══════════════════════ 发布面前置（对外动作只在这里做一次）══════════════════════
+  # 产地是 v1.0.5 那一发的真红：包建出来了（`building target=nsis …-Setup-1.0.5-x64.exe`），
+  # 死在 `PublishManager.awaitTasks`，而 GitHub 那边同日读回来的是
+  # `GET /repos/Harrison-Yuan/NovelAI-public/git/refs → 409 Git Repository is empty`。
+  # ⇒ Release 必须挂在一个指向**发布面那个仓内 commit** 的 ref 上，而号只打在源码镜像仓里，
+  #   所以那个 `POST /releases` 永远建不出来。这一格就是把号也放到发布面。
+  # 为什么单独一个 job 而不是塞进 windows 那一步前面：
+  # · 建 ref 是**对外不可逆**的，本仓的规矩是不让它在两台 runner 上各试一次——
+  #   今天两个 build job 是串行的（macOS `needs: windows`），但"只发生一次"押在 needs 的
+  #   顺序上等于拿配置的表达方式当保证；哪天有人改回并行，症状是第二个拿到 422 而它读起来像仓坏了。
+  # · 前置之后，`ci-preflight.sh` 里那一格「发布面能不能挂 Release」在两台 runner 上读到的
+  #   才是同一件事：这里做过没做过。
+  # 非 tag 触发时脚本自己退出 0 并念一句（`workflow_dispatch` 那一发不对外，见文件头第 ③ 条）。
+  prepare:
+    name: 发布面前置（把本次的号建到发布面）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: 在发布面确保本次的 tag 存在（幂等：重跑不挪 tag）
+        env:
+          # 与预检那一步同一条律：`run:` 步骤不写 `env:` 就拿不到 secret。
+          # 名字必须是 GH_TOKEN——`ci-ensure-publish-tag.sh` 读的是它（与 electron-builder 同名）。
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        shell: bash
+        run: bash scripts/ci-ensure-publish-tag.sh
+
   # ══════════════════════ Windows ══════════════════════
   # ⚠️ 两个平台的 build job **串行**（macos `needs: windows`），这是有意的：
   # 两边的 `publish` 发的是**同一个 tag、同一个 Release**。electron-builder 在两个 runner 上
@@ -89,6 +118,9 @@ jobs:
   windows:
     name: Windows（Setup + 便携包）
     runs-on: windows-latest
+    # 发布面的号没落上去就构建：那是白烧一次 Windows 分钟，而红落在 electron-builder 的
+    # `PublishManager.awaitTasks` 上，读起来像"网络或代码坏了"（v1.0.5 那一发的形状）。
+    needs: prepare
     outputs:
       signing: ${{ steps.verdict.outputs.signing }}
     steps:
@@ -194,7 +226,10 @@ jobs:
   # ══════════════════════ macOS ══════════════════════
   macos:
     name: macOS（zip + dmg）
-    needs: windows                     # 见上面 Windows 那段：两个 publish 抢同一个 Release
+    # 显式写上 prepare：macOS 这一发依赖"号已经在发布面"这件事是**间接**的（它 needs windows，
+    # 而 windows needs prepare）。间接依赖在图上等价，但读起来像"这条边没人管"——
+    # 判据 `test_both_build_jobs_wait_for_the_publish_prep` 两条边各钉一次，所以这里也各写一次。
+    needs: [prepare, windows]                     # 见上面 Windows 那段：两个 publish 抢同一个 Release
     runs-on: macos-latest
     outputs:
       signing: ${{ steps.verdict.outputs.signing }}
