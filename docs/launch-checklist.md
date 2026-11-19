@@ -1947,6 +1947,33 @@ N4 回读不一致放行红 / N5 prepare 不递 token 红。
   资产里应有 `AINovelEditor-Setup-1.0.6-x64.exe` / portable / `latest.yml`（+ mac 那两个），
   而欠账 3 剩下的那一半（dmg/zip 与 `latest-mac.yml`）由 macOS job 念。
 
+### 第十六次的第三口（2026-11-19 晚）：发布面初始化由我做了，`prepare` 在真 runner 上兑现
+
+作者说"初始化好了"，而**读数不支持**（`git/refs` 全表仍 409、`branches` 是 `[]`、`size: 0`）
+⇒ 那次操作没落到远端。他改让我来做，所以我做了，然后两边都用读数验：
+
+| 动作 | 读数 |
+|---|---|
+| 我造那颗 commit（临时目录里 `git init` + 一份 14 行 README，零源码零历史，身份用本机已配的，不动任何 git config） | `6e9416df4`，`README.md \| 14 ++++++++++++++`，`push -u origin main` ⇒ `[new branch] main -> main` |
+| 发布面从此不是空仓 | `GET .../git/refs`：`409 Git Repository is empty` → **`200 ['refs/heads/main', 'refs/tags/v1.0.6']`** |
+| `prepare` 那一格在真 runner 上做了什么 | tag 发出后**一分钟内**发布面多出 `refs/tags/v1.0.6 → 6e9416df4` ⇒ 三件事同时被证：`ci-ensure-publish-tag.sh` 的形状推对了、`RELEASE_PAT` 对发布面**有 Contents: Write**（能建 ref）、ubuntu runner 那侧 curl/node 都在 |
+| 镜像与号 | `main = 2691067`（说明写着"源仓 `a4d025505`"）、`refs/tags/v1.0.6 = 2691067`，推后独立 `ls-remote` 回读一致；交出去 `822 个文件 / 16M` |
+
+**本轮我自己的第三笔同族错**：commit message 用**双引号**包住带反引号的正文，zsh 把
+`` `POST /releases…` `` 与 `` `GET …/git/refs` `` 当命令替换执行了（终端当场念回
+`command not found: POST` / `GET`），推上去的说明里留下两个洞。
+⇒ 规则：正文里有反引号就一律 heredoc（`<<'EOF'`）或单引号，别用双引号。
+我没有 amend——那要 `push --force`，而这条作者没授权；这条 commit 今天只有我一个人推上去的，
+没有任何引用，要补一次说一声即可。
+
+⇒ 新增**欠账 15**（这条今天差点白等）：`.github/workflows/*.yml` 的**语法**今天没有任何本地读者——
+门禁切 yml 用的是按行的文本工具（`_run_blocks`、`windows_workflow_gaps` 按 `runs-on:` 切），
+`PyYAML` 也不是本仓声明的依赖。语法错在 Actions 上的表现是**整条 workflow 不跑**，
+那是一种**没有读数的红**：本地全绿、远端什么红都看不到，只有发布面永远 `releases: []`。
+今天靠 `python -c "import yaml"` 发现 venv 里其实**有** PyYAML（传递依赖），但我**不**打算用它写判据——
+判据依赖一个没声明的包，哪天那个包不再被带进来，判据就静默失声（比现在更糟）。
+出路是给 yml 加一条"能解析且 job 拓扑是这四个"的判据并**同时**把解析器声明进依赖，两件事一起做才有意义。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
