@@ -1608,8 +1608,12 @@ tiptap 的传递依赖 = 隐式依赖）。上一轮为治 NSIS 的 265 字符�
 · 那发 main 触发的 Actions 里 `后端测试全套` 的 **FAILED 正文**（第十一次只贴回 4 条 SKIPPED，
   UTF-16 垃圾把正文挤断了）——Windows 上那 12 条红与本机已修的 `db=None` 那族是否同因，今天未证；
   这条就是**欠账 1**，还压着；
+  ⇒ **第十五次结**：正文第一次整串拿回来（`总量：4 failed … ;; 点名 1 组：…×4｜四个名字`）。
+  而念出来的不是当年那 12 条——是 W 组那四条"真跑 bash"的，根因是**拿错工具**（见第十五次那节）。
 · curl 桩那 2 条"判不了"（= **欠账 2**）：本轮把可定位现场（`type -a curl` / `uname` /
   PATH 前三段 / `-x` / `ls`）取进了 skip 理由并排在最前，下一发那一栏应当够定形；
+  ⇒ **第十五次结（定形完成）**：那一栏念出的是 `Windows Subsystem for Linux has no installed distrib…`
+  ⇒ 病定在 bash 上而不是 curl 上；换用真 bash 之后这一族下一发应当从"判不了"变**真跑**（届时才算真结）。
 · 修完 yml 之后 `RELEASE_PAT` 的**真写入**与 tag 触发的整链（本机只能验形状）。
 
 ### 第十四次（2026-11-19）：第一次 tag 真发出去了；红**仍然没点名**——这一回的锅是自家读数窗口
@@ -1783,6 +1787,70 @@ AssertionError: 门禁没有构建官网这一步：['依赖锁与声明同步�
 在跑完之后已经不成立。所以重跑一发：**树 = `6b84c7665`，门禁十一格全 0、四套全部退出码 0（`uv lock --check` /
 后端全套 / 前端 build / 前端纯函数），全量 2488 passed、本机 0 skipped，台账 171 不变**。
 （这一段本身是 docs-only 的补记，不再重跑整条门禁——写明白是为了不假装它对应一次新的整跑。）
+
+### 第十五次（2026-11-19）：v1.0.4 的 Windows 正文回来了——那四条红的是"拿错工具"，不是脚本坏了
+
+作者贴回的读数（**新尺子第一次在真机上兑现**，三维全在）：
+
+```
+后端测试全套（退出码 1）：总量：4 failed, 2473 passed, 11 skipped, 599 warnings in 387.72s (0:06:27) ;;
+点名 1 组：tests/test_windows_delivery.py×4｜test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name,
+test_the_artifact_reconciliation_is_judged_by_running_it, test_every_bash_step_in_the_workflow_parses_as_bash,
+test_every_ci_script_in_scripts_dir_parses_as_bash｜
+AssertionError: 修好的写法在那台 bash 上没念对：stdout="W\x00i\x00n\x00d\x00o\x00w\x00s\x00 \x00S\x00u\x00b\x00s\x00y\x00s\
+…;; 判不了 3 条（skipped ≠ passed）：… SKIPPED [9] tests\test_windows_delivery.py:639:
+curl 桩没被这台 bash 认出：Windows Subsystem for Linux has no installed distrib…
+```
+
+**两笔账当场结掉**：
+
+· **欠账 1 结**——正文第一次拿得回来，"总量 / 点名到名字 / 收尾"三维各占一格，谁也没替谁。
+  上一轮那两处修（`-rsf` 的 `f`、把总量前置）就是为了这一刻，兑现了；
+· **欠账 2 结**——curl 那 9 条"判不了"第一次念出**可定位现场**：那句 `Windows Subsystem for Linux
+  has no installed distributions`。上一轮我把现场（`type -a curl` / PATH 前三段 / `-x` / `ls`）
+  挤进 skip 理由最前面的做法是对的，这一发正是它把病定住的。
+
+**定性**（四条红 + 那 9 条 skip 是**同一件事**）：
+
+| 现象 | 判读 | 强度 |
+|---|---|---|
+| 四条全在 `test_windows_delivery.py`，且断言原文一律是"真跑 bash 的结果不像预期" | 不是四种病，是一个共同前提没了 | 读数 |
+| `stdout` 是 `W\x00i\x00n\x00…`（UTF-16LE 的 ASCII 串按 utf-8 解码的形状），内容是一句 WSL 消息 | 那台机器 PATH 上**第一个** `bash` = `C:\Windows\System32\bash.exe`（WSL 启动器），镜像里没装发行版 ⇒ 它不执行任何脚本，只打这一句话 | 读数 + 一处形状推断 |
+| `curl 桩没被这台 bash 认出` 的 `command -v curl` 也念出同一句话 | 同一个桩，另一族判据撞的同一面墙 | 读数 |
+| 但**打包那一步的 bash 是真的**：`后端测试全套` 这一格本身是 `build-electron.sh` 第一步叫起来的，它叫起来了才有上面这串读数 | `shell: bash` 里 `bash scripts/*.sh` 解析到的是 MSYS 自己的 `/usr/bin/bash`（子进程 PATH 里它排在前面），与 Python `subprocess(["bash"])` 走 Windows PATH 命中的不是同一把 | **推断**，但产地是读数，不是想象 |
+
+⇒ 所以病灶是"**判据拿错了工具**"，四条红全打在环境上而脚本一个字没错。按本仓那条律：
+判据不许红在自己拿错工具上——但也不许因此读成通过。改法分两头：
+
+| 落点 | 改了什么 |
+|---|---|
+| `scripts/release_gate.py` | 新增 `gnu_bash_from`（按 PATH 顺序取第一把真 GNU bash，问不到 ⇒ None，**不退回桩**）与 `bash_lane_gaps`（"PATH 第一个是谁"单独成格，是诊断不是出路）；`collapse_nuls` 两种 NUL 形状都折；单组时正文宽度放宽（`_NAMED_SINGLE_GROUP_CHARS`） |
+| `backend/tests/test_windows_delivery.py` | 八个真跑 bash 的执行点全部改走 `_bash_or_skip()`；问不到 GNU bash 的那台机器 ⇒ **skip 且念出候选清单**，环境缺前提由 `test_the_bash_this_lane_runs_is_a_real_gnu_bash` 红（那条不 skip）；`_machine_note` 从三维加到五维（行尾 / 版本 / PATH 第一个 / 候选数 / 选用哪把） |
+| 封条 | `test_no_judgment_borrows_the_first_bash_on_path_anymore`：本文件里不许再出现"直接向 PATH 要 bash"的写法。**这条本机永远绿**，它存在的理由恰恰是"本机绿看不见接线被改回去" |
+
+**本轮我自己欠的两笔（都记下来，别再捡）**：
+
+1. **夹具按想象中的输出形状写**——第一版 `collapse_nuls` 只折真 NUL 字节，于是
+   `assert "\x00" not in 读数` **恒真**，变异 M2（把折叠整个撤掉）杀不掉。真读数里的 NUL 是
+   pytest **repr 过**之后的 `\x00` 四个字符（作者贴回的原文正是这种形状）。
+   ⇒ 修成两路都折 + 三个产地（点名 / 判不了 / 收尾）各喂一份真形状 + 一条"普通文本一字不许动"的止。
+   这是同一格第二次念到那条律：**手写夹具必须抄真输出，不许抄我想象中的输出**。
+2. **变异撤销又用了 `git checkout -- 整文件`**（同一条律第三次踩），把刚写好、**还没提交**的那条封条一起冲掉。
+   ⇒ 顺序只能是：写完 → 提交 → 变异 → `git checkout` 回到那颗 commit。
+
+**变异读数**（各咬各的点）：M1 撤正文折叠 1 红 / M2 只折字节不折 repr 2 红 / M3b closing 不折 1 红 /
+M7 判不了那栏不折 1 红 / M9-M11 三个兜底产地各 1 红 / M4 宽度恒窄 1 红 / M5-M6 `bash_lane_gaps` 两个方向各 1 红 /
+W3 一处执行点退回裸 bash 1 红。
+⚠️ **一处杀不掉，记为边界不假装全杀**：W5（把执行点下限从 7 改成 0）不红——那是人工阈值，不是读数。
+真正咬人的是 `offenders == []` 那半条（W3 杀得掉）。
+
+⇒ 新增**欠账 14**：`release.yml` 里 `run: bash scripts/*.sh` 那几步用的是哪一把 bash，今天仍是**推断**
+（上表第三行）。结法不需要新代码——下一发 tag 的 `_machine_note` 会把候选清单与选用念出来，那一发才算证。
+
+**下一发 Windows 应当读成什么**（写在这里，读回来对账）：那四条不再红；变量吞字节那一格按第八次的读数仍会
+skip（Git Bash 不吞 ⇒ "这台机器判不了"，理由带着版本与选用）；curl 那 9 条应从"判不了"变成**真跑**；
+于是 Windows 才第一次走到 `makensis` / electron-builder——那正是还压着的**欠账 3**。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
