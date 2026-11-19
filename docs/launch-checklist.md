@@ -1737,6 +1737,47 @@ Electron 通过 `uv run` 拉的子孙进程 ⇒ `用户数据目录不可写：~
 
 复验：三条封条 + `ruff` 全绿；`grep frontend-web` 在 yml 执行面 **0 命中**（只剩注释）。
 
+### 第十四次的第三口（2026-11-19）：新尺子第一发就逮到我自己的漏改；外加两条读数口径的折价
+
+**逮到什么**：`12010f9bb` 提交后在干净树整跑门禁，exit=1，用的正是刚修好的那面读数窗口——
+
+```
+❌ 后端测试全套（退出码 1）：总量：1 failed, 2488 passed, 600 warnings in 405.47s ;;
+点名 1 组：tests/test_release_gate.py×1｜test_the_gate_builds_the_website_too｜
+AssertionError: 门禁没有构建官网这一步：['依赖锁与声明同步…','后端测试全套','前端产物构建…','前端纯函数测试']
+```
+
+我上一轮改剥离时只做了"删掉那一格"，**没有把要求它存在的那条封条一起删/翻**——而这条封条的函数名里
+不含"官网构建"四个字，我 grep 时找的是断言文本，于是把它当成夹具放过了。
+这条红是**修尺子的直接回报**：上一版的兜底十二行只会捞到一堆 warning，这一版点名到函数、还带上总量那一维。
+
+**改法**：`test_the_gate_builds_the_website_too`（`test_release_gate.py:788`）**整条重写并改名**为
+`test_the_website_build_is_owned_by_its_dockerfile_not_by_the_desktop_gate`，钉三件事而不是"门禁里有这一格"：
+① `frontend-web/Dockerfile` 里那条 `RUN pnpm run build` 仍在（官网构建仍有人 owns）；
+② `frontend-web` 的 `build` 脚本必含 `tsc` 与 `vite build`——**这一条是病灶本体**：2026-10-19 那次
+官网 23 个 import 悬空、`tsc -b` 退出码 1 而照样"绿着过去"，靠的正是构建里没有类型检查；
+③ 门禁侧零格 `cwd=FRONTEND_WEB`。
+⇒ 剥离之后这条判据没有失声，只是换了产地：从"桌面门禁"挪到"官网自己的 Dockerfile + 自己的脚本"。
+
+**顺手订正三处现在时假话**（`五套/五步`→`四套/四步`）：`scripts/release_gate.py:363` 的 docstring（并写明
+数量写在这里就是为了让下一次剥离的人一起改倒推封条）、`backend/tests/target_read.py:52`、
+`backend/tests/test_frontend_bible_routes.py:26`。另把 `release_gate.py:197` 那句
+"`gate_test_suites` 五条命令"改成"那几条命令"——它是嵌在历史事故叙述里的一个计数，改成不带数字就不必伪造历史。
+**历史读数行一律不动**（`test_release_gate.py:29/659/793`、`test_windows_delivery.py:453`、
+`release_gate.py:398/404` 与台账里所有"门禁五步全绿"都是那一刻的真读数，改它们等于毁证据）。
+
+**两条读数口径的折价（写给下一个我，别当新事实引）**：
+
+· **pnpm 版本**：仓库声明是 `frontend-electron/package.json` 的 `packageManager = pnpm@9.7.0+sha1.8f12c476…`
+  （`frontend-web` 同），runner 走 `pnpm/action-setup@v6` + `package_json_file` ⇒ **作者本机的 9.7.0 才是对的**；
+  我的 shell 里那个 10.15.0 是 corepack 在**仓根**（根 `package.json` 没有 `packageManager`）自己挑的。
+  ⇒ 本轮凡是经 `pnpm install` / `.modules.yaml`（含那句 `pendingBuilds: []`）取得的本机读数，**折一半看**，
+  不得用作 release 结论。⇒ 记为**欠账 13**：在 `frontend-electron` 里让 corepack 按 `packageManager` 真起 9.7.0，
+  把 `pnpm -v` 与一次 `CI=true pnpm install --frozen-lockfile` 的读数重取一遍（这一条与欠账 9 是同一次动作）。
+· **corepack 擅自改文件**：`pnpm -v` 会往根 `package.json` 写一行 `packageManager`。本轮真发生过一次，
+  我用 `git checkout --` 撤了（当时未提交、无其他改动，所以安全）；此后我这一侧所有 pnpm 调用都带
+  `COREPACK_ENABLE_AUTO_PIN=0`。**这条与"变异前先 commit"是同一族**：工具会替你改工作区，未提交的改动经不起一次撤销。
+
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
 
