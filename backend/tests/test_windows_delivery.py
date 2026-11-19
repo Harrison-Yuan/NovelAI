@@ -81,20 +81,75 @@ def _tracked_shell_files(repo: Path = ROOT) -> List[str]:
 
 
 def _bash(script: Path) -> subprocess.CompletedProcess:
-    """跑一段 bash 并把输出按 utf-8 取回来。
+    """跑一段 bash 并把输出按 utf-8 取回来（用的是 `_bash_exe()` 选出的那把，不是 PATH 第一个）。
 
     ⚠️ 这里必须显式 `errors="replace"`：被吞进变量名的那一串是残缺的 UTF-8，
     bash 报错时会把那半个字节直接写进 stderr，默认严格解码会炸在解码上而不是炸在断言上
     （实测：`UnicodeDecodeError: 0xef` ——看似的工具问题，其实正是被测的那个 bug 的形状）。
     """
-    return subprocess.run(["bash", str(script)], capture_output=True,
+    return subprocess.run([_bash_or_skip(), str(script)], capture_output=True,
                           text=True, encoding="utf-8", errors="replace")
 
 
 def _bash_version() -> str:
-    out = subprocess.run(["bash", "--version"], capture_output=True,
+    out = subprocess.run([_bash_exe(), "--version"], capture_output=True,
                          text=True, encoding="utf-8", errors="replace")
     return (out.stdout or out.stderr).splitlines()[0] if out.stdout or out.stderr else "bash ?"
+
+
+#: `{候选路径: 它的 `--version` 读数}`，顺序 = PATH 顺序。跑一次缓存住（每个候选都要 exec 一次）。
+_BASH_ANSWERS: Optional[Dict[str, str]] = None
+
+
+def _bash_answers() -> Dict[str, str]:
+    global _BASH_ANSWERS
+    if _BASH_ANSWERS is None:
+        answers: Dict[str, str] = {}
+        for cand in _bash_candidates():
+            out = subprocess.run([cand, "--version"], capture_output=True,
+                                 text=True, encoding="utf-8", errors="replace")
+            answers[cand] = (out.stdout or "") + (out.stderr or "")
+        _BASH_ANSWERS = answers
+    return _BASH_ANSWERS
+
+
+def _picked_bash(answers: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """PATH 顺序里第一把**真** GNU bash；一把都没有 ⇒ None（不退回桩）。"""
+    return gate.gnu_bash_from(_bash_answers() if answers is None else answers)
+
+
+def _bash_or_skip() -> str:
+    """这一族判据要用的那把 bash。拿不到 GNU bash ⇒ **skip 并念出候选清单**，不是拿桩跑一遍。
+
+    产地是 v1.0.4 那发 Windows 的四条红：那台机器 PATH 第一个 `bash` 是
+    `C:\\Windows\\System32\\bash.exe`（WSL 启动器，镜像没装发行版时只念一句 UTF-16 的消息），
+    真 bash 排在后面 ⇒ 四条红的全是**工具拿错了**，不是脚本坏了。
+    ⚠️ 为什么不退回第一个：退回桩 = 拿桩当真 bash 跑，那四条就变成四句莫名其妙的红（上一发的形状）；
+    也不许悄悄放宽成"读不出来就算过"。skip 会被门禁的「判不了 N 条」点名（skipped ≠ passed），
+    而**真正该红的是** `test_the_bash_this_lane_runs_is_a_real_gnu_bash`——那条不 skip。
+    """
+    picked = _picked_bash()
+    if picked:
+        return picked
+    answers = _bash_answers()
+    first = next(iter(answers)) if answers else "（PATH 上扫不到 bash）"
+    pytest.skip(
+        f"这台机器问不到 GNU bash：候选={ {k: gate.collapse_nuls(v, 60) for k, v in answers.items()} }"
+        f"、PATH 第一个={first!r} ⇒ 这一族'真跑 bash'的判据在这台机器上判不了，"
+        "不是通过；环境缺前提由 `test_the_bash_this_lane_runs_is_a_real_gnu_bash` 红出来")
+
+
+def _bash_exe() -> str:
+    """给**读数**用的那把 bash（红话里不许 skip，所以这里必须有值可念）。"""
+    picked = _picked_bash()
+    if picked:
+        return picked
+    return _first_bash_candidate()
+
+
+def _first_bash_candidate() -> str:
+    cands = _bash_candidates()
+    return cands[0] if cands else "bash"
 
 
 def _bash_candidates() -> List[str]:
@@ -142,7 +197,8 @@ def _machine_note(path: Optional[Path] = None) -> str:
         except OSError as exc:
             head = f"、盘上读不到 `{path.name}`（{exc}）"
     cands = _bash_candidates()
-    where = f"bash={cands[0] if cands else '（PATH 上扫不到）'}、候选 {len(cands)} 个"
+    where = (f"bash={cands[0] if cands else '（PATH 上扫不到）'}、候选 {len(cands)} 个、"
+             f"选用={_bash_exe()}")
     return (f"〔linesep={os.linesep!r}、{os.name}、"
             f"{gate.collapse_nuls(_bash_version())}、{where}{head}〕")
 
@@ -257,13 +313,40 @@ _GIT_BASH = "C:\\Program Files\\Git\\bin\\bash.exe"
 def test_the_bash_this_lane_runs_is_a_real_gnu_bash() -> None:
     """这一族"真跑 bash"的判据，用的必须是 GNU bash——先把工具问清，红才有意义。
 
-    这一条在 mac 上必然绿，所以它**本机不算数**（绿只证明判据不误报）；
-    它的靶子在 Windows runner 上：那台机器 PATH 里 `System32` 排在 `Program Files\\Git\\bin` 之前，
-    而 System32 的 `bash.exe` 是 WSL 启动器。它红的时候，同组那四条红的其实是同一件事。
+    ⚠️ 判的是"**选用**的那一把"，不是"PATH 第一个"。v1.0.4 那发 Windows 上第一个是
+    `C:\\Windows\\System32\\bash.exe`（WSL 启动器）而真 bash 排在后面——那种机器**不该红**，
+    因为判据已经改用真 bash 了。该红的是"这台机器一把 GNU bash 都问不到"：
+    那是**环境缺前提**，而缺前提不许读成通过，也不许读成病灶（那四条会集体变成莫名其妙的红）。
+    接线本身也钉一次：`_bash_or_skip()` 必须等于 `gnu_bash_from` 的答案。
+
+    这一条在 mac 上必然绿，所以它**本机不算数**；它的靶子在 Windows runner 上。
     """
-    gaps = gate.bash_lane_gaps(_bash_candidates(), _bash_version())
-    assert not gaps, (f"候选={_bash_candidates()}、`bash --version` 念回来="
-                      f"{_bash_version()!r}\n{gaps[0]}")
+    answers = _bash_answers()
+    picked = _picked_bash(answers)
+    assert picked, (f"这台机器问不到任何一把 GNU bash：候选={list(answers)}、各自读数="
+                    f"{ {k: gate.collapse_nuls(v, 80) for k, v in answers.items()} }、"
+                    f"PATH 第一个={_first_bash_candidate()!r} ⇒ 这一族判据没有靶子（不是通过）")
+    assert _bash_or_skip() == picked, f"选用={_bash_or_skip()} 而该用={picked}：判据拿错了工具"
+    # 产地仍然要有人念：PATH 第一个不是真 bash 时，`bash_lane_gaps` 那句话就是下一发的线索
+    lanes = gate.bash_lane_gaps(list(answers), _bash_version())
+    if lanes:
+        assert picked not in list(answers)[:1], lanes[0]
+
+
+def test_a_machine_without_gnu_bash_gets_skipped_not_the_stub(monkeypatch) -> None:
+    """问不到 GNU bash 的那台机器：这一族**skip 并念出候选**，不许拿 WSL 桩跑一遍再红。
+
+    这条是接线的一半，另一半在上面那条里。少了它，"`_bash_or_skip` 拿不到就退回第一个"
+    这种写法今天照样绿——而那正是 v1.0.4 那发四条莫名其妙的红的来源。
+    """
+    monkeypatch.setattr(sys.modules[__name__], "_bash_answers",
+                        lambda: {_WSL_STUB_BASH: _WSL_STUB_READING})
+    with pytest.raises(pytest.skip.Exception) as caught:
+        _bash_or_skip()
+    reason = str(caught.value)
+    assert "GNU bash" in reason and "System32" in reason and "bash.exe" in reason, reason
+    assert "不是通过" in reason, reason
+    assert "test_the_bash_this_lane_runs_is_a_real_gnu_bash" in reason, reason
 
 
 def test_the_bash_lane_judges_the_stub_and_the_real_thing_apart() -> None:
@@ -283,6 +366,19 @@ def test_the_bash_lane_judges_the_stub_and_the_real_thing_apart() -> None:
 
     empty = gate.bash_lane_gaps([], "bash ?")
     assert len(empty) == 1 and "没有靶子" in empty[0], empty
+
+
+def test_the_bash_lane_picks_the_real_one_and_never_falls_back_to_the_stub() -> None:
+    """`gnu_bash_from` 的三个形状：桩在前真在后 ⇒ 选真那把；全是桩 ⇒ None（**不许退回第一个**）；
+    两把都真 ⇒ 按给进来的顺序取第一把（runner 上装了两套时读数不许漂）。
+    """
+    assert gate.gnu_bash_from({_WSL_STUB_BASH: _WSL_STUB_READING,
+                               _GIT_BASH: "GNU bash, version 5.2.15(1)-release"}) == _GIT_BASH
+    assert gate.gnu_bash_from({_WSL_STUB_BASH: _WSL_STUB_READING}) is None
+    assert gate.gnu_bash_from({}) is None
+    assert gate.gnu_bash_from({"/bin/bash": "GNU bash, version 3.2.57(1)-release",
+                               "/usr/local/bin/bash": "GNU bash, version 5.2.15(1)-release"}
+                              ) == "/bin/bash"
 
 
 def test_both_nul_shapes_get_folded_and_plain_text_does_not() -> None:
@@ -793,7 +889,7 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
     # `chmod(0o755)` 在 NTFS 上是空操作（POSIX mode 没那套语义），`os.pathsep` 也换成了 `;`：
     # 所以这里不问"我改了什么"，问"那台 bash 说 curl 住在哪"。它说不是这个桩 ⇒ **判不了**，
     # 不许读成通过，也不许冒充病灶。
-    reach = subprocess.run(["bash", "-c", "command -v curl"], capture_output=True,
+    reach = subprocess.run([_bash_or_skip(), "-c", "command -v curl"], capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
                            env=full, cwd=str(tree))
     got = (reach.stdout or "").strip().replace("\\", "/").lower()
@@ -806,7 +902,7 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
         # `type -a curl` 分得开"文件 / alias / 函数"，PATH 前三段说清是谁赢的，
         # `-x` 与 `uname` 说清这台 bash 到底把那个桩当不当可执行。
         diag = subprocess.run(
-            ["bash", "-c",
+            [_bash_or_skip(), "-c",
              'echo "TYPE=[$(type -a curl 2>&1)]"; echo "UNAME=[$(uname -s)]"; '
              'echo "PATH3=[$(echo "$PATH" | tr ":" "\\n" | head -3 | tr "\\n" "|")]"; '
              'echo "STUB_X=[$([ -x "$0" ] && echo yes || echo no)]"; '
@@ -823,7 +919,7 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
             f"这一组「预检读发布面」的判据在这台机器上**判不了，不是通过**。{_machine_note()} "
             "出路不是放宽判据，是让桩在那台机器上真能被认出来（名字/扩展名/PATH 形状），"
             "改的应该是上面那两行注入。")
-    return subprocess.run(["bash", str(dst)] + list(args or []), capture_output=True,
+    return subprocess.run([_bash_or_skip(), str(dst)] + list(args or []), capture_output=True,
                           text=True, encoding="utf-8", errors="replace", env=full,
                           cwd=str(tree))
 
@@ -2310,7 +2406,7 @@ def _run_reconcile(tmp_path: Path, targets: List[str], produced: List[str]
               # 传进去的必须是**全路径**——真脚本里那份列表是 find 的结果（find_fresh_installers）
               'args=()\nfor f in "$@"; do args+=("$out/$f"); done\n'
               'reconcile_artifacts "${args[@]}"\n')
-    return subprocess.run(["bash", str(harness)] + list(produced),
+    return subprocess.run([_bash_or_skip(), str(harness)] + list(produced),
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
@@ -2444,7 +2540,7 @@ def test_every_bash_step_in_the_workflow_parses_as_bash(tmp_path: Path) -> None:
         # UTF-8 ⇒ 本机照不出；Windows runner 上是 cp1252，而这些 bash 的 stderr 里全是中文，
         # 于是"测试红了"会变成"测试自己崩了"（2026-11-16 门禁就是这么死的）。
         # 判据 `subprocess_locale_decoding_gaps`；本文件其余几处同样写法只补参数。
-        proc = subprocess.run(["bash", "-n", str(probe)], capture_output=True, text=True,
+        proc = subprocess.run([_bash_or_skip(), "-n", str(probe)], capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
         assert proc.returncode == 0, (
             f"CI 里第 {n} 段 inline bash 语法不过：{proc.stderr.strip()}"
@@ -2474,7 +2570,7 @@ def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
             "那台机器的 checkout 或写它的工具把行尾换了 ⇒ bash 的每一行末尾多一个 `\\r`。"
             f"{_machine_note()}——这一条不是脚本坏了，先修 checkout（`.gitattributes`），"
             "别去改脚本正文")
-        proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True,
+        proc = subprocess.run([_bash_or_skip(), "-n", str(script)], capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
         assert proc.returncode == 0, (
             f"{script.name} 语法不过：{proc.stderr.strip()}{_machine_note(script)}")

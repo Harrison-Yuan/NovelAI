@@ -472,6 +472,20 @@ def collapse_nuls(text: str, limit: int = 160) -> str:
     return f"〈UTF-16 形状：NUL 折掉后是「{folded[:limit]}」〉"
 
 
+def gnu_bash_from(version_by_path: Dict[str, str]) -> Optional[str]:
+    """按**给进来的顺序**取第一个真 GNU bash（`{候选路径: 它的 --version 读数}`）。
+
+    纯函数：`bash_lane_gaps` 说的是"PATH 第一个是谁"（诊断），这一格说的是"该用哪一把"（出路）。
+    Windows runner 上这两句的答案不同——PATH 第一个是 `System32` 的 WSL 启动器，
+    而真 GNU bash 排在后面。判据不许因为工具拿错而红（红在自己写的道理上的同族），
+    也不许因为"退回第一个"而把桩当真 bash 用：**都没有 ⇒ 返回 None，由调用方红出来**。
+    """
+    for path, version in version_by_path.items():
+        if "GNU bash" in version:
+            return path
+    return None
+
+
 def bash_lane_gaps(candidates: List[str], version_text: str) -> List[str]:
     r"""这一族"真跑 bash"的判据，在这台机器上拿到的到底是哪个 bash。
 
