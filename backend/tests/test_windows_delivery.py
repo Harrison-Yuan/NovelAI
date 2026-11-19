@@ -246,6 +246,9 @@ def test_no_shell_script_in_the_repo_borrows_a_non_ascii_character_into_a_name()
 #: 把整句话补齐了）。它就是 UTF-16LE 的 ASCII 串按 utf-8 解码的结果。
 _WSL_STUB_SENTENCE = "Windows Subsystem for Linux has no installed distributions."
 _WSL_STUB_READING = _WSL_STUB_SENTENCE.encode("utf-16-le").decode("utf-8")
+#: 同一个串**进过 pytest 的 repr** 之后的形状——`suite_tail` 读到的那行文本是这一种：
+#: NUL 不再是字节，而是 `\x00` 这四个字符。作者贴回的原文正是这种，所以预算也是被它吃干的。
+_WSL_STUB_ESCAPED = "".join(c + "\\x00" for c in _WSL_STUB_SENTENCE)
 #: Windows runner 上 PATH 里那两个 bash 的真实位置（第一个命中就是判据拿到的那一个）
 _WSL_STUB_BASH = "C:\\Windows\\System32\\bash.exe"
 _GIT_BASH = "C:\\Program Files\\Git\\bin\\bash.exe"
@@ -282,20 +285,44 @@ def test_the_bash_lane_judges_the_stub_and_the_real_thing_apart() -> None:
     assert len(empty) == 1 and "没有靶子" in empty[0], empty
 
 
+def test_both_nul_shapes_get_folded_and_plain_text_does_not() -> None:
+    r"""`collapse_nuls` 的两路一止：真 NUL 字节折、`\x00` 转义串也折，普通文本**一个字都不许动**。
+
+    ⚠️ 这一格是先红过一次的账：我第一版只认字节那一路，于是预算那条测试
+    `assert "\x00" not in 读数` **恒真**（读数里躺的是四字符转义，不是字节）——
+    判据说没问题，窗口照样被吃干。⇒ 两种形状都得有断言，且必须断**折完念得出那句话**。
+    """
+    folded_bytes = gate.collapse_nuls(_WSL_STUB_READING)
+    folded_repr = gate.collapse_nuls(_WSL_STUB_ESCAPED)
+    for folded in (folded_bytes, folded_repr):
+        assert _WSL_STUB_SENTENCE in folded, folded
+        assert "UTF-16" in folded, folded
+    assert "\x00" not in folded_bytes and "\\x00" not in folded_repr, (folded_bytes, folded_repr)
+    # 止：不误伤。折叠是个**标注**，不是清洗——普通读数进去必须原样出来
+    plain = "AssertionError: 产物少了一个：NovelAI Setup 1.0.4.exe"
+    assert gate.collapse_nuls(plain) == plain
+
+
 def test_a_utf16_reading_does_not_eat_the_budget_for_invisible_bytes() -> None:
     """一条 UTF-16 的红不许把 `stderr=` 与机器附注挤出读数（v1.0.4 那发就是被挤掉的）。
 
-    夹具的两半都有产地：`stdout=` 那一串是上面那个真形状，断言文本与机器附注是本仓
-    `test_a_non_ascii_character_after_a_variable_…` 那格的模板（`:153-155`）。
+    夹具的两半都有产地：`stdout=` 那一串是上面那个**进过 repr 的真形状**，断言文本与机器附注是
+    本仓 `test_a_non_ascii_character_after_a_variable_…` 那格的模板（`:153-155`）。
     判的是**来路**而不是"名字在不在"：`bash=` 那一维原先根本进不了 110 字的窗口。
     """
     note = "〔linesep、nt、WSL bash、bash=" + _WSL_STUB_BASH + "、候选 2 个〕"
-    body = ("AssertionError: 修好的写法在那台 bash 上没念对：stdout="
-            + repr(_WSL_STUB_READING) + " stderr='' " + note)
+    body = ("AssertionError: 修好的写法在那台 bash 上没念对：stdout=\""
+            + _WSL_STUB_ESCAPED + "\" stderr='' " + note)
     line = ("FAILED tests\\test_windows_delivery.py::"
             "test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name - " + body)
-    tail = gate.suite_tail(line + "\n1 failed, 2473 passed in 387.72s (0:06:27)\n", "", 1)
-    assert "\x00" not in tail, tail
+    # 三个产地**都**喂进真形状：点名那一栏、`判不了` 那一栏、`收尾` 那三行
+    skip_line = ("SKIPPED [1] tests\\test_windows_delivery.py:639: curl 桩没被这台 bash 认出："
+                 + _WSL_STUB_ESCAPED)
+    reading = "\n".join((line, skip_line,
+                         "1 failed, 2473 passed, 1 skipped in 387.72s (0:06:27)"))
+    tail = gate.suite_tail(reading, "", 1)
+    assert "\\x00" not in tail, tail
+    assert tail.count("UTF-16") >= 3, f"三个产地里折叠出现的次数：{tail.count('UTF-16')}\n{tail}"
     assert "bash=" + _WSL_STUB_BASH in tail, tail
     assert "1 failed, 2473 passed" in tail, tail
 

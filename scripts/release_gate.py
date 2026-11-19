@@ -441,6 +441,11 @@ _NAMED_LINE_CHARS = 110
 _NAMED_SINGLE_GROUP_CHARS = 420
 _NAMED_PER_GROUP = 20
 _NAMED_TAIL_CHARS = 2600
+#: `收尾` 与兜底那几行**每条**给多少字。它们只是"读数最后长什么样"的回声，
+#: 而每一行都可能带 NUL 转义（v1.0.4 那发的 `收尾` 就是这样：正文折好了，`收尾` 那栏照样
+#: 躺着一串 `\x00`，把 `_NAMED_TAIL_CHARS` 的总预算又烧掉一半）。
+#: ⇒ 折叠必须发生在**每个产地上**，不是只发生在点名那一栏。
+_TAIL_LINE_CHARS = 140
 #: 「判不了」那一栏每条留多少字（理由本身是一句话，比红话短，但必须含那句"为什么判不了"）
 _SKIPPED_LINE_CHARS = 170
 
@@ -448,15 +453,23 @@ _SKIPPED_LINE_CHARS = 170
 #: **每个字符占两格**。读数要量的是信息量，不是字节数 ⇒ 先把 NUL 折掉再截，
 #: 并把"它是这个形状"念出来：这个形状本身就是产地（Windows 上 PATH 里第一个 `bash`
 #: 若是 `C:\Windows\System32\bash.exe`（WSL 启动器）且没装发行版，只会打这种东西）。
+#:
+#: ⚠️ **两种形状都得折，而它们各有产地**：
+#: · 真 NUL 字节（`_machine_note` 与 `bash_lane_gaps` 拿到的那一份，直接从子进程来的）；
+#: · 文本里的 `\x00` 四字符转义（作者贴回的读数原文 `stdout="W\x00i\x00n\x00…"` 是这种——
+#:   pytest 把断言消息 **repr 过**才写进 short summary，而 `suite_tail` 读到的就是那行文本）。
+#: 我第一版只认前者，于是 `"\x00" not in 读数` 那条自证**假绿**：窗口被 4 字符转义照样吃干，
+#: 而判据说没问题。这是本仓那条律的又一次兑现——夹具不许按想象中的输出形状写。
 _NUL_RUN_RE = re.compile(r"\x00+")
+_ESCAPED_NUL_RE = re.compile(r"(?:\\x00)+")
 
 
 def collapse_nuls(text: str, limit: int = 160) -> str:
-    """把 UTF-16 形状（字符之间夹 NUL）折回可读串，并标注它是这个形状。"""
-    if "\x00" not in text:
+    """把 UTF-16 形状（字符之间夹 NUL，**或其 repr 转义**）折回可读串并标注来源形状。"""
+    if "\x00" not in text and "\\x00" not in text:
         return text
-    folded = _NUL_RUN_RE.sub("", text)
-    return f"〈UTF-16 形状：NUL 折掉后是 {folded[:limit]!r}〉"
+    folded = _ESCAPED_NUL_RE.sub("", _NUL_RUN_RE.sub("", text))
+    return f"〈UTF-16 形状：NUL 折掉后是「{folded[:limit]}」〉"
 
 
 def bash_lane_gaps(candidates: List[str], version_text: str) -> List[str]:
@@ -485,7 +498,7 @@ def bash_lane_gaps(candidates: List[str], version_text: str) -> List[str]:
     return [
         f"这台机器 PATH 上第一个 `bash` 不是 GNU bash：候选 {len(candidates)} 个，"
         f"解析到 `{candidates[0]}`，而 `bash --version` 念回来的是 "
-        f"{collapse_nuls(version_text[:240])!r}。"
+        f"{collapse_nuls(version_text)}。"
         "Windows 上这个形状 = `C:\\Windows\\System32\\bash.exe`（WSL 启动器，镜像没装发行版时只念一句"
         " 'Windows Subsystem for Linux has no installed distributions'，UTF-16LE）"
         " ⇒ 本仓所有真跑 bash 的判据在这台机器上等于没跑，修法是把步骤指到 Git 的 bash，"
@@ -535,7 +548,10 @@ def _failure_body(line: str) -> str:
     """
     stripped = re.sub(r"^(FAILED|ERROR)\s+\S+::\S+\s+-\s+", "", line)
     stripped = re.sub(r"^not ok \d+ - ", "", stripped)
-    return collapse_nuls(stripped if stripped else line)
+    # 折叠的**上限跟着调用方的宽度**，不能用 collapse_nuls 的默认 160：
+    # 真读数里那句 `stdout=` 只占正文的一段，后面还跟着 `stderr=` 与机器附注——
+    # 160 那一刀会把正要救回来的那一维又砍掉（本机实测过一次）。
+    return collapse_nuls(stripped if stripped else line, limit=_NAMED_SINGLE_GROUP_CHARS)
 
 
 def suite_tail(stdout: str, stderr: str, rc: int) -> str:
@@ -605,9 +621,11 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
             # ⚠️ 这句话**必须**出现在读数里：它是"点名从哪儿来"的产地标注。
             # 少了它，兜底的最后十二行也可能碰巧含同名（traceback 里就印着函数定义那一行），
             # 于是测试绿了，绿的却是"撞上的"，不是"认出来的"——本机实测踩过一次。
+            closing = " / ".join(collapse_nuls(ln, limit=_TAIL_LINE_CHARS) for ln in lines[-3:])
             return (head + f"点名 {len(section_names)} 条（取自 FAILURES 段标题 ⇒ `-rsf` 的 f 没生效）："
-                    f"{listed} ;; 收尾 {' / '.join(lines[-3:])}")[:_NAMED_TAIL_CHARS]
-        return (head + " / ".join(lines[-12:]))[:_NAMED_TAIL_CHARS]
+                    f"{listed} ;; 收尾 {closing}")[:_NAMED_TAIL_CHARS]
+        closing = " / ".join(collapse_nuls(ln, limit=_TAIL_LINE_CHARS) for ln in lines[-12:])
+        return (head + closing)[:_NAMED_TAIL_CHARS]
 
     parts: List[str] = []
     # 宽度按组数走：只有一组时（v1.0.4 那发的形状）窄窗口会把 `stderr=` 与机器附注挤掉，
@@ -628,11 +646,13 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
     skips = [ln for ln in lines if ln.startswith("SKIPPED")]
     skip_note = ""
     if skips:
-        shown = "; ".join(s[:_SKIPPED_LINE_CHARS] for s in skips[:_NAMED_PER_GROUP])
+        shown = "; ".join(collapse_nuls(s, limit=_SKIPPED_LINE_CHARS)
+                          for s in skips[:_NAMED_PER_GROUP])
         more = f"…+{len(skips) - _NAMED_PER_GROUP}" if len(skips) > _NAMED_PER_GROUP else ""
         skip_note = f" ;; 判不了 {len(skips)} 条（skipped ≠ passed）：{shown}{more}"
+    closing = " / ".join(collapse_nuls(ln, limit=_TAIL_LINE_CHARS) for ln in lines[-3:])
     return (head + f"点名 {len(order)} 组：{ ' ;; '.join(parts) }{tail}"
-            f"{skip_note} ;; 收尾 {' / '.join(lines[-3:])}")[:_NAMED_TAIL_CHARS]
+            f"{skip_note} ;; 收尾 {closing}")[:_NAMED_TAIL_CHARS]
 
 
 #: 脚本会读、而 Actions **不会自动放进 `run:` 步骤环境**的那几个变量名。
