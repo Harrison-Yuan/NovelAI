@@ -1858,6 +1858,29 @@ skip（Git Bash 不吞 ⇒ "这台机器判不了"，理由带着版本与选用
 封条在 `test_windows_delivery.py` 的 mirror 那一组：脚本里出现手打的 `v\d` 就红）。
 本次读数：`version = 1.0.5 ⇒ tag 将是 v1.0.5`。
 
+### 第十五次的第二口（2026-11-19）：第三发出去了，号与 commit 第一次一对一
+
+| 项 | 读数 |
+|---|---|
+| 发射前门禁 | 树 `76b1f2c06` 干净树整跑：**13 ✅ / 0 ❌ / 2 ⚠️，GATE_EXIT=0**（上一发 `dd4befae6` 同样全绿，两发的差别只有版本号那一行） |
+| 号与 commit | `frontend-electron/package.json` `version=1.0.5` ⇒ tag `v1.0.5`；镜像 `main` 由 `7ec71f8` → **`f325ed1`**（forced update：单 commit 镜像本来就没有 fast-forward 可言），`refs/tags/v1.0.5 = f325ed1` ⇒ **一个号第一次只指着一颗 commit** |
+| 源仓落地的间接→直接读数 | `git ls-remote gitee refs/heads/dev` = **`76b1f2c065…`**（这一回是**直接**读远端，不再只靠 reflog 那句 `update by push`） |
+| 交出去的内容 | `821 个文件 / 16M`，脚本原话：`🧼 这份内容与源仓 HEAD 逐字节相同：镜像可以直接对上 76b1f2c06 那次 commit` |
+| 发布面 `NovelAI-public` | 发射瞬间、+8 分钟、+18 分钟三次匿名回读：`releases` 恒 **`[]`**，`releases/tags/v1.0.5` **404** ⇒ 还没有产物落对外面（两台 runner 仍在跑，或又红了——本机读不到私有仓的 Actions，`/actions/runs` 匿名 404） |
+| 预检那一步 | `✅ 预检通过：821 个文件，没有规则与库打脸的东西，也没有凭据形状的文件`——**这是文件形状预检，不是门禁**：别把它读成"门禁在推之前跑过了"（门禁跑在 runner 上 `build-electron.sh` 的第一步） |
+
+⚠️ **旧号 `v1.0.4` 仍然挂在镜像上**（指向 `7ec71f8`）。今天它的害处只有一个：
+谁再推 `v1.0.4` 会又触发一次那条 workflow，产出一包与"1.0.4 的正文"对不上的东西。
+删远端 tag 是**不可逆且对外**的动作，所以这里不动，等作者定；定完之后本行才有结法。
+
+⚠️ **别把 gitee 那笔"删 tag 不丢 commit"的结论搬到镜像上来——两边形状不同**（现查的读数）：
+`ls-remote` 上镜像只有三个 ref（`main=f325ed1`、`v1.0.4=7ec71f8`、`v1.0.5=f325ed1`），
+而第一次那发 `98e3f9a` **已经没有任何 ref 指向**（main 两次强推之后）；镜像 commit 又是在临时 staging 树里造的，
+**本地仓里根本没有这些对象**（`git cat-file -t 98e3f9a / 7ec71f8 / f325ed1` 三个都念 `Not a valid object name`）。
+⇒ 所以在这里，tag **就是**唯一的出处：删 `v1.0.4` 就等于让 `7ec71f8` 那棵树只剩 GitHub 未 GC 的物件。
+"这一发对应哪棵源仓 commit"倒是安全的——那句写在镜像 commit 的说明里（`源仓 76b1f2c06…`），
+而源仓的历史在 gitee，不在这里。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
