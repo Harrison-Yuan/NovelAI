@@ -2407,6 +2407,123 @@ def test_a_credential_check_with_nothing_to_look_at_says_so(tmp_path: Path) -> N
     assert gate.workflow_secret_delivery_gaps(tmp_path / "no-such-repo") == []
 
 
+#: 归一那块在 build-electron.sh 里的边界标记（测试**取原文那一块**跑，不在这里抄第二份）
+NORMALIZE_BEGIN = "# BEGIN 签名环境归一"
+NORMALIZE_END = "# END 签名环境归一"
+
+
+def _normalize_block() -> str:
+    """从真脚本里原样取出"签名环境归一"那一段（产地只有一处，这里不重抄）。"""
+    text = BUILD_SCRIPT.read_text(encoding="utf-8")
+    start = text.index(NORMALIZE_BEGIN)
+    end = text.index(NORMALIZE_END, start) + len(NORMALIZE_END)
+    return text[start:end]
+
+
+def test_an_empty_signing_env_is_treated_as_not_configured(tmp_path: Path) -> None:
+    """空串的签名变量必须被归一成"这个变量不存在"——v1.0.6 的 macOS 就是红在这儿。
+
+    读数（作者贴回的 macOS job，`步骤 3/3`）：
+        • empty password will be used for code signing  reason=CSC_KEY_PASSWORD is not defined
+      ⨯ /Users/runner/work/NovelAI/NovelAI/frontend-electron not a file
+    病不是证书：secret 没配时 Actions 递给步骤的是**空串**，而 electron-builder 判"有没有证书"
+    用的是 `!= null` ⇒ 空串 = "给了一份证书文件"，路径解析到**当前目录**，于是"那个目录不是文件"。
+    本脚本自己判的是 `-z`（空 = 未配）——**同一件事两处口径不同**。
+    ⚠️ Windows 那半边同一次读回的是 `cscInfo=null`（它那边把空串当没有）⇒
+    这个坑只在 mac 咬人，而"另一个平台绿过"不能替这个平台作证（本仓那条律的形状）。
+
+    两个方向都判：空串 ⇒ unset 且关掉自动发现；真给了证书 ⇒ 一个字都不许动
+    （归一不是清洗，把配好的证书 unset 掉等于把签名静默丢掉——那比红贵得多）。
+    """
+    harness = tmp_path / "n.sh"
+    probe = ("for n in CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_ID; do\n"
+             '  eval "v=\\${$n+set}"\n'
+             '  echo "$n:set=$([ -n "$v" ] && echo yes || echo no)"\n'
+             "done\n"
+             'echo "autodiscovery=${CSC_IDENTITY_AUTO_DISCOVERY:-（未设）}"\n')
+    _write_lf(harness, "set -euo pipefail\nprint_info() { echo \"ℹ️  $*\"; }\n"
+                       + _normalize_block() + "\nnormalize_signing_env\n" + probe)
+
+    # Actions 的形状就是"变量在、值是空串"，所以这里给的是空串而不是干脆不给
+    out = subprocess.run([_bash_or_skip(), str(harness)], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace",
+                         env={"PATH": os.environ["PATH"], "CSC_LINK": "",
+                              "CSC_KEY_PASSWORD": "", "CSC_NAME": "", "APPLE_ID": "",
+                              "APPLE_TEAM_ID": "", "APPLE_APP_SPECIFIC_PASSWORD": ""})
+    assert out.returncode == 0, out.stdout + out.stderr
+    for n in ("CSC_LINK", "CSC_KEY_PASSWORD", "CSC_NAME", "APPLE_ID"):
+        assert f"{n}:set=no" in out.stdout, f"{n} 的空串没被归一成不存在：{out.stdout}"
+    assert "autodiscovery=false" in out.stdout, (
+        f"没配证书却没关掉自动发现（mac runner 上 `security find-identity` 可能翻出机器自带的身份，"
+        f"于是那一发签了个与我们无关的证书而没人知道）：{out.stdout}")
+    assert "签名环境归一" in out.stdout, f"归一了却不吭声：{out.stdout}"
+
+    configured = subprocess.run(
+        [_bash_or_skip(), str(harness)], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
+        env={"PATH": os.environ["PATH"], "CSC_LINK": "/tmp/developer.p12",
+             "CSC_KEY_PASSWORD": "pw", "CSC_NAME": "Developer ID Application: X (TEAM)"})
+    assert configured.returncode == 0, configured.stdout + configured.stderr
+    assert "CSC_LINK:set=yes" in configured.stdout and "CSC_NAME:set=yes" in configured.stdout, (
+        f"配好的证书被归一动过了：那等于把签名静默丢掉 → {configured.stdout}")
+    assert "autodiscovery=（未设）" in configured.stdout, (
+        f"配了证书还去关自动发现：{configured.stdout}")
+
+
+def test_every_signing_var_the_ci_maps_is_covered_by_the_normalizer() -> None:
+    """CI 递进打包步骤的**每一个**签名变量都必须在归一清单里；清单也不许有没出处的名字。
+
+    为什么两头都钉：少一个名字不会今天红——那个空串照样递给 electron-builder，
+    下一发就红在 mac 那个 `not a file` 上（今天就是 `CSC_NAME` 这类名字漏掉时的形状）。
+    反过来，清单里躺一个谁也没映射、脚本也不读的名字，说明它在漂成第二个家。
+    """
+    yml = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    mapped = set(re.findall(
+        r"^ {10}([A-Z][A-Z0-9_]+): \$\{\{ secrets\.[A-Z0-9_]+ \}\}$", yml, re.M))
+    signing = {n for n in mapped if n.startswith(("CSC_", "APPLE_", "WIN_CSC_"))}
+    assert signing, f"没从 yml 里认出任何签名变量：映射形状变了，这条判据的射程空了（{sorted(mapped)}）"
+
+    script = BUILD_SCRIPT.read_text(encoding="utf-8")
+    listed = set(re.findall(r"SIGNING_ENV_NAMES=\(([^)]*)\)", script, re.S)[0].split())
+    missing = signing - listed
+    assert not missing, (
+        f"CI 把这些签名变量递进了打包步骤，却在归一清单外：{sorted(missing)}"
+        "——空串会原样递给 electron-builder，红成 mac 那个「not a file」")
+
+    # 反向：清单里的每一项都要**有出处**——要么 yml 把它作为 env 名映射进来，要么本脚本自己读它。
+    # ⚠️ 出处问的是 **env 名**，不是 secret 名：yml 写的是 `APPLE_ID: ${{ secrets.MAC_APPLE_ID }}`，
+    # 拿 `secrets.APPLE_ID` 去字符串里找是问错了命名空间（我第一版就是这么写的，
+    # 于是三个明明在射程里的名字被判成"没出处"——判据红在自己的解析上）。
+    mapped_names = set(re.findall(r"^ {10}([A-Z][A-Z0-9_]+): \$\{\{", yml, re.M))
+    orphan = [n for n in listed
+              if n not in mapped_names and f"{n}:-" not in script and f"${n}" not in script]
+    assert not orphan, (
+        f"归一清单里躺着没出处的名字：{orphan}"
+        "（yml 没把它映射进 env、脚本也不读它 ⇒ 它要么在漂成第二个家，要么该删）")
+
+
+def test_the_normalizer_is_wired_before_the_invocation_it_protects() -> None:
+    """归一必须在 `pnpm run pack` **之前**被真调用一次——块写对了却没接线，等于没写。
+
+    上面两条判据跑的是从脚本里切出来的**那一块**（在 harness 里由我们自己调用）。这留下一个空洞：
+    把 `normalize_signing_env` 那行删掉、或挪到 `pnpm run pack` 之后，那两条判据照样绿，
+    而 v1.0.6 的 mac 会**原样**红回去。同一族形状本仓已经吃过（八处 bash 站点各有一条接线封条）。
+    """
+    lines = BUILD_SCRIPT.read_text(encoding="utf-8").splitlines()
+    call = [i for i, ln in enumerate(lines) if ln.strip() == "normalize_signing_env"]
+    assert len(call) == 1, (
+        f"归一在真脚本里被调用 {len(call)} 次（应当恰好 1 次；`name() {{` 那行是定义，不算调用）")
+
+    pack = next((i for i, ln in enumerate(lines) if ln.strip().startswith("pnpm run pack")), None)
+    assert pack is not None, "找不到 `pnpm run pack`：electron-builder 的入口换了形状，这条判据的锚要跟着改"
+    assert call[0] < pack, (
+        f"归一在第 {call[0] + 1} 行、打包调用在第 {pack + 1} 行：调用在后面 ⇒ 空串已经原样递给 "
+        "electron-builder 了（v1.0.6 的 mac 正是死在这一步）")
+    assert "normalize_signing_env" in _shell_function("build_electron"), (
+        "归一没落在 `build_electron()` 里：它会在别的上下文跑到，那里 `print_info` "
+        "与那些变量未必还在射程内")
+
+
 def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() -> None:
     """`--publish` 必须被**显式**说定：本机默认 `never`，CI 只在 tag 上给 `always`。
 

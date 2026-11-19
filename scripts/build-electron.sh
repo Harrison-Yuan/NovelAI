@@ -339,6 +339,46 @@ sign_backend_binary() {
     print_info "交付证据已写: backend/dist 之外的读者请看 frontend-electron/$(basename "$out_dir")/SIGNING.json"
 }
 
+# ─────────────────────────────────────────────────────────────
+# BEGIN 签名环境归一（产地是 v1.0.6 那一发的 macOS 红）
+#
+# 那一步念回来的是：
+#   • empty password will be used for code signing  reason=CSC_KEY_PASSWORD is not defined
+#   ⨯ /Users/runner/work/…/frontend-electron not a file
+# 病不在证书，在**"未配"的两种说法**：Actions 在 secret 没配时给步骤的是**空串**（不是"没有这个
+# 变量"），而 electron-builder 判"有没有证书"用的是 `!= null` ⇒ 空串在它眼里就是"给了一份证书文件"，
+# 路径解析下来落到**当前目录**，于是红成"那个目录不是文件"。
+# 本脚本自己判的是 `-z`（空 = 未配，见上面 `sign_backend_binary`）——同一件事两处口径不同，
+# 而只有真 runner 能照出第二种口径。Windows 那半边今天念回的是 `cscInfo=null`（它那边把空串当没有），
+# 所以这个坑**只在 mac 上咬人**：一个平台的行为不能替另一个平台作证。
+#
+# ⇒ 调用 electron-builder 之前，把"空串"归一成"这个变量不存在"。
+# 名字清单**只有一个产地**：下面这个数组。`test_windows_delivery.py` 里那条封条会拿
+# release.yml 真正映射进去的签名变量名来跟它对账（漏一个名字 = 下一发又红在同一个形状上）。
+SIGNING_ENV_NAMES=(CSC_LINK CSC_KEY_PASSWORD CSC_NAME WIN_CSC_LINK
+                   APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD)
+
+normalize_signing_env() {
+    local name emptied=""
+    for name in "${SIGNING_ENV_NAMES[@]}"; do
+        if [ -z "${!name:-}" ]; then
+            if [ -n "${!name+set}" ]; then emptied="${emptied} ${name}"; fi
+            unset "$name"
+        fi
+    done
+    if [ -n "$emptied" ]; then
+        print_info "签名环境归一：这些变量是**空串**，按未配处理（unset）：${emptied# }"
+    fi
+    # 没有证书就**关掉自动发现**：mac runner 上 `security find-identity` 可能翻出机器自带的身份，
+    # 于是那一发签了某个与我们无关的证书而没人知道。要么明确签，要么明确不签，不许"顺手签一下"。
+    if [ -z "${CSC_LINK:-}" ] && [ -z "${WIN_CSC_LINK:-}" ]; then
+        export CSC_IDENTITY_AUTO_DISCOVERY=false
+        print_info "没配证书 ⇒ CSC_IDENTITY_AUTO_DISCOVERY=false（明确未签名，交付证据写 unsigned）"
+    fi
+}
+# END 签名环境归一
+# ─────────────────────────────────────────────────────────────
+
 # 检查依赖
 check_dependencies() {
     print_step "检查依赖"
@@ -509,6 +549,8 @@ build_electron() {
     # 这个环境变量管**这一发发不发**。
     local publish_mode="${ELECTRON_BUILDER_PUBLISH:-never}"
     print_info "publish: ${publish_mode}（产地 ELECTRON_BUILDER_PUBLISH，本机默认 never）"
+    # ⚠️ 必须在**调用 electron-builder 之前**做，晚一步就没有意义（v1.0.6 的 mac 就是红在这之前）
+    normalize_signing_env
     # ⚠️ 中间**不许加 `--`**：实测 `pnpm run x -- --publish never` 会把那个 `--` 原样
     # 传给子进程（`GOT: ["--","--publish","never"]`），electron-builder 收到的是带分隔符的参数；
     # pnpm 本身就会把脚本名之后的参数转过去（`GOT: ["--publish","never"]`）。
