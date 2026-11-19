@@ -1560,7 +1560,7 @@ tiptap 的传递依赖 = 隐式依赖）。上一轮为治 NSIS 的 265 字符�
 
 | 远端 | tag 事实 | 说明 |
 |---|---|---|
-| `gitee`（cosvast/novelai） | `v1.0.0`、`v1.0.2`（annotated，peel→`244bae1e4`）、`v1.0.3`、`v1.0.4`（→`2293cb7f3`）；**没有 `v1.0.1`** | 别人那三连跳只是版本号 commit + tag |
+| `gitee`（cosvast/novelai） | 当时有 `v1.0.0`、`v1.0.2`（annotated，peel→`244bae1e4`）、`v1.0.3`、`v1.0.4`（→`2293cb7f3`）；**没有 `v1.0.1`** ⇒ **那三个已作废，见下面那段** | 别人那三连跳只是版本号 commit + tag |
 | `mirror`（Harrison-Yuan/NovelAI，跑 Actions 的那个） | 只有 `v1.0.0`、`v1.0.1`（→`d70729e`，坏 yml 那一发）；`main` = `03c0788`（旧镜像） | 三连跳**从未触发过 workflow**：workflow 听的是这个仓的 `v*` |
 | `public`（Harrison-Yuan/NovelAI-public，产物发布面） | 仓本身 HTTP **200**；`releases/tags/v1.0.0…v1.0.4` 与 `tags/v1.0.0…v1.0.4` 共 10 次查询**全部 404** | ⇒ 到今天**一个对外发布都没发生过**，也没有残留要清 |
 
@@ -1572,6 +1572,36 @@ tiptap 的传递依赖 = 隐式依赖）。上一轮为治 NSIS 的 265 字符�
 成本只是别人那两个 tag 变成历史噪音）；② 让 gitee 的 `v1.0.2/v1.0.3/v1.0.4` 作废（删远端 tag，
 不可逆且影响别人本地）。**根因是版本号有两个产地**：别人的 `chore(release)` 三连跳与我们这条
 `--release`。下一次真发之前需要定一个：**谁写 `package.json` 的 version，谁就是唯一的 tag 产地**。
+
+**欠账 7 当场结掉（作者定形第三条：选 ② —— 作废 gitee 那三个 tag）**：
+
+> **版本号与 tag 只有一个产地**：数字的家是 `frontend-electron/package.json` 的 `version`，
+> 而把它变成 tag 的通路只有 `scripts/mirror_to_github.sh --release` 一条。手打 tag 从此不再打。
+
+动手**之前**先证"这一步除了那句歧义之外伤不到别的东西"（与上一轮那条同族：给操作步骤之前
+先验它能改变什么读数）——全仓（排除 `docs/`）grep `gitee`：命中的**只有注释与判据理由里的文字**，
+没有任何脚本或 workflow 读 gitee 的 tag（`release.yml` 监听的是**镜像仓**的 `v*`）；
+`release_gate.py` 里与 tag 有关的那一格（`release_tag_trigger_gaps`）读的是 **workflow yml 的 `on:` 段**
+而不是 `git tag` ⇒ 删这三个 tag **不改变任何本机或 CI 读数**，它唯一能改的就是那个数字的归属。
+
+三个对象**先留下找回的把手**（不可逆动作必须写清怎么回去）：`v1.0.2` = annotated 对象 `3aae41c8e`
+（peel → `244bae1e4`）、`v1.0.3` = `5543b9612`、`v1.0.4` = `2293cb7f3`（后两个是 lightweight）。
+`git for-each-ref --points-at` 的读数：三个 commit **都没有分支 tip 指着**，但它们都是
+`c7a41b2ad` 的**祖先**（在 dev 的历史里）⇒ 删 tag 一个 commit 都不丢，找回只要
+`git tag v1.0.4 2293cb7f3 && git push gitee v1.0.4`。
+
+执行读数：push 回显 `- [deleted] v1.0.2 / v1.0.3 / v1.0.4`；回读 `git ls-remote --tags gitee`
+**只剩 `v1.0.0`**；本地那三个同名 tag 一并 `git tag -d` 清掉（远端已无、本地留着就是第二个家）。
+
+⚠️ **一条本机验不了的边界**：gitee 开放 API 匿名查 `repos/cosvast/novelai/releases` 与 `/tags`
+都是 `{"message":"Not Found Project"}`，网页 `…/releases` 是 403「你的访问受限」⇒
+**无法证明 gitee 网页端没有残留的 Release 条目**。谁若在那儿手工建过 Release，它挂的 tag 现在没了，
+需要登录网页扫一眼（这一条我只能在"我看不见的地方"打勾之外留着）。
+
+由此下一发的形状定了：`version = 1.0.4` 现在**没人占**，`--release` 打出去的 `v1.0.4`
+将是这个数字唯一的内容声明，而且它是四项修复（凭据接线、prosemirror/安装布局、`.gitignore` 锚定、
+取 owner 归位）进来之后的那一棵树。仍然开放的是**镜像那个 `v1.0.1`**（→ `d70729e`，坏 yml 那一发）
+怎么处置——它是失败读数的路标、不是一句版本号声明，我倾向留着，但那是你的仓。
 
 **仍然欠着的读数**（下一发要作者贴的；编号继续用上面的 7、8，这三条不另立账）：
 
