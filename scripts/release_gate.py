@@ -433,10 +433,64 @@ _NAMED_FAILURE_RE = re.compile(r"^(FAILED|ERROR|not ok|# fail|✖|×)\b")
 #: 归并每组时保留的第一条原文长度、每组分到的测试名个数、总长度上限
 #: （Actions 一行别炸成几千字，也别被截成看不见）。
 _NAMED_LINE_CHARS = 110
+#: 只有一组时给正文的宽度。产地是 v1.0.4 那发的 Windows 读数：四条红**全在同一组**
+#: （`test_windows_delivery.py×4`，同一个根因），于是原文那一栏只装了**一条**断言的开头，
+#: 而那开头是 `stdout="W\x00i\x00n\x00…"` ——110 字里一半是 NUL，后面的 `stderr=` 与
+#: 机器附注（linesep / bash 版本 / 盘上前 48 字节）**一个字都没进来**，正好把唯一能定形的两维挤掉。
+#: ⇒ 预算跟着组数走：多组时保持窄（否则总长先炸），单组时放宽。
+_NAMED_SINGLE_GROUP_CHARS = 420
 _NAMED_PER_GROUP = 20
 _NAMED_TAIL_CHARS = 2600
 #: 「判不了」那一栏每条留多少字（理由本身是一句话，比红话短，但必须含那句"为什么判不了"）
 _SKIPPED_LINE_CHARS = 170
+
+#: UTF-16LE 的 ASCII 字符是"一个字节 + 一个 NUL"，所以那句 wsl.exe 的消息按 utf-8 取回来时
+#: **每个字符占两格**。读数要量的是信息量，不是字节数 ⇒ 先把 NUL 折掉再截，
+#: 并把"它是这个形状"念出来：这个形状本身就是产地（Windows 上 PATH 里第一个 `bash`
+#: 若是 `C:\Windows\System32\bash.exe`（WSL 启动器）且没装发行版，只会打这种东西）。
+_NUL_RUN_RE = re.compile(r"\x00+")
+
+
+def collapse_nuls(text: str, limit: int = 160) -> str:
+    """把 UTF-16 形状（字符之间夹 NUL）折回可读串，并标注它是这个形状。"""
+    if "\x00" not in text:
+        return text
+    folded = _NUL_RUN_RE.sub("", text)
+    return f"〈UTF-16 形状：NUL 折掉后是 {folded[:limit]!r}〉"
+
+
+def bash_lane_gaps(candidates: List[str], version_text: str) -> List[str]:
+    r"""这一族"真跑 bash"的判据，在这台机器上拿到的到底是哪个 bash。
+
+    产地是 v1.0.4 那发 Windows 读数的四条红（`test_a_non_ascii_character_after_a_variable_…` /
+    `test_the_artifact_reconciliation_is_judged_by_running_it` /
+    `test_every_bash_step_in_the_workflow_parses_as_bash` /
+    `test_every_ci_script_in_scripts_dir_parses_as_bash`）——四条各自红在一个莫名其妙的字符串上，
+    而它们其实是**同一件事**：那台机器 PATH 上的 `bash` 不是 GNU bash。
+    `windows-latest` 的 PATH 里 `C:\Windows\System32` 排在 `Program Files\Git\bin` 之前，
+    而 System32 那个 `bash.exe` 是 **WSL 的启动器**：镜像上没装任何发行版时，它只打印一句
+    "Windows Subsystem for Linux has no installed distributions"（还是 UTF-16LE）。
+    于是"跑一段 bash"这件事在那台机器上**根本没有发生过**，而读数只会显示"断言没对上"。
+
+    ⚠️ 这一格判的是**工具产地**，不判平台：mac / Linux 上 `bash --version` 念得出 `GNU bash` 就无 gap。
+    所以它是"判据不许红在拿错了工具上"的那一半——先问清用的是哪把工具，红才有意义。
+    出路只有两种（都在作者那侧）：让那些步骤显式用 Git 的 bash，或让 runner 上装一个真 bash；
+    **把这几条改成 skip 不算出路**（skipped ≠ passed）。
+    """
+    if not candidates:
+        return ["PATH 上扫不到任何 `bash` ⇒ 这一族'真跑 bash'的判据在这台机器上没有靶子"
+                "（不是通过：`bash -n` 那几步今天一个字都没执行过）"]
+    if "GNU bash" in version_text:
+        return []
+    return [
+        f"这台机器 PATH 上第一个 `bash` 不是 GNU bash：候选 {len(candidates)} 个，"
+        f"解析到 `{candidates[0]}`，而 `bash --version` 念回来的是 "
+        f"{collapse_nuls(version_text[:240])!r}。"
+        "Windows 上这个形状 = `C:\\Windows\\System32\\bash.exe`（WSL 启动器，镜像没装发行版时只念一句"
+        " 'Windows Subsystem for Linux has no installed distributions'，UTF-16LE）"
+        " ⇒ 本仓所有真跑 bash 的判据在这台机器上等于没跑，修法是把步骤指到 Git 的 bash，"
+        "不是把这几种判据关掉"
+    ]
 
 
 #: 一次红跑**总量**那一行的形状。**两个形状都得认**（真读数，不是想象）：
@@ -474,10 +528,14 @@ def _failure_body(line: str) -> str:
     **被标识符吃干**，断言正文一个字都没进来。
     ⇒ 名字已经单独成列了，原文那一截就该只放**性质**：`×N` 说数量、名单说位置、
        这一截说性质——三维各占一格，谁也不许替谁。补一维把另一维挤掉，等于没补。
+
+    ⚠️ v1.0.4 那发 Windows 读数又添了**挤掉它的第三个东西**：UTF-16 的 NUL。
+    那条断言正文的头 110 字里一半是 `\x00`，于是 `stderr=` 与机器附注全被截在外面。
+    ⇒ 这里先 `collapse_nuls` 再交给宽度，宽度另按组数放宽（`_NAMED_SINGLE_GROUP_CHARS`）。
     """
     stripped = re.sub(r"^(FAILED|ERROR)\s+\S+::\S+\s+-\s+", "", line)
     stripped = re.sub(r"^not ok \d+ - ", "", stripped)
-    return stripped if stripped else line
+    return collapse_nuls(stripped if stripped else line)
 
 
 def suite_tail(stdout: str, stderr: str, rc: int) -> str:
@@ -552,13 +610,16 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
         return (head + " / ".join(lines[-12:]))[:_NAMED_TAIL_CHARS]
 
     parts: List[str] = []
+    # 宽度按组数走：只有一组时（v1.0.4 那发的形状）窄窗口会把 `stderr=` 与机器附注挤掉，
+    # 而那两样才是能定形的东西；多组时保持窄，否则总长先炸。
+    body_chars = _NAMED_LINE_CHARS if len(order) > 1 else _NAMED_SINGLE_GROUP_CHARS
     for key in order[:25]:
         hits = groups[key]
         names = [_failure_name(h) for h in hits]
         listed = ", ".join(names[:_NAMED_PER_GROUP])
         if len(names) > _NAMED_PER_GROUP:
             listed += f"…+{len(names) - _NAMED_PER_GROUP}"
-        parts.append(f"{key}×{len(hits)}｜{listed}｜{_failure_body(hits[0])[:_NAMED_LINE_CHARS]}")
+        parts.append(f"{key}×{len(hits)}｜{listed}｜{_failure_body(hits[0])[:body_chars]}")
     tail = f"（另有 {len(order) - 25} 组未列）" if len(order) > 25 else ""
     # ⚠️ 「判不了」也要点名（第九次真跑）。上一轮把六条"前提在这台机器上不存在"的红改成了
     # `skip`，读数于是变成 `10 skipped` ——**一个计数器**。它与 `# skipped 0` 那个病一模一样：

@@ -97,13 +97,42 @@ def _bash_version() -> str:
     return (out.stdout or out.stderr).splitlines()[0] if out.stdout or out.stderr else "bash ?"
 
 
+def _bash_candidates() -> List[str]:
+    """PATH 上**按顺序**扫到的每一个 `bash`（Windows 要连着 `PATHEXT` 的扩展名一起认）。
+
+    为什么不能只用 `shutil.which`：它只给第一个命中，而"第一个命中是谁"恰恰是这条判据的**全部信息**
+    （v1.0.4 那发 Windows 读数：第一个是 `C:\\Windows\\System32\\bash.exe`（WSL 启动器），
+    而 Git 的那个排在后面 ⇒ 只报第一个会念成"这台机器有 bash"，只报个数会念成"用错了哪一个"）。
+    """
+    names = ["bash"]
+    if os.name == "nt":
+        # `PATHEXT` 在 Windows 上**恒以分号分隔**（与 `PATH` 的 `os.pathsep` 不是同一个分隔符）
+        exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+        names = ["bash" + e.lower() for e in exts] + names
+    found: List[str] = []
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        for name in names:
+            cand = Path(entry) / name
+            if cand.is_file() and os.access(cand, os.X_OK):
+                found.append(str(cand))
+                break
+    return found
+
+
 def _machine_note(path: Optional[Path] = None) -> str:
-    """把"这台机器"的三件事挤进红话：**行尾、那台 bash 的版本、盘上的前几个字节**。
+    """把"这台机器"的四件事挤进红话：**行尾、那台 bash 的版本、它是哪个文件、盘上的前几个字节**。
 
     第九次真跑那 6 条 `test_windows_delivery.py` 红我只拿到名字与一句断言，
     而它们全是"真跑 bash / 真跑 git"的判据——同一个形状既可能是脚本被写成了 CRLF、
     也可能是那台 bash 不认某个旗标、还可能是 PATH 上没有 bash。三种病的修法完全不同，
-    一句 `SyntaxError` 分不出来 ⇒ 读数必须自己把这三样带回来，不然又是一轮猜测。
+    一句 `SyntaxError` 分不出来 ⇒ 读数必须自己把这几样带回来，不然又是一轮猜测。
+
+    ⚠️ 第十次补的是我当时漏掉的那一种：**PATH 上有 bash，但那不是 bash**。
+    v1.0.4 那发 Windows 的四条红只念出 `stdout="W\\x00i\\x00n\\x00…"`，因为红话里只有版本号、
+    没有"这个版本字符串是从哪个文件来的"——而 `C:\\Windows\\System32\\bash.exe` 是 WSL 启动器，
+    它的 `--version` 根本不报版本。⇒ 产地那一维现在单独成格（`bash_lane_gaps` 判的就是它）。
     """
     head = ""
     if path is not None:
@@ -112,7 +141,10 @@ def _machine_note(path: Optional[Path] = None) -> str:
             head = f"、盘上 `{path.name}` 的前 48 字节={raw!r}（含 CR={b'\\r' in raw}）"
         except OSError as exc:
             head = f"、盘上读不到 `{path.name}`（{exc}）"
-    return f"〔linesep={os.linesep!r}、{os.name}、{_bash_version()}{head}〕"
+    cands = _bash_candidates()
+    where = f"bash={cands[0] if cands else '（PATH 上扫不到）'}、候选 {len(cands)} 个"
+    return (f"〔linesep={os.linesep!r}、{os.name}、"
+            f"{gate.collapse_nuls(_bash_version())}、{where}{head}〕")
 
 
 def _write_lf(path: Path, text: str) -> Path:
@@ -206,6 +238,66 @@ def test_no_shell_script_in_the_repo_borrows_a_non_ascii_character_into_a_name()
     assert gate.shell_variable_swallow_gaps(ROOT) == [], (
         "有脚本把中文吞进了变量名：那一格会静默念出空白。改成 ${name}"
     )
+
+
+#: v1.0.4 那发 Windows 读数里那句 `bash --version` 的形状（**句子来自作者贴回的两处读数**：
+#: `stdout="Wi ndo ws Subsys…"` 那串每字符之间夹一个 NUL，而那条
+#: `curl 桩没被这台 bash 认出：Windows Subsystem for Linux has no installed distrib…`
+#: 把整句话补齐了）。它就是 UTF-16LE 的 ASCII 串按 utf-8 解码的结果。
+_WSL_STUB_SENTENCE = "Windows Subsystem for Linux has no installed distributions."
+_WSL_STUB_READING = _WSL_STUB_SENTENCE.encode("utf-16-le").decode("utf-8")
+#: Windows runner 上 PATH 里那两个 bash 的真实位置（第一个命中就是判据拿到的那一个）
+_WSL_STUB_BASH = "C:\\Windows\\System32\\bash.exe"
+_GIT_BASH = "C:\\Program Files\\Git\\bin\\bash.exe"
+
+
+def test_the_bash_this_lane_runs_is_a_real_gnu_bash() -> None:
+    """这一族"真跑 bash"的判据，用的必须是 GNU bash——先把工具问清，红才有意义。
+
+    这一条在 mac 上必然绿，所以它**本机不算数**（绿只证明判据不误报）；
+    它的靶子在 Windows runner 上：那台机器 PATH 里 `System32` 排在 `Program Files\\Git\\bin` 之前，
+    而 System32 的 `bash.exe` 是 WSL 启动器。它红的时候，同组那四条红的其实是同一件事。
+    """
+    gaps = gate.bash_lane_gaps(_bash_candidates(), _bash_version())
+    assert not gaps, (f"候选={_bash_candidates()}、`bash --version` 念回来="
+                      f"{_bash_version()!r}\n{gaps[0]}")
+
+
+def test_the_bash_lane_judges_the_stub_and_the_real_thing_apart() -> None:
+    """`bash_lane_gaps` 的三向，缺一向就会红在道理上：
+    真 GNU bash ⇒ 不报（误报的一半）；WSL 桩 ⇒ 恰报一条并点到产地；
+    PATH 上根本没有 bash ⇒ 报"没有靶子"，而不是拿一句 `bash ?` 冒充读数。
+    """
+    assert gate.bash_lane_gaps(
+        ["/bin/bash"], "GNU bash, version 5.2.15(1)-release (x86_64-apple-darwin23.0)") == []
+
+    gaps = gate.bash_lane_gaps([_WSL_STUB_BASH, _GIT_BASH], _WSL_STUB_READING)
+    assert len(gaps) == 1, gaps
+    assert _WSL_STUB_BASH in gaps[0], gaps[0]
+    assert "GNU bash" in gaps[0] and _WSL_STUB_SENTENCE in gaps[0], gaps[0]
+    # 折叠必须**发生在读数里**：NUL 留在里面等于把预算烧在看不见的字节上
+    assert "\x00" not in gaps[0] and "UTF-16" in gaps[0], gaps[0]
+
+    empty = gate.bash_lane_gaps([], "bash ?")
+    assert len(empty) == 1 and "没有靶子" in empty[0], empty
+
+
+def test_a_utf16_reading_does_not_eat_the_budget_for_invisible_bytes() -> None:
+    """一条 UTF-16 的红不许把 `stderr=` 与机器附注挤出读数（v1.0.4 那发就是被挤掉的）。
+
+    夹具的两半都有产地：`stdout=` 那一串是上面那个真形状，断言文本与机器附注是本仓
+    `test_a_non_ascii_character_after_a_variable_…` 那格的模板（`:153-155`）。
+    判的是**来路**而不是"名字在不在"：`bash=` 那一维原先根本进不了 110 字的窗口。
+    """
+    note = "〔linesep、nt、WSL bash、bash=" + _WSL_STUB_BASH + "、候选 2 个〕"
+    body = ("AssertionError: 修好的写法在那台 bash 上没念对：stdout="
+            + repr(_WSL_STUB_READING) + " stderr='' " + note)
+    line = ("FAILED tests\\test_windows_delivery.py::"
+            "test_a_non_ascii_character_after_a_variable_is_swallowed_into_its_name - " + body)
+    tail = gate.suite_tail(line + "\n1 failed, 2473 passed in 387.72s (0:06:27)\n", "", 1)
+    assert "\x00" not in tail, tail
+    assert "bash=" + _WSL_STUB_BASH in tail, tail
+    assert "1 failed, 2473 passed" in tail, tail
 
 
 def _win32_readings(monkeypatch) -> Dict[str, str]:
