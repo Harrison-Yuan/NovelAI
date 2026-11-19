@@ -326,6 +326,16 @@ def test_a_utf16_reading_does_not_eat_the_budget_for_invisible_bytes() -> None:
     assert "bash=" + _WSL_STUB_BASH in tail, tail
     assert "1 failed, 2473 passed" in tail, tail
 
+    # 兜底那一支（捞不到 FAILED 行 ⇒ 退回最后十二行）也得有读者，否则"每个产地都折"
+    # 这句写出来的话只覆盖了三个产地里的三个
+    fallback = gate.suite_tail("WARN " + _WSL_STUB_ESCAPED + "\n1 failed, 2 passed in 1s", "", 1)
+    assert "\\x00" not in fallback, fallback
+    # 第二层兜底（`f` 没生效 ⇒ 认 FAILURES 段标题）里那句 `收尾` 同样要折
+    by_section = gate.suite_tail("________ test_the_one_that_is_red ________\nWARN "
+                                 + _WSL_STUB_ESCAPED + "\n1 failed in 1s", "", 1)
+    assert "取自 FAILURES 段标题" in by_section, by_section
+    assert "\\x00" not in by_section, by_section
+
 
 def _win32_readings(monkeypatch) -> Dict[str, str]:
     """在 mac 上把这台机器**冒充**成 win32，读那几个产地的输出。
