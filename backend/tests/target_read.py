@@ -49,9 +49,11 @@ def require_frontend_text(path: Path, what: str) -> str:
 def require_frontend_dir(path: Path, what: str) -> Path:
     """整棵前端树同理：目录不在 ⇒ **红**，不是"这台机器只有后端"的 skip。
 
-    ⚠️ 这一格特别要红：仓是**单仓三面**（backend + 两个前端），门禁五步里两步就在那两棵树上，
+    ⚠️ 这一格特别要红：仓是**单仓三面**（backend + 两个前端），门禁四步里有两步就在那两棵前端树上，
     镜像推出去的 813 个文件也含它们。"后端单独检出所以跳过对账"不是本仓支持的形状——
     把它写成 skip，等于用一条不存在的开发形态给判据开后门。
+    （2026-11-19 官网构建那一格随桌面交付剥离撤掉，那"两步"从此都在 `frontend-electron` 一棵树上；
+    这一族仍要红，因为**读**官网源码的判据一条没少，只是不再**构建**它。）
     """
     if not path.is_dir():
         raise _missing(path, what, "要一个目录")

@@ -785,22 +785,46 @@ def _web_tree(tmp_path: Path, page_body: str, artifacts=()) -> Tuple[Path, Path]
     return src, public
 
 
-def test_the_gate_builds_the_website_too() -> None:
-    """官网也要被**构建镜像里那条命令**构建一次。
+def test_the_website_build_is_owned_by_its_dockerfile_not_by_the_desktop_gate() -> None:
+    """官网构建的保证**今天住在 `frontend-web/Dockerfile`**，不在桌面门禁里（2026-11-19 翻面）。
 
-    实测过的形状：门禁只跑 `frontend-electron` 的 `pnpm run build`，而官网 23 个模块
-    import 一个从来没存在过的 `@/lib/utils` ⇒ `tsc -b` 退出码 1、镜像必挂、门禁全绿。
-    "缺一个被引用 23 次的文件"不会红任何类型检查以外的判据，而当时连类型检查都没跑过它。
+    本条前身是 `test_the_gate_builds_the_website_too`（2026-10-19 立）。它当年拦住的病灶是真的：
+    官网 23 个模块 import 一个从来没存在过的 `@/lib/utils`，`tsc -b` 退出码 1、镜像必挂，
+    而门禁五步全绿。**那个病灶没有被撤销**，今天只是换了产地——作者定口径
+    「官网前端直接部署在服务器上，与打包无关」，桌面交付从此不再替它作证
+    （代价写在 launch-checklist 欠账 12：全仓**没有任何自动通路**再跑这条构建，
+    读者只剩部署那一刻的 `docker build`，而 `docker-compose.prod.yml` 那个 `frontend`
+    服务的 `context: ./frontend` 今天还指向一个不存在的目录）。
+
+    所以这一格判三件"剥离之后仍然可判、且仍然咬得住当年那个病灶"的事：
+
+    ① Dockerfile 里那条必须**还在**、且仍是 `RUN pnpm run build`。改成"拷预构建产物"之类
+      就等于让那 23 个 import 的错误**连一个读者都没有**——那才是这笔移交真正不可接受的样子。
+    ② 那条命令背后的 `build` 脚本必须**含类型检查**（`tsc`）。只有 `vite build` 的话，
+      当年的病灶照样过得去：vite 不做类型检查。"同一条命令"要同名，更要同物。
+    ③ 门禁侧不许再有跑在 `FRONTEND_WEB` 里的格。这与
+      `test_the_gate_builds_the_way_the_packaging_script_does` 那条是**故意的重复**：
+      两条红话指向的病灶不同——那条管"不许把官网的故障域并回安装包"，
+      这一条管"翻了面之后 Dockerfile 那一半不许跟着被删，要加回来就得两半一起加"。
     """
     docker_lines = [ln.strip() for ln in WEB_DOCKERFILE.read_text(encoding="utf-8").splitlines()]
     assert "RUN pnpm run build" in docker_lines, (
-        f"官网镜像里构建那行不是 `RUN pnpm run build`（门禁要与它同一条）：{docker_lines}"
+        f"官网镜像里那条构建不见了或换形了（{docker_lines}）：桌面交付已经不再构建官网，"
+        "这里再没有，`tsc -b` 那类病灶就连一个读者都没有了"
     )
+
+    scripts = json.loads((WEB_ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
+    build_cmd = scripts.get("build", "")
+    assert "tsc" in build_cmd and "vite build" in build_cmd, (
+        f"官网的 `build` 脚本不含类型检查（今天是 {build_cmd!r}）："
+        "`vite build` 不查类型，2026-10-19 那个病灶照样会绿着过去"
+    )
+
     table = _gate_checks_table()
-    assert (
-        "官网产物构建（Dockerfile 里跑的同一条）", _tool_cmd("pnpm", "run", "build"), "FRONTEND_WEB"
-    ) in table, (
-        f"门禁没有构建官网这一步：{[n for n, _c, _w in table]}"
+    back = [n for n, _c, w in table if w == "FRONTEND_WEB"]
+    assert not back, (
+        f"门禁又要在官网树里跑命令（{back}）：那必须**同时**把「装官网依赖」加回两台 runner，"
+        "两半分开改就是让桌面交付红在『CI 少一行安装』上（见 test_ci_installs_every_frontend…）"
     )
 
 

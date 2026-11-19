@@ -194,7 +194,7 @@ def _capture(cmd: List[str], *, cwd: Path, input: Optional[str] = None) -> subpr
     · 工具**在这台机器上不存在**时不抛栈，改成 rc=127 + 一句点名到人话：
       第五次真跑（Windows runner）就是死在这里 ——`FileNotFoundError: [WinError 2]` 从这一行
       一路抛穿 `main`，念回来的只有一句 traceback 加一个行号，而"**是哪一条命令**找不到"
-      这件事没有任何读数（`gate_test_suites` 五条命令里到底哪一条红了，只能靠这一格自己说）。
+      这件事没有任何读数（`gate_test_suites` 那几条命令里到底哪一条红了，只能靠这一格自己说）。
 
     ⚠️ 第七次真跑补的是**另一头**：读这半边修好了，写那半边还在机器手里。那次念回来的
     二十几组红话长这样 —— `AssertionError: \\u683c\\u540d\\u51fa\\u73b0\\u4e86…`，
@@ -361,7 +361,11 @@ def write_baseline(counts: Counts) -> None:
 
 
 def gate_test_suites() -> List[Tuple[str, int, str]]:
-    """五套"能不能跑起来 / 能不能复现"的硬检查。返回 [(名字, 退出码, 尾部输出)]。
+    """四套"能不能跑起来 / 能不能复现"的硬检查。返回 [(名字, 退出码, 尾部输出)]。
+
+    这里是**四套**而不是五套：官网构建那一格 2026-11-19 按作者口径移出了桌面交付，
+    数量写在 docstring 里就是为了被下一次剥离/新增时改到——改它的人必须同时改
+    `test_ci_installs_every_frontend_that_the_gate_will_build` 的射程。
 
     顺序按**便宜且致命**排：锁校验最便宜，而它红意味着"装出来的东西根本不一样"，
     后面那三套跑通了也不代表发布的是同一个东西。
