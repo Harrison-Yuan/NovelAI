@@ -2426,11 +2426,20 @@ def test_an_empty_signing_env_is_treated_as_not_configured(tmp_path: Path) -> No
     读数（作者贴回的 macOS job，`步骤 3/3`）：
         • empty password will be used for code signing  reason=CSC_KEY_PASSWORD is not defined
       ⨯ /Users/runner/work/NovelAI/NovelAI/frontend-electron not a file
-    病不是证书：secret 没配时 Actions 递给步骤的是**空串**，而 electron-builder 判"有没有证书"
-    用的是 `!= null` ⇒ 空串 = "给了一份证书文件"，路径解析到**当前目录**，于是"那个目录不是文件"。
-    本脚本自己判的是 `-z`（空 = 未配）——**同一件事两处口径不同**。
-    ⚠️ Windows 那半边同一次读回的是 `cscInfo=null`（它那边把空串当没有）⇒
-    这个坑只在 mac 咬人，而"另一个平台绿过"不能替这个平台作证（本仓那条律的形状）。
+    病不是证书，是"未配"的三种说法。链条逐格都有**读数**（本机 app-builder-lib 25.1.8 的产物源码）：
+    · `platformPackager.js:604` `chooseNotNull(v1,v2) => v1 == null ? v2 : v1`——**空串不是 null**；
+    · `macPackager.js:27` `if (cscLink == null || process.platform !== "darwin") return null`——
+      只有这一道闸，所以 `CSC_LINK=""` 过关，被当成"给了一份证书文件"；
+    · `codesign.js:36-44` `file = cscLink; file = path.resolve(currentDir, file)`，而
+      `path.resolve(项目目录, "") = 项目目录` ⇒ `stat` 存在但 `!isFile()` ⇒ `throw "… not a file"`。
+      报错里那个路径正是 `frontend-electron`（**目录**），与读数字字对上。
+    ⚠️ 反过来这条推断才是硬的：若 `CSC_LINK` 真的**没定义**，`== null` 就返回 null，走不到签名那步、
+    也就念不出这句话 ⇒ "`not a file` + 一个目录路径"本身就是"空串"的指纹。
+    ⚠️ 而 `empty password will be used for code signing / reason=CSC_KEY_PASSWORD is not defined`
+    **不区分**未定义与空串（`platformPackager.js:69` 用的是 `isEmptyOrSpaces`）——别把它当证据用。
+    Windows 那半边同一次读回 `cscInfo=null`：`windowsSignToolManager.js:85` 多判了一个 `|| cscLink === ""`。
+    ⇒ 同一个库对同一件事在两个平台上口径不同，本脚本的 `-z` 是第三种口径；坑只在 mac 咬人，
+    "另一个平台绿过"不能替这个平台作证（本仓那条律的形状）。
 
     两个方向都判：空串 ⇒ unset 且关掉自动发现；真给了证书 ⇒ 一个字都不许动
     （归一不是清洗，把配好的证书 unset 掉等于把签名静默丢掉——那比红贵得多）。

@@ -1997,6 +1997,76 @@ N4 回读不一致放行红 / N5 prepare 不递 token 红。
 剩下的都是**新的**那一族：签名（`signHook=false cscInfo=null`，未签名内测包）、macOS 半边、
 以及"用户装上报什么错"——那些只有真装过才知道，不在这条通路的读数里。
 
+### 第十六次第五口（2026-11-19 深夜）：macOS 那一红——"空串被当成证书文件"，且把推断换成了读数
+
+作者贴回的 v1.0.6 **macOS** job（`步骤 3/3`）原文：
+
+```
+• packaging  platform=darwin arch=arm64 electron=33.4.11 appOutDir=dist-electron/mac-arm64
+• empty password will be used for code signing  reason=CSC_KEY_PASSWORD is not defined
+⨯ /Users/runner/work/NovelAI/NovelAI/frontend-electron not a file
+ELIFECYCLE  Command failed with exit code 1.
+```
+
+**第一版我给的是道理，第二版才是读数。**道理版：「Actions 在 secret 没配时递空串，electron-builder
+判证书用 `!= null`」。这句话本身没错，但它**没被验过**——而本机就躺着那个库，没有去读是我偷懒。
+读数版（`node_modules/app-builder-lib/out`，版本 25.1.8，逐格可查）：
+
+| 那一格 | 原文 | 于是 |
+|---|---|---|
+| `platformPackager.js:604` | `chooseNotNull(v1, v2) => v1 == null ? v2 : v1` | 空串**不是** null，会被当成一个"值"往下传 |
+| `platformPackager.js:79` | `getCscLink()` = `chooseNotNull(…, process.env.CSC_LINK)` | `CSC_LINK=""` ⇒ 返回 `""` |
+| `macPackager.js:27` | `if (cscLink == null \|\| process.platform !== "darwin") return null` | mac 这道闸**只判 null** ⇒ 空串过关 = "给了一份证书文件" |
+| `codesign.js:36-44` | `file = cscLink; file = path.resolve(currentDir, file)`；`stat != null && !stat.isFile()` ⇒ `throw \`${file} not a file\`` | `path.resolve(项目目录, "")` **就是项目目录本身** ⇒ 报错里的路径是 `frontend-electron`（一个目录），与读数逐字对上 |
+| `windowsSignToolManager.js:85` | `if (cscLink == null \|\| cscLink === "") return null` | **同一个库，Windows 那边多判了空串** ⇒ v1.0.5 念回 `cscInfo=null` 而 mac 红 |
+
+⇒ 结论不是"electron-builder 有 bug"，是**同一件事有三种口径**：库里 mac 一套、win 一套、
+本脚本 `-z` 又一套。而"另一个平台今天绿过"完全不能替这个平台作证——v6.1 那条平台封条
+（`release_gate.py` 的 `binary_platform` / `delivery_platform_gaps`：本机产不出 windows 的**可用**包）
+说的是同一件事的新形状：那回是"这台机器的产物不能替那台机器作证"，这回是"**同一次 CI 里绿着的那个
+job 不能替红着的那个 job 作证**"——同一发 workflow、同一个 token、同一份配置，一个绿一个红。
+
+⚠️ 两个方向的诚实：
+· **硬的那个是反过来的**：若 `CSC_LINK` 真的没定义，`== null` 就 `return null`，走不到签名那步，
+  也就念不出 `not a file`。所以"`not a file` + 一个目录路径"本身是**空串的指纹**，不必依赖
+  "Actions 递空串"这条我没直接读过的假设；
+· 那句 `reason=CSC_KEY_PASSWORD is not defined` **不区分**未定义与空串——`platformPackager.js:69`
+  判的是 `isEmptyOrSpaces()`（`s == null || s.trim().length === 0`）。别把它当证据用。
+
+修法（`scripts/build-electron.sh`，在 `pnpm run pack` **之前**）：`normalize_signing_env` 把
+`SIGNING_ENV_NAMES` 里那些**值为空串**的变量 `unset` 掉（"空串"归一成"这个变量不存在"，
+于是两个平台、三种口径统一成一种），并在没有任何证书时 `export CSC_IDENTITY_AUTO_DISCOVERY=false`。
+后半条不是装饰：`macCodeSign.js:256-264` 在没给 identity 时，若自动发现**没关**，会
+`security find-identity` 翻机器自带的 Apple 证书来签——**退出码 0、包发了、签名是别人的**。
+那正是本仓最恨的形状。⚠️ 库里判的是 `!== "false"`（`flags.js:14`），所以值必须是字符串 `false`。
+
+判据三条（`test_windows_delivery.py`）+ 八发变异全杀（每发只撤一个动作，跑 `-k "signing or normalizer"`）：
+
+| 变异 | 红了哪条 / 原话 |
+|---|---|
+| M1 撤掉 `unset "$name"` | 空串那条：`assert 'CSC_LINK:set=no' in …CSC_LINK:set=yes…` |
+| M2 撤掉 `export CSC_IDENTITY_AUTO_DISCOVERY` | 同上：`autodiscovery=（未设）` |
+| M3 归一了却不吭声 | `assert '签名环境归一' in …` |
+| M4 清单少一个 yml 映射进来的名字（`APPLE_TEAM_ID`） | 封条：`CI 把这些签名变量递进了打包步骤，却在归一清单外：['APPLE_TEAM_ID']` |
+| M5 清单里躺一个没出处的名字 | 封条反向：`归一清单里躺着没出处的名字：['TOTALLY_MADE_UP_CSC']` |
+| M6 把调用挪到 `pnpm run pack` **之后** | 接线封条：`归一在第 561 行、打包调用在第 560 行：调用在后面` |
+| M7 块写好了但**没接线** | 接线封条：`归一在真脚本里被调用 0 次` |
+| M8 归一变清洗（配好的证书也 unset） | 反向那一半：`assert ('CSC_LINK:set=yes' in …CSC_LINK:set=no…)` |
+
+M6/M7 是这次新长出来的那条律的第三次兑现（前两次是八处 bash 站点与 `prepare` job）：
+**判据跑的是从脚本里切出来的块，不等于块被接上了。**
+
+我自己这一轮三处错，都记：
+· 清单第一版多写了 `WIN_CSC_KEY_PASSWORD`——yml 实际把它映射成 `CSC_KEY_PASSWORD`，被自己的封条逮出；
+· 封条反向那半第一版拿 **secret 名**去比 **env 名**（问错了命名空间），于是三个明明在射程里的
+  `APPLE_*` 被判成"没出处"（判据红在自己的解析上，本仓第四次）；
+· 新写的 `subprocess.run` 给了 `encoding` 没给 `errors`，被门禁「交付通路形状自洽」那格当场点名——
+  那格是上一轮立的，这次轮到它管我：**门禁反咬写门禁的人，是它在工作**。
+
+⇒ 新增**欠账 16**：macOS 这一发**从未走到过产物**（今天所有 mac 读数止步于 `步骤 3/3` 的签名那一步），
+所以 dmg/zip 两个目标、`latest-mac.yml`、以及 `notes` 那格的正文，全是**没跑过的路**。
+签名这一格修完之后那一发**会红在别处**的概率不低——照旧：红一次修一次，不许提前宣布 macOS 已通。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。

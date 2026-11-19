@@ -349,8 +349,12 @@ sign_backend_binary() {
 # 变量"），而 electron-builder 判"有没有证书"用的是 `!= null` ⇒ 空串在它眼里就是"给了一份证书文件"，
 # 路径解析下来落到**当前目录**，于是红成"那个目录不是文件"。
 # 本脚本自己判的是 `-z`（空 = 未配，见上面 `sign_backend_binary`）——同一件事两处口径不同，
-# 而只有真 runner 能照出第二种口径。Windows 那半边今天念回的是 `cscInfo=null`（它那边把空串当没有），
-# 所以这个坑**只在 mac 上咬人**：一个平台的行为不能替另一个平台作证。
+# 而只有真 runner 能照出第二种口径。Windows 那半边今天念回的是 `cscInfo=null`，出处是库里多判的
+# 那半句（`windowsSignToolManager.js`：`cscLink == null || cscLink === ""`），而 mac 那道闸
+# （`macPackager.js`）只有 `cscLink == null` ⇒ **同一个库在两个平台上口径也不同**，
+# 所以这个坑只在 mac 上咬人：一个平台的行为不能替另一个平台作证。
+# ⚠️ 关掉自动发现必须给**字符串 `false`**：库里判的是 `process.env.CSC_IDENTITY_AUTO_DISCOVERY !== "false"`
+# （`flags.js`），写 `0` / `no` 都不算关。
 #
 # ⇒ 调用 electron-builder 之前，把"空串"归一成"这个变量不存在"。
 # 名字清单**只有一个产地**：下面这个数组。`test_windows_delivery.py` 里那条封条会拿
