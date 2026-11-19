@@ -1974,6 +1974,29 @@ N4 回读不一致放行红 / N5 prepare 不递 token 红。
 判据依赖一个没声明的包，哪天那个包不再被带进来，判据就静默失声（比现在更糟）。
 出路是给 yml 加一条"能解析且 job 拓扑是这四个"的判据并**同时**把解析器声明进依赖，两件事一起做才有意义。
 
+### 第十六次的第四口（2026-11-19 19:05）：第一次有对外可下载的 Release——逐条验穿
+
+`v1.0.6` 发出约 25 分钟后，发布面第一次出现非草稿的 Release：
+
+| 验的是哪句话 | 读数 |
+|---|---|
+| Release 存在且不是草稿 | `releases` 条数 `[] → 1`；`tag_name=v1.0.6`、`name="1.0.6"`、`draft=False` |
+| 资产真落了、不是"通路存在" | `AINovelEditor-Setup-1.0.6-x64.exe` **149,755,926** B、`AINovelEditor-Portable-1.0.6-x64.exe` **149,536,658** B、`…Setup….blockmap` 157,082 B、`latest.yml` 363 B，四个都是 `state=uploaded` |
+| **"用户能匿名直接下载"**（本仓写的成功定义，不是 CI 绿） | 不带任何 token：`HEAD → 200`（一次重定向）；再带 `Range: 0-1023` **真取字节** → `http=206 实到 1024`（两个包都是）；取回头部 `4d5a 9000…` = **`MZ`**，是 PE 而不是 HTML 错误页 |
+| 自动更新元数据与产物**同源**（P 组那条律的第一次真机兑现） | `latest.yml`：`version: 1.0.6`（与 tag 同一个号）、`files[0].url = AINovelEditor-Setup-1.0.6-x64.exe`、`size: 149755926` **==** API 报的同一资产 size；`sha512` 是 88 字符 base64 ✓；`releaseDate: 2026-11-19T11:05:20Z` |
+| `prepare` 那一格（今天新写的） | 一分钟内建出 `refs/tags/v1.0.6`，见上一节 |
+
+两点如实记下：
+· `latest.yml` 里只有 **Setup** 那一个目标——portable 不进更新元数据（electron-builder 的 nsis 才是
+  自动更新的那个 target）。所以"装了 portable 的人收不到更新"是**今天的事实**，不是缺陷被忽略；
+  要不要给 portable 也做更新通路是另一个决定，没在这发里。
+· `正文长度= 0`：`notes` 那个 job 要等 **macOS** 也跑完才写正文 ⇒ 此刻只有 Windows 半边。
+  macOS 那两样（dmg/zip 与 `latest-mac.yml`）与正文是这一发剩下的部分，不假装已经全绿。
+
+**欠账 3 至此真结**（原话是"Windows 到底有没有走到 `makensis`"）：走到了、产出了、匿名下得动。
+剩下的都是**新的**那一族：签名（`signHook=false cscInfo=null`，未签名内测包）、macOS 半边、
+以及"用户装上报什么错"——那些只有真装过才知道，不在这条通路的读数里。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
