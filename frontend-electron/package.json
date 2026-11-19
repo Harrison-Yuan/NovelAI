@@ -1,0 +1,145 @@
+{
+  "name": "ainovel-editor",
+  "version": "1.0.6",
+  "description": "AI Novel Editor - Desktop application built with Electron, React, TipTap",
+  "main": "electron/main.js",
+  "author": "AINovel Team",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/start-dev.js",
+    "dev:nosandbox": "node scripts/start-dev.js --no-sandbox",
+    "dev:frontend": "node scripts/start-dev.js --no-backend",
+    "dev:unsafe": "concurrently \"pnpm run dev:vite\" \"pnpm run dev:electron\"",
+    "dev:unsafe:nosandbox": "concurrently \"pnpm run dev:vite\" \"pnpm run dev:electron:nosandbox\"",
+    "dev:vite": "vite",
+    "dev:electron": "wait-on http://localhost:5888 && electron .",
+    "dev:electron:nosandbox": "wait-on http://localhost:5888 && electron . --no-sandbox",
+    "build": "tsc && vite build",
+    "pack": "electron-builder",
+    "build:electron": "npm run build && npm run pack",
+    "preview": "vite preview",
+    "test:lib": "node --experimental-strip-types --test src/lib/*.test.ts",
+    "test:canvas": "node --experimental-strip-types --test src/components/outline/canvas/*.test.ts src/components/outline/*.test.ts",
+    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\""
+  },
+  "dependencies": {
+    "@antv/g6": "^5.0.50",
+    "@radix-ui/react-dialog": "^1.1.15",
+    "@radix-ui/react-dropdown-menu": "^2.1.2",
+    "@radix-ui/react-icons": "^1.3.0",
+    "@radix-ui/react-select": "^2.1.2",
+    "@radix-ui/react-slot": "^1.1.0",
+    "@radix-ui/react-tabs": "^1.1.1",
+    "@radix-ui/react-tooltip": "^1.1.4",
+    "@tailwindcss/typography": "^0.5.10",
+    "@tanstack/react-virtual": "^3.13.12",
+    "@tiptap/core": "2.27.1",
+    "@tiptap/extension-character-count": "^2.8.0",
+    "@tiptap/extension-placeholder": "^2.8.0",
+    "@tiptap/react": "^2.8.0",
+    "@tiptap/starter-kit": "^2.8.0",
+    "antd": "^6.1.0",
+    "axios": "^1.7.9",
+    "class-variance-authority": "^0.7.0",
+    "clsx": "^2.1.1",
+    "d3": "^7.9.0",
+    "date-fns": "^4.1.0",
+    "electron-updater": "^6.8.11",
+    "html2canvas": "^1.4.1",
+    "lucide-react": "^0.460.0",
+    "markmap-lib": "^0.18.12",
+    "markmap-view": "^0.18.12",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.41.3",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "reactflow": "^11.11.4",
+    "remark-gfm": "^4.0.1",
+    "tailwind-merge": "^2.5.4",
+    "tailwindcss-animate": "^1.0.7",
+    "tiptap-markdown": "^0.9.0",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/d3": "^7.4.3",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@typescript-eslint/eslint-plugin": "^8.15.0",
+    "@typescript-eslint/parser": "^8.15.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.2",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "eslint": "^9.15.0",
+    "eslint-plugin-react-hooks": "^5.0.0",
+    "eslint-plugin-react-refresh": "^0.4.14",
+    "postcss": "^8.4.49",
+    "prettier": "^3.3.3",
+    "tailwindcss": "^3.4.15",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vite-plugin-electron": "^0.28.8",
+    "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "com.ainovel.editor",
+    "productName": "AINovel Editor",
+    "publish": {
+      "provider": "github",
+      "owner": "Harrison-Yuan",
+      "repo": "NovelAI-public",
+      "releaseType": "release"
+    },
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend/dist/novelai-backend",
+        "to": "backend",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "zip",
+        "dmg"
+      ],
+      "icon": "resources/icon.icns",
+      "artifactName": "AINovelEditor-${version}-${arch}.${ext}"
+    },
+    "dmg": {
+      "artifactName": "AINovelEditor-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "AINovelEditor-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "AINovelEditor-Portable-${version}-${arch}.${ext}"
+    }
+  },
+  "packageManager": "pnpm@9.7.0+sha1.8f12c476122faede7aed9a2126ef551c0dc65d7e"
+}

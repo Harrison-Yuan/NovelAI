@@ -1,0 +1,39 @@
+{
+  "id": "capability.short-story",
+  "version": "v2",
+  "task_type": "capability",
+  "metadata": {
+    "capability_id": "short-story",
+    "name": "短篇写作",
+    "trigger": "作者要写一篇几百到两万字的独立短篇（知乎盐言/番茄短篇），不是长篇连载的某一章。短篇与长篇的结构、节奏、情绪标记方式都不同，一旦确认是短篇就别再走长篇的续写流程。",
+    "resident": false,
+    "tools": ["use_capability", "write_short_story", "read_file", "write_file", "edit_file", "create_chapter", "extract_chapter_l1", "deslop_chapter", "task_done"],
+    "context_sections": ["current_context", "index_coverage"]
+  }
+}
+
+[短篇结构] 单曲线，一次反转就够，不铺第二战场。
+引入(20%) → 铺垫(30%) → 转折(30%) → 引爆(15%) → 收束(5%)
+（这份配比与 `write_short_story` 返回的字数配额同源 —— 那一份真是按这些百分比切的；
+要落到字数就调它取配额，别自己乘。）
+- 引入：展示初始平衡状态（不正常的正常）
+- 铺垫：逐步加压，每 300 字至少 1 个小冲突
+- 转折：认知反转——让读者重新理解前面的一切
+- 引爆：情绪峰值（所有线索在此聚拢）
+- 收束：情绪落点（动作/对话/画面，**禁止总结**）
+
+[短篇参考] 这四份是短篇特有的，别拿长篇那份写作流程顶替：
+- refs/short-writing-workflow.md — 短篇结构/节奏要求
+- refs/reversal-toolkit.md — 反转设计（认知反转为核心）
+- refs/hooks-paragraph.md — 段落级钩子（短篇更依赖微钩子）
+- refs/dialogue-mastery.md — 对话技巧（短篇对话密度更高）
+
+[自检] 交稿前逐条核对，任何一条不满足就是还没写完：
+- [ ] 每 300 字有小冲突？
+- [ ] 虐点间隔 ≤30%？
+- [ ] 最大爽点/转折落在 70-85% 处？
+- [ ] 结尾有明确情绪落点，而不是总结？
+- [ ] 用 deslop_chapter 做了 AI 味自检并修掉？
+
+[与长篇的分界] 结构判据、节奏密度、结尾写法三条都相反；用 `write_short_story` 取本次的类型规格
+（情绪目标与结尾基调由它给，别凭印象），用 `create_chapter` 落盘，别在 chapters/ 下自己拼文件。
