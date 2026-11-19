@@ -1,0 +1,184 @@
+/* 对话滚动条：颜色沿用全局 scrollbar tokens，仅保留宽度 */
+.chat-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+/* 消息动画 */
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.message-animate-user {
+  animation: slideInRight 0.2s ease-out;
+}
+
+.message-animate-assistant {
+  animation: slideInLeft 0.2s ease-out;
+}
+
+/* 代码块样式 */
+.chat-code-block {
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.chat-code-block::-webkit-scrollbar {
+  height: 6px;
+}
+
+/* Textarea 自动调整高度 */
+.chat-textarea {
+  field-sizing: content;
+  min-height: 44px;
+  max-height: 200px;
+  /* 🔥 隐藏纵向滚动条 */
+  overflow-y: auto;
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE/Edge */
+}
+
+/* 🔥 隐藏 Webkit 浏览器的滚动条 */
+.chat-textarea::-webkit-scrollbar {
+  display: none;
+}
+
+/* 打字动画 */
+@keyframes typing-cursor {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.typing-cursor {
+  animation: typing-cursor 1s infinite;
+}
+
+/* 连接状态指示器 */
+@keyframes pulse-status {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(0.95);
+  }
+}
+
+.status-pulse {
+  animation: pulse-status 2s infinite;
+}
+
+/* 渐变背景动画 */
+@keyframes gradient-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.gradient-animate {
+  background-size: 200% 200%;
+  animation: gradient-shift 3s ease infinite;
+}
+
+/* 工具调用标签样式 */
+.tool-badge {
+  transition: all 0.2s ease;
+}
+
+.tool-badge:hover {
+  transform: translateY(-1px);
+  /* 冷黑投影压在暖纸上会发青（"两张皮"里最显眼的一处）：阴影一律走 tokens 那三档暖棕 */
+  box-shadow: var(--shadow-1);
+}
+
+/* 编辑操作卡片悬停效果 */
+.edit-card {
+  transition: all 0.2s ease;
+}
+
+.edit-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+
+/* 按钮悬停效果 */
+.chat-button {
+  transition: all 0.15s ease;
+}
+
+.chat-button:active {
+  transform: scale(0.98);
+}
+
+/* 消息淡入效果 */
+.message-fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 建议按钮悬停效果 */
+.suggestion-button {
+  transition: all 0.2s ease;
+}
+
+.suggestion-button:hover {
+  transform: translateX(4px);
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.05);
+}
+
+/* 加载状态 */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loading-spin {
+  animation: spin 1s linear infinite;
+}
+
