@@ -1918,6 +1918,35 @@ README）；②我这边加一个**独立的 prepare job**（两个 build job `n
 再把「发布面能不能挂 Release」写进 `ci-preflight.sh`——它今天会**故意红**，红话点名
 "空仓 / tag 不在 ⇒ Release 建不出来，这不是 token 的锅"，比 `builder-util` dump 一段响应头有用得多。
 
+### 第十六次的第二口（2026-11-19）：②已经写完（作者定形：先自动化，再打 v1.0.6）
+
+| 落点 | 内容 |
+|---|---|
+| `scripts/ci-ensure-publish-tag.sh`（新） | 五次出门：仓本身 → `heads/{default_branch}` → `tags/{号}` → `POST git/refs` → **回读**。四个出口都有读数：建成功、号已在（**不动它**，挪 tag 等于换掉别人已下载那一发的目标）、发布面空仓（一次性出路：推一颗 README commit）、回读 sha 不一致（那个号另有其树 ⇒ 不许继续） |
+| `.github/workflows/release.yml` | 新增 `prepare` job（`ubuntu-latest`，建 ref 用不着贵分钟），`windows` / `macos` 各写 `needs`（macos 从 `needs: windows` 改成 `[prepare, windows]`：那条边今天靠传递成立，但"对外动作只发生一次"不许押在别人的顺序上） |
+| `scripts/ci-preflight.sh` 新 2c | 匿名读 `GET /repos/{发布面}/git/ref/tags/{号}`：200 放行、404/409 红、**其它码也红**（"读不到"不等于"不在"，也不等于"在"）。红话第一句就把"去配 secret"这条错路堵住 |
+| 假 curl 桩 | 加**按序回放**（`seq="200:{…}|404:|201:{…}"`）：一个脚本出门五次，单一 `http_code` 会把五次请求混成一件事；序列用完回 599 并念第几次，不悄悄复用最后一条。`STUB_ARGV_DUMP` 从覆盖写改成**逐次追加**（覆盖写等于只证明"最后一次没带 token"） |
+| 三条新判据 | 两个 build job 都等 prepare（**接线本身没有读数**：撤掉 `needs` 本机全绿、下一发只是变看运气）；预检 2c 三向；ensure 脚本四向真跑。`ci-*.sh` 的条数封条按它自己的说法从 4 改 5 |
+
+**变异读数**：N1 撤 `needs: prepare` 红 / N2 预检那格放行红 / N3 号已在也 POST 红（序列被多消耗一条 ⇒ 599）/
+N4 回读不一致放行红 / N5 prepare 不递 token 红。
+🎉 **N5b 白捡一次兑现**：同一个"prepare 不递 token"的变异，**门禁自己的** `workflow_secret_delivery_gaps`
+也念红了，而且红话指的名字就是 `scripts/ci-ensure-publish-tag.sh`——那条 v1.0.1 学的判据
+对新加的 job **自动有射程**，我一行代码没多写。这是"判据写成扫全仓形状而不是写死清单"的第一次回报。
+
+**我自己这两笔也记着**：
+① 假 curl 的序列游标落在 `tree/_stubseq`，同一个 `tmp_path` 里连跑"绿一头 + 红一头"时游标延续，
+第二次从第 3 条开始 ⇒ 红在夹具游标上（`第 6 次请求没有对应读数`）。改成每次调用重置。
+② 三次用**不存在的锚点**做插入，其中两次把相邻的 `def` 行吞掉（一次吞掉 preflight 夹具的 docstring 头）。
+⇒ 插入的锚点必须是文件里刚读到的一段原文，且改完立刻 `bash -n` / `ruff check`——这两次都是被它们逮的。
+
+**下一发（v1.0.6）的预期，先写下来再读回来对账**：
+· 若发布面**还没**初始化 ⇒ `prepare` job 在**第一分钟**红，红话是"空仓 ⇒ 往它推一颗 commit（README）"，
+  Windows / macOS 两个 build job **不跑**（`needs` 挡住了）⇒ 不烧贵分钟，也不再 dump 响应头。这是设计成这样的。
+· 初始化之后 ⇒ prepare 绿、两个 build 绿、发布面出现 `v1.0.6` 那条 Release，
+  资产里应有 `AINovelEditor-Setup-1.0.6-x64.exe` / portable / `latest.yml`（+ mac 那两个），
+  而欠账 3 剩下的那一半（dmg/zip 与 `latest-mac.yml`）由 macOS job 念。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
