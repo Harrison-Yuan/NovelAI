@@ -1851,6 +1851,13 @@ W3 一处执行点退回裸 bash 1 红。
 skip（Git Bash 不吞 ⇒ "这台机器判不了"，理由带着版本与选用）；curl 那 9 条应从"判不了"变成**真跑**；
 于是 Windows 才第一次走到 `makensis` / electron-builder——那正是还压着的**欠账 3**。
 
+**第三发的号（作者定：升 `v1.0.5`）**：`v1.0.4` 这个号今天已经对应过**两颗**镜像 commit
+（`98e3f9a` 与 `7ec71f8`），再原地打第三次，"这发对应哪棵树"就只能靠 reflog 查。发布面 `releases` 是 `[]`
+⇒ 升级号对外没有任何人构成断裂（没人装着 1.0.4）。版本号只有一个产地
+（`frontend-electron/package.json` 的 `version`，tag 名、产物名、Release 标题都从它算出来，
+封条在 `test_windows_delivery.py` 的 mirror 那一组：脚本里出现手打的 `v\d` 就红）。
+本次读数：`version = 1.0.5 ⇒ tag 将是 v1.0.5`。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
