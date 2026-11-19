@@ -142,9 +142,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: |
-            frontend-electron/pnpm-lock.yaml
-            frontend-web/pnpm-lock.yaml
+          cache-dependency-path: frontend-electron/pnpm-lock.yaml
 
       - name: 装后端依赖（按锁，不现场解析）
         working-directory: backend
@@ -154,13 +152,13 @@ jobs:
         working-directory: frontend-electron
         run: pnpm install --frozen-lockfile
 
-      # ⚠️ 官网这一份**也必须装**：`build-electron.sh` 的第一件事是发布门禁，而门禁的检查表里有
-      # **两条**前端构建（桌面端与官网各一条 `pnpm run build`）。少装一个目录 = 门禁在那一步红
-      # = 一个安装包都不产出，而红的原因是 CI 少一行安装，不是代码坏了。
-      # 判据不写死目录名：它从门禁检查表倒推（test_ci_installs_every_frontend_that_the_gate_will_build）。
-      - name: 装官网依赖（按锁）
-        working-directory: frontend-web
-        run: pnpm install --frozen-lockfile
+      # ⚠️ 这里原先还有一步「装官网依赖（按锁）」，2026-11-19 撤（与 macOS 那一侧同因、同批撤）。
+      # 旧注释写的是"官网这一份**也必须装**"——那句在当时的门禁下是真话（检查表里有两条
+      # `pnpm run build`，少装一边就一个包都产不出）。今天门禁不再构建官网（作者定口径：
+      # 官网前端直接部署在服务器上，与打包无关），所以那两行安装是纯开销，还把官网的
+      # 锁文件问题接进桌面交付。两条封条各钉一头：门禁重新要官网时
+      # `test_ci_installs_every_frontend_that_the_gate_will_build` 会自动要求装它，
+      # 而今天这个剥离状态由 `test_the_desktop_build_jobs_do_not_install_website_dependencies` 钉住。
 
       # 本文件最重要的一行：**跑本机同一条脚本**（含门禁、含包内二进制的签名与对账）。
       # ⚠️ `ELECTRON_BUILDER_PUBLISH` 必须显式给：实测（2026-11-16 本机）只要配了
@@ -233,9 +231,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: |
-            frontend-electron/pnpm-lock.yaml
-            frontend-web/pnpm-lock.yaml
+          cache-dependency-path: frontend-electron/pnpm-lock.yaml
 
       - name: 装后端依赖（按锁，不现场解析）
         working-directory: backend
@@ -245,10 +241,13 @@ jobs:
         working-directory: frontend-electron
         run: pnpm install --frozen-lockfile
 
-      - name: 装官网依赖（按锁）
-        working-directory: frontend-web
-        run: pnpm install --frozen-lockfile
-
+      # ⚠️ 这里原先还有一步「装官网依赖（按锁）」（`working-directory: frontend-web`），2026-11-19 撤。
+      # 它存在的唯一理由是**旧门禁的检查表里有两条 `pnpm run build`**（桌面端 + 官网各一条），
+      # 少装一个目录 = 门禁红 = 一个安装包都不产出。现在官网与桌面交付**彻底剥离**（作者定口径：
+      # 官网前端直接部署在服务器上，与打包无关），所以这一步是白付额度，还把官网锁文件的故障
+      # 拖进桌面的故障域。**不许顺手加回来**：`backend/tests/test_windows_delivery.py` 里
+      # `test_ci_installs_every_frontend_that_the_gate_will_build` 会在门禁重新要官网时**自动**要求装它，
+      # 而 `test_the_desktop_build_jobs_do_not_install_website_dependencies` 钉住今天这个剥离状态。
       # 公证（notarization）三件套一起给：少了 APPLE_TEAM_ID 那类任何一项，
       # electron-builder 会**安静地跳过公证**，产出一个 Gatekeeper 判死的包——
       # 那正是本仓最恨的形状：退出码 0、文件在、对外那句话是假的。

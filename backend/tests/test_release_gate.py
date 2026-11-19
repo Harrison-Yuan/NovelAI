@@ -670,10 +670,20 @@ def test_the_gate_builds_the_way_the_packaging_script_does() -> None:
         f"门禁没有跑打包脚本用的那条前端构建（跑便宜子集会假绿）：{cmds}"
     )
     frontend_rows = [(n, w) for n, c, w in table if c == pnpm_build]
-    # 桌面端与官网**各有一条** `pnpm run build`（2026-10-19 起）：只钉"第一行的目录名"会在
-    # 加上官网那一步之后悄悄变成"只查了桌面端"，而官网正是当时构建不出来的那一个。
-    assert {w for _n, w in frontend_rows} >= {"FRONTEND", "FRONTEND_WEB"}, (
-        f"打包要跑的两条 `pnpm run build`（桌面端 + 官网），门禁少一条就是跑便宜子集：{frontend_rows}"
+    # ⚠️ 这一断言在 2026-11-19 **翻了个面**，理由写在这里，免得下一个人把它改回去：
+    # 原先它是 `>= {"FRONTEND", "FRONTEND_WEB"}`（2026-10-19 加，因为那时门禁**必须**也构建官网，
+    # 只钉第一行的目录名会在加上官网那一步后悄悄变成"只查了桌面端"）。
+    # 作者今天定的口径是**官网与桌面交付彻底剥离**（官网前端直接部署在服务器上、与打包无关），
+    # 于是这里要钉两件相反的事：桌面那条 `pnpm run build` **仍在场**（2026-10-16 那笔账不许复发），
+    # 而门禁**一格都不许跑在官网树里**（跑了就等于把官网的故障域接回安装包）。
+    assert {w for _n, w in frontend_rows} == {"FRONTEND"}, (
+        f"桌面交付只该构建桌面端，多一条就是把官网的故障域并回来：{frontend_rows}"
+    )
+    web_rows = [(n, w) for n, _c, w in table if w == "FRONTEND_WEB"]
+    assert not web_rows, (
+        f"门禁的检查表里有 {len(web_rows)} 格跑在 `FRONTEND_WEB` 里（{web_rows}）：桌面交付已剥离官网，"
+        "而 runner 只装桌面端依赖——加回来的话门禁会在 CI 里红，红的原因是少一行安装、"
+        "不是代码坏了（那正是当初那步「装官网依赖」存在的理由，两半都得认）"
     )
 
 

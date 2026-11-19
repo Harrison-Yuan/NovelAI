@@ -398,11 +398,22 @@ def gate_test_suites() -> List[Tuple[str, int, str]]:
         # `pnpm run build`——那条因为 pnpm-workspace.yaml 缺 `packages` 直接挂掉，而门禁五步全绿。
         # `pnpm run build` 是 `tsc && vite build`，类型检查一分不少，还顺手把"产物造得出来"覆盖了。
         ("前端产物构建（打包脚本用的同一条）", tool_command("pnpm") + ["run", "build"], FRONTEND),
-        # 同一条律的第二次兑现，对象是**官网**（对外门面）：这一步之前完全没有，
-        # 于是 23 个模块 import 一个不存在的 `@/lib/utils`、`tsc -b` 退出码 1、
-        # `frontend-web/Dockerfile:21` 那条 `pnpm run build` 在镜像里必挂，而门禁五步全绿。
-        # 这里跑的就是 Dockerfile 里那一条，不是它的子集。
-        ("官网产物构建（Dockerfile 里跑的同一条）", tool_command("pnpm") + ["run", "build"], FRONTEND_WEB),
+        # ⚠️ 这里**原先还有一格**：`("官网产物构建（Dockerfile 里跑的同一条）", pnpm run build, FRONTEND_WEB)`
+        # （2026-10-19 进、2026-11-19 撤）。进的理由是一笔真账：那阵子官网 23 个模块 import 一个
+        # 不存在的 `@/lib/utils`、`tsc -b` 退出码 1、`frontend-web/Dockerfile:21` 那条 `pnpm run build`
+        # 在镜像里必挂，而**门禁五步全绿**——是同一条"不许跑便宜子集"的律第二次兑现，不是顺手加的。
+        # 撤的理由是作者今天定的口径：**官网前端直接部署在服务器上，与打包无关**。让桌面包的交付
+        # 被官网的构建结果挡住，等于把两个故障域并成一个：红出来读起来像"交付通路坏了"，
+        # 而根因在官网某个面板，于是每一次官网的坏都要重新付一遍桌面交付的时间去查。
+        # ⚠️ 这笔移交**变窄了什么必须写在脸上**：撤掉之后，全仓**没有任何自动通路**再跑官网那条构建——
+        # `.github/workflows/` 只有 `release.yml` 一条；`backend/docker/docker-compose.prod.yml:198`
+        # 那个 `frontend` 服务写的是 `context: ./frontend`，而**这个目录不存在**（老名，已改成 `frontend-web`），
+        # 那条"服务器形态的官网部署"今天是死的。所以官网写坏了将在**部署那一刻**由 Docker 里的
+        # `pnpm run build` 暴露：比今天晚一步，但它落在真正要发布官网的那个动作上，
+        # 而不是落在一个与官网无关的安装包上。
+        # 反向封条在 `backend/tests/test_release_gate.py`：钉住"门禁的检查表不许有任何一格跑在
+        # `FRONTEND_WEB` 里"与"`release.yml` 的桌面 job 不许再装官网依赖"——否则下一个人会以为
+        # 把官网加回桌面门禁是"更安全"，而那正是本口撤掉的东西。
         ("前端纯函数测试", tool_command("npm") + ["run", "test:lib"], FRONTEND),
     ]
     results: List[Tuple[str, int, str]] = []

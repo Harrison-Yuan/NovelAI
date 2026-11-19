@@ -489,6 +489,55 @@ def test_ci_installs_every_frontend_that_the_gate_will_build(tmp_path: Path) -> 
             )
 
 
+def test_the_desktop_build_jobs_do_not_install_website_dependencies() -> None:
+    """桌面交付的两台 runner **不许再装官网依赖**（2026-11-19 作者定口径：彻底剥离）。
+
+    它是上面那条 `test_ci_installs_every_frontend_that_the_gate_will_build` 的**反面**：
+    那条管"门禁要构建的目录必须装齐"（少装 = 门禁红 = 一个包都不出），这一条管
+    "门禁不要的东西别顺手装"（多装 = 白付额度 + 把官网锁文件的故障接进桌面交付）。
+    两头都钉，才不存在"把官网加回门禁然后顺势补一行 install"这条路——那一行 install
+    一旦自己漂回来，上一条判据还会替它作证。
+
+    产地是本轮的对话：作者问「我看打包还装官网依赖是什么意思？我们的官网单独部署前端，
+    不需要打包在软件中吧？」——读数确认了三件事：`build.files` 里没有官网、门禁那一格
+    是唯一的理由、而 `.github/workflows/` 只有 `release.yml` 一条通路。
+
+    ⚠️ 只看**非注释行**：本文件现在满纸都在讲"原先有一步装官网依赖"，那是必须留下的道理；
+    拿全文判 substring 会红在自己写的道理上（本仓那条律的第三次兑现）。
+    正例同样在场：没有 `frontend-electron` 的 install、或者两个 build job 干脆不见了，
+    都不许被读成"剥离成功"。
+    """
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines()]
+    code = [ln for ln in lines if not ln.startswith("#")]
+
+    builders = [ln for ln in code
+                if ln.startswith("runs-on:") and ("windows-latest" in ln or "macos-latest" in ln)]
+    assert len(builders) >= 2, f"桌面交付只剩 {len(builders)} 台构建机，判据的口径要一起改"
+
+    # 反面：官网那一步与它的锁，一行都不许在执行面里出现
+    web_dirs = [ln for ln in code if ln == "working-directory: frontend-web"]
+    assert not web_dirs, (
+        f"桌面 job 里又出现了 {len(web_dirs)} 处 `working-directory: frontend-web`："
+        "门禁的检查表里已经没有官网那一格（见 test_release_gate 那条翻面的封条），"
+        "这一步今天纯属开销，还会把官网锁文件的问题接进桌面交付"
+    )
+    web_locks = [ln for ln in code if "frontend-web/pnpm-lock.yaml" in ln]
+    assert not web_locks, f"pnpm 缓存还按着官网的锁算 cache key：{web_locks}"
+
+    # 正面：桌面端自己的 install 必须**每台构建机都有**，且是按锁装的
+    fe = [i for i, ln in enumerate(code) if ln == "working-directory: frontend-electron"]
+    assert len(fe) >= len(builders), (
+        f"`frontend-electron` 的 install 只有 {len(fe)} 处，而 build job 有 {len(builders)} 台"
+        "：不许把『没装官网』读成『什么都没装』"
+    )
+    for i in fe:
+        following = " ".join(code[i: i + 3])
+        assert "install" in following and "--frozen-lockfile" in following, (
+            f"桌面端装依赖的写法不照锁：{following}"
+        )
+
+
 def test_the_release_is_published_by_electron_builder_not_hand_assembled_by_ci() -> None:
     """Release 的**形状**（v6.3 改的）：包与更新元数据由 electron-builder 的 publish 发，CI 只补正文。
 

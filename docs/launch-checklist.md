@@ -1694,6 +1694,49 @@ Electron 通过 `uv run` 拉的子孙进程 ⇒ `用户数据目录不可写：~
 与末尾 `N failed, M passed` 人肉念回来，要么②**在新镜像上 `workflow_dispatch` 一次**（main 触发、`publish=never`，
 不对外）——新尺子会把红点到名。
 
+### 第十四次的第二口（2026-11-19）：官网与桌面交付**彻底剥离**——以及这笔移交到底变窄了什么
+
+起因是作者一句追问：**「我看打包还装官网依赖是什么意思？我们的官网单独部署前端，不需要打包在软件中吧？」**
+他是对的，而且四条读数都站在他那一边：
+
+| 取证 | 读数 |
+|---|---|
+| 官网有没有被打进安装包 | `build.files = ['dist/**/*', 'electron/**/*', 'package.json']`、`extraResources = ['../backend/dist/novelai-backend']`，整个 `build` 配置里 `frontend-web` 字样 **0 次** ⇒ 从来没打进包，也以后不该 |
+| 那两步安装存在的唯一理由 | `scripts/release_gate.py:405` 那一格 `("官网产物构建…", pnpm run build, FRONTEND_WEB)`——门禁的检查表里有两条 `pnpm run build`，runner 少装一边就一个包都不出 |
+| 门禁还在官网树里跑别的吗 | 没了：eslint 只在 `FRONTEND`（`:326-330`），其余全是不起子进程的静态对账 ⇒ **拆干净是可证的**，不是"大概不依赖" |
+| 除了桌面门禁，还有谁构建官网 | `.github/workflows/` **只有 `release.yml` 一条**；`backend/docker/docker-compose.prod.yml:198` 那个 `frontend` 服务写的是 `context: ./frontend`——**该目录不存在**（老名，已改 `frontend-web`）⇒ 那条"服务器形态的官网部署"今天是死的 |
+
+**改动四处**（作者定口径：官网前端直接部署在服务器上，与打包无关）：
+
+| 落点 | 改了什么 |
+|---|---|
+| `scripts/release_gate.py` | 撤掉「官网产物构建」那一格；原位留下死因与今天谁 owns（历史那笔 2026-10-19 的账**就地标注**、不改写） |
+| `.github/workflows/release.yml` | `windows` / `macos` 各删一步「装官网依赖（按锁）」；`cache-dependency-path` 从两行块收成 `frontend-electron/pnpm-lock.yaml` 一行 |
+| `test_release_gate.py:654` 那条封条 | **翻了个面**：原先要求 `>= {"FRONTEND", "FRONTEND_WEB"}`，现在要求 `== {"FRONTEND"}` 且**任何一格都不许 `cwd=FRONTEND_WEB`** |
+| `test_windows_delivery.py` 新增 | `test_the_desktop_build_jobs_do_not_install_website_dependencies`——反面钉"不许再装官网"、正面钉"桌面端自己的 install 每台都在且按锁" |
+
+三发变异（本机实跑，各咬在各的点）：
+
+| 变异 | 读数 |
+|---|---|
+| 把官网那一格塞回门禁表 | **2 红**：翻面的那条（`多一条就是把官网的故障域并回来`）+ 倒推的那条（`frontend-web 只在 0 台构建机上装了`）⇒ 两条互补，不是重复 |
+| 把「装官网依赖」加回 yml | **恰新封条红**，`test_ci_installs…` 保持绿（它只管"门禁要的你必须装"，不管"多装"）——这个不对称正是第二封条存在的理由：**没有它，加回来的那一行没人拦** |
+| 反向：抹掉 windows job 自己的 `frontend-electron` install | **2 红**（新封条的正面那半 `不许把『没装官网』读成『什么都没装』` + 倒推那条）⇒ 封条不会因为靶子消失而假绿 |
+
+⚠️ **新封条只看非注释行**：`release.yml` 现在满纸都在讲"原先有一步装官网依赖"，那是必须留下的道理；
+拿全文判 substring 就会**红在自己写的道理上**（本仓那条律的又一次兑现，形状与 `windows_workflow_gaps` 同一族）。
+
+**这笔移交变窄了什么，写在脸上**：从今天起，**在官网被真正部署那一刻之前，没有任何自动通路会跑官网的构建**。
+昨天它是桌面交付的一环（每次 tag 都验一遍，代价是官网坏了挡安装包）；今天它只在部署侧的 `docker build`
+里验——**比昨天晚一步，但它落在真正要发布官网的那个动作上**。作者承担这笔账，我不假装它没变窄。
+
+⇒ 新增欠账 **12**（比看起来要紧）：`docker-compose.prod.yml` 那个 `frontend` 服务的坏 context 现在成了
+"官网构建唯一可能的自动读者"缺位的原因。要么把 context 指到 `frontend-web`、要么删掉那段服务声明，
+两者都是**部署面判断**，等作者定；定完之后，欠账 12 才有结法（顺手还能把官网构建放回一条**自己的**通路上，
+而不是放回桌面交付里）。
+
+复验：三条封条 + `ruff` 全绿；`grep frontend-web` 在 yml 执行面 **0 命中**（只剩注释）。
+
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
 
