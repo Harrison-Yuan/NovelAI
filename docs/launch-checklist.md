@@ -1881,6 +1881,43 @@ skip（Git Bash 不吞 ⇒ "这台机器判不了"，理由带着版本与选用
 "这一发对应哪棵源仓 commit"倒是安全的——那句写在镜像 commit 的说明里（`源仓 76b1f2c06…`），
 而源仓的历史在 gitee，不在这里。
 
+### 第十六次（2026-11-19）：v1.0.5 第一次跑到「发布」那一步，红在发布面是个空仓上
+
+作者贴回的 Windows job 读数（`步骤 3/3: 打包 Electron 应用` 那一段，`electron-builder 25.1.8`）：
+
+| 读数 | 它证明了什么 |
+|---|---|
+| 这一发的位置是**步骤 3/3**，而 3/3 之前是「发布门禁」（`build-electron.sh` 的第一件事） | **门禁第一次在真 Windows runner 上 exit 0** ⇒ 上一轮那个"PATH 第一个 bash 是 WSL 启动器"的修法兑现了。`欠账 14` 的这一半也被顺带证掉：脚本真在执行（它念出了 `产物目录: /d/a/…` 与 `publish: always（产地 ELECTRON_BUILDER_PUBLISH）`——`echo` 出来的，不是配置里读的） |
+| `packaging platform=win32 arch=x64 electron=33.4.11` → `building target=nsis file=dist-electron\AINovelEditor-Setup-1.0.5-x64.exe` → 现场下载 `nsis-3.0.4.1.7z` | **欠账 3 结**：`makensis` 那一族今天第一次真的被执行（不再是"本机产不出、只能推断"）。文件名里的 `1.0.5` 与版本号同源 |
+| `signing with signtool.exe … no signing info identified, signing is skipped signHook=false cscInfo=null`（后端 exe、主 exe、elevate.exe 三处） | 未签名 = 作者定形过的合法态（出内测包）。这一维从此有读数，不用我再说"大概是未签名的" |
+| `publish: always` ⇒ `ELIFECYCLE Command failed with exit code 1`，栈顶是 `PublishManager.awaitTasks` / `builder-util-runtime/src/httpExecutor.ts:30 createHttpError`，dump 的是一段 **GitHub API 响应头**（`server: github.com`、`x-ratelimit-limit: 5000`、`remaining: 4999`、`used: 1`） | 红**不在构建**，在最后那一步"发布"。而 `limit=5000 / used=1` 说明这次请求**带着一个被接受的认证 token**（匿名是 60/小时）⇒ **不是"没配 token"**，也不是限流 |
+
+**定性（不靠那行被截掉的 statusCode，靠独立读数）**：
+
+```
+GET /repos/Harrison-Yuan/NovelAI-public/git/refs   → 409 {"message": "Git Repository is empty."}
+GET /repos/Harrison-Yuan/NovelAI-public/tags       → 200 []
+仓本身：private=False, size=0, default_branch="main", created_at=2026-11-16
+```
+
+发布面那个仓**连一颗 commit 都没有**。GitHub 的 Release 必须挂在一个指向**该仓内 commit** 的 ref 上，
+而 `v1.0.5` 那颗 tag 只存在于源码镜像仓（`f325ed1`）——**所以 `POST /repos/…/releases` 永远建不出来，
+这条跨仓发布的形状一次都不可能被跑通**。它此前一直藏在"通路存在，但没人走过"那一族里：
+每一发都红在更早的门禁上，这是第一次走到 publish。
+而 `test_windows_delivery.py` 里那条"**不许用 `gh release create`**"的判据（产地是 `latest.yml` 的
+文件名 + sha512 + blockmap 必须由打包那一次产出，手拼就是第二套真相）把"改用 gh 手发"这条路**关掉了**
+——这条限制今天第一次付出了代价，也第一次被验证是真限制。
+
+⇒ 于是缺口只有两个，都在**发布面那一侧**，都不需要动源码仓的形状：
+① 发布面必须至少有一颗 commit（它今天是空仓，`409`）；
+② 每一发的 tag 必须在发布面也存在（指向①的那颗 commit），且这件事要在两台 runner **之前**做完一次——
+两台并行建同一个 ref 会撞（第二个拿到 422，而它读起来又像"仓坏了"）。
+
+**结法（等作者点头，我不自己动对外那一侧）**：①是作者的一次性动作（往发布面推一份只说明"这里只放产物"的
+README）；②我这边加一个**独立的 prepare job**（两个 build job `needs` 它），脚本幂等地把 `vX.Y.Z` 建到发布面，
+再把「发布面能不能挂 Release」写进 `ci-preflight.sh`——它今天会**故意红**，红话点名
+"空仓 / tag 不在 ⇒ Release 建不出来，这不是 token 的锅"，比 `builder-util` dump 一段响应头有用得多。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
