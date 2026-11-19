@@ -333,6 +333,33 @@ def test_the_bash_this_lane_runs_is_a_real_gnu_bash() -> None:
         assert picked not in list(answers)[:1], lanes[0]
 
 
+#: 判据里**不许再出现**的写法：向 PATH 直接要一个叫 bash 的东西（那在 Windows runner 上是桩）。
+#: 两条 needle 都拼出来写：判据自己的说明里不留那个字面形状，否则这条会红在自己写的道理上。
+_BARE_BASH_NEEDLE = '["' + 'bash", '
+_BASH_ARGV0 = "[" + "_bash_or_skip(), "
+#: 这一族执行点的**个数**下限：语法两格（yml 与 scripts/）、产物对账、变量吞字节、
+#: curl 桩那一族的可达性与诊断两处。不写死上限——计数总比正文先过期。
+_BASH_LANE_SITES = 7
+
+
+def test_no_judgment_borrows_the_first_bash_on_path_anymore() -> None:
+    """本文件里不许再有"直接向 PATH 要 bash"的执行点：一律经 `_bash_or_skip()`。
+
+    v1.0.4 那发 Windows 的四条红就是这么来的（PATH 第一个是 WSL 启动器）。
+    这条是**防漂**的封条：接线一旦被改回去，本机照样全绿（mac 的 PATH 第一个就是真 bash），
+    只有下一发 Windows 会红——那正是本仓最贵的一种"本机绿 ≠ 声明生效"。
+    ⚠️ 只看非 `#` 开头的行，且两条 needle 都是拼出来的（见上）。与 `release.yml` 那两条同族。
+    """
+    lines = [ln.strip() for ln in Path(__file__).read_text(encoding="utf-8").splitlines()]
+    code = [ln for ln in lines if not ln.startswith("#")]
+    offenders = [ln for ln in code if _BARE_BASH_NEEDLE in ln]
+    assert not offenders, f"这些执行点又直接向 PATH 要 bash 了：{offenders}"
+    wired = [ln for ln in code if _BASH_ARGV0 in ln]
+    assert len(wired) >= _BASH_LANE_SITES, (
+        f"经 `_bash_or_skip()` 的执行点只剩 {len(wired)} 处（下限 {_BASH_LANE_SITES}）："
+        "射程缩了就意味着某一族又回到了'拿 PATH 第一个当真 bash'")
+
+
 def test_a_machine_without_gnu_bash_gets_skipped_not_the_stub(monkeypatch) -> None:
     """问不到 GNU bash 的那台机器：这一族**skip 并念出候选**，不许拿 WSL 桩跑一遍再红。
 
