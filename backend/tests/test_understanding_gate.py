@@ -60,7 +60,12 @@ def _write_chapter(project: Path, no: int) -> str:
 
 
 def _write_fresh_l1(project: Path, cid: str) -> dict:
-    """L1 落盘且 text_hash 与正文一致 ⇒ l1_coverage 判它可用（mtime 也快路径成立）"""
+    """L1 落盘且 text_hash 与正文一致 ⇒ l1_coverage 判它可用。
+
+    ⚠️ 措辞改过一次：原来这里写的是"mtime 也快路径成立"。快路径在 v1.0.9 之后要求**严格**早于
+    （相等不是"旧"，是"不知道"，Windows runner 的 15.6 ms tick 会给出相等），所以这份夹具
+    靠的不是时序，是**内容一致**——哈希对账那一条支路给的答案，因而在两台机器上同真。
+    """
     body = next((project / "chapters").glob(f"{cid}_*.md")).read_text(encoding="utf-8")
     unit = {
         "unit_id": cid,
