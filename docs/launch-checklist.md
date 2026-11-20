@@ -2145,16 +2145,29 @@ rebase 让我那颗未推的 commit 换了号（`81f9ec0d8` → `dbacf2f7f`）�
 · **欠账 18（旧账未修）**：官网隐私页第 2 条仍写 Windows 数据目录是 `%APPDATA%` 下的同名目录，
   而 `backend/app/core/settings.py:261-265` 用的是 `%LOCALAPPDATA%` 并写明**为什么不能用 APPDATA**
   （实测被拒绝访问）。照官网找目录的人会找错地方。
-· **欠账 19（新）**：mac 矩阵的 runner 标签与 arch **反了**，而其中一行可能根本不存在。
-  读数：`actions/runner-images` 的 `images/macos` 里只有 `macos-15-Readme.md` 与 `macos-15-arm64-Readme.md`
-  （模板同样只有 `macOS-15.anka.pkr.hcl` 与 `macOS-15.arm64.anka.pkr.hcl`，**没有 intel 后缀那个**）；
-  而**无后缀那份正文里是 `chromedriver-mac-x64`、`JAVA_HOME_*_X64`**，`-arm64` 那份是 `-mac-arm64`、`_arm64`
-  ⇒ `macos-15` 是 x64、`macos-15-arm64` 才是 Apple 芯片。矩阵把 `arch: arm64` 挂在 `macos-15` 上、
-  把 x64 挂在 `macos-15-intel` 上，两头都不对。
-  ⚠️ 但**不要把它读成交付坏了**：`matrix.arch` 只喂给 job 名与产物目录名（`macos-<arch>-run`），
-  **没有递给 electron-builder**，所以每台 runner 出的是自己那一个原生 arch，文件名与索引都对
-  （`pick_file` 读的正是真实文件名）。坏的是：那一发大概率**红在找不到 runner image**，
-  以及 job 标题/目录名与实际 arch 反着写——名字与事实漂开，正是本仓最恨的那一族。
+· **欠账 19（我写错了，撤回；保留这段是因为它记录的是我的尺子怎么错的）**：我上一版在这里断言
+  "mac 矩阵的 runner 标签与 arch 反了，而 `macos-15-intel` 那个标签可能根本不存在"。**这是错的**，
+  作者的矩阵两头都对。杀掉它的读数来自 `actions/runner-images` 的 README 那张 label 表：
+
+  | Image | Architecture | YAML Label |
+  |---|---|---|
+  | macOS 15 | **x64** | `macos-15-large`，或 **`macos-15-intel`** |
+  | macOS 15 Arm64 | **arm64** | **`macos-15`**，或 `macos-15-xlarge` |
+
+  我错在哪一格：我用的是**文件名**——`images/macos` 目录下有 `macos-15-Readme.md` 与
+  `macos-15-arm64-Readme.md`，前者正文里是 `chromedriver-mac-x64`、`JAVA_HOME_*_X64`，后者是
+  `-mac-arm64`、`_arm64`。这两条读数**都是真的**，我把它们接成了一个不存在的推论：
+  **"readme 文件名的后缀 ⇒ label 的后缀"**。实际上 GitHub 的命名是反的——**无后缀的 label `macos-15`
+  指向 arm64 那份镜像**，而 x64 那份镜像（`macos-15-Readme.md`）对应的 label 是 `macos-15-intel` / `-large`。
+  ⇒ 教训与本仓那条律同一形：**"扫到了什么"不等于"能推出什么"**；判架构要去读**那张 label 表**，
+  而不是读文件名后缀的形状（文件名是给仓库自己组织文档用的，不是对外的接口）。
+  顺带这条也被证实是真的：macOS 14 的镜像 2026-11-02 从 Actions 退役（Intel 那份在 ADO 延到 11-23），
+  所以作者注释里"最后一代 x86_64 镜像"那句不是抄来的安慰话。
+  ⚠️ 保留一个仍然成立的观察：`matrix.arch` 只喂给 job 名与产物目录名（`macos-<arch>-run`），
+  **没有递给 electron-builder**——每台 runner 出的是自己那一个原生 arch，所以产物与索引都对
+  （`pick_file` 读的正是真实文件名）。今天它对，但它靠的是"runner 与 arch 恰好一对一"这件事**没有被写下来**；
+  哪天有人加一行 `arch: arm64` 配 `runner: macos-15-intel`，就会产出"壳 arm64 + PyInstaller 现场那份 x86_64 后端"
+  的包——而那正是下面欠账 21 那格今天照不见的形状。
 · **欠账 20（新，会红也不会错得静默）**：`notes` 那一格的 mac 签名读数走 `needs.macos.outputs.signing`，
   而 `macos` 现在是**矩阵 job**；同时 `dl/` 里会躺着**两份 `platform` 都是 `macos` 的 `SIGNING.json`**。
   两种可能症状，都不对：(a) 那个注入非空 ⇒ 正文里那行念成多实例的集合（不是 `signed`/`unsigned` 任何一个词）；
