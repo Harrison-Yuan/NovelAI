@@ -14,6 +14,8 @@
  * 保持"页面预览"的旧观感。
  */
 
+import type { CSSProperties } from 'react'
+
 const platform = typeof window === 'undefined' ? undefined : window.electronAPI?.platform
 
 /** 红绿灯在左上（mac）还是系统按钮在右上（Windows/Linux）。 */
@@ -26,7 +28,13 @@ export const isMacTitleBar = platform !== 'win32' && platform !== 'linux'
 export const showAppMenuButton =
   !isMacTitleBar && typeof window !== 'undefined' && !!window.electronAPI?.popupMenu
 
-/** 标题条两端的让位：mac 左让红绿灯，Windows 右让三个系统按钮（≈46px × 3）。 */
-export const titleBarInsets = isMacTitleBar
-  ? { paddingLeft: '70px', paddingRight: '8px' }
+/**
+ * 标题条两端的让位。
+ *
+ * mac：**只加左边那 70px**（给红绿灯），右边不写 —— 组件原本的内边距保持不变，
+ * 这是"不改变 mac 已有观感"的那条底线；
+ * Windows/Linux：左边不需要让位，右边让出三个系统按钮（≈46px × 3）。
+ */
+export const titleBarInsets: CSSProperties = isMacTitleBar
+  ? { paddingLeft: '70px' }
   : { paddingLeft: '8px', paddingRight: '140px' }

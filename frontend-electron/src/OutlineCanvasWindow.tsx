@@ -287,7 +287,7 @@ function TitleBar({
       // 标题条与画布是同一件东西的两层：底走卡面那一档纸（`--paper-card`），
       // 细线走 `line-1` —— 两边都指回 `index.css` 那一族，这里**不写任何颜色字面量**，
       // 深浅两档由 token 自己换，不需要 `dark:` 补丁（那是"同一个颜色维护两处"的旧写法）。
-      className="flex h-10 shrink-0 items-center gap-3 border-b border-line-1 bg-paper-card"
+      className="flex h-10 shrink-0 items-center gap-3 border-b border-line-1 bg-paper-card pr-4"
       style={{ WebkitAppRegion: 'drag', ...titleBarInsets } as React.CSSProperties}
     >
       {/* 应用菜单入口：只在 Windows/Linux —— 标题栏自绘后没有原生菜单栏了 */}
