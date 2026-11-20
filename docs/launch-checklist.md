@@ -2239,6 +2239,75 @@ rebase 让我那颗未推的 commit 换了号（`81f9ec0d8` → `dbacf2f7f`）�
 · 正文里 mac 那**两行**各自念自己那台的读数（这一口的成果第一次在真 runner 上兑现的地方）。
 记为**欠账 22**：v1.0.8 之前，四平台通路一行都没跑过——今天能说的只有"形状对、判据绿"。
 
+### 第十七次的第四口（2026-11-20 午后）：v1.0.8 红在 Windows 门禁——不是"又被改坏了"，是那条快路径一直在赌时序
+
+作者贴回来的读数：
+
+```
+❌ 后端测试全套（退出码 1）：总量：1 failed, 2505 passed, 3 skipped …
+点名 1 组：tests/test_l1_coverage.py×1｜test_title_change_keeps_index_findable｜IndexError: list index out of range
+```
+
+作者的问法是「windows 打包怎么又改坏了？」——**先纠正归因**，用的不是道理是 diff：
+
+```
+git diff --stat c39b489d4..HEAD -- backend/app  →  backend/app/api/endpoints/project.py | 107 +++++
+```
+
+自 v1.0.7（Windows 那次绿的那棵树）以来，`backend/app` 里只有作品列表自愈那一处变化，
+而这条红的判据与它测的路径（`test_l1_coverage.py`、`services/summary/l1_coverage.py`）**一字未变**。
+⇒ 变的不是代码，是**它第一次真碰上同一个时钟 tick**。
+⚠️ 更诚实的一句：为什么 v1.0.7 那次时序刚好、这次不刚好，我**没有读数**能指到具体是哪一处
+（套件从 2491 涨到 2505 条，跑的间隔与顺序都动过）。我有的读数是别的，见下面那条复现。
+
+病在 `l1_coverage.py` 的 mtime 快路径（原话）：`if ch["path"].stat().st_mtime <= l1_path.stat().st_mtime`。
+**"相等"在这一判据里不是"旧"，是"不知道"**：文件时间戳的分辨率是这台机器的钟，不是 0；
+Windows runner 的系统 tick ≈15.6 ms，"改标题（写盘）"与"紧接着查覆盖度"落在同一个 tick 里
+⇒ 两个 `st_mtime` 相等 ⇒ `<=` 成立 ⇒ 免了哈希 ⇒ `pending` 是空的 ⇒ 那条测试取 `pending[0]` 就 IndexError。
+⚠️ **这是产品行为，不是测试不稳**：Windows 上用户改完标题马上看侧栏"待索引 N"，那个 N 会少 1，
+而它不会自己好（下一次查还是同一个 tick 里的戳）。
+本仓第二次记同一件事：`project_context._config_raw` 头上那段——第十次真跑（Windows）时
+`test_work_identity.py` 两条红，当时的修法是把"比时间戳"换成"比字节"。
+所以这里也堵掉一条误读：**换成 `st_mtime_ns` 不解决问题**，两次写在同一个 tick 里就是同一个值。
+
+修法（一处 + 两句声明）：`<=` → `<`（相等就退回哈希对账）；模块头那句
+「mtime 不后退时该推断成立」与行内注释一起改掉——**判据不许红在自己写的道理上**。
+代价说清：相等的那一章多读一次全文算哈希，稳态下 2000 章仍然是 N 次 stat。
+
+判据 `test_same_tick_mtime_does_not_claim_indexed`：**主动把两个 mtime 设成同一个值**（不靠运气，也不靠
+一台 Windows 机器），红一头绿一头。读数：
+
+| 动作 | 念出来的 |
+|---|---|
+| 撤掉修法（改回 `<=`） | `两个 mtime 相等就判成已索引：这台机器上改完标题紧接着查，缺口就看不见了（indexed=1，正是 Windows 那一发念出来的形状）`——本机当场复现，对象就是 `L1Coverage(total=1, indexed=1, pending=[])` |
+| 装回修法 | `tests/test_l1_coverage.py` + `test_module_imports/test_quality_debt/test_style_baseline/test_understanding_gate` 合计 **151 passed** |
+
+**v1.0.8 这一发的状态（如实）**：Windows job 红在门禁那一格（门禁是 `build-electron.sh` 的第一件事），
+所以后面 `macos×2 / linux / mac-update-index / notes` **按 needs 应当全是 skipped**
+——这一句是我按 GitHub 文档那条"job 失败 ⇒ 依赖它的都跳过"推的，不是读来的（我这侧读不到 Actions）。
+我读得到的是发布面：`refs/tags/v1.0.8` → **200**（prepare 兑现，指向 `e4c1bec`），
+`releases/tags/v1.0.8` → 12:40 与 12:44 两次匿名读都是 **404** ⇒ 没有 Release、没有资产。
+⇒ 号已烧：不挪 tag、不重跑同一号 ⇒ 下一发是 **v1.0.9**。
+⚠️ 也不许手工给 v1.0.8 建一个空 Release"把面补上"：那会造出一发对外存在而没有任何产物的号，
+而 `prepare` 的幂等逻辑会把它当成"这一发已经发过"。
+
+**这一发顺带兑现的两件好消息**（都在作者贴的读数里）：
+
+· **欠账 14 结**：Windows 那台机器上的 bash 通路今天念的是
+  `候选 4 个、选用=C:\Program Files\Git\usr\bin\bash.exe（GNU bash 5.3.15(2)-release x86_64-pc-cygwin）`，
+  而且**门禁在真 Windows 上跑完了整个后端套件**（1 failed / 2505 passed / 3 skipped）——
+  不再是"环境缺前提 ⇒ 这一族 skip 掉"。那条 WSL 启动器的坑至此没有再出现；
+· 那三条 skipped 各念各的理由，与口径一致（POSIX 权限位在这台机器判不了、镜像只有一颗 commit 判不了日期、
+  "旧写法会炸"那一半在这台机器判不了但有形状判据 `shell_variable_swallow_gaps` 挡着）
+  ⇒ `skipped ≠ passed` 第一次落在**产品测试**上被念出来，而不只是判据自己。
+
+⇒ 新增**欠账 23**（同一族，今天**只修了被点名的那一处**）：还有六处在拿 `(size, st_mtime_ns)` 当"变没变"的戳——
+`chapter/chapter_index.py:290`（缓存标题与字数）、`world_bible/storage.py:340`、`graph/projection.py:138`、
+`novel_services/data/story_state.py:470`、`langgraph_agent/watch_service.py:120`（文件快照 ⇒ 同 tick 的改动隐形）、
+以及风险最低的 `langgraph_agent/event_log.py:1444`（`>= boundary` 的"新鲜"过滤）。
+不在这一条红里顺手全改：那些是**同一形状的风险**，不是一条已被证实的红；改每一格都要配"同 tick 也要看得见"的判据，
+那是六件事，不是半件事。谁要结，一格一结。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
