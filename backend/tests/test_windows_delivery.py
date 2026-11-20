@@ -44,6 +44,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -875,7 +876,8 @@ def _fake_delivery_tree(tmp_path: Path, *, version: str = "1.0.0",
 def _run_script(tree: Path, script: Path, env: Dict[str, str],
                 args: List[str] | None = None, *,
                 http_code: str = "200", body: str = '{"private": false}',
-                seq: str | None = None) -> subprocess.CompletedProcess:
+                seq: str | None = None,
+                git_rc: str = "128", git_out: str = "") -> subprocess.CompletedProcess:
     """把交付脚本搬进假树的 `scripts/` 再跑（脚本自己按 `BASH_SOURCE` 找 PROJECT_ROOT）。
 
     ⚠️ 清掉 `GITHUB_*` 与签名那几样：本机 shell 里万一带着它们，判据会红在环境上而不是
@@ -919,6 +921,43 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
               "printf '%s' \"$code\"\n")
     (stub_dir / "curl").chmod(0o755)
 
+    # 假 `git`：预检 2c 在匿名 REST 撞限流之后会**改走 git 传输复核**（产地 v1.1.0 那一发的
+    # 403 —— 号真在，而从别的 IP 匿名读回 200）。不打桩的话那条判据会跟着真实网络漂，
+    # 最坏的一种与 curl 那条同：那个仓哪天读得到了，红就变成了绿。
+    # ⚠️ 这个桩**必须透明**：只截 `ls-remote`，其余原样 exec 给真 git。第一版无脑接管，
+    #   当场咬到隔壁 —— `ci-release-notes.sh` 也经 `_run_script` 跑（它调 `git log -1`），
+    #   于是那条判据红成 `returncode=128, stdout='', stderr=''`：一个 git 的退出码，
+    #   一句与"正文的措辞来自读数"毫无关系的话。PATH 上放同名桩的代价就落在这里。
+    # ⚠️ 默认 **rc=128 + 空输出 = "读不到"**：这条回退要拦的形状恰恰是"两条匿名问法都没读到"，
+    #   把默认值设成"读到了"会让那条红成为不可达的出路（本仓那条"红话在一根没接的线上"）。
+    real_git = shutil.which("git") or ""     # 空 ⇒ 下面 exec "" 响亮失败，不许回落到名字上递归
+    _write_lf(stub_dir / "git", (
+        "#!/bin/bash\n"
+        "# 透明桩：从 `git -c k=v sub …` 里认出真正的子命令，只管 ls-remote。\n"
+        'sub=""; skip=0\n'
+        'for a in "$@"; do\n'
+        '  if [ "$skip" = 1 ]; then skip=0; continue; fi\n'
+        '  case "$a" in -c) skip=1; continue ;; esac\n'
+        '  sub="$a"; break\n'
+        'done\n'
+        f'if [ "$sub" != "ls-remote" ]; then exec "{real_git}" "$@"; fi\n'
+        "# 把 CWD、三条匿名护栏的环境变量与逐条 argv 各抄一份：最危险的那个漏点**在 git\n"
+        "# 配置里、命令行上看不见**（见 2c 那段 ⚠️），所以不能只抄 argv。\n"
+        "if [ -n \"${STUB_GIT_DUMP:-}\" ]; then\n"
+        "  {\n"
+        "    printf 'CWD=%s\\n' \"$PWD\"\n"
+        "    for k in GIT_TERMINAL_PROMPT GIT_CONFIG_NOSYSTEM GCM_INTERACTIVE; do\n"
+        "      eval \"v=\\${$k-}\"\n"
+        "      printf 'ENV_%s=%s\\n' \"$k\" \"$v\"\n"
+        "    done\n"
+        "    printf 'ARG=%s\\n' \"$@\"\n"
+        "  } >> \"${STUB_GIT_DUMP}\"\n"
+        "fi\n"
+        "printf '%s' \"${STUB_GIT_OUT:-}\"\n"
+        "exit \"${STUB_GIT_RC:-128}\"\n"
+    ))
+    (stub_dir / "git").chmod(0o755)
+
     full = dict(os.environ)
     for k in ("GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_REPOSITORY", "GH_TOKEN", "GITHUB_TOKEN",
               "CSC_LINK", "CSC_KEY_PASSWORD", "CSC_NAME", "APPLE_ID", "APPLE_TEAM_ID",
@@ -928,6 +967,11 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
     full["PATH"] = str(stub_dir) + os.pathsep + full["PATH"]
     full["STUB_HTTP_CODE"] = http_code
     full["STUB_BODY"] = body
+    full["STUB_GIT_RC"] = git_rc
+    full["STUB_GIT_OUT"] = git_out
+    git_dump = tree / "_stubgit.txt"
+    git_dump.unlink(missing_ok=True)
+    full["STUB_GIT_DUMP"] = str(git_dump)
     if seq is not None:
         # 每次调用都从序列第一条重放：同一个 tmp_path 里连跑两次判据（绿一头 + 红一头）时，
         # 计数器若延续，第二次会从"第 3 条"开始 ⇒ 红在夹具的游标上而不是红在被测的事上
@@ -1254,6 +1298,105 @@ def test_the_preflight_fires_when_the_face_cannot_host_the_release(tmp_path: Pat
                              seq='200:{"private": false}|403:{"message":"rate limited"}')
     assert unreadable.returncode != 0, "读不到不等于号不在，但也不等于号在——必须红"
     assert "不许拿沉默当通过" in unreadable.stdout, unreadable.stdout
+
+
+def _norm_path(p: str) -> str:
+    """把 python 的 `C:\\a\\b` 与 Git Bash 的 `/c/a/b` 归到同一个形状再比。"""
+    q = p.replace("\\", "/").rstrip("/").lower()
+    m = re.match(r"^/([a-z])/(.*)$", q)
+    return f"{m.group(1)}/{m.group(2)}" if m else q
+
+
+def test_the_preflight_git_fallback_rescues_a_rate_limited_read(tmp_path: Path) -> None:
+    """匿名 REST 撞限流而 **git 传输读到了那个号** ⇒ 预检必须绿，并说清是回退读的。
+
+    产地是 v1.1.0 那一发的真读数：2c 拿回 403，而那个号**真的在**（同日从另一台机器
+    匿名读同一个端点念回 200）。GitHub 对**匿名** REST 限的是 60/小时/**出口 IP**，而托管
+    runner 共用出口 IP 池 ⇒ 这条判据的读数取决于"今天这条 IP 被谁用过"，不取决于号在不在。
+    更要紧的是它卡在**第一个 build job**：windows 红 ⇒ macos / linux / mac-update-index /
+    notes 全被 needs 挡掉。**一个假红停掉了一次真发布。**
+
+    三头各钉一次：
+    · 403 + git 读到 ⇒ 绿（就是被限流冤枉掉的那一发）；
+    · **404 + git 读到 ⇒ 仍然红** —— 404 是 API **答上了**的读数，不是"读不到"，
+      把它交给回退救活，等于把 v1.0.5 那颗雷（号根本不在发布面）的读数放过去；
+    · 403 + git 也没读到 ⇒ 红，且两条匿名问法**各念一次**，不许折成同一句话
+      （`sha256sum 不在`与`真的没有文件`念成同一句，是同一个病）。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
+                                                  "repo": "NovelAI-public"})
+    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0", "GH_TOKEN": "x"}
+    ref_line = "a" * 40 + "\trefs/tags/v1.0.0"
+
+    rescued = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                          seq='200:{"private": false}|403:{"message":"rate limited"}',
+                          git_rc="0", git_out=ref_line)
+    assert rescued.returncode == 0, (
+        f"REST 被限流、git 读到了号，却还是红 ⇒ 回退没接上：{rescued.stdout}")
+    assert "改走 git 传输复核" in rescued.stdout, rescued.stdout
+
+    not_found = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                            seq='200:{"private": false}|404:{"message":"Not Found"}',
+                            git_rc="0", git_out=ref_line)
+    assert not_found.returncode != 0, "404 被 git 回退救活了：那是 API 答上了的读数，不是读不到"
+    assert "ci-ensure-publish-tag.sh" in not_found.stdout, not_found.stdout
+
+    bothblind = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                            seq='200:{"private": false}|403:{"message":"rate limited"}',
+                            git_rc="128", git_out="")
+    assert bothblind.returncode != 0, "两条匿名问法都没读到却放行 = 拿沉默当通过"
+    assert "REST" in bothblind.stdout and "git 传输" in bothblind.stdout, (
+        f"两条读数被折成了一句：{bothblind.stdout}")
+    assert "不许拿沉默当通过" in bothblind.stdout, bothblind.stdout
+    # 出路必须可达：红话里得给出**人**能照着问一次的命令，而不只是一句"读不到"
+    assert "git ls-remote" in bothblind.stdout, f"红话没念出可手工复核的问法：{bothblind.stdout}"
+
+
+def test_the_preflight_git_fallback_carries_no_credentials(tmp_path: Path) -> None:
+    """回退那一次 git 请求**必须真的匿名**，否则这条判据被悄悄掏空。
+
+    ⚠️ 判的不是"文件里有没有 token 字样"，是**四条护栏各自有没有落下**。最危险的那一条漏在
+    git 配置里、命令行上根本看不见：`actions/checkout` 默认 `persist-credentials: true`，
+    它往**当前仓的 `.git/config`** 写
+    `http."https://github.com/".extraheader = authorization: Basic …`，
+    而 `ci-preflight.sh` 第 16 行就 `cd "$PROJECT_ROOT"` ⇒ 在仓内跑 `git ls-remote`
+    会带着 runner 那份 GITHUB_TOKEN 出门。那时读回来的"匿名"其实是"有权限的人看得见"，
+    而**私有仓在有权限时读起来完全正常** —— 判据继续绿，它要防的那件事照旧发生。
+    这正是 2b 那句警告拦的形状，只是换了条更难看见的路。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
+                                                  "repo": "NovelAI-public"})
+    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0",
+           "GH_TOKEN": "super-secret-token-value"}
+    r = _run_script(tree, PREFLIGHT_SCRIPT, env,
+                    seq='200:{"private": false}|403:{"message":"rate limited"}',
+                    git_rc="0", git_out="a" * 40 + "\trefs/tags/v1.0.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    dump = tree / "_stubgit.txt"
+    assert dump.exists(), "假 git 一次都没被叫到 ⇒ 回退那条路没跑，这条判据没有靶子"
+    lines = [ln for ln in dump.read_text(encoding="utf-8").splitlines() if ln]
+    cwds = [ln[4:] for ln in lines if ln.startswith("CWD=")]
+    args = [ln[4:] for ln in lines if ln.startswith("ARG=")]
+    envs = {ln[4:].split("=", 1)[0]: ln[4:].split("=", 1)[1]
+            for ln in lines if ln.startswith("ENV_")}
+    assert cwds and args, f"桩没抄到 CWD 或 argv（dump 形状漂了）：{lines}"
+
+    # ① cwd 必须在**仓外**：在仓内那一步会把 .git/config 里的 extraheader 一起带上
+    leaked = [c for c in cwds if _norm_path(str(tree)) in _norm_path(c)]
+    assert not leaked, (
+        f"回退是在仓内跑的（cwd={leaked}）⇒ 会带上 actions/checkout 写进 .git/config 的 "
+        "http.extraheader，读回来的不再是匿名视图。"
+        "（若这条红在 mktemp 恰好落进 pytest 的 tmp 树里，那是**偏红**：偏红看得见，偏盲看不见）")
+    # ②③④ 另外三条
+    assert envs.get("GIT_CONFIG_NOSYSTEM") == "1", f"没挡系统级 gitconfig：{envs}"
+    assert envs.get("GIT_TERMINAL_PROMPT") == "0", f"允许人机交互挂住：{envs}"
+    assert envs.get("GCM_INTERACTIVE") == "never", f"Windows runner 的 GCM 会弹窗：{envs}"
+    # `-c credential.helper=`：空值**重置** helper 列表（git 对多值键的语义）
+    assert any(a == "credential.helper=" for a in args), f"没有把 helper 列表清空：{args}"
+    assert "-c" in args, f"argv 里根本没有 -c 覆盖：{args}"
+    # 而 token 的值一个都不许出现在这份记录里
+    assert "super-secret-token-value" not in "\n".join(lines), f"回退带着 token 出门了：{lines}"
 
 
 def test_ensure_publish_tag_creates_once_idempotently_and_reads_back(tmp_path: Path) -> None:

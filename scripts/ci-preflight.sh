@@ -127,10 +127,49 @@ if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
             exit 1
             ;;
         *)
-            echo "::error::读不到发布面的 ref「${want_ref}」：HTTP 码念回来是「${ref_code}」。"
-            echo "::error::  可能是这台 runner 出不了网，也可能是限流（403）——两者都不等于「号不在」，"
-            echo "::error::  但也不等于它在那儿。宁可红一次让人手工确认，不许拿沉默当通过。"
-            exit 1
+            # 「读不到」有第二种问法，而且它不吃 REST 配额：**匿名走 git 传输**问一次同一件事。
+            # 产地是 v1.1.0 那一发：2c 拿到 403，而那个号**真的在**（同日从另一台机器匿名读
+            # 同一个端点念回 200）。GitHub 对**匿名** REST 请求限的是 60/小时/**出口 IP**，
+            # 而 GitHub 托管的 runner 共用出口 IP 池 —— 于是这条判据的读数取决于"今天这条
+            # IP 被谁用过"，而不是取决于"号在不在"。它把整条链卡在第一个 build job，
+            # macos/linux/notes 全被 needs 挡掉：一个假红停掉了一次真发布。
+            # ⚠️ 只有"读不到"这一类码才回退（403 / 429 / 000 / 空）。404 与 409 是 API **答上了**
+            #   的读数，走上面那一支，不许被回退糊掉——那正是 v1.0.5 那颗雷的读数形状。
+            # ⚠️ 回退必须**同样匿名**。而 git 这条路比 curl 更容易悄悄漏，因为漏在配置里、
+            #   命令行上看不见：`actions/checkout` 默认 `persist-credentials: true`，它往
+            #   **当前仓的 `.git/config`** 里写
+            #   `http."https://github.com/".extraheader = authorization: Basic …`，
+            #   而本脚本第 16 行就 `cd "$PROJECT_ROOT"` ⇒ 在仓内跑 `git ls-remote` 会带上 runner
+            #   那份 GITHUB_TOKEN。那时读回来的"匿名"其实是"有权限的人看得见"——
+            #   而私有仓在有权限时读起来完全正常。这正是 2b 那句警告要拦的形状，只是换了条路。
+            #   ⇒ 四条护栏各堵一个漏点，判据是 `test_the_preflight_git_fallback_stays_anonymous`：
+            #     ① cwd 挪到仓外的临时目录（挡掉仓内 local config 那条 extraheader）
+            #     ② `GIT_CONFIG_NOSYSTEM=1`（挡 runner 镜像的 /etc/gitconfig）
+            #     ③ `-c credential.helper=`（空值**重置** helper 列表，挡镜像与 HOME 里的 helper）
+            #     ④ `GIT_TERMINAL_PROMPT=0` + `GCM_INTERACTIVE=never`（读不到就响亮失败，
+            #        不许挂在一个人机交互上 —— Windows runner 的 GCM 会弹窗）
+            probe_dir="$(mktemp -d)"
+            trap 'rm -f "$face_body"; rm -rf "$probe_dir"' EXIT
+            git_rc=0
+            git_out="$(cd "$probe_dir" \
+                && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GCM_INTERACTIVE=never \
+                   git -c credential.helper= ls-remote "https://github.com/${publish}.git" \
+                       "refs/tags/${want_ref}" 2>"${probe_dir}/err")" || git_rc=$?
+            git_err="$(head -c 240 "${probe_dir}/err" 2>/dev/null | tr '\n\r' '  ' || true)"
+            if [ "$git_rc" -eq 0 ] && [ -n "$git_out" ]; then
+                echo "🔗 发布面上有 ref「${want_ref}」（匿名 REST 念回 ${ref_code} ⇒ 改走 git 传输复核，"
+                echo "    它不吃 api.github.com 的匿名配额；回读：${git_out%%[[:space:]]*}）"
+            else
+                echo "::error::读不到发布面的 ref「${want_ref}」，两条匿名问法各念回一种读不到："
+                echo "::error::  · REST：HTTP 码「${ref_code}」"
+                echo "::error::  · git 传输：退出码 ${git_rc}，输出「${git_out:-（空）}」，stderr「${git_err:-（空）}」"
+                echo "::error::  可能是这台 runner 出不了网，也可能是限流（403）——两者都不等于「号不在」，"
+                echo "::error::  但也不等于它在那儿。宁可红一次让人手工确认，不许拿沉默当通过。"
+                echo "::error::  手工确认的问法（任一条从**你自己的**机器上跑，那个 IP 没被 runner 共用）："
+                echo "::error::    git ls-remote https://github.com/${publish}.git refs/tags/${want_ref}"
+                echo "::error::    curl -s -o /dev/null -w '%{http_code}\n' https://api.github.com/repos/${publish}/git/ref/tags/${want_ref}"
+                exit 1
+            fi
             ;;
     esac
 fi
