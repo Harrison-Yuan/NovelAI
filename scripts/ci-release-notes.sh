@@ -63,20 +63,34 @@ if [ "${#INSTALLERS[@]}" -eq 0 ]; then
     exit 1
 fi
 
-# ── 各平台的签名读数 ──────────────────────────────────────────
+# ── 各平台各架构的签名读数 ────────────────────────────────────
 # 缺文件不许被读成"签了"，也不许被读成"没签"——念成"读不到"，那是第三种真话，
 # 而它指向的是通路坏了（这一格排在所有 build job 之后，正常情况下必然读得到）。
-read_verdict() {  # read_verdict <windows|macos|linux>
+#
+# ⚠️ 键是 **(平台, 架构) 两维**，不是只认平台。产地是 v1.0.7 之后并进主干的四平台通路：
+# mac 现在是**两台 runner** 各交一份 `SIGNING.json`，而两份的 `platform` 都是 `macos`
+# （`uname -s` 在 Intel 与 Apple 芯片上都念 Darwin）。只按平台挑有两个下场，一个比一个坏：
+#   ① 撞上这个脚本自己那条"同一个键有两份 = 两个家"的判据 ⇒ 正文红（这是响的那一种，能接受）；
+#   ② 有人为了让它不响而"取第一份"⇒ Intel 那一行念出来的是 Apple 芯片那台的签名状态。
+#      那才是本仓最恨的形状：退出码 0、文件在、对外那句话是别人的读数。
+# 曾经还走过第三条路：`needs.macos.outputs.signing` 那种 job 输出注入（见 yml 的 git 历史）。
+# 矩阵 job 的输出**不是一个字符串**，把它喂进正文等于赌一个没人读过的平台行为 ⇒ 接线已撤，
+# 正文只认 `dl/` 里的文件。判据：`test_the_release_notes_never_read_a_verdict_from_a_job_output`。
+read_verdict() {  # read_verdict <平台> [架构]
     local cand hit=""
     while IFS= read -r cand; do
         [ -n "$cand" ] || continue
         if node -e '
             const fs = require("fs");
             const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            process.exit(j.platform === process.argv[2] ? 0 : 1);
-        ' "$cand" "$1" 2>/dev/null; then
+            // 不传架构 = 只按平台挑（windows / linux 今天各只有一个架构）。
+            // 传了架构就必须对上，**而读数里没有 arch 字段就不算对上**：
+            // 那意味着打包脚本换了而这份 SIGNING.json 还是旧的形状，正文不许猜它是哪一台。
+            const wantArch = process.argv[3] === "" || String(j.arch ?? "") === process.argv[3];
+            process.exit(j.platform === process.argv[2] && wantArch ? 0 : 1);
+        ' "$cand" "$1" "${2:-}" 2>/dev/null; then
             if [ -n "$hit" ]; then
-                echo "::error::$1 有两份 SIGNING.json（${hit} 与 ${cand}）——两个家"
+                echo "::error::$1${2:+ 的 ${2} 架构}有两份 SIGNING.json（${hit} 与 ${cand}）——两个家"
                 exit 1
             fi
             hit="$cand"
@@ -88,10 +102,6 @@ read_verdict() {  # read_verdict <windows|macos|linux>
     fi
     json_field "$hit" backend_signing
 }
-
-windows_verdict="${WIN_SIGNING:-$(read_verdict windows)}"
-macos_verdict="${MAC_SIGNING:-$(read_verdict macos)}"
-linux_verdict="${LINUX_SIGNING:-$(read_verdict linux)}"
 
 # ── 校验和：这台机器上真算得出来才算 ──────────────────────────
 # `sha256sum` 是 GNU coreutils 的（runner 是 ubuntu ⇒ 有），macOS 上只有 `shasum -a 256`。
@@ -127,6 +137,24 @@ mac_arm_zip="$(pick_file '*-arm64.zip')"
 mac_x64_zip="$(pick_file '*-x64.zip')"
 linux_deb="$(pick_file '*.deb')"
 linux_appimage="$(pick_file '*.AppImage')"
+
+# ── 读数按"这一发真有没有那个架构的包"来念 ────────────────────
+# ⚠️ 两个方向都不许静默：
+#   · **有那个架构的包却没有读数** ⇒ 念「读不到」——那是第三种真话，指向通路坏了；
+#   · **根本没有那个架构的包**（mac 只跑了一台 runner，或这一发还没上某个平台）⇒ **不念那一行**。
+#     把"这台 runner 今天没跑"念成"读数丢了"，下一个人会去查一条并不存在的通路。
+# 产地就是上面那几个 `pick_file`：它们读的是**真产出的文件名**，不是这里抄的一张平台清单——
+# 所以 matrix 加一个架构、少一个架构，这里跟着真产物走，不需要有人记得来改文案。
+windows_verdict="$(read_verdict windows)"
+linux_verdict="$(read_verdict linux)"
+mac_arm_verdict=""
+mac_x64_verdict=""
+if [ -n "$mac_arm_dmg" ] || [ -n "$mac_arm_zip" ]; then
+    mac_arm_verdict="$(read_verdict macos arm64)"
+fi
+if [ -n "$mac_x64_dmg" ] || [ -n "$mac_x64_zip" ]; then
+    mac_x64_verdict="$(read_verdict macos x64)"
+fi
 
 rows=()
 [ -n "$win_setup" ] && rows+=("| Windows | \`${win_setup}\` | 双击安装，可自选安装目录 |")
@@ -187,11 +215,26 @@ describe_artifact() {
     echo "下面几行读的是构建过程产出的 \`SIGNING.json\`（打包时实测的读数），不是这里手写的保证："
     echo
     echo "- Windows 包内后端可执行文件：**${windows_verdict}**"
-    echo "- macOS 包内后端可执行文件：**${macos_verdict}**"
+    # mac 的两行各自读自己那台的读数（两台 runner 各交一份，键里带着 arch）：
+    # 只按平台挑会念成"两个架构同一个答案"，而那个答案属于先到那一台。
+    if [ -n "$mac_arm_verdict" ]; then
+        echo "- macOS（Apple 芯片 arm64）包内后端可执行文件：**${mac_arm_verdict}**"
+    fi
+    if [ -n "$mac_x64_verdict" ]; then
+        echo "- macOS（Intel x64）包内后端可执行文件：**${mac_x64_verdict}**"
+    fi
     # Linux 不进下面那段"内测包"警告：这条通路本来就没有 Linux 的签名渠道，
     # 把 unsigned 也算进警告，等于对一件根本不存在的事道歉，读的人会去查一个查不到的东西。
     echo "- Linux 包内后端可执行文件：**${linux_verdict}**（Linux 侧没有代码签名通路，unsigned 是常态）"
-    if [ "$windows_verdict" != "signed" ] || [ "$macos_verdict" != "signed" ]; then
+    # 警告的射程 = 真念出来的那几行里有没有"不是 signed"（含「读不到」——那是通路坏了，
+    # 更要在这里喊出来，而不是让正文对着一个空警告段装作没事）。
+    not_all_signed=""
+    for verdict in "$windows_verdict" "$mac_arm_verdict" "$mac_x64_verdict"; do
+        if [ -n "$verdict" ] && [ "$verdict" != "signed" ]; then
+            not_all_signed=yes
+        fi
+    done
+    if [ -n "$not_all_signed" ]; then
         echo
         echo "⚠️ **这一发没有代码签名证书。** 后果不是「提示不好看」："
         echo "  · Windows 会撞 SmartScreen「未知发布者」，要走「更多信息 → 仍要运行」；"
@@ -199,10 +242,10 @@ describe_artifact() {
         echo "    要右键「打开」放行一次。"
         echo
         echo "所以：这是**内测包**。证书到位之后同一套流程会产出双击即装的版本，"
-        echo "而那时这两行的措辞会由同一份读数自己改掉——不需要有人记得来改这段话。"
+        echo "而那时这几行的措辞会由同一份读数自己改掉——不需要有人记得来改这段话。"
     else
         echo
-        echo "✅ 两侧都签了名。macOS 侧的公证状态以「下载后首次打开不拦」为准。"
+        echo "✅ 上面每一行都签了名。macOS 侧的公证状态以「下载后首次打开不拦」为准。"
     fi
     echo
     echo "## 自动更新"

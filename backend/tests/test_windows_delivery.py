@@ -3219,31 +3219,42 @@ def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None
     也就是说：正文里那几句话看起来完全正常，用户按图找文件却找不到。
     ⇒ 这一格判的是"文件从真产物来 + 措辞从 SIGNING.json 来"，两个方向都撞一次。
     """
-    def make_tree(name: str, win: str, mac: str) -> Path:
+    def make_tree(name: str, win: str, mac_arm: str, mac_x64: str,
+                  archs: tuple = ("arm64", "x64")) -> Path:
+        """造一棵**照 CI 形状**的 `dl/`：四个目录、每目录一份带 arch 的 SIGNING.json。
+
+        ⚠️ 目录名不是随手起的：`upload-artifact` 的 `name` 是 `macos-${{ matrix.arch }}-run`
+        （release.yml 的 macos job），而 notes 那一格专门有一步要求
+        `windows-run / macos-x64-run / macos-arm64-run / linux-run` 四个都在。
+        夹具上一版把这些拍成一个 `macos-run` 还塞两个架构的包——那正是"夹具抄了我想象中的输出"
+        那一族（第十五次立的律）：它让"两个架构两份读数"这件事在判据里根本不存在过。
+        """
         tree = _fake_delivery_tree(tmp_path / name,
                                    publish={"provider": "github", "owner": "o",
                                             "repo": "NovelAI-releases"})
         _write_signing(tree, {"platform": "windows", "backend_binary": "novelai-backend.exe",
                               "backend_signing": win, "note": ""})
-        out_dir = tree / "frontend-electron" / "dist-electron"
         dl = tree / "dl"
-        for job, platform, verdict in (("windows-run", "windows", win),
-                                       ("macos-run", "macos", mac),
-                                       ("linux-run", "linux", "unsigned")):
+        jobs = (("windows-run", "windows", "x64", win),
+                ("macos-arm64-run", "macos", "arm64", mac_arm),
+                ("macos-x64-run", "macos", "x64", mac_x64),
+                ("linux-run", "linux", "x64", "unsigned"))
+        for job, platform, arch, verdict in jobs:
+            if platform == "macos" and arch not in archs:
+                continue                     # 那一发没有这台 runner：连目录都不该有
             d = dl / job
             d.mkdir(parents=True, exist_ok=True)
             (d / "SIGNING.json").write_text(json.dumps(
-                {"platform": platform, "backend_binary": "b", "backend_signing": verdict,
-                 "note": ""}), encoding="utf-8")
+                {"platform": platform, "arch": arch, "backend_binary": "b",
+                 "backend_signing": verdict, "note": ""}), encoding="utf-8")
         (dl / "windows-run" / "NovelAI-Setup-1.0.0-win-x64.exe").write_text("win", encoding="utf-8")
         (dl / "windows-run" / "NovelAI-Portable-1.0.0-win-x64.exe").write_text("win", encoding="utf-8")
-        # 两个架构各一份 dmg + zip：正文里那张"你的机器 → 下载这个"的表要靠它们才完整
-        for arch in ("arm64", "x64"):
-            (dl / "macos-run" / f"NovelAI-1.0.0-mac-{arch}.dmg").write_text("dmg", encoding="utf-8")
-            (dl / "macos-run" / f"NovelAI-1.0.0-mac-{arch}.zip").write_text("zip", encoding="utf-8")
+        for arch in archs:
+            d = dl / f"macos-{arch}-run"
+            (d / f"NovelAI-1.0.0-mac-{arch}.dmg").write_text("dmg", encoding="utf-8")
+            (d / f"NovelAI-1.0.0-mac-{arch}.zip").write_text("zip", encoding="utf-8")
         (dl / "linux-run" / "NovelAI-1.0.0-linux-x64.AppImage").write_text("app", encoding="utf-8")
         (dl / "linux-run" / "NovelAI-1.0.0-linux-x64.deb").write_text("deb", encoding="utf-8")
-        out_dir.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q"], cwd=tree, check=True)
         subprocess.run(["git", "config", "user.email", "t@t"], cwd=tree, check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=tree, check=True)
@@ -3252,7 +3263,7 @@ def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None
                        cwd=tree, check=True)
         return tree
 
-    unsigned = make_tree("unsigned", "unsigned", "unsigned")
+    unsigned = make_tree("unsigned", "unsigned", "unsigned", "unsigned")
     r = _run_script(unsigned, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
     assert r.returncode == 0, r.stdout + r.stderr
     notes = (unsigned / "notes.md").read_text(encoding="utf-8")
@@ -3274,12 +3285,45 @@ def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None
     )
     assert re.search(r"[0-9a-f]{64}", notes), "校验和那一段是空的（算不出来必须红，不许空着发）"
 
-    signed = make_tree("signed", "signed", "signed")
+    # ── 这一发是判据的主体：**两个 mac 架构各念各的读数** ──────────────
+    # 只测"两边都 unsigned"是测不出接线错误的（两份一样，抄错也看不出来）。
+    # 这里故意让 arm64 signed、x64 unsigned：正文必须把这两个不同的答案分开念。
+    mixed = make_tree("mixed", "signed", mac_arm="signed", mac_x64="unsigned")
+    r = _run_script(mixed, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    body = (mixed / "notes.md").read_text(encoding="utf-8")
+    arm_line = next(ln for ln in body.splitlines() if "Apple 芯片 arm64）包内" in ln)
+    x64_line = next(ln for ln in body.splitlines() if "Intel x64）包内" in ln)
+    assert "**signed**" in arm_line, f"arm64 那行没念自己那台的读数：{arm_line}"
+    assert "**unsigned**" in x64_line, f"Intel 那行没念自己那台的读数：{x64_line}"
+    assert "内测包" in body, "有一个架构没签，正文却不提后果：那一句「下载即可用」是半真半假"
+
+    # 只有一个 mac 架构真产出了包：另一行**不该出现**（"这台 runner 今天没跑"
+    # ≠"读数丢了"，把前者念成后者，下一个人会去查一条并不存在的通路）
+    one_arch = make_tree("one_arch", "unsigned", mac_arm="unsigned", mac_x64="unsigned",
+                         archs=("arm64",))
+    r = _run_script(one_arch, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    only = (one_arch / "notes.md").read_text(encoding="utf-8")
+    assert "Apple 芯片 arm64）包内" in only, f"有包的那个架构该念出来：{only}"
+    assert "Intel x64）包内" not in only, "没有 x64 的包却念了 x64 那一行（连「读不到」都不该有）"
+    assert "NovelAI-1.0.0-mac-x64.dmg" not in only, "x64 的包不在盘上却进了正文清单"
+
+    # 有包、没读数 ⇒ 必须是「读不到」，而且要走"这一发没证书"那段警告（不许静默成一格空白）
+    missing = make_tree("missing", "unsigned", mac_arm="signed", mac_x64="unsigned")
+    (missing / "dl" / "macos-arm64-run" / "SIGNING.json").unlink()
+    r = _run_script(missing, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    gap = (missing / "notes.md").read_text(encoding="utf-8")
+    arm_line = next(ln for ln in gap.splitlines() if "Apple 芯片 arm64）包内" in ln)
+    assert "读不到" in arm_line, f"包在而读数不在，正文却混成了别的词：{arm_line}"
+
+    signed = make_tree("signed", "signed", "signed", "signed")
     r = _run_script(signed, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
     assert r.returncode == 0, r.stdout + r.stderr
     body = (signed / "notes.md").read_text(encoding="utf-8")
-    assert "内测包" not in body, "两侧都签了名，正文还挂着「这是内测包」——那是把真话写成了谦虚"
-    assert "signed" in body
+    assert "内测包" not in body, "每个架构都签了名，正文还挂着「这是内测包」——那是把真话写成了谦虚"
+    assert "每一行都签了名" in body, "全签那一支没有自己的措辞：正文里的「这两行」是抄来的旧话"
 
     empty = _fake_delivery_tree(tmp_path / "empty",
                                 publish={"provider": "github", "owner": "o", "repo": "r"})
@@ -3293,6 +3337,93 @@ def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None
     subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=empty, check=True)
     r = _run_script(empty, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
     assert r.returncode != 0, "一个安装包都没有却照样写正文：Release 页面会对着一张空表说「下载」"
+
+
+def test_the_signing_reading_records_the_arch(tmp_path: Path) -> None:
+    """`SIGNING.json` 必须带 `arch`，而且那个词是**归一过的**（与产物文件名里 `${arch}` 同口径）。
+
+    产地是四平台通路之后的一格：mac 两台 runner 各交一份读数，而两份的 `platform` 都是
+    `macos`——`uname -s` 在 Intel 与 Apple 芯片上念的是同一个词。正文要把它们分开念，
+    唯一能分开的键就是架构。⇒ 这一格管三件事，缺一件都会**静默**出错：
+    · `uname -m` 给的四个名字要归一成两个词（arm64/aarch64 → arm64；x86_64/amd64/AMD64 → x64）；
+    · 认不出来的架构**不许补默认值**（补了 = 那一台 runner 的读数被挂到另一个名字下）；
+    · 打包写的那个键名，与正文读的那个键名，必须是同一个。
+    """
+    harness = tmp_path / "arch.sh"
+    probe = "".join(
+        f'echo "{name}=$(host_arch_from "{name}" || echo 认不出)"\n'
+        for name in ("arm64", "aarch64", "x86_64", "amd64", "AMD64", "riscv64", "ppc64le")
+    )
+    _write_lf(harness, "set -euo pipefail\n" + _shell_function("host_arch_from") + "\n" + probe)
+    out = subprocess.run([_bash_or_skip(), str(harness)], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    assert out.returncode == 0, out.stdout + out.stderr
+    for name, want in (("arm64", "arm64"), ("aarch64", "arm64"),
+                       ("x86_64", "x64"), ("amd64", "x64"), ("AMD64", "x64")):
+        assert f"{name}={want}" in out.stdout, (
+            f"`uname -m` 念「{name}」时归一出来的不是 {want}：{out.stdout}")
+    for unknown in ("riscv64", "ppc64le"):
+        assert f"{unknown}=认不出" in out.stdout, (
+            f"认不出的架构「{unknown}」被归一成了某个值——那等于把一台没跑过的 runner "
+            f"的读数挂到别人名下：{out.stdout}")
+
+    script = BUILD_SCRIPT.read_text(encoding="utf-8")
+    # 接线：认不出来必须**停在这一步**，而不是继续打包、最后写出一份挂错名字的读数
+    assert re.search(r'^if ! HOST_ARCH="\$\(host_arch_from ', script, re.M), (
+        "`host_arch_from` 定义了却没被 `if !` 那条守卫调用：认不出的架构会带着空的 HOST_ARCH 往下走"
+    )
+    guard = script.index('if ! HOST_ARCH="$(host_arch_from')
+    assert "exit 1" in script[guard:guard + 900], (
+        "认不出架构那一段没有 exit 1：宁可红这一条律就没了"
+    )
+    assert re.search(r'^HOST_ARCH=', script, re.M) is None, (
+        "无条件给 HOST_ARCH 赋了一个默认值：默认值在这里的症状是正文那一行念别人的读数"
+    )
+
+    # 两头都要钉，否则"写了"与"读了"可以各漂各的：打包那一步不写 arch，正文挑不到 ⇒ 静默少一行
+    assert re.search(r"""printf '  "arch": "%s",\\n' "\$HOST_ARCH\"""", script), (
+        "SIGNING.json 里没有 arch 字段：正文按 (平台, 架构) 挑 mac 两份读数会两份都挑不到"
+    )
+    notes = NOTES_SCRIPT.read_text(encoding="utf-8")
+    assert "j.arch" in notes, "正文读的不是打包写的那个键名（两边各叫一个名字 = 两个家）"
+    assert 'read_verdict macos arm64' in notes and 'read_verdict macos x64' in notes, (
+        "mac 只用平台挑读数：那两份 `platform` 都是 `macos` 的文件会撞自己那条「两个家」判据，"
+        "或者更坏——被念成「两个架构同一个答案」"
+    )
+
+
+def test_the_release_notes_never_read_a_verdict_from_a_job_output() -> None:
+    """Release 正文的签名措辞**只认 `dl/` 里的文件**，不认 job 输出注入。
+
+    病形状（v1.0.7 之前的接线，四平台通路之后才会咬人）：`notes` 那一步的 env 写着
+    `MAC_SIGNING: ${{ needs.macos.outputs.signing }}`，而 `macos` 现在是**矩阵 job**——
+    一个 job 的 output 对应多台 runner 的多次运行，那**不是一个字符串**。
+    于是对外正文那一行要么念出一段集合形状的东西，要么为空、落到脚本自己那条
+    「同一个键两份 = 两个家」判据而红。两种都不是"这句话读起来正常"的形状，
+    但最坏的是第三种：有人为了消掉那句红而改成"取第一份"——那 Intel 那一行念的就是
+    Apple 芯片那台的签名状态，退出码 0、文件在、话是别人的。
+    ⇒ 撤掉整条注入：正文手里有 `dl/`，那里每台 runner 都交了自己的读数（带平台与架构）。
+    """
+    yml = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    step = yml[yml.index("组正文"):]
+    step = step[:step.index("run: bash scripts/ci-release-notes.sh")]
+    injected = re.findall(r"^\s+([A-Z_]*SIGNING):\s*\$\{\{", step, re.M)
+    assert not injected, (
+        f"正文那一步又从 job 输出里拿签名读数：{injected}——矩阵 job 的输出不是一个字符串，"
+        "而 `dl/` 里的文件才是产地"
+    )
+    assert not re.search(r"outputs:\s*\n\s*signing:", yml), (
+        "build job 又把 signing 导出了一遍：导出而没人读是死配置，有人读就回到了上面那个形状"
+    )
+
+    notes = NOTES_SCRIPT.read_text(encoding="utf-8")
+    for name in ("WIN_SIGNING", "MAC_SIGNING", "LINUX_SIGNING"):
+        assert name not in notes, (
+            f"接线撤了而脚本还在读 {name}：那是留着一条随时能被重新接上的后门（死码）"
+        )
+    assert 'find "$DL_DIR" -name SIGNING.json' in notes, (
+        "正文不再扫 dl/ 里的 SIGNING.json ⇒ 这一格判据的对象已经不存在，去看上面的接线是不是回来了"
+    )
 
 
 def test_the_mac_update_index_is_merged_across_architectures(tmp_path: Path) -> None:

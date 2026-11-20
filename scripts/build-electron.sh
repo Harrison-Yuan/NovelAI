@@ -71,6 +71,28 @@ case "$(uname -s)" in
     *)                    HOST_OS="linux" ;;
 esac
 
+# 架构走同一条律。⚠️ 这里归一成的那个词**不是**给日志看的：它写进 `SIGNING.json` 的 `arch`，
+# 而 Release 正文按 (平台, 架构) 两键去挑 mac 那两份读数（两个架构是两台 runner 各交的）。
+# 所以口径必须与产物文件名里 `${arch}` 那一个一致：`arm64` / `x64`（electron-builder 的叫法），
+# 而不是 `uname -m` 在四台机器上给的四个名字（arm64 / aarch64 / x86_64 / AMD64）。
+# 认不出来的架构**宁可红**：那意味着 runner 换了，而正文会静默地少一行 mac。
+host_arch_from() {  # host_arch_from <`uname -m` 的原话> → arm64 | x64（认不出来返回 1）
+    case "$1" in
+        arm64|aarch64)      echo "arm64" ;;
+        x86_64|amd64|AMD64) echo "x64" ;;
+        *)                  return 1 ;;
+    esac
+}
+host_uname_m="$(uname -m)"
+if ! HOST_ARCH="$(host_arch_from "$host_uname_m")"; then
+    print_error "认不出这台的 CPU 架构：\`uname -m\` 念回来是「${host_uname_m}」。"
+    print_error "  交付证据要写 arm64 或 x64（与产物文件名里 \${arch} 同一个口径）。"
+    print_error "  在这里补一个默认值的症状：Release 正文里那一行架构的签名状态变成「读不到」，"
+    print_error "  而读的人以为是通路坏了，其实只是这个名字没被认得。"
+    exit 1
+fi
+export HOST_ARCH
+
 if [ "$HOST_OS" = "windows" ]; then
     VENV_PYTHON="$PROJECT_ROOT/backend/.venv/Scripts/python.exe"
     BACKEND_BINARY_NAME="novelai-backend.exe"
@@ -331,6 +353,7 @@ sign_backend_binary() {
     {
         printf '{\n'
         printf '  "platform": "%s",\n' "$HOST_OS"
+        printf '  "arch": "%s",\n' "$HOST_ARCH"
         printf '  "backend_binary": "%s",\n' "$BACKEND_BINARY_NAME"
         printf '  "backend_signing": "%s",\n' "$SIGNING_VERDICT"
         printf '  "note": "%s"\n' "${notes:-}"

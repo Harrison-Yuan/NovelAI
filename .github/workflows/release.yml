@@ -121,8 +121,8 @@ jobs:
     # 发布面的号没落上去就构建：那是白烧一次 Windows 分钟，而红落在 electron-builder 的
     # `PublishManager.awaitTasks` 上，读起来像"网络或代码坏了"（v1.0.5 那一发的形状）。
     needs: prepare
-    outputs:
-      signing: ${{ steps.verdict.outputs.signing }}
+    # 这一格不再有 `outputs: signing`：那份读数由 `ci-signing-verdict.sh` **验红**（配了证书
+    # 却没签成当场 exit 1），但不往外传——对外正文只读 `dl/` 里的 `SIGNING.json`（见下面 notes）。
     steps:
       - uses: actions/checkout@v7
 
@@ -249,8 +249,11 @@ jobs:
           - runner: macos-15                      # Apple 芯片
             arch: arm64
     runs-on: ${{ matrix.runner }}
-    outputs:
-      signing: ${{ steps.verdict.outputs.signing }}
+    # ⚠️ **故意没有 `outputs: signing`**：这一格是矩阵 job（两个架构两台 runner），
+    # 一个 job 的 output 对应多次运行，**不是一个字符串**——v1.0.7 之前这里把
+    # `needs.macos.outputs.signing` 注入给正文，等于让对外那句话依赖一个我们没读过的行为。
+    # 现在 mac 两台的读数各自躺在 `dl/macos-<arch>-run/SIGNING.json` 里，
+    # 正文按 (平台, 架构) 两键挑（`scripts/ci-release-notes.sh`）。
     steps:
       - uses: actions/checkout@v7
 
@@ -341,8 +344,8 @@ jobs:
     name: Linux（AppImage + deb）
     needs: [prepare, macos]
     runs-on: ubuntu-latest
-    outputs:
-      signing: ${{ steps.verdict.outputs.signing }}
+    # 同 Windows：读数不外传，正文只认 `dl/linux-run/SIGNING.json`。
+    # Linux 侧本来就没有签名通路，`unsigned` 由脚本自己写进那份读数（见 `sign_backend_binary` 的 `*)`）。
     steps:
       - uses: actions/checkout@v7
 
@@ -488,10 +491,15 @@ jobs:
 
       - name: 组正文（措辞来自产物读数，不来自人的记忆）
         shell: bash
+        # ⚠️ 这里**不许**再往 `env:` 里放 `WIN_SIGNING` / `MAC_SIGNING` / `LINUX_SIGNING`
+        # （v1.0.7 之前是这么接的）。两个理由，第二个更要紧：
+        # · `macos` 现在是**矩阵 job**，一个 job 的 output 对应多台 runner 的多次运行，
+        #   它**不是一个字符串**——把那种东西喂进对外正文，等于赌一个我们没读过的平台行为；
+        # · 正文本来就不需要它：`ci-release-notes.sh` 手里有 `dl/`，那里躺着每台 runner
+        #   自己交的那份 `SIGNING.json`（平台 + 架构都在字段里）。走 env 注入是**第二个产地**，
+        #   而两个产地之间必然有一次漂开（判据：
+        #   `test_the_release_notes_never_read_a_verdict_from_a_job_output`）。
         env:
-          WIN_SIGNING: ${{ needs.windows.outputs.signing }}
-          MAC_SIGNING: ${{ needs.macos.outputs.signing }}
-          LINUX_SIGNING: ${{ needs.linux.outputs.signing }}
           TAG: ${{ github.ref_name }}
         run: bash scripts/ci-release-notes.sh
 
