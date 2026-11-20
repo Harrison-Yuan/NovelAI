@@ -1,0 +1,20 @@
+# 行尾由**仓**决定，不由"这次在哪台机器上 checkout"决定（v6.3，第十次真跑之后）。
+#
+# 为什么这一文件必须存在：本仓此前 `text`/`eol` 全是 `unspecified`，于是 checkout 出来带不带
+# `\r` 完全取决于那台机器的 `core.autocrlf`——GitHub 的 Windows runner 上那个值是 **true**
+# （镜像自带），而 mac 上是 false。同一条律第四次换主体：一个交付属性如果由机器配置决定，
+# 它在另一台机器上就是另一个值，而本机每一次绿都不算数。
+#
+# 实测形状（2026-11-17 本机把 `core.autocrlf=true` 的克隆搬进来判了一次）：
+#   · 无本文件 + autocrlf=true  ⇒ `set -euo pipefail` 落地成 `…pipefail\r\n`；
+#   · **`bash -n` 不报**（退出码 0）——真跑才炸：`set: pipefail\r: invalid option name`；
+#     所以"语法检查全绿 + 那一步红在别处"正是这个形状的现场指纹，别去改脚本正文；
+#   · 有本文件 + autocrlf=true  ⇒ 落地仍是 LF（`eol=lf` 压过 `core.autocrlf`）。
+# 判据：`backend/tests/test_windows_delivery.py::test_the_repo_not_that_machines_git_config_decides_line_endings`
+#
+# 射程只放**会被 bash / 文本解析器消费**的那两类，其余一律不动：
+# Python、JSON、Markdown 带不带 `\r` 都不改变行为，把它们一起规范化只会制造一次全仓 diff。
+*.sh text eol=lf
+*.bash text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

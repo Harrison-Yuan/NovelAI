@@ -1,0 +1,51 @@
+{
+  "search.exclude": {
+    "**/.git": true,
+    "**/.git/**": true,
+    "**/.venv": true,
+    "**/.venv/**": true,
+    "**/venv": true,
+    "**/venv/**": true,
+    "**/node_modules": true,
+    "**/node_modules/**": true,
+    "**/__pycache__/**": true,
+    "**/.pytest_cache/**": true,
+    "**/.mypy_cache/**": true,
+    "**/.cache/**": true,
+    "**/dist": true,
+    "**/dist/**": true,
+    "**/build": true,
+    "**/build/**": true,
+    "**/out/**": true,
+    "**/release/**": true,
+    "**/.webpack/**": true,
+    "**/*.pyc": true,
+    "**/*.tsbuildinfo": true,
+    "backend/data/**": true,
+    "backend/uploads/**": true,
+    "backend/storage/**": true
+  },
+  "files.exclude": {
+    "**/.git": true,
+    "**/.venv": true,
+    "**/venv": true,
+    "**/node_modules": true,
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.mypy_cache": true
+  },
+  "files.watcherExclude": {
+    "**/.git/**": true,
+    "**/.venv/**": true,
+    "**/venv/**": true,
+    "**/node_modules/**": true,
+    "**/__pycache__/**": true,
+    "**/.pytest_cache/**": true,
+    "**/.mypy_cache/**": true,
+    "**/dist/**": true,
+    "**/build/**": true,
+    "**/out/**": true,
+    "**/release/**": true,
+    "backend/data/**": true
+  }
+}

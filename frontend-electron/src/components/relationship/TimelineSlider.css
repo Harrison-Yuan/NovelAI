@@ -1,0 +1,256 @@
+.timeline-slider-container {
+    padding: 12px 20px;
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--line-1);
+}
+
+.timeline-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    margin-bottom: 8px;
+    text-align: left;
+}
+
+/* 展开/收起时间轴列表 */
+.timeline-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    cursor: pointer;
+}
+
+.timeline-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+/* 范围切换：全书投影 vs 单章投影 */
+.timeline-scope {
+    padding: 2px 8px;
+    font-size: 11px;
+    border-radius: 999px;
+    border: 1px solid var(--line-1);
+    background: var(--surface-1);
+    color: var(--ink-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.timeline-scope:hover:not(:disabled) {
+    background: var(--surface-2);
+}
+
+/* ⚠️ 这个文件以前通篇写的是 `var(--brand, #818cf8)` —— 而 `--brand` **从来没有被定义过**
+   （token 叫 `--brand-500`），所以每一处吃到的都是那个兜底的荧光靛蓝：换档、改色板都带动不了它。
+   这类"变量名拼错 → 永远走 fallback"的写法比硬编码更难发现，因为它看起来是接了 token 的。
+   现在一律写真实 token 名，并且**不留兜底值**：拼错了会得到透明，一眼就能看见，而不是悄悄用错色。 */
+.timeline-scope.is-active {
+    border-color: var(--brand-500);
+    color: var(--brand-500);
+    background: rgb(var(--brand-500-rgb) / 0.1);
+    font-weight: 500;
+}
+
+.timeline-scope:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.timeline-icon {
+    color: var(--ink-tertiary);
+}
+
+.timeline-count {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-tertiary);
+    padding: 1px 6px;
+    background: var(--surface-2);
+    border-radius: 999px;
+}
+
+.timeline-chevron {
+    color: var(--ink-tertiary);
+    transition: transform 0.2s ease;
+}
+
+.timeline-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.current-chapter {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--brand-500);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 200px;
+}
+
+.node-count {
+    font-size: 11px;
+    color: var(--ink-secondary);
+    padding: 2px 8px;
+    background: var(--surface-2);
+    border-radius: 6px;
+    white-space: nowrap;
+}
+
+.timeline-slider {
+    padding: 0 8px;
+}
+
+.timeline-slider .ant-slider {
+    margin: 8px 0;
+}
+
+.timeline-slider .ant-slider-rail {
+    background: var(--line-1);
+    height: 6px;
+}
+
+.timeline-slider .ant-slider-track {
+    background: linear-gradient(90deg, rgb(var(--brand-400-rgb)) 0%, rgb(var(--brand-blue-rgb)) 100%);
+    height: 6px;
+}
+
+.timeline-slider .ant-slider-handle {
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    background: var(--paper-card);
+    border: 3px solid var(--brand-500);
+    box-shadow: 0 2px 8px rgb(var(--brand-500-rgb) / 0.28);
+}
+
+.timeline-slider .ant-slider-handle:hover,
+.timeline-slider .ant-slider-handle:focus {
+    border-color: var(--brand-600);
+    box-shadow: 0 2px 12px rgb(var(--brand-500-rgb) / 0.45);
+}
+
+.timeline-slider .ant-slider-mark-text {
+    font-size: 11px;
+    color: var(--ink-tertiary);
+}
+
+.timeline-slider .ant-slider-mark-text-active {
+    color: var(--brand-500);
+    font-weight: 500;
+}
+
+/* 章节列表（虚拟滚动容器） */
+.timeline-chapter-list {
+    margin-top: 4px;
+    border: 1px solid var(--line-1);
+    border-radius: 8px;
+    background: var(--surface-1);
+    overflow-y: auto;
+    padding: 4px;
+}
+
+.timeline-chapter-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 0 10px;
+    border: none;
+    background: transparent;
+    border-radius: 6px;
+    cursor: pointer;
+    text-align: left;
+    color: var(--ink-primary);
+    transition: background 0.15s ease;
+}
+
+.timeline-chapter-row:hover {
+    background: var(--surface-2);
+}
+
+.timeline-chapter-row.is-active {
+    background: rgb(var(--brand-500-rgb) / 0.1);
+}
+
+.timeline-chapter-row.is-active .timeline-row-title {
+    color: var(--brand-500);
+    font-weight: 500;
+}
+
+.timeline-row-index {
+    flex-shrink: 0;
+    width: 24px;
+    font-size: 11px;
+    color: var(--ink-tertiary);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.timeline-row-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.timeline-row-count {
+    flex-shrink: 0;
+    font-size: 10px;
+    color: var(--ink-tertiary);
+}
+
+/* 加载态 */
+.timeline-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 6px;
+    background: var(--surface-2);
+    border-radius: 6px;
+    color: var(--brand-500);
+    font-size: 12px;
+}
+
+.loading-spinner {
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* 禁用状态 */
+.timeline-slider .ant-slider-disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.timeline-slider .ant-slider-disabled .ant-slider-track {
+    background: var(--line-2) !important;
+}
+
+.timeline-slider .ant-slider-disabled .ant-slider-handle {
+    border-color: var(--line-2) !important;
+    box-shadow: none !important;
+}
