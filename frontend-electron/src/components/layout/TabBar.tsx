@@ -9,7 +9,7 @@
 import { Menu as MenuIcon } from 'lucide-react'
 import { WorkSwitcher } from '@/components/layout/WorkSwitcher'
 import { UserMenu } from '@/components/layout/UserMenu'
-import { showAppMenuButton, titleBarInsets } from '@/lib/titleBar'
+import { dragRegion, noDragRegion, showAppMenuButton, titleBarInsets } from '@/lib/titleBar'
 import { useNovelStore } from '@/stores/novel.store'
 import type { WorkMeta } from '@/utils/workLoader'
 
@@ -51,21 +51,19 @@ export function TabBar({
     <>
       <div
         className="h-10 bg-paper-field border-b border-line-2 flex items-center justify-between"
-        style={
-          {
-            WebkitAppRegion: 'drag',
-            // mac 左让红绿灯、Windows 右让系统按钮（唯一产地见 lib/titleBar.ts）
-            ...titleBarInsets,
-          } as any
-        }
+        style={{
+          ...dragRegion,
+          // mac 左让红绿灯、Windows 右让系统按钮（唯一产地见 lib/titleBar.ts）
+          ...titleBarInsets,
+        }}
       >
-        {/* 应用菜单入口：只在 Windows/Linux 出现 —— 标题栏自绘后原生菜单栏没有位置了，
+        {/* 应用菜单入口：只在 Windows 出现 —— 标题栏自绘后原生菜单栏没有位置了，
             「语言 / 关于」这些只在菜单里的东西需要一个按钮才能点到 */}
         {showAppMenuButton && (
           <button
             onClick={() => window.electronAPI?.popupMenu()}
             className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-surface-3 hover:text-ink-primary transition-colors"
-            style={{ WebkitAppRegion: 'no-drag' } as any}
+            style={noDragRegion}
             title="应用菜单"
           >
             <MenuIcon className="w-4 h-4" />
@@ -97,7 +95,7 @@ export function TabBar({
         </div>
 
         {/* 用户菜单 */}
-        <div className="px-2 flex-shrink-0" style={{ WebkitAppRegion: 'no-drag' } as any}>
+        <div className="px-2 flex-shrink-0" style={noDragRegion}>
           <UserMenu />
         </div>
       </div>

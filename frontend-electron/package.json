@@ -139,6 +139,22 @@
     },
     "portable": {
       "artifactName": "AINovelEditor-Portable-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "icon": "resources/icon.png",
+      "artifactName": "AINovelEditor-${version}-${arch}.${ext}"
+    },
+    "appImage": {
+      "artifactName": "AINovelEditor-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "maintainer": "AINovel Team <support@cosvast.com>",
+      "artifactName": "AINovelEditor-${version}-${arch}.${ext}"
     }
   },
   "packageManager": "pnpm@9.7.0+sha1.8f12c476122faede7aed9a2126ef551c0dc65d7e"

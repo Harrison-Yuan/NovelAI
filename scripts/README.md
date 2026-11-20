@@ -45,12 +45,14 @@ Windows 上由 `scripts/run-bash.mjs` 自动寻找 Git Bash（`C:\Program Files\
 
 ### 输出
 
-- **后端可执行文件**：`backend/dist/novelai-backend/novelai-backend`
+- **后端可执行文件**：`backend/dist/novelai-backend/novelai-backend`（Windows 上是 `novelai-backend.exe`）
 - **Electron 安装包**：`frontend-electron/dist-electron/`
-  - macOS: `AINovel Editor-1.0.0-arm64-mac.zip`（实测过：193MB，里面带着后端）
-    和 `.dmg`（**未判定**：在带文件沙箱的环境里跑不通，卡在建卷后写卷图标那一步）
-  - Windows: `.exe` 和 `.portable.exe` —— **这台机器上从未跑过**（本机是 macOS），照抄配置的承诺
-  - Linux: `.AppImage` 和 `.deb` —— 同上，未实测
+  - macOS: `AINovelEditor-<版本>-arm64.zip` / `.dmg`（Apple 芯片）与 `-x64`（Intel）；
+    CI 上有两台真机各产一个架构
+  - Windows: `AINovelEditor-Setup-*.exe` 与 `AINovelEditor-Portable-*.exe`
+  - Linux: `.AppImage` 与 `.deb` —— CI 在 `ubuntu-latest` 上原生出包（本机是 mac 时打不出来）
+  - 产物的文件名与数量由 `frontend-electron/package.json` 的 `build.<平台>.target` 决定，
+    脚本会拿本次产出与它对账（见下面"注意事项"第 3 条之外的 `reconcile_artifacts`）
 
 ### 依赖要求
 
@@ -73,8 +75,9 @@ Windows 上由 `scripts/run-bash.mjs` 自动寻找 Git Bash（`C:\Program Files\
 4. **macOS 签名不是"可选"的**（原先这句是错的，实测于 2026-10-15）：没有 Developer ID 证书时
    `electron-builder` **静默跳过签名**、照样出产物，产出的只有 Electron 自带的 adhoc 签名，
    `spctl -a` 直接判死 ⇒ 别人下载后双击打不开。**能打包 ≠ 能交付。**
-5. **发布机必须是 Apple Silicon**：后端由 PyInstaller 现场产出、**不能交叉编译**，
+5. **每个平台/架构都要在对应的真机上打**：后端由 PyInstaller 现场产出、**不能交叉编译**，
    所以在 Intel 机器上打 `--arm64` 会得到"壳是 arm64、后端是 x86_64"的包（用户侧只能靠 Rosetta 跑）。
+   CI 的 `release.yml` 就是这个形状：Windows / macOS Intel / macOS Apple 芯片 / Linux 各一台 runner。
 6. 后端打包需要 Python 环境和所有依赖（`backend/.venv`，`uv sync` 会读库里的 `uv.lock`）
 
 ## 📦 build-all.sh

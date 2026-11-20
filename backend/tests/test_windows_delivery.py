@@ -61,6 +61,7 @@ ENSURE_SCRIPT = ROOT / "scripts" / "ci-ensure-publish-tag.sh"
 VERDICT_SCRIPT = ROOT / "scripts" / "ci-signing-verdict.sh"
 NOTES_SCRIPT = ROOT / "scripts" / "ci-release-notes.sh"
 COLLECT_SCRIPT = ROOT / "scripts" / "ci-collect-artifacts.sh"
+MERGE_MAC_SCRIPT = ROOT / "scripts" / "ci-merge-mac-update-yml.mjs"
 UPDATER_JS = ROOT / "frontend-electron" / "electron" / "updater.js"
 BACKEND_MANAGER_JS = ROOT / "frontend-electron" / "electron" / "backend-manager.js"
 PACKAGE_JSON = ROOT / "frontend-electron" / "package.json"
@@ -724,10 +725,12 @@ def test_ci_installs_every_frontend_that_the_gate_will_build(tmp_path: Path) -> 
     text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
     lines = [ln.strip() for ln in text.splitlines()]
 
-    # build job 的个数 = 被 `runs-on` 指派了真 runner 的那些 job 的个数（排除汇总那一格）
-    builders = [ln for ln in lines
-                if ln.startswith("runs-on:") and ("windows-latest" in ln or "macos-latest" in ln)]
-    assert len(builders) >= 2, f"桌面交付只剩 {len(builders)} 台构建机：这条判据的口径要一起改"
+    # build job 的个数 = **真跑打包命令**的 job 数（macOS 那一格是矩阵：一个 job 两个 runner，
+    # 但每个矩阵实例都会各自 `pnpm install`，所以按 job 数对账就是对的）。
+    # ⚠️ 不再按 `runs-on:` 的字面量数：mac 矩阵写的是 `${{ matrix.runner }}`，
+    # Linux 那台是 `ubuntu-latest`——按 runner 名数会把它们全部漏掉，判据就只剩 Windows 一台。
+    builders = [ln for ln in lines if ln == "run: bash scripts/build-electron.sh"]
+    assert len(builders) >= 3, f"桌面交付只剩 {len(builders)} 台构建机：这条判据的口径要一起改"
     for d in sorted(wanted):
         at = [i for i, ln in enumerate(lines) if ln == f"working-directory: {d}"]
         assert len(at) == len(builders), (
@@ -764,9 +767,8 @@ def test_the_desktop_build_jobs_do_not_install_website_dependencies() -> None:
     lines = [ln.strip() for ln in text.splitlines()]
     code = [ln for ln in lines if not ln.startswith("#")]
 
-    builders = [ln for ln in code
-                if ln.startswith("runs-on:") and ("windows-latest" in ln or "macos-latest" in ln)]
-    assert len(builders) >= 2, f"桌面交付只剩 {len(builders)} 台构建机，判据的口径要一起改"
+    builders = [ln for ln in code if ln == "run: bash scripts/build-electron.sh"]
+    assert len(builders) >= 3, f"桌面交付只剩 {len(builders)} 台构建机，判据的口径要一起改"
 
     # 反面：官网那一步与它的锁，一行都不许在执行面里出现
     web_dirs = [ln for ln in code if ln == "working-directory: frontend-web"]
@@ -843,7 +845,9 @@ def test_the_release_is_published_by_electron_builder_not_hand_assembled_by_ci()
         f"写正文那一格没有只绑在 tag 上：{cond}（手动 dispatch 也去改对外页面 = 把验证说成发布）"
     )
     needs = next((ln for ln in block if ln.startswith("needs:")), "")
-    assert "windows" in needs and "macos" in needs, f"正文抢在两个 build job 之前跑：{needs}"
+    assert "windows" in needs and "macos" in needs and "linux" in needs, (
+        f"正文抢在某个 build job 之前跑（读到的是 {needs}）：少一个平台的产物，那段话就是半张表"
+    )
     assert "ci-release-notes.sh" in joined, "正文不是那个脚本产的（在这里手抄一遍措辞 = 第二个产地）"
     assert "github.ref_name" in joined, "tag 名没有产地，只能靠手打一个版本号"
 
@@ -1185,16 +1189,16 @@ def _workflow_job_block(job: str) -> List[str]:
 
 
 def test_both_build_jobs_wait_for_the_publish_prep(tmp_path: Path) -> None:
-    """两个 build job 都必须 `needs: prepare`：号没落到发布面之前，一次构建都不该开始。
+    """每个 build job 都必须 `needs: prepare`：号没落到发布面之前，一次构建都不该开始。
 
     这条接线是 v1.0.5 那一发的红教出来的（`PublishManager.awaitTasks` + 发布面空仓 409），
     而**接线本身没有读数**：撤掉 `needs: prepare`，本机全绿、下一发 Windows 也照样能构建成功——
     只是 prepare 与构建**并行**了，谁先跑完变成看运气，输的那一发就回到那段响应头 dump。
-    ⚠️ 今天两个 build job 之间已经是串行的（macOS `needs: windows`），所以"只建一次 ref"
-    目前**同时**依赖 prepare→windows 与 windows→macos 两条边；少钉第一条就等于把
+    ⚠️ 今天 build job 之间已经是串行的（macOS `needs: windows`、Linux `needs: macos`），
+    所以"只建一次 ref"目前**同时**依赖 prepare→windows 与那两条平台间的边；少钉第一条就等于把
     "对外动作只发生一次"押在别人的顺序上（本仓那条"不拿不可知的并发行为赌交付"）。
     """
-    for job in ("windows", "macos"):
+    for job in ("windows", "macos", "linux"):
         block = _workflow_job_block(job)
         needs = next((ln.strip() for ln in block if ln.strip().startswith("needs:")), "")
         assert "prepare" in needs, f"{job} 没有等 prepare（读到的是 {needs or '（没有 needs 行）'}）：" \
@@ -1431,7 +1435,7 @@ def test_today_ci_config_paths_all_land() -> None:
     text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
     lines = [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
     pinned = [ln for ln in lines if ln.startswith("package_json_file:")]
-    assert len(pinned) == 2, f"两个 build job 都该把 pnpm 的地址指给产地，读出 {len(pinned)} 行"
+    assert len(pinned) == 3, f"三个 build job 都该把 pnpm 的地址指给产地，读出 {len(pinned)} 行"
 
 
 def test_ci_actions_are_not_the_generation_bound_to_node20(tmp_path: Path) -> None:
@@ -2564,7 +2568,7 @@ def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() 
     text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
     lines = [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
     tagged = [ln for ln in lines if ln.startswith("ELECTRON_BUILDER_PUBLISH:")]
-    assert len(tagged) == 2, f"两个 build job 都该显式说定发不发，读出 {len(tagged)} 行"
+    assert len(tagged) == 3, f"三个 build job 都该显式说定发不发，读出 {len(tagged)} 行"
     for ln in tagged:
         assert "refs/tags/v" in ln and "'always'" in ln and "'never'" in ln, (
             f"这一行的形状不是「tag 才发」：{ln}"
@@ -2750,17 +2754,18 @@ def test_the_artifact_reconciliation_is_judged_by_running_it(tmp_path: Path) -> 
 
 
 def test_the_workflow_collects_via_the_script_not_a_duplicated_inline_block() -> None:
-    """两个 build job 收产物必须调**同一个脚本**，不许各自抄一段 inline bash。
+    """每个 build job 收产物必须调**同一个脚本**，不许各自抄一段 inline bash。
 
     起因就在本口：v6.3 第一版把那段"照清单搬运"的逻辑在 windows 与 macos 两个 job 里
     各写了一遍（两份 30 行的 `run: |`）。它今天没错，而它正是"改了一处忘了另一处"的形状——
-    而这两个 job 唯一的区别就应该是平台，不该是搬运算法。
+    而 build job 唯一的区别就应该是平台，不该是搬运算法。
+    v6.3 加成四平台后是**三个** job（macOS 矩阵是一个 job 两个 runner）⇒ 调用次数跟着变 3。
     逻辑本身的行为判据在下一条（那边真跑那个脚本）。
     """
     text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
     calls = [ln.strip() for ln in text.splitlines()
              if "ci-collect-artifacts.sh" in ln and not ln.strip().startswith("#")]
-    assert len(calls) == 2, f"两个 build job 该各调一次收产物脚本，读出 {len(calls)} 次"
+    assert len(calls) == 3, f"三个 build job 该各调一次收产物脚本，读出 {len(calls)} 次"
     assert all(c.endswith("bash scripts/ci-collect-artifacts.sh artifacts") for c in calls), calls
     for block in _run_blocks(text):
         assert "ARTIFACTS.txt" not in block, (
@@ -3274,6 +3279,73 @@ def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None
     subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=empty, check=True)
     r = _run_script(empty, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
     assert r.returncode != 0, "一个安装包都没有却照样写正文：Release 页面会对着一张空表说「下载」"
+
+
+def test_the_mac_update_index_is_merged_across_architectures(tmp_path: Path) -> None:
+    """两份 `latest-mac.yml` 必须合成一份：electron-updater 在 mac 上按 url 里有没有 `arm64` 挑包。
+
+    症状不是"下载失败"，是更安静的那一种：后 publish 的那台机器**覆盖**了另一台的索引，
+    于是另一个架构的更新器读到"这一发没有我的包"，永远停在旧版本，而发布本身全绿。
+    ⇒ 合成时哈希/大小/文件名**原样取用**（它们出自 electron-builder 的同一次产出），
+    版本不一致与"只剩一种架构"都必须红。
+    """
+    def index(version: str, entries: List[tuple]) -> str:
+        files = "\n".join(f"  - url: {u}\n    sha512: {s}\n    size: {n}" for u, s, n in entries)
+        return (f"version: {version}\nfiles:\n{files}\n"
+                f"path: {entries[0][0]}\nsha512: {entries[0][1]}\n"
+                "releaseDate: '2026-11-20T00:00:00.000Z'\n")
+
+    arm_entries = [("AINovelEditor-1.0.7-arm64.zip", "a" * 86, 100),
+                   ("AINovelEditor-1.0.7-arm64.dmg", "b" * 86, 200)]
+    x64_entries = [("AINovelEditor-1.0.7-x64.zip", "c" * 86, 300),
+                   ("AINovelEditor-1.0.7-x64.dmg", "d" * 86, 400)]
+
+    def run(first: str, second: str) -> tuple[subprocess.CompletedProcess, Path]:
+        a_path = tmp_path / "a.yml"
+        b_path = tmp_path / "b.yml"
+        out = tmp_path / "merged" / "latest-mac.yml"
+        a_path.write_text(first, encoding="utf-8")
+        b_path.write_text(second, encoding="utf-8")
+        proc = subprocess.run(["node", str(MERGE_MAC_SCRIPT), str(a_path), str(b_path), str(out)],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return proc, out
+
+    ok, out = run(index("1.0.7", arm_entries), index("1.0.7", x64_entries))
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    merged = out.read_text(encoding="utf-8")
+    assert "version: 1.0.7" in merged
+    assert f"path: {arm_entries[0][0]}" in merged, "顶层 path 丢了：老格式的更新器会读到一个不存在的行"
+    for url, sha, _size in arm_entries + x64_entries:
+        assert url in merged, f"{url} 没进合并后的索引：那个架构会认为没有更新"
+        assert sha in merged, f"{url} 的 sha512 被重算了——它必须原样来自 electron-builder 的产出"
+
+    mismatch, _ = run(index("1.0.7", arm_entries), index("1.0.8", x64_entries))
+    assert mismatch.returncode != 0, "两台 runner 的版本号不一样却合并成功：同一发 Release 两个版本"
+    assert "版本不一致" in (mismatch.stdout + mismatch.stderr)
+
+    one_arch, _ = run(index("1.0.7", arm_entries), index("1.0.7", arm_entries))
+    assert one_arch.returncode != 0, "只有一种架构却合并成功：另一个架构永远收不到更新"
+    assert "arm64" in (one_arch.stdout + one_arch.stderr)
+
+
+def test_the_workflow_builds_both_mac_architectures_and_linux() -> None:
+    """四平台发布通路的形状：mac 两个架构各一台真机、Linux 一台、索引合并一格。
+
+    这些都不是"风格"：后端由 PyInstaller 在**本机**产出 ⇒ 每个平台必须原生跑；
+    而 mac 两个架构各自 publish 会互相覆盖 `latest-mac.yml` ⇒ 必须有一格把两份合回去。
+    """
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("#"))
+
+    assert re.search(r"runner:\s*macos-15-intel\b", code), "macOS 的 Intel runner 不见了"
+    assert re.search(r"runner:\s*macos-15\b", code), "macOS 的 Apple 芯片 runner 不见了"
+    assert "arch: x64" in code and "arch: arm64" in code, "矩阵没有把 arch 分出来：两个架构会撞名"
+    assert "max-parallel: 1" in code, "两个架构会并发 publish 同一个 Release"
+    assert re.search(r"linux:\n(?:.*\n)*?\s+runs-on: ubuntu-latest", code), "Linux 没有真 linux 机器"
+    assert "ci-merge-mac-update-yml.mjs" in code, "两份 latest-mac.yml 没有合并的落点"
+    assert "gh release upload" in code and "--clobber" in code, (
+        "合并后的索引没有贴回那次 Release：自动更新读到的还是单个架构的那一份"
+    )
 
 
 def _node_stop_and_wait(tmp_path: Path, mode: str) -> Dict:

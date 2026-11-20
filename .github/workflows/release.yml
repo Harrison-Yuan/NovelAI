@@ -1,6 +1,6 @@
-name: 桌面端交付（Windows + macOS，一次跑出可下载的 Release）
+name: 桌面端交付（Windows + macOS×2 + Linux，一次跑出可下载的 Release）
 
-# 为什么是这个形状（v6.3，作者定形：Windows + macOS / mac 要 zip+dmg / 上 electron-updater / 签名走 secrets）
+# 为什么是这个形状（v6.3，作者定形：Windows + macOS(Intel/Apple 两架构) + Linux / mac 要 zip+dmg / 上 electron-updater / 签名走 secrets）
 #
 # ① **一台机器产一族的包**。这台开发机是 mac，而后端不能交叉编译
 #   （`backend/dist/novelai-backend` 由 PyInstaller 现场产出，`electron/backend-manager.js`
@@ -109,10 +109,10 @@ jobs:
         run: bash scripts/ci-ensure-publish-tag.sh
 
   # ══════════════════════ Windows ══════════════════════
-  # ⚠️ 两个平台的 build job **串行**（macos `needs: windows`），这是有意的：
-  # 两边的 `publish` 发的是**同一个 tag、同一个 Release**。electron-builder 在两个 runner 上
+  # ⚠️ 三个平台的 build job **串行**（macos `needs: windows`、linux `needs: macos`），这是有意的：
+  # 各平台 `publish` 发的是**同一个 tag、同一个 Release**。electron-builder 在两台 runner 上
   # 同时"发现 Release 不存在 ⇒ 建一个"会撞在一起，而这件事我在本机**验证不了**
-  # （这台是 mac，产不出 Windows 的包，也没法在这儿起两台 runner 复现）。
+  # （这台是 mac，产不出 Windows/Linux 的包，也没法在这儿起多台 runner 复现）。
   # ⇒ 本仓的规矩是不拿不可知的并发行为赌交付：串行多花几分钟，换来"抢同一个 Release"
   #   这个形状根本不存在。想改回并行，先在真 runner 上证伪这段话（别在这里注释掉 needs）。
   windows:
@@ -223,14 +223,32 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
 
-  # ══════════════════════ macOS ══════════════════════
+  # ══════════════════════ macOS（两个芯片各一台真机）══════════════════════
+  # Intel 与 Apple 芯片用**同一条 job 的矩阵**：步骤一模一样，只有 runner 与 arch 不同。
+  # · `macos-15-intel` 是 GitHub 最后一代 x86_64 镜像（macOS 14 已于 2026-11-02 退役）；
+  # · `macos-15` 是 Apple 芯片。
+  # ⚠️ `max-parallel: 1`：两个矩阵实例 publish 的是**同一个 tag、同一个 Release**，
+  #   并发就会抢（与 windows→mac 串行同一个理由）。
+  # ⚠️ 两个架构各自 publish 的 `latest-mac.yml` 只列自己那一个文件，后跑的覆盖先跑的
+  #   ⇒ 后面那一格 `mac-update-index` 把两份 `files` 合成一份贴回去。electron-updater 在 mac 上
+  #   按 url 里的 `arm64` 字样挑包（`MacUpdater.filterFilesForArch`），索引里两个架构都在，
+  #   两条自动更新才都是对的。
   macos:
-    name: macOS（zip + dmg）
+    name: macOS（${{ matrix.arch }}）
     # 显式写上 prepare：macOS 这一发依赖"号已经在发布面"这件事是**间接**的（它 needs windows，
     # 而 windows needs prepare）。间接依赖在图上等价，但读起来像"这条边没人管"——
     # 判据 `test_both_build_jobs_wait_for_the_publish_prep` 两条边各钉一次，所以这里也各写一次。
     needs: [prepare, windows]                     # 见上面 Windows 那段：两个 publish 抢同一个 Release
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - runner: macos-15-intel                # Intel（x86_64）
+            arch: x64
+          - runner: macos-15                      # Apple 芯片
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     outputs:
       signing: ${{ steps.verdict.outputs.signing }}
     steps:
@@ -311,17 +329,125 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: macos-run
+          name: macos-${{ matrix.arch }}-run
           path: artifacts/*
           if-no-files-found: error
 
+  # ══════════════════════ Linux ══════════════════════
+  # 与 macOS 同一条律：后端由 PyInstaller 在**本机**产出，不能交叉编译 ⇒ 一台 ubuntu 真机。
+  # 目标 AppImage + deb（`package.json` 的 `build.linux.target`），更新索引是 `latest-linux.yml`。
+  # 签名：`sign_backend_binary` 对 Linux 记 `unsigned`（没有签名通路），读数照写不误。
+  linux:
+    name: Linux（AppImage + deb）
+    needs: [prepare, macos]
+    runs-on: ubuntu-latest
+    outputs:
+      signing: ${{ steps.verdict.outputs.signing }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 交付前提预检（版本号与发布面）
+        id: preflight
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: bash scripts/ci-preflight.sh
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend-electron/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend-electron/pnpm-lock.yaml
+
+      - name: 装后端依赖（按锁，不现场解析）
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: 装前端依赖（按锁）
+        working-directory: frontend-electron
+        run: pnpm install --frozen-lockfile
+
+      - name: 打包（与本机同一条命令，含发布门禁）
+        shell: bash
+        env:
+          ELECTRON_BUILDER_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: bash scripts/build-electron.sh
+
+      - name: 读交付证据
+        id: verdict
+        shell: bash
+        run: bash scripts/ci-signing-verdict.sh
+
+      - name: 收调试产物（安装包 + 交付证据）
+        shell: bash
+        run: bash scripts/ci-collect-artifacts.sh artifacts
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-run
+          path: artifacts/*
+          if-no-files-found: error
+
+  # ══════════════════════ macOS 更新索引（两个架构合并）══════════════════════
+  # 为什么需要这一格：两台 mac runner 各自 publish 时，`latest-mac.yml` 只列自己那一个架构，
+  # 后跑的覆盖先跑的 ⇒ Intel 的更新器读到 arm64 会被过滤成"没有 zip"，反过来也一样。
+  # 这里只做一件事：**把两份索引的 files 合成一份**（哈希/大小都来自 electron-builder 生成的
+  # 那两份，不重新计算、不重新命名），再贴回那次 Release。
+  mac-update-index:
+    name: macOS 更新索引（x64 + arm64 合并）
+    needs: [macos, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: 'macos-*-run'
+          path: dl
+
+      - name: 合并两份 latest-mac.yml
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/ci-merge-mac-update-yml.mjs \
+            dl/macos-arm64-run/latest-mac.yml \
+            dl/macos-x64-run/latest-mac.yml \
+            merged/latest-mac.yml
+
+      - name: 贴回那一次 Release（覆盖两边的单架构索引）
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          repo="$(node -e 'const p=require("./frontend-electron/package.json").build.publish;process.stdout.write(p.owner+"/"+p.repo)')"
+          gh release upload "$TAG" merged/latest-mac.yml --repo "$repo" --clobber
+          echo "✅ latest-mac.yml 已合并（arm64 + x64）：$repo 的 $TAG"
+
   # ══════════════════════ Release 正文 ══════════════════════
-  # 只有两个平台的包都真发出去了，才谈得上正文——`needs` 就是这个意思。
+  # 只有四份产物（Windows / macOS x64 / macOS arm64 / Linux）都真发出去了，才谈得上正文——
+  # `needs` 就是这个意思。
   # 这一格**不搬产物、不建 Release**（那是 electron-builder 的活，产地一个），
   # 只补它不会替我们写的那段话：签没签的读数、校验和、以及"这一发对应源仓哪次 commit"。
   notes:
     name: 写 Release 正文
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # 这里**不**给 `permissions: contents: write`：那个权限管的是当前仓，而正文要写的是
@@ -332,24 +458,29 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # ⚠️ 不用 `merge-multiple: true`：两个平台各交一份**同名**的 SIGNING.json，
+      # ⚠️ 不用 `merge-multiple: true`：每份产物各交一份**同名**的 SIGNING.json，
       # 合并下载会把后落的那份覆盖掉 ⇒ 正文里"Windows 签没签"念出来的可能是 mac 的读数。
-      # 分成两个目录放着，`ci-release-notes.sh` 按文件里的 `platform` 字段挑（那才是产地）。
-      # 下面那一格"两个平台的产物都到了吗"就是这个 `pattern` 写法（一物一目录）的守卫：
+      # 分成四个目录放着（windows-run / macos-x64-run / macos-arm64-run / linux-run），
+      # `ci-release-notes.sh` 按文件里的 `platform` 字段挑（那才是产地）。
+      # 下面那一格"四份产物都到了吗"就是这个 `pattern` 写法（一物一目录）的守卫：
       # 升这个 major 时如果目录形状漂了，红的会是那一格，而不是"正文少了一半还绿着"。
       - uses: actions/download-artifact@v8
         with:
           pattern: '*-run'
           path: dl
 
-      - name: 两个平台的产物都到了吗
+      - name: 四份产物都到了吗（Windows / macOS×2 / Linux）
         shell: bash
         run: |
           set -euo pipefail
-          got="$(find dl -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-          if [ "$got" -lt 2 ]; then
-            echo "::error::只取回 ${got} 份 *-run（期望 windows-run 与 macos-run 两份）"
-            echo "::error::  两个 job 都是绿的却少一份，最可能是那一格的 upload-artifact 没落到文件"
+          missing=""
+          for d in windows-run macos-x64-run macos-arm64-run linux-run; do
+            [ -d "dl/$d" ] || missing="${missing} ${d}"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::少了几份产物：${missing# }（期望 windows-run / macos-x64-run / macos-arm64-run / linux-run）"
+            echo "::error::  某个 build job 绿了却少交一份，最可能是那一格的 upload-artifact 没落到文件"
+            echo "::error::  ⇒ 正文会对着半张表写「下载这些文件」，而用户按图找不到"
             find dl -type f | sed 's/^/     /' || true
             exit 1
           fi
@@ -360,6 +491,7 @@ jobs:
         env:
           WIN_SIGNING: ${{ needs.windows.outputs.signing }}
           MAC_SIGNING: ${{ needs.macos.outputs.signing }}
+          LINUX_SIGNING: ${{ needs.linux.outputs.signing }}
           TAG: ${{ github.ref_name }}
         run: bash scripts/ci-release-notes.sh
 

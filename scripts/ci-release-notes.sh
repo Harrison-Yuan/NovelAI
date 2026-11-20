@@ -50,7 +50,7 @@ publish_repo="$(node -e '
   process.stdout.write(b.repo);' "$PKG")"
 
 # ── 这次真产出的安装包 ────────────────────────────────────────
-# 两个平台的 runner 各自把包 + SIGNING.json 上传成 workflow 产物，这一格把它们取回来列一遍。
+# 每台 runner 各自把包 + SIGNING.json 上传成 workflow 产物，这一格把它们取回来列一遍。
 INSTALLERS=()
 while IFS= read -r line; do
     [ -n "$line" ] && INSTALLERS+=("$line")
@@ -63,10 +63,10 @@ if [ "${#INSTALLERS[@]}" -eq 0 ]; then
     exit 1
 fi
 
-# ── 两个平台的签名读数 ────────────────────────────────────────
+# ── 各平台的签名读数 ──────────────────────────────────────────
 # 缺文件不许被读成"签了"，也不许被读成"没签"——念成"读不到"，那是第三种真话，
-# 而它指向的是通路坏了（这一格排在两个 build job 之后，正常情况下必然读得到）。
-read_verdict() {  # read_verdict <windows|macos>
+# 而它指向的是通路坏了（这一格排在所有 build job 之后，正常情况下必然读得到）。
+read_verdict() {  # read_verdict <windows|macos|linux>
     local cand hit=""
     while IFS= read -r cand; do
         [ -n "$cand" ] || continue
@@ -91,6 +91,7 @@ read_verdict() {  # read_verdict <windows|macos>
 
 windows_verdict="${WIN_SIGNING:-$(read_verdict windows)}"
 macos_verdict="${MAC_SIGNING:-$(read_verdict macos)}"
+linux_verdict="${LINUX_SIGNING:-$(read_verdict linux)}"
 
 # ── 校验和：这台机器上真算得出来才算 ──────────────────────────
 # `sha256sum` 是 GNU coreutils 的（runner 是 ubuntu ⇒ 有），macOS 上只有 `shasum -a 256`。
@@ -110,7 +111,7 @@ fi
     echo
     echo "桌面端写作工具。版本 **${version}**，由 GitHub Actions 在每台目标机器上**原生构建**"
     echo "（后端那份可执行文件是 PyInstaller 当场产出的，不能交叉编译——这就是为什么 Windows 的包"
-    echo "必须由 Windows 机器产、macOS 的包必须由 macOS 机器产）。"
+    echo "必须由 Windows 机器产、macOS 的包必须由 macOS 机器产、Linux 的包必须由 Linux 机器产）。"
     echo
     echo "## 下载哪一个"
     echo
@@ -118,6 +119,8 @@ fi
     echo "  不想装、拷进 U 盘直接跑的那种选 \`*-Portable-*.exe\`。"
     echo "- **macOS**：\`.dmg\` 与 \`*.zip\` 里是同一个 app，装法不同（dmg 拖进 Applications，"
     echo "  zip 解开就是）；文件名里的 \`arm64\`/\`x64\` 是芯片——Apple M 系列选 arm64，Intel 选 x64。"
+    echo "- **Linux**：\`.AppImage\` 免安装（\`chmod +x\` 之后直接运行）；"
+    echo "  \`.deb\` 给 Debian/Ubuntu 一类发行版用系统包管理器装。"
     echo
     echo "这次真产出的文件（名字里的版本号出自 \`package.json\` 的 \`version\`）："
     echo
@@ -127,10 +130,13 @@ fi
     echo
     echo "## 签名状态"
     echo
-    echo "下面两行读的是构建过程产出的 \`SIGNING.json\`（打包时实测的读数），不是这里手写的保证："
+    echo "下面几行读的是构建过程产出的 \`SIGNING.json\`（打包时实测的读数），不是这里手写的保证："
     echo
     echo "- Windows 包内后端可执行文件：**${windows_verdict}**"
     echo "- macOS 包内后端可执行文件：**${macos_verdict}**"
+    # Linux 不进下面那段"内测包"警告：这条通路本来就没有 Linux 的签名渠道，
+    # 把 unsigned 也算进警告，等于对一件根本不存在的事道歉，读的人会去查一个查不到的东西。
+    echo "- Linux 包内后端可执行文件：**${linux_verdict}**（Linux 侧没有代码签名通路，unsigned 是常态）"
     if [ "$windows_verdict" != "signed" ] || [ "$macos_verdict" != "signed" ]; then
         echo
         echo "⚠️ **这一发没有代码签名证书。** 后果不是「提示不好看」："
@@ -147,7 +153,7 @@ fi
     echo
     echo "## 自动更新"
     echo
-    echo "应用内会自己检查这个仓的最新版本（\`latest.yml\` / \`latest-mac.yml\` 与包同一次产出），"
+    echo "应用内会自己检查这个仓的最新版本（\`latest.yml\` / \`latest-mac.yml\` / \`latest-linux.yml\` 与包同一次产出），"
     echo "有新版本时提示重启安装；更新过程会先等后端进程真的退出，再动盘上的文件。"
     echo
     echo "## 校验和（sha256）"

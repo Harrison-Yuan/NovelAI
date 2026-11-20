@@ -50,27 +50,36 @@ function windowTitle(baseTitle) {
   return baseTitle ? `${baseTitle} - ${appName}` : appName
 }
 
-// ==================== 自绘标题栏（两个平台各走一条，互不影响）====================
+// ==================== 自绘标题栏（三个平台各走一条，互不影响）====================
 //
 // macOS：`hiddenInset` —— 系统把红绿灯画在左上，渲染进程在左边让出 70px。
-// Windows/Linux：`hidden` + `titleBarOverlay` —— 系统把最小化/最大化/关闭画在右上，
+// Windows：`hidden` + `titleBarOverlay` —— 系统把最小化/最大化/关闭画在右上，
 //   颜色与高度由这里给，渲染进程在右边留出按钮位；菜单栏因此不再占一行，
 //   应用菜单改由标题栏上的「菜单」按钮弹出（IPC：`menu:popup`）。
+// Linux：**不藏**系统标题栏（Electron 只在 macOS/Windows 认 `titleBarStyle`，那边传进来是空操作）。
+//   所以这里给的是个空对象、菜单栏也保留原生的：套一份 hidden 只会让系统标题栏与自绘的那条
+//   叠在一起。代价是与另外两个平台的观感不同，但不需要自绘窗控——Linux 这一版只求能用。
 //
 // 两个值必须和渲染进程对齐：高度 = `TabBar` / 画布标题条的 `h-10`（40px）；
 // 背景色 = 那两条各自的底色（`--paper-field` / `--paper-card`），否则右上角会有一块色差。
 const isMac = process.platform === 'darwin'
+const isLinux = process.platform === 'linux'
 const TITLEBAR_HEIGHT = 40
 const TITLEBAR_BACKGROUND = { editor: '#f2efe8', canvas: '#fbfaf6' }
 const TITLEBAR_SYMBOL_COLOR = '#282318'
 
-/** 两个平台各自的标题栏形状；渲染进程那一侧的让位见 TabBar / OutlineCanvasWindow。 */
+/** 各平台各自的标题栏形状；渲染进程那一侧的让位见 lib/titleBar.ts。 */
 function titleBarOptions(kind) {
   if (isMac) {
     return {
       titleBarStyle: 'hiddenInset', // 隐藏标题栏，保留红绿灯按钮
       trafficLightPosition: { x: 10, y: 13 }, // 红绿灯按钮位置
     }
+  }
+  if (isLinux) {
+    // Linux 不支持 titleBarStyle / titleBarOverlay（Electron 的文档只标 macOS、Windows）。
+    // 用系统原生标题栏与菜单栏：窗口控件、菜单都有，渲染进程也不需要额外让位。
+    return {}
   }
   return {
     titleBarStyle: 'hidden',
@@ -118,10 +127,11 @@ function createWindow(route = '', baseTitle = null, workId = null, kind = 'edito
   // 否则界面标题永远压在"语言切换"上（Web 页一加载就把标题改回 index.html 那份）。
   win.on('page-title-updated', (event) => event.preventDefault())
 
-  // Windows/Linux 的标题栏已由 titleBarOverlay 接管：菜单不再占一行，
+  // Windows 的标题栏已由 titleBarOverlay 接管：菜单不再占一行，
   // 入口是标题栏上的「菜单」按钮（渲染进程 → IPC `menu:popup`）。
-  // macOS 不调这句：那边的菜单必须是全局菜单栏（apply menu bar），没有"窗口菜单栏"可藏。
-  if (!isMac) win.setMenuBarVisibility(false)
+  // macOS 的菜单必须是屏幕顶端的全局菜单栏（apply menu bar），没有"窗口菜单栏"可藏；
+  // Linux 用的是系统原生标题栏与菜单栏（见 titleBarOptions），菜单要留着。
+  if (!isMac && !isLinux) win.setMenuBarVisibility(false)
 
   // 加载应用
   if (isDev) {

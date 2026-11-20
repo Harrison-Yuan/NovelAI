@@ -3244,6 +3244,7 @@ def test_declared_build_targets_reads_the_target_cell_not_the_platform_object(
     assert gate.declared_build_targets() == {
         "macos": ["zip", "dmg"],
         "windows": ["nsis", "portable"],
+        "linux": ["AppImage", "deb"],
     }, "这份配置的 target 变了：门禁那句「这台机器产不出哪些平台」要跟着重说"
 
     # electron-builder 允许的另一种写法：`[{target, arch}]` —— 不许把整个 dict 念成目标
@@ -3262,8 +3263,10 @@ def test_declared_build_targets_reads_the_target_cell_not_the_platform_object(
 def test_targets_this_host_cannot_build_is_symmetric() -> None:
     """这台机器产不出**可用**安装包的平台：判据是"平台 ≠ 本机"，不是写死一个 windows。"""
     declared = gate.declared_build_targets()
-    assert gate.targets_this_host_cannot_build("macos", declared) == ["windows"]
-    assert gate.targets_this_host_cannot_build("windows", declared) == ["macos"]
+    # 三个平台各自都有一台真机（Windows / macOS / Linux），所以每个宿主都产不出另外两个
+    assert gate.targets_this_host_cannot_build("macos", declared) == ["linux", "windows"]
+    assert gate.targets_this_host_cannot_build("windows", declared) == ["linux", "macos"]
+    assert gate.targets_this_host_cannot_build("linux", declared) == ["macos", "windows"]
     assert gate.targets_this_host_cannot_build("macos", {"macos": ["zip"]}) == []
 
 

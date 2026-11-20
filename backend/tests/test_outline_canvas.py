@@ -334,8 +334,8 @@ def test_the_canvas_window_is_a_real_draggable_window():
     两个相反的方向各有一种坏形状，而两种都不报错：
     · 主进程那一侧一旦给窗口加上 `modal` / `parent` / `alwaysOnTop`，它就退化成依附在正文窗上的一块面板
       —— 作者要的"拖到另一块屏、与正文并排"当场没了；
-    · 渲染进程这一侧，本应用把所有窗口的系统标题栏都藏掉了（mac `hiddenInset`、
-      Windows/Linux `hidden` + `titleBarOverlay`），所以顶部那块 DOM **不会**自动变成可拖区域。
+    · 渲染进程这一侧，本应用把 mac 与 Windows 的系统标题栏都藏掉了（`hiddenInset` /
+      `hidden` + `titleBarOverlay`；Linux 保留系统原生标题栏），所以顶部那块 DOM **不会**自动变成可拖区域。
       编辑台那条拖动带住在 `layout/TabBar.tsx`（整条 `WebkitAppRegion: 'drag'`、只有真控件 `no-drag`），
       而画布窗口**不挂 `App`** ⇒ 那条带子对它根本不存在，必须在自己的头部再声明一次。
       ⚠️ 上一版就是这么漏的：窗口是开出来了，也确实是顶层窗，可顶部一条 DOM 把拖动区盖满 ⇒
