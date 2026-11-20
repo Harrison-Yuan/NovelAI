@@ -10,9 +10,11 @@ registry 快照 / 前端 API 字段），导致"UI 显示已索引、构建链�
 - agent：index_status 工具（模型自查）
 - prompt：index_coverage_section（仅在有缺口时注入）
 
-性能：mtime 快路径免哈希。章节文件不比 L1 新 → 直接判定已索引（保存 L1 必然晚于其源章节
-写入，故 mtime 不后退时该推断成立）；只有"章节比索引新"的少数章才读全文算哈希。
-一部 2000 章的书，稳态下这里只是 2000 次 stat。
+性能：mtime 快路径免哈希。章节**严格**早于 L1 → 直接判定已索引（保存 L1 必然晚于其源章节写入）；
+其余情况（章节比索引新，或两边**相等**）读全文算哈希。
+⚠️ 相等不能当成"早于"：时间戳的分辨率是这台机器的钟，Windows runner 的 tick ≈15.6 ms，
+改写完紧接着查就会撞在同一个 tick 里——那时判"已索引"等于凭空抹掉一个缺口（v1.0.8 的 Windows 红）。
+一部 2000 章的书，稳态下这里仍然只是 2000 次 stat。
 """
 
 import hashlib
@@ -265,9 +267,16 @@ def compute_l1_coverage(project_path: Union[str, Path]) -> L1Coverage:
             result.pending.append(_gap(ch, REASON_MISSING))
             continue
 
-        # 快路径：章节不比索引新 → 索引必然来自当前正文，免读全文
+        # 快路径：章节**严格**比索引旧 → 索引必然来自当前正文，免读全文。
+        # ⚠️ 这里原来是 `<=`，而"相等"在这一判据里不是"旧"，是**不知道**：文件时间戳的分辨率
+        # 是这台机器的钟，不是 0。Windows runner 的系统 tick ≈15.6 ms，改标题那次写盘与紧接着的
+        # 一次查覆盖度会落在同一个 tick 里 ⇒ 两个 st_mtime 相等 ⇒ `<=` 判成已索引 ⇒ 摘要缺口
+        # 凭空消失（v1.0.8 那一发的 Windows 门禁就是被这个形状点名的，本机 mac 复现不出来）。
+        # 同一件事在本仓已记过一次：`project_context._config_raw` 头上那段。
+        # 代价说清楚：相等的那一章要多读一次全文算哈希——那正是"不靠钟"的价格，而稳态下几乎不发生
+        # （只有连续操作之间才会撞同一个 tick），2000 章的书稳态下仍然是 N 次 stat。
         try:
-            if ch["path"].stat().st_mtime <= l1_path.stat().st_mtime:
+            if ch["path"].stat().st_mtime < l1_path.stat().st_mtime:
                 result.indexed += 1
                 continue
         except OSError:

@@ -112,6 +112,51 @@ def test_title_change_keeps_index_findable(tmp_path):
     assert cov.pending[0]["chapter_id"] == cid
 
 
+def test_same_tick_mtime_does_not_claim_indexed(tmp_path):
+    """章节与索引的 mtime **相等**时，快路径不许判"已索引"——这一条是替 Windows 站住的。
+
+    产地：v1.0.8 那一发的 Windows runner，`test_title_change_keeps_index_findable` 红了
+    （`IndexError: list index out of range`，`cov.pending` 是空的），而本机（mac）同一棵树上
+    整跑几千次都没红过。病的不是那一条测试，是快路径那句 `ch_mtime <= l1_mtime`：
+    Windows runner 的系统钟 tick ≈15.6 ms，改标题那次写盘与紧随其后的这次查覆盖度落在**同一个 tick**
+    里 ⇒ 两个 `st_mtime` 相等 ⇒ `<=` 成立 ⇒ 免了哈希 ⇒ 摘要被当成还在，缺口凭空消失。
+    ⚠️ 与本仓记过一次的是同一件事：`project_context._config_raw` 头上那段——
+    **"文件时间戳的分辨率是这台机器的钟，不是 0"**（第十次真跑，Windows 那两条 `test_work_identity.py`）。
+
+    判据不押运气：这里**主动把两个 mtime 设成同一个值**，于是不管这台机器的钟多细，
+    走的都是那台 Windows 机器上真出现过的形状（上面那条测试在 mac 上是靠"时间刚好分开"才绿的，
+    那正是它没挡住这件事的原因）。
+    """
+    cid, text = _write_chapter(tmp_path, 1, "开局", "正文")
+    _write_l1(tmp_path, cid, text)
+    chapter_file = _chapter_file(tmp_path, cid, "开局")
+    l1_file = StorageConfig.get_l1_index_file(tmp_path, cid)
+
+    chapter_file.write_text("# 开棺之后\n\n正文\n", encoding="utf-8")   # 正文一字未动，只改标题
+    same = 1_700_000_000.0
+    _touch_newer(chapter_file, same)
+    _touch_newer(l1_file, same)
+
+    cov = compute_l1_coverage(tmp_path)
+    assert cov.total == 1
+    assert cov.pending, (
+        "两个 mtime 相等就判成已索引：这台机器上改完标题紧接着查，缺口就看不见了"
+        f"（indexed={cov.indexed}，正是 Windows 那一发念出来的形状）"
+    )
+    assert cov.pending[0]["reason"] == REASON_STALE
+    assert cov.pending[0]["chapter_id"] == cid
+
+    # 另一半（防止修法退化成"相等一律算缺口"）：同一个 tick 里而正文**确实**没改 ⇒ 仍须判已索引。
+    # 差别只在于此时是**哈希对账**给出的答案，不是钟给出的。
+    _write_l1(tmp_path, cid, "# 开棺之后\n\n正文\n")
+    _touch_newer(chapter_file, same)
+    _touch_newer(l1_file, same)
+    fresh = compute_l1_coverage(tmp_path)
+    assert (fresh.total, fresh.indexed, fresh.pending) == (1, 1, []), (
+        f"内容真一致时同 tick 也必须回到 indexed（否则这条快路径的替代品在撒谎）：{fresh}"
+    )
+
+
 def test_list_chapter_files_empty(tmp_path):
     """没有 chapters/ 目录 → 空清单（不抛异常）"""
     assert list_chapter_files(tmp_path) == []
