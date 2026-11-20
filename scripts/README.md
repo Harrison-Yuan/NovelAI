@@ -50,8 +50,13 @@ Windows 上由 `scripts/run-bash.mjs` 自动寻找 Git Bash（`C:\Program Files\
   - macOS: `NovelAI-<版本>-mac-arm64.zip` / `.dmg`（Apple 芯片）与 `-mac-x64`（Intel）；
     CI 上有两台真机各产一个架构
   - Windows: `NovelAI-Setup-<版本>-win-x64.exe` 与 `NovelAI-Portable-<版本>-win-x64.exe`
-  - Linux: `NovelAI-<版本>-linux-x64.AppImage` 与 `.deb` —— CI 在 `ubuntu-latest` 上原生出包
-    （本机是 mac 时打不出来）
+  - Linux: `NovelAI-<版本>-linux-x86_64.AppImage` 与 `NovelAI-<版本>-linux-amd64.deb`
+    —— CI 在 `ubuntu-latest` 上原生出包（本机是 mac 时打不出来）
+    ⚠️ `artifactName` 里那一个 `${arch}` **按 target 各自展开**：AppImage 念 `x86_64`、
+    deb 念 `amd64`（两种包管理器各自的架构名）。上一条 096103de6 撤 Linux 后这一格没有靶子，
+    所以原先写的 `linux-x64` 两个都对不上；v1.0.9 是真名字的唯一产地
+    （Release 上的 `NovelAI-1.0.9-linux-x86_64.AppImage` 与打包日志里的
+    `target=deb …/NovelAI-1.0.9-linux-amd64.deb`）
   - 产物的文件名与数量由 `frontend-electron/package.json` 的 `build.<平台>.target` 决定，
     脚本会拿本次产出与它对账（见下面"注意事项"第 3 条之外的 `reconcile_artifacts`）
 

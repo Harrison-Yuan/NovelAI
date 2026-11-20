@@ -409,7 +409,17 @@ jobs:
   # 那两份，不重新计算、不重新命名），再贴回那次 Release。
   mac-update-index:
     name: macOS 更新索引（x64 + arm64 合并）
-    needs: [macos, linux]
+    # ⚠️ 只等 `macos`，**不等 `linux`**：这一格的输入是两台 mac runner 各自交的那份
+    # `latest-mac.yml`，Linux 的产物一个字节都不进 `ci-merge-mac-update-yml.mjs`。
+    # 上一版那条 `linux` 边的代价是 v1.0.9 实测出来的：deb 死在缺顶层 `homepage`
+    # ⇒ linux 红 ⇒ 这一格被 needs 挡掉 ⇒ 对外那份 `latest-mac.yml` 停在 arm64 的单架构版本
+    # （509 B，时间戳 06:55:39，就在 linux 失败之前）⇒ Intel Mac 的自动更新收不到那一发。
+    # **是 macOS 的用户在为 Linux 的失败买单，而两个 job 之间没有任何数据依赖。**
+    # `notes` 那一格等 linux 是对的（正文要列四个平台，少一个就是半张表，判据
+    # `test_the_release_is_published_by_electron_builder_not_hand_assembled_by_ci` 钉着）；
+    # 这一格等 linux 不是同一种"等"。
+    # 判据：`test_the_mac_update_index_waits_for_macos_only`。
+    needs: [macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

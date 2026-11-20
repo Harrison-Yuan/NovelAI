@@ -3493,6 +3493,35 @@ def test_the_workflow_builds_both_mac_architectures_and_linux() -> None:
     )
 
 
+def test_the_mac_update_index_waits_for_macos_only() -> None:
+    """`mac-update-index` 只准等 `macos`，**不准等 `linux`**——一条没有数据依赖的边，
+    会把 macOS 的自动更新押在 Linux 的成败上。
+
+    这不是假想的形状，是 v1.0.9 的读数：deb 抛「Please specify project homepage」⇒ linux 红
+    ⇒ 这一格被 needs 挡掉（needs 失败时下游是 **skipped**，不是 failed）⇒ 两台 mac runner
+    各自 publish 的 `latest-mac.yml` 没人合 ⇒ 对外留下后跑那台的单架构索引（509 B，只有 arm64
+    两项）。而 Release 页面上 Windows 与 macOS 的包**全在**，看起来是一次成功的发布。
+
+    两个方向各钉一次，因为它们都会被"顺手改坏"：
+    · 少了 `macos` ⇒ 两台 mac 还没交卷就去下载 artifact，合并出一半的表；
+    · 多了 `linux` ⇒ 就是上面那一发。
+    只钉一头等于把另一头交给记性。
+    """
+    code = [ln.strip() for ln in _workflow_job_block("mac-update-index")
+            if ln.strip() and not ln.strip().startswith("#")]
+    needs_line = next((ln for ln in code if ln.startswith("needs:")), "")
+    assert needs_line, "mac-update-index 没有 needs 行 ⇒ 它会在两台 mac 交卷之前就去合并索引"
+
+    payload = needs_line.split(":", 1)[1]
+    assert "macos" in payload, f"mac-update-index 没等 macos（读到 {needs_line}）：索引会缺一半"
+    assert "linux" not in payload, (
+        f"mac-update-index 又去等 linux 了（读到 {needs_line}）：这一格的输入只有两份 "
+        "latest-mac.yml，靶子是 `dl/macos-*-run/` 里那两份，Linux 的产物一个字节都不进 "
+        "ci-merge-mac-update-yml.mjs。多这条边的唯一效果是 Linux 一红、"
+        "Intel Mac 的自动更新跟着停摆——v1.0.9 就是这么坏的。"
+    )
+
+
 def _node_stop_and_wait(tmp_path: Path, mode: str) -> Dict:
     """用一段真 node 把 `stopAndWait` 跑起来：假子进程、真 Promise、真超时。
 

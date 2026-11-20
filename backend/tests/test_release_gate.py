@@ -3270,6 +3270,91 @@ def test_targets_this_host_cannot_build_is_symmetric() -> None:
     assert gate.targets_this_host_cannot_build("macos", {"macos": ["zip"]}) == []
 
 
+def _fpm_gaps_from(tmp_path: Path, payload: dict, tag: str) -> List[str]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / f"package-{tag}.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    return gate.fpm_target_metadata_gaps(target)
+
+
+def test_fpm_target_metadata_gaps_passes_the_real_config() -> None:
+    """现仓这份配置必须**不红**——这是这条判据"尺子量得出绿"的那一头。
+
+    顺带把它凭什么不红念出来：`homepage` 在**顶层**（不在 `build` 块里），
+    而唯一一个 fpm target（`deb`）有 `build.deb.maintainer`。这两处哪天漂了这里先红。
+    """
+    assert gate.fpm_target_metadata_gaps() == [], (
+        "现仓配置被这条判据拦下 ⇒ homepage / maintainer 的落点漂了，"
+        "或者 build.linux.target 里多了新的 fpm target 而没配 maintainer"
+    )
+
+
+def test_fpm_target_metadata_gaps_catches_the_v1_0_9_shape(tmp_path: Path) -> None:
+    """缺顶层 `homepage` 必须红在**门禁**，而不是红在 runner 的第 8 分钟。
+
+    v1.0.9 的读数：electron-builder 走到 `target=deb` 才抛「Please specify project homepage」
+    exit 1，而那时 AppImage 已经并发传上 Release —— 对外留下一发半张的 Linux
+    （有 `.AppImage`，没有 `.deb` 也没有 `latest-linux.yml`），并且 linux 一红又把
+    `notes` 那一格挡掉，没人对外说明它。这条前置在 mac 打包机上永远撞不到，所以只能挪到这里。
+
+    变异按两头各钉：偏盲（该红不红）会重演那一发，偏红（不该红却红）会把一条能发的
+    配置判死，而下场的修法通常是删判据。
+    """
+    ok = {"homepage": "https://www.cosvast.com",
+          "author": {"name": "N", "email": "a@b.c"},
+          "build": {"linux": {"target": ["AppImage", "deb"]},
+                    "deb": {"maintainer": "N <a@b.c>"}}}
+    assert _fpm_gaps_from(tmp_path, ok, "ok") == [], "齐配也红：这条判据在拦好配置"
+
+    # ① 少了顶层 homepage ⇒ 红一条，且红话点名"顶层"这个落点
+    no_home = {k: v for k, v in ok.items() if k != "homepage"}
+    gaps = _fpm_gaps_from(tmp_path, no_home, "nohome")
+    assert len(gaps) == 1 and "顶层" in gaps[0], f"缺 homepage 没被抓出来，或没说清落点：{gaps}"
+
+    # ② **自然误修法**：把 homepage 放进 build 块。`computePackageUrl` 读的是
+    #    normalize 过的根 package.json（appInfo.js:137），放这里等于没放——
+    #    它不会红在配置上，只会继续抛同一句话。这一头必须单独钉。
+    misplaced = {**no_home, "build": {**ok["build"], "homepage": "https://www.cosvast.com"}}
+    gaps = _fpm_gaps_from(tmp_path, misplaced, "misplaced")
+    assert len(gaps) == 1 and "build.homepage" in gaps[0], (
+        f"homepage 放错那一格却没被指出来：{gaps} ⇒ 作者会照原样再试一次，再烧一发")
+
+    # ③ 没有 fpm target（只 AppImage，走 AppImageTarget 不碰 FpmTarget）⇒ 不许红
+    only_appimage = {**no_home,
+                     "build": {"linux": {"target": ["AppImage"]}}}
+    assert _fpm_gaps_from(tmp_path, only_appimage, "appimage") == [], (
+        "没有 fpm target 也红：这条判据在把能发的配置判死")
+
+    # ④ maintainer 按 target 逐个核：`build.<target>.maintainer` 只喂那一个 target。
+    #    ⚠️ 必须把顶层 author 写成**字符串**（无 email）——`author` 带 email 时
+    #    `FpmTarget.js:63-70` 会兜住 maintainer 的缺席，那样这一头测的是兜路而不是判据本身。
+    add_rpm = {"homepage": "https://www.cosvast.com", "author": "AINovel Team",
+               "build": {"linux": {"target": ["AppImage", "deb", "rpm"]},
+                         "deb": {"maintainer": "N <a@b.c>"}}}
+    gaps = _fpm_gaps_from(tmp_path, add_rpm, "rpm")
+    assert len(gaps) == 1 and "rpm" in gaps[0] and "deb" not in gaps[0], (
+        f"maintainer 没有按 target 逐个核（应只念 rpm 那一条）：{gaps}")
+
+    # ⑤ `build.linux.maintainer` 会喂全 fpm 系（`options = {...build.linux, ...build.<target>}`，
+    #    FpmTarget.js:26）——同样关掉 author 的 email 才测得到这一点
+    shared = {"homepage": "https://www.cosvast.com", "author": "AINovel Team",
+              "build": {"linux": {"target": ["AppImage", "deb", "rpm"],
+                                  "maintainer": "N <a@b.c>"}}}
+    assert _fpm_gaps_from(tmp_path, shared, "shared") == [], (
+        "build.linux.maintainer 没能喂住两个 fpm target：读错了 options 的合并顺序")
+
+    # ⑥ 顶层 `author` 是**字符串**时归一成 `{name}` 而无 email ⇒ 不许当"有 author"放过
+    bare_author = {"build": {"linux": {"target": ["deb"]}}}
+    gaps = _fpm_gaps_from(tmp_path, {**bare_author, "author": "AINovel Team"}, "bareauthor")
+    assert any("authorEmailIsMissed" in g for g in gaps), (
+        f"author 是字符串（无 email）却被放过：{gaps} ⇒ v1.0.9 之后下一个红就是它")
+    # 同一份配置补上 homepage 后，缺 maintainer 这条仍然要在（两条各自独立）
+    assert any("Please specify project homepage" not in g for g in
+               _fpm_gaps_from(tmp_path, {**bare_author, "author": "AINovel Team",
+                                         "homepage": "https://www.cosvast.com"}, "barehome")), (
+        "补了 homepage 就把缺 maintainer 那条也放掉了：两条 errors 是各推各的")
+
+
 def test_a_windows_installer_over_a_mac_backend_is_a_gap(tmp_path: Path) -> None:
     """🔴 本组的主判据：盘上有一个 `.exe`，而后端目录里只有 Mach-O ⇒ 必须红。
 

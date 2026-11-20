@@ -1652,6 +1652,86 @@ def targets_this_host_cannot_build(host: str, declared: Dict[str, List[str]]) ->
     return sorted(platform for platform in declared if platform != host)
 
 
+#: electron-builder 落到 `FpmTarget` 的那些 linux target 名。
+#: 产地是**读实现**，不是文档印象：`app-builder-lib@25.1.8` 的 `out/linuxPackager.js:41-48`，
+#: 那七个 case（deb / rpm / sh / freebsd / pacman / apk / p5p）共用同一句
+#: `return require("./targets/FpmTarget").default`。
+#: 这张表两个方向都不许漂：少一个（比如 `rpm`）⇒ 那条 target 的元数据前置没人核，症状正是
+#: v1.0.9 那一发（红在 runner 的第 8 分钟）；多一个（比如把 `AppImage` 也算进来——它走
+#: `AppImageTarget`，压根不碰 FpmTarget）⇒ **偏红**，把一条本来能发的配置判死。
+_FPM_TARGET_NAMES = frozenset({"apk", "deb", "freebsd", "p5p", "pacman", "rpm", "sh"})
+
+
+def fpm_target_metadata_gaps(package_json: Path = FRONTEND / "package.json") -> List[str]:
+    """声明了 fpm 系的 linux target，就得先满足 `FpmTarget` 要的那两条元数据前置。
+
+    这条判据的产地是 v1.0.9 那一发：electron-builder 在 `target=deb` 上抛
+    「Please specify project homepage」exit 1 —— 而那时**已经过了第 8 分钟**，AppImage 早就
+    被并发传上 Release（于是对外是一发半张的 Linux：有 `.AppImage`，没有 `.deb` 也没有
+    `latest-linux.yml`；CI 那一侧红得完全正确，脏的是那一页对外的话）。
+    这条前置在打包机上**永远验不了**——本机是 mac，产不出可用的 linux 包（见
+    `targets_this_host_cannot_build` 那句 ⚠️），唯一能撞见它的地方就是发布那一刻。
+    ⇒ 挪到门禁里，红在打 tag 之前。
+
+    照着 `FpmTarget.js` 的实际解析顺序核，两处 `errors.push` 各一条：
+
+    ① 第一处的值是 `appInfo.computePackageUrl()` → `this.info.metadata.homepage`
+       （`appInfo.js:137`）。`info.metadata` 是 `normalizePackageData` 过的**根 package.json**，
+       不是 `build` 块 —— 所以把 `homepage` 写进 `build.homepage` 它**读不到**：不会红在配置上，
+       只会**继续抛同一句话**。这一处单独钉一次，因为它是这次的自然误修法。
+       ⚠️ 也不许改用 `repository` 兜：`computePackageUrl` 在 homepage 缺席时会退到
+       `repositoryInfo` 拼出 `https://github.com/<owner>/<repo>`，而本仓那个仓是**私有源仓镜像**
+       —— 它会被原样写进对外 `.deb` 的 `Homepage` 字段。
+    ② 第二处（`authorEmailIsMissed`）：`options.maintainer` 先赢，而
+       `options = {...build.linux, ...build.<target>}`（`FpmTarget.js:26`）⇒
+       `build.deb.maintainer` 只喂 `deb` 一个 target。哪天加 `rpm` 而既没有
+       `build.linux.maintainer` 也没有 `build.rpm.maintainer`，它才去读 `metadata.author.email`
+       —— 本仓的 `author` 是 `"AINovel Team"`，被归一成 `{name}` 而**没有 email**。
+       ⇒ 按 target 逐个核，不是"配置里有个 maintainer 就行"。
+    """
+    data = json.loads(package_json.read_text(encoding="utf-8"))
+    build = data.get("build") if isinstance(data.get("build"), dict) else {}
+    fpm_targets = [t for t in (declared_build_targets(package_json).get("linux") or [])
+                   if str(t).lower() in _FPM_TARGET_NAMES]
+    if not fpm_targets:
+        return []
+
+    gaps: List[str] = []
+
+    homepage = data.get("homepage")
+    if not isinstance(homepage, str) or not homepage.strip():
+        misplaced = "（而 `build.homepage` 里倒是有 —— `computePackageUrl` 不读那一格）" \
+            if isinstance(build.get("homepage"), str) and build.get("homepage").strip() else ""
+        gaps.append(
+            f"配置声明了 fpm 系的 linux target {fpm_targets}，而顶层没有可用的 `homepage`{misplaced} ⇒ "
+            "electron-builder 会走到 `target=deb` 才抛「Please specify project homepage」并 exit 1，"
+            "而那时 AppImage 往往已经传上 Release（半张的那一发，且没人对外说明它）。\n"
+            "   修法是在 `frontend-electron/package.json` 的**顶层**加 `homepage`，"
+            "不是加进 `build`；也不要改成靠 `repository` 兜底 —— 那会把私有源仓镜像的仓名"
+            "写进对外 .deb 的 Homepage 字段。"
+        )
+
+    linux_maintainer = (build.get("linux") if isinstance(build.get("linux"), dict) else {}) \
+        .get("maintainer")
+    for target in fpm_targets:
+        section = build.get(str(target).lower())
+        section = section if isinstance(section, dict) else {}
+        if section.get("maintainer") or linux_maintainer:
+            continue
+        author = data.get("author")
+        if isinstance(author, dict) and author.get("email"):
+            continue
+        gaps.append(
+            f"target `{target}` 走到 FpmTarget 时拿不到 maintainer："
+            f"`build.linux.maintainer` 与 `build.{target}.maintainer` 都没有，"
+            f"顶层 `author` 也念不出 email（读到的是 {author!r}）⇒ "
+            "electron-builder 报 `authorEmailIsMissed`，同样红在第 8 分钟而不是红在门禁。"
+            f"给它一个显式 maintainer（`build.linux.maintainer` 会喂全 fpm 系，"
+            f"`build.{target}.maintainer` 只喂这一个），别让 `author` 那条兜。"
+        )
+    return gaps
+
+
 def delivery_platform_gaps(backend_dist: Path, out_dir: Path, host: str) -> List[str]:
     """盘上的安装包与将被打进包里的后端二进制，两边的平台必须自洽。三个方向各一条：
 
@@ -2856,6 +2936,7 @@ def main(argv: List[str] | None = None) -> int:
                     + release_tag_trigger_gaps(ROOT) + workflow_dead_cache_gaps(ROOT)
                     + workflow_config_path_gaps(ROOT) + workflow_action_runtime_gaps(ROOT)
                     + workflow_secret_delivery_gaps(ROOT)
+                    + fpm_target_metadata_gaps()
                     + install_layout_hardcode_gaps(ROOT)
                     + subprocess_locale_decoding_gaps(ROOT)
                     + text_io_without_encoding_gaps(ROOT)
@@ -2871,6 +2952,7 @@ def main(argv: List[str] | None = None) -> int:
     print("✅ 交付通路形状自洽（*.sh 的变量插值读得出值；Windows 那一步落在真 Windows 机器上"
           "且走同一条打包命令；`v*` tag 只有一条通路接着；没有写了不生效的缓存配置；"
           "CI 配置里的地址都有落点；引用的 action 不在实测绑 Node 20 的那一代；"
+          "fpm 系 target 的元数据前置在这台机器上就核掉了，不留到 runner 的第 8 分钟；"
           "构建配置里没有钉死 pnpm 安装布局的路径；"
           "子进程的文字捕获都写明了编码，不靠这台机器的默认；文字读写也都写明了编码；"
           "判据用的路径串与分隔符无关；台账键与机器无关）")
