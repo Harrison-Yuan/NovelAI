@@ -30,6 +30,11 @@ export interface ElectronBridge {
   }>
   /** 打开系统浏览器（设备授权登录） */
   openExternal: (url: string) => Promise<unknown>
+  /**
+   * 弹出应用菜单（自绘标题栏的「菜单」按钮用；Windows/Linux 才有这个按钮）。
+   * macOS 的菜单是屏幕顶端那条全局菜单栏，不需要它。
+   */
+  popupMenu: () => Promise<{ success: boolean }>
   platform: string
   versions: { node: string; chrome: string; electron: string }
   /** refresh token 由主进程 safeStorage 加密存取，渲染进程拿不到明文 */

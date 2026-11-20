@@ -24,6 +24,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // 打开文件夹选择对话框（defaultPath：作品库根目录，保证框里看到的就是库里有的）
   openDirectory: (defaultPath) => ipcRenderer.invoke('dialog:openDirectory', defaultPath),
+
+  // 自绘标题栏上的「菜单」按钮（Windows/Linux）：把应用菜单弹出来（语言/关于在里面）
+  popupMenu: () => ipcRenderer.invoke('menu:popup'),
   
   // 平台信息
   platform: process.platform,

@@ -50,6 +50,38 @@ function windowTitle(baseTitle) {
   return baseTitle ? `${baseTitle} - ${appName}` : appName
 }
 
+// ==================== 自绘标题栏（两个平台各走一条，互不影响）====================
+//
+// macOS：`hiddenInset` —— 系统把红绿灯画在左上，渲染进程在左边让出 70px。
+// Windows/Linux：`hidden` + `titleBarOverlay` —— 系统把最小化/最大化/关闭画在右上，
+//   颜色与高度由这里给，渲染进程在右边留出按钮位；菜单栏因此不再占一行，
+//   应用菜单改由标题栏上的「菜单」按钮弹出（IPC：`menu:popup`）。
+//
+// 两个值必须和渲染进程对齐：高度 = `TabBar` / 画布标题条的 `h-10`（40px）；
+// 背景色 = 那两条各自的底色（`--paper-field` / `--paper-card`），否则右上角会有一块色差。
+const isMac = process.platform === 'darwin'
+const TITLEBAR_HEIGHT = 40
+const TITLEBAR_BACKGROUND = { editor: '#f2efe8', canvas: '#fbfaf6' }
+const TITLEBAR_SYMBOL_COLOR = '#282318'
+
+/** 两个平台各自的标题栏形状；渲染进程那一侧的让位见 TabBar / OutlineCanvasWindow。 */
+function titleBarOptions(kind) {
+  if (isMac) {
+    return {
+      titleBarStyle: 'hiddenInset', // 隐藏标题栏，保留红绿灯按钮
+      trafficLightPosition: { x: 10, y: 13 }, // 红绿灯按钮位置
+    }
+  }
+  return {
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: TITLEBAR_BACKGROUND[kind] || TITLEBAR_BACKGROUND.editor,
+      symbolColor: TITLEBAR_SYMBOL_COLOR,
+      height: TITLEBAR_HEIGHT,
+    },
+  }
+}
+
 /**
  * 创建窗口
  * @param {string} route 路由（主窗口传 ''；作品窗口传 `#/?work=xxx`，生产环境经 hash 传递）
@@ -67,8 +99,7 @@ function createWindow(route = '', baseTitle = null, workId = null, kind = 'edito
     minWidth: canvas ? 1100 : 1024,
     minHeight: canvas ? 700 : 768,
     title: windowTitle(baseTitle),
-    titleBarStyle: 'hiddenInset', // 隐藏标题栏，保留红绿灯按钮
-    trafficLightPosition: { x: 10, y: 13 }, // 红绿灯按钮位置
+    ...titleBarOptions(kind),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -86,6 +117,11 @@ function createWindow(route = '', baseTitle = null, workId = null, kind = 'edito
   // 标题由主进程管：页面里的 `<title>` 不许覆盖窗口标题。
   // 否则界面标题永远压在"语言切换"上（Web 页一加载就把标题改回 index.html 那份）。
   win.on('page-title-updated', (event) => event.preventDefault())
+
+  // Windows/Linux 的标题栏已由 titleBarOverlay 接管：菜单不再占一行，
+  // 入口是标题栏上的「菜单」按钮（渲染进程 → IPC `menu:popup`）。
+  // macOS 不调这句：那边的菜单必须是全局菜单栏（apply menu bar），没有"窗口菜单栏"可藏。
+  if (!isMac) win.setMenuBarVisibility(false)
 
   // 加载应用
   if (isDev) {
@@ -464,6 +500,21 @@ ipcMain.handle('open-outline-canvas-window', (event, { workId, workTitle }) => {
 
 const fs = require('fs').promises
 const { dialog } = require('electron')
+
+/**
+ * 自绘标题栏上的「菜单」按钮（Windows/Linux）：把应用菜单当上下文菜单弹出来。
+ *
+ * 为什么需要它：`titleBarStyle: 'hidden'` 之后，Windows 上那条原生菜单栏没有位置了，
+ * 而「语言 / 关于」这些入口只在菜单里 —— 不搬过来，它们就只剩快捷键能到达。
+ * macOS 不调：那边的菜单本来就是屏幕顶端的全局菜单栏，一直在。
+ */
+ipcMain.handle('menu:popup', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  const menu = Menu.getApplicationMenu()
+  if (!win || !menu) return { success: false }
+  menu.popup({ window: win })
+  return { success: true }
+})
 
 // 打开文件夹选择对话框
 // defaultPath 由渲染进程传入（作品库根目录）。不传的话 macOS 会开在"上次去过的地方"，

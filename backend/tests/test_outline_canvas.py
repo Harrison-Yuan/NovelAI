@@ -334,18 +334,18 @@ def test_the_canvas_window_is_a_real_draggable_window():
     两个相反的方向各有一种坏形状，而两种都不报错：
     · 主进程那一侧一旦给窗口加上 `modal` / `parent` / `alwaysOnTop`，它就退化成依附在正文窗上的一块面板
       —— 作者要的"拖到另一块屏、与正文并排"当场没了；
-    · 渲染进程这一侧，本应用所有窗口用的都是 `titleBarStyle: 'hiddenInset'`（系统标题栏被藏掉），
-      所以顶部那块 DOM **不会**自动变成可拖区域。编辑台那条拖动带住在 `layout/TabBar.tsx`
-      （整条 `WebkitAppRegion: 'drag'` + 给红绿灯让出 70px，只有真控件 `no-drag`），
+    · 渲染进程这一侧，本应用把所有窗口的系统标题栏都藏掉了（mac `hiddenInset`、
+      Windows/Linux `hidden` + `titleBarOverlay`），所以顶部那块 DOM **不会**自动变成可拖区域。
+      编辑台那条拖动带住在 `layout/TabBar.tsx`（整条 `WebkitAppRegion: 'drag'`、只有真控件 `no-drag`），
       而画布窗口**不挂 `App`** ⇒ 那条带子对它根本不存在，必须在自己的头部再声明一次。
       ⚠️ 上一版就是这么漏的：窗口是开出来了，也确实是顶层窗，可顶部一条 DOM 把拖动区盖满 ⇒
       推不走，而作者要这件东西的**全部理由**就是把它拖走。
-    ⚠️ 红绿灯那个让位数**手抄了两遍**（`TabBar.tsx` 一份、画布窗口一份），抄就得对上：
-    一边改了另一边不会跟着改，漂出来的形状是"书名被红绿灯压住"。
+    ⚠️ 两端的让位数（mac 左让红绿灯 70px、Windows 右让三个系统按钮 140px）现在只有
+    `lib/titleBar.ts` 一个产地，两条带子都从它取 —— 以前是手抄两遍、靠这条测试对账。
     """
     main_js = _read(ELECTRON / "main.js")
     window = _read(CANVAS_WINDOW)
-    tab_bar = _frontend_code("components/layout/TabBar.tsx")
+    title_bar = _frontend_code("lib/titleBar.ts")
 
     # 主进程那一头：顶层窗 —— 正例锚先摆上，否则"没出现"可能只是整只文件读不到了
     assert "titleBarStyle: 'hiddenInset'" in main_js, (
@@ -358,7 +358,7 @@ def test_the_canvas_window_is_a_real_draggable_window():
 
     # 渲染进程那一头：拖动带必须真挂在那条头部上，而不是文件里提一句
     assert re.search(r"<header[\s\S]{0,400}?WebkitAppRegion:\s*'drag'", window), (
-        "画布窗口的头部没声明拖动带：hiddenInset 之下顶部 DOM 不会自动可拖 ⇒ 这扇窗开出来推不走"
+        "画布窗口的头部没声明拖动带：标题栏藏掉之后顶部 DOM 不会自动可拖 ⇒ 这扇窗开出来推不走"
     )
     assert re.search(r"WebkitAppRegion:\s*'no-drag'", window), (
         "可点的控件没让出拖动区：drag 带会把按钮吃掉（`TabBar.tsx` 那条注释写的正是这个坑）"
@@ -368,13 +368,17 @@ def test_the_canvas_window_is_a_real_draggable_window():
         "`WindowShell` 没带拖动带：认路失败那两种下落里这扇窗还是推不走"
     )
 
-    # 那个让位数：两处手抄必须同一个数，且它得真让得开红绿灯
+    # 那个让位数：唯一产地里的 mac 让位，必须真让得开红绿灯
     light = re.search(r"trafficLightPosition:\s*\{\s*x:\s*(\d+)", main_js)
     assert light, "读不到红绿灯位置那一站：这条对账就成了摆设"
-    rooms = {int(n) for n in re.findall(r"paddingLeft:\s*'(\d+)px'", window + tab_bar)}
-    assert rooms, "两处都没声明红绿灯让位数：那条拖动带会被按钮压住"
-    assert len(rooms) == 1, f"红绿灯让位数漂了：{sorted(rooms)} —— 抄了两遍就得对得上"
-    assert next(iter(rooms)) > int(light.group(1)), "让位数比红绿灯的 x 还小：文字会被按钮压住"
+    # 只认 mac 那一支（另一支是 Windows 的左内边距，与红绿灯无关）
+    mac_inset = re.search(r"isMacTitleBar[\s\S]{0,60}?paddingLeft:\s*'(\d+)px'", title_bar)
+    assert mac_inset, "`lib/titleBar.ts` 没声明红绿灯让位数：那条拖动带会被按钮压住"
+    assert int(mac_inset.group(1)) > int(light.group(1)), "让位数比红绿灯的 x 还小：文字会被按钮压住"
+    # Windows 那一侧：右边得让出系统按钮（右上角最小化/最大化/关闭），否则用户菜单被压住
+    assert "paddingRight: '140px'" in title_bar, (
+        "`lib/titleBar.ts` 没给 Windows 的系统按钮让位：右上角三个按钮会压住用户菜单"
+    )
 
 
 def test_the_escape_belongs_to_the_canvas_while_typing():

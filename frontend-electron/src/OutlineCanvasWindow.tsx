@@ -21,9 +21,10 @@
  * 顺手"打开"一次就把后端的当前作品换了 —— 而正文窗口可能正在写另一本书。
  *
  * 四条与容器本身有关的做法：
- * · **这扇窗要能整条拖走**：主进程给所有窗口用的是 `titleBarStyle: 'hiddenInset'`（系统标题栏被藏掉），
- *   所以顶部那块 DOM **不会**自动变成可拖区域 —— 拖动带必须自己声明（`WebkitAppRegion: 'drag'`，
- *   红绿灯让位 70px），见下面 `TitleBar`。少这一句，"能拖到另一块屏、与正文并排"就是空话。
+ * · **这扇窗要能整条拖走**：主进程把所有窗口的系统标题栏都藏掉了（mac 是 `hiddenInset`、
+ *   Windows/Linux 是 `hidden` + `titleBarOverlay`），所以顶部那块 DOM **不会**自动变成可拖区域
+ *   —— 拖动带必须自己声明（`WebkitAppRegion: 'drag'`，两端让位见 `lib/titleBar.ts`），
+ *   见下面 `TitleBar`。少这一句，"能拖到另一块屏、与正文并排"就是空话。
  * · **Esc 归画布**：正在打字时它退编辑、没在打字时它**关这扇窗**（`canvas/engine/canvasShortcuts.ts`
  *   那两条分支 + `canvas/hooks/useCanvasKeys.ts` 里 `blur` 那一段的 `stopPropagation`）。
  *   容器这一头不再听任何键：一次按键只能有一个主人。
@@ -35,10 +36,11 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { Loader2, RefreshCw, X } from 'lucide-react'
+import { Loader2, Menu as MenuIcon, RefreshCw, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { outlineApi } from '@/api/world-bible.api'
+import { showAppMenuButton, titleBarInsets } from '@/lib/titleBar'
 import { toast } from '@/stores/toast.store'
 import { tokenRefreshManager } from '@/utils/tokenRefreshManager'
 
@@ -262,13 +264,12 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
 /**
  * 画布窗口那条头部 —— 它同时是**唯一的拖动带**
  *
- * ⚠️ 为什么必须自己声明：这扇窗用的是 `titleBarStyle: 'hiddenInset'`（主进程里所有窗口都是），
- * 系统标题栏被藏掉了，顶部那块 DOM **不会**自动变成可拖区域。编辑台那一侧的拖动带住在
- * `components/layout/TabBar.tsx`（整条 `drag`、只有真控件 `no-drag`）—— 画布窗口不挂 `App`，
- * 那条带子在这儿根本不存在，所以**这里必须再来一条**，否则这扇窗开出来是"推不走"的：
- * 作者要的"能拖到另一块屏、与正文并排"当场没了。
- * 左边让出 70px 是给红绿灯的（`trafficLightPosition: { x: 10, y: 13 }`），那个数与 `TabBar.tsx`
- * 抄的是同一个，由 `test_the_canvas_window_is_a_real_draggable_window` 钉着不许漂。
+ * ⚠️ 为什么必须自己声明：主进程把所有窗口的系统标题栏都藏掉了（mac `hiddenInset`、
+ * Windows/Linux `hidden` + `titleBarOverlay`），顶部那块 DOM **不会**自动变成可拖区域。
+ * 编辑台那一侧的拖动带住在 `components/layout/TabBar.tsx`（整条 `drag`、只有真控件 `no-drag`）
+ * —— 画布窗口不挂 `App`，那条带子在这儿根本不存在，所以**这里必须再来一条**，
+ * 否则这扇窗开出来是"推不走"的：作者要的"能拖到另一块屏、与正文并排"当场没了。
+ * 两端的让位（mac 左让红绿灯 70px、Windows 右让系统按钮）一律取 `lib/titleBar.ts`，不再各抄一份。
  */
 function TitleBar({
   title,
@@ -286,9 +287,20 @@ function TitleBar({
       // 标题条与画布是同一件东西的两层：底走卡面那一档纸（`--paper-card`），
       // 细线走 `line-1` —— 两边都指回 `index.css` 那一族，这里**不写任何颜色字面量**，
       // 深浅两档由 token 自己换，不需要 `dark:` 补丁（那是"同一个颜色维护两处"的旧写法）。
-      className="flex h-10 shrink-0 items-center gap-3 border-b border-line-1 bg-paper-card pr-4"
-      style={{ WebkitAppRegion: 'drag', paddingLeft: '70px' } as React.CSSProperties}
+      className="flex h-10 shrink-0 items-center gap-3 border-b border-line-1 bg-paper-card"
+      style={{ WebkitAppRegion: 'drag', ...titleBarInsets } as React.CSSProperties}
     >
+      {/* 应用菜单入口：只在 Windows/Linux —— 标题栏自绘后没有原生菜单栏了 */}
+      {showAppMenuButton && (
+        <button
+          onClick={() => window.electronAPI?.popupMenu()}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-surface-3 hover:text-ink-primary transition-colors"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          title="应用菜单"
+        >
+          <MenuIcon className="w-4 h-4" />
+        </button>
+      )}
       <span className="shrink-0 select-none text-[13px] font-medium text-ink-primary">{title}</span>
       {hint && (
         <span

@@ -6,8 +6,10 @@
  * （业务入口全部收敛进下拉 / 命令面板，不再堆标签）
  */
 
+import { Menu as MenuIcon } from 'lucide-react'
 import { WorkSwitcher } from '@/components/layout/WorkSwitcher'
 import { UserMenu } from '@/components/layout/UserMenu'
+import { showAppMenuButton, titleBarInsets } from '@/lib/titleBar'
 import { useNovelStore } from '@/stores/novel.store'
 import type { WorkMeta } from '@/utils/workLoader'
 
@@ -52,10 +54,23 @@ export function TabBar({
         style={
           {
             WebkitAppRegion: 'drag',
-            paddingLeft: '70px',
+            // mac 左让红绿灯、Windows 右让系统按钮（唯一产地见 lib/titleBar.ts）
+            ...titleBarInsets,
           } as any
         }
       >
+        {/* 应用菜单入口：只在 Windows/Linux 出现 —— 标题栏自绘后原生菜单栏没有位置了，
+            「语言 / 关于」这些只在菜单里的东西需要一个按钮才能点到 */}
+        {showAppMenuButton && (
+          <button
+            onClick={() => window.electronAPI?.popupMenu()}
+            className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-surface-3 hover:text-ink-primary transition-colors"
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            title="应用菜单"
+          >
+            <MenuIcon className="w-4 h-4" />
+          </button>
+        )}
         {/* 整条都是 flex-1，若在此加 no-drag 会把中部区域全部变成不可拖动，
             no-drag 只加在真正可交互的控件上（WorkSwitcher 内部已处理） */}
         <div className="flex items-center gap-2 flex-1 min-w-0 pl-1">
