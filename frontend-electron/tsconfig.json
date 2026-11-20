@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+
+    /* Path mapping
+       这里原先还把 prosemirror-state / prosemirror-view 映射到
+       ./node_modules/.pnpm/<包>@<版本>/node_modules/<包> —— 与 vite.config.ts 里那两条 alias
+       是同一个病的第二个家（布局由 .npmrc 的 node-linker 决定，钉死 .pnpm 路径在 hoisted 下必然断）。
+       两个包已改成 package.json 里的直接依赖，类型解析跟着 node_modules 走就行。 */
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["src", "electron"],
+  "references": [{ "path": "./tsconfig.node.json" }]
+}
+

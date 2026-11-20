@@ -1,0 +1,85 @@
+{
+  "relation_types": {
+    "核心关系": [
+      {
+        "type": "师徒",
+        "keywords": ["教", "指导", "传授", "指点", "请教", "拜师"],
+        "strength": 9,
+        "category": "传承"
+      },
+      {
+        "type": "爱慕",
+        "keywords": ["爱", "喜欢", "暗恋", "表白", "倾慕", "爱慕"],
+        "strength": 9,
+        "category": "情感"
+      },
+      {
+        "type": "战斗",
+        "keywords": ["杀", "击败", "战斗", "对抗", "攻击", "决斗", "厮杀"],
+        "strength": 8,
+        "category": "冲突"
+      },
+      {
+        "type": "背叛",
+        "keywords": ["背叛", "出卖", "背弃", "叛变"],
+        "strength": 8,
+        "category": "冲突"
+      }
+    ],
+    "重要关系": [
+      {
+        "type": "合作",
+        "keywords": ["合作", "联手", "协作", "配合", "联盟"],
+        "strength": 7,
+        "category": "协作"
+      },
+      {
+        "type": "保护",
+        "keywords": ["保护", "守护", "庇护", "救"],
+        "strength": 7,
+        "category": "协作"
+      },
+      {
+        "type": "冲突",
+        "keywords": ["对峙", "冲突", "矛盾", "争执", "敌对"],
+        "strength": 6,
+        "category": "冲突"
+      },
+      {
+        "type": "追随",
+        "keywords": ["追随", "跟随", "效忠", "侍奉"],
+        "strength": 6,
+        "category": "协作"
+      }
+    ],
+    "一般关系": [
+      {
+        "type": "对话",
+        "keywords": ["对话", "交谈", "讨论", "说", "谈论", "告诉"],
+        "strength": 5,
+        "category": "交流"
+      },
+      {
+        "type": "帮助",
+        "keywords": ["帮助", "支援", "协助", "援助"],
+        "strength": 5,
+        "category": "协作"
+      },
+      {
+        "type": "相遇",
+        "keywords": ["遇到", "见面", "相遇", "初遇", "邂逅"],
+        "strength": 4,
+        "category": "交流"
+      },
+      {
+        "type": "互动",
+        "keywords": [],
+        "strength": 3,
+        "category": "交流"
+      }
+    ]
+  },
+  "default_type": "互动",
+  "allow_custom_types": true,
+  "description": "关系类型配置。可以随时添加新类型，无需修改代码。LLM也可以生成配置中没有的关系类型。"
+}
