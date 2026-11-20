@@ -2067,6 +2067,49 @@ M6/M7 是这次新长出来的那条律的第三次兑现（前两次是八处 b
 所以 dmg/zip 两个目标、`latest-mac.yml`、以及 `notes` 那格的正文，全是**没跑过的路**。
 签名这一格修完之后那一发**会红在别处**的概率不低——照旧：红一次修一次，不许提前宣布 macOS 已通。
 
+### 第十七次（2026-11-20）：第一次用**不对外**的那条触发照 macOS——两个 job 都绿，而 Release 上"没有 dmg"
+
+这一发走的不是 tag，是 `workflow_dispatch`（分支 `main`，镜像 `d2cceb2`，树 = 源仓 `d1d085a50`）。
+目的就是欠账 16 那句话：**先把 macOS 照一遍，再谈对外**。作者跑完给的读数是一句
+「windows 和 macos 打包成功了，但是 public 仓库 release 没看到 macos 的打包 dmg 文件」。
+
+后半句**不是缺陷，是这一发的定义**，而它看起来太像缺陷，所以在这里把两条独立理由写死，
+免得下一个人去"修发布通路"：
+
+· **非 tag ⇒ 不对外**：`release.yml` 里"发不发"读的是 `startsWith(github.ref,'refs/tags/v') && 'always' || 'never'`。
+  dispatch 那一发 `publish=never`，electron-builder 一个 API 请求都不发；包只进那次 run 的
+  **Artifacts**（`macos-run` 里躺 dmg/zip 与 `SIGNING.json`，`windows-run` 同理）。
+  这个形状不是洁癖，产地是 v1.0.6 之前那一次"我就看看红不红"的点击**差点真的发布出去**（文件头第 ③ 条）；
+· **v1.0.6 那个 Release 上本来就没有 mac 的东西**：那次 tag 触发里 mac job 死在签名（第十六次第五口），
+  只有 Windows 半边 publish 成功 ⇒ 对外四个资产全是 `.exe`/`latest.yml`/blockmap。没丢，是没产出过。
+
+⚠️ 前半句我**不签收成"macOS 已通"**，理由有两格要说清：
+· 硬的那一格是**推断而不是原话**：作者说绿，而 `build-electron.sh` 的成功判定不是退出码，是
+  "本次跑把 `package.json` 声明的 target **逐个**落成文件"（那条对账就是为 dmg 躺了 11 个月没人喊而写的）
+  ⇒ 若 mac job 真绿，`zip` 与 `dmg` 必然都在。但**我没有 mac 那一步的原话**，而本仓的律是"读数说话"；
+· 打包过 ≠ publish 过：macOS 的 `publish` 那半边**从没跑过一次**，`latest-mac.yml` 第一次落对外面
+  会发生什么，今天没人知道。⇒ **欠账 16 改写而不结**：前半（mac 产不出包）大概率已经不存在，
+  后半（mac 的对外面）是这一发剩下的全部。
+
+**定形（作者选）**：升 **v1.0.7** 打 tag，一次 tag 触发同时换两样——mac 的资产真上 Release，
+和 `notes` 那一格**第一次真跑**（v1.0.6 至今 `正文长度=0`，因为它 `needs: [windows, macos]` 而 macos 红）。
+撤掉的另一条路也记在这里（它更省事，所以更要写下为什么不）：给 dispatch 加一个 `publish` 输入项，
+把 mac 的包补挂到 v1.0.6 上。不这么做的原因：那样 v1.0.6 那一发的 **Windows 与 mac 来自两棵不同的树**，
+而 `notes` 只在 tag 触发才跑 ⇒ 资产上去了、正文仍然是空，"这一发对应源仓哪次 commit"变成两个答案。
+本仓为这句话立过债目（v3.3），不换。
+
+⇒ 由此又多一条要如实写下的事实（**欠账 17**，不是待修）：v1.0.6 会永久停在"只有 Windows 半边 + 正文空"
+那个号上，而它在发布面上就是**已存在的对外一发**。读的人要分清：那一发的 Windows 包是真能下载的
+（匿名 `Range` 取回过 206 + `MZ`），缺的是 mac 那半边与那段话——不是整发是假的。
+
+v1.0.7 这一发要读回来的（缺一律不结欠账 16）：
+① `prepare` 在发布面落 `refs/tags/v1.0.7` 并回读一致；② mac 的 `步骤 3/3` 里那句「签名环境归一：…（unset）：…」
+与「没配证书 ⇒ CSC_IDENTITY_AUTO_DISCOVERY=false」（修法在真 runner 上兑现的唯一凭据）；
+③ `building target=dmg` / `target=zip` 两行与两个产物名；④ publish 有没有把 4 个 mac 资产
+（dmg、zip、`.blockmap`、`latest-mac.yml`）挂进同一个 Release；⑤ `notes` 写出的正文里
+两个平台的"签没签"是不是各念各的（那份 `SIGNING.json` 一物一目录，就是为了这一格）；
+⑥ Windows 半边仍绿且 `latest.yml` 与产物仍同源（它不能替 mac 作证，也不能被这次改动无声弄红）。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
