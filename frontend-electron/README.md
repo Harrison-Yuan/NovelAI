@@ -1,4 +1,4 @@
-# AINovel Editor - 桌面端编辑器
+# 神作（NovelAI） - 桌面端编辑器
 
 > 基于 Electron + React + TipTap 构建的现代化小说编辑器
 
@@ -232,7 +232,7 @@ interface NovelState {
 {
   "build": {
     "appId": "com.ainovel.editor",
-    "productName": "AINovel Editor",
+    "productName": "NovelAI",
     "mac": {
       "category": "public.app-category.productivity",
       "target": ["dmg", "zip"]
@@ -312,14 +312,14 @@ interface Chapter {
 
 ```bash
 npm run build:electron
-# 输出: dist-electron/AINovel Editor-1.0.0.dmg
+# 输出: dist-electron/NovelAI-1.0.0-mac-arm64.dmg
 ```
 
 ### Windows
 
 ```bash
 npm run build:electron
-# 输出: dist-electron/AINovel Editor Setup 1.0.0.exe
+# 输出: dist-electron/NovelAI-Setup-1.0.0-win-x64.exe
 ```
 
 ### Linux

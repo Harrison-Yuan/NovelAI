@@ -28,6 +28,7 @@
 const { dialog } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const { isDev } = require('./runtime')
+const locale = require('./locale')
 
 // 检查节奏：启动后推迟一会儿再查（不占冷启动那几秒），之后每隔一天查一次。
 const FIRST_CHECK_DELAY_MS = 15_000
@@ -75,7 +76,7 @@ function startAutoUpdate(hooks) {
         buttons: ['立即重启并更新', '稍后（退出时更新）'],
         defaultId: 0,
         cancelId: 1,
-        title: `AINovel Editor ${info.version} 已下载`,
+        title: `${locale.dict().appName} ${info.version} 已下载`,
         message: `新版本 ${info.version} 已准备好。`,
         detail: '更新会重启应用。正在编辑的内容请先保存——已自动落盘的部分不会丢。',
         noLink: true,

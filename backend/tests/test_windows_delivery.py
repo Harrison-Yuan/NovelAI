@@ -3227,15 +3227,22 @@ def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None
                               "backend_signing": win, "note": ""})
         out_dir = tree / "frontend-electron" / "dist-electron"
         dl = tree / "dl"
-        for job, platform, verdict in (("windows-run", "windows", win), ("macos-run", "macos", mac)):
+        for job, platform, verdict in (("windows-run", "windows", win),
+                                       ("macos-run", "macos", mac),
+                                       ("linux-run", "linux", "unsigned")):
             d = dl / job
             d.mkdir(parents=True, exist_ok=True)
             (d / "SIGNING.json").write_text(json.dumps(
                 {"platform": platform, "backend_binary": "b", "backend_signing": verdict,
                  "note": ""}), encoding="utf-8")
-        (dl / "windows-run" / "AINovelEditor-Setup-1.0.0-x64.exe").write_text("win", encoding="utf-8")
-        (dl / "macos-run" / "AINovelEditor-1.0.0-arm64.dmg").write_text("dmg", encoding="utf-8")
-        (dl / "macos-run" / "AINovelEditor-1.0.0-arm64.zip").write_text("zip", encoding="utf-8")
+        (dl / "windows-run" / "NovelAI-Setup-1.0.0-win-x64.exe").write_text("win", encoding="utf-8")
+        (dl / "windows-run" / "NovelAI-Portable-1.0.0-win-x64.exe").write_text("win", encoding="utf-8")
+        # 两个架构各一份 dmg + zip：正文里那张"你的机器 → 下载这个"的表要靠它们才完整
+        for arch in ("arm64", "x64"):
+            (dl / "macos-run" / f"NovelAI-1.0.0-mac-{arch}.dmg").write_text("dmg", encoding="utf-8")
+            (dl / "macos-run" / f"NovelAI-1.0.0-mac-{arch}.zip").write_text("zip", encoding="utf-8")
+        (dl / "linux-run" / "NovelAI-1.0.0-linux-x64.AppImage").write_text("app", encoding="utf-8")
+        (dl / "linux-run" / "NovelAI-1.0.0-linux-x64.deb").write_text("deb", encoding="utf-8")
         out_dir.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q"], cwd=tree, check=True)
         subprocess.run(["git", "config", "user.email", "t@t"], cwd=tree, check=True)
@@ -3249,9 +3256,16 @@ def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None
     r = _run_script(unsigned, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
     assert r.returncode == 0, r.stdout + r.stderr
     notes = (unsigned / "notes.md").read_text(encoding="utf-8")
-    for name in ("AINovelEditor-Setup-1.0.0-x64.exe", "AINovelEditor-1.0.0-arm64.dmg",
-                 "AINovelEditor-1.0.0-arm64.zip"):
+    for name in ("NovelAI-Setup-1.0.0-win-x64.exe", "NovelAI-Portable-1.0.0-win-x64.exe",
+                 "NovelAI-1.0.0-mac-arm64.dmg", "NovelAI-1.0.0-mac-x64.dmg",
+                 "NovelAI-1.0.0-mac-arm64.zip", "NovelAI-1.0.0-linux-x64.AppImage",
+                 "NovelAI-1.0.0-linux-x64.deb"):
         assert name in notes, f"真产出的 {name} 没进正文（正文与产物是两个家）"
+    # 平台分流必须念得出来：每个阅读者只该看到"我这台机器下哪个"
+    assert "## 选哪个包" in notes, "正文没有『按机器选包』这一节：四个平台的文件会糊成一张清单"
+    assert "Apple 芯片" in notes and "macOS · Intel" in notes, "macOS 两个架构没有分开"
+    assert "sudo apt install" in notes and "chmod +x" in notes, "Linux 的两种装法没有分开"
+    assert "请不要手动下载" in notes, "mac 的 zip 没被标成自动更新专用：用户会以为那是可选安装包"
     assert "内测包" in notes and "SmartScreen" in notes and "Gatekeeper" in notes, (
         "读数是未签名，正文却没把后果念出来：那一句「下载即可用」就是假话"
     )

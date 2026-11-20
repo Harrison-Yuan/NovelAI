@@ -107,7 +107,7 @@ export default function DownloadPage() {
             custom={1}
             className="mt-8 text-5xl md:text-7xl lg:text-display font-semibold tracking-tight leading-[1.05] text-balance bg-brand-gradient bg-clip-text text-transparent"
           >
-            AINovel Editor 桌面端
+            神作 桌面端
           </motion.h1>
           <motion.p
             variants={fadeUp}

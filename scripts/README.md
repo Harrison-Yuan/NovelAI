@@ -47,10 +47,11 @@ Windows 上由 `scripts/run-bash.mjs` 自动寻找 Git Bash（`C:\Program Files\
 
 - **后端可执行文件**：`backend/dist/novelai-backend/novelai-backend`（Windows 上是 `novelai-backend.exe`）
 - **Electron 安装包**：`frontend-electron/dist-electron/`
-  - macOS: `AINovelEditor-<版本>-arm64.zip` / `.dmg`（Apple 芯片）与 `-x64`（Intel）；
+  - macOS: `NovelAI-<版本>-mac-arm64.zip` / `.dmg`（Apple 芯片）与 `-mac-x64`（Intel）；
     CI 上有两台真机各产一个架构
-  - Windows: `AINovelEditor-Setup-*.exe` 与 `AINovelEditor-Portable-*.exe`
-  - Linux: `.AppImage` 与 `.deb` —— CI 在 `ubuntu-latest` 上原生出包（本机是 mac 时打不出来）
+  - Windows: `NovelAI-Setup-<版本>-win-x64.exe` 与 `NovelAI-Portable-<版本>-win-x64.exe`
+  - Linux: `NovelAI-<版本>-linux-x64.AppImage` 与 `.deb` —— CI 在 `ubuntu-latest` 上原生出包
+    （本机是 mac 时打不出来）
   - 产物的文件名与数量由 `frontend-electron/package.json` 的 `build.<平台>.target` 决定，
     脚本会拿本次产出与它对账（见下面"注意事项"第 3 条之外的 `reconcile_artifacts`）
 

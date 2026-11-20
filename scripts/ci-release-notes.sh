@@ -106,26 +106,80 @@ else
     exit 1
 fi
 
+# ── 按平台/架构把**真产出**的文件分类（只在有那个文件时才渲染那一行）──────────
+# 判据只用扩展名 + 架构：文件名里的平台字样是给人看的，不是产地；
+# 万一 artifactName 改了，这里最多少一行，不会凭空写出一个不存在的文件名。
+pick_file() {  # pick_file <glob> → 第一个命中的 basename（没有就输出空）
+    local pattern="$1" f
+    for f in "${INSTALLERS[@]}"; do
+        case "$(basename "$f")" in
+            ${pattern}) basename "$f"; return 0 ;;
+        esac
+    done
+    return 0
+}
+
+win_setup="$(pick_file '*Setup*.exe')"
+win_portable="$(pick_file '*Portable*.exe')"
+mac_arm_dmg="$(pick_file '*-arm64.dmg')"
+mac_x64_dmg="$(pick_file '*-x64.dmg')"
+mac_arm_zip="$(pick_file '*-arm64.zip')"
+mac_x64_zip="$(pick_file '*-x64.zip')"
+linux_deb="$(pick_file '*.deb')"
+linux_appimage="$(pick_file '*.AppImage')"
+
+rows=()
+[ -n "$win_setup" ] && rows+=("| Windows | \`${win_setup}\` | 双击安装，可自选安装目录 |")
+[ -n "$win_portable" ] && rows+=("| Windows（不想安装 / 拷 U 盘） | \`${win_portable}\` | 便携版，双击即用 |")
+[ -n "$mac_arm_dmg" ] && rows+=("| macOS · Apple 芯片（M1/M2/M3…） | \`${mac_arm_dmg}\` | 打开 dmg，把 app 拖进 Applications |")
+[ -n "$mac_x64_dmg" ] && rows+=("| macOS · Intel | \`${mac_x64_dmg}\` | 同上 |")
+[ -n "$linux_deb" ] && rows+=("| Linux · Debian/Ubuntu | \`${linux_deb}\` | \`sudo apt install ./${linux_deb}\` |")
+[ -n "$linux_appimage" ] && rows+=("| Linux · 其他发行版 | \`${linux_appimage}\` | \`chmod +x\` 之后直接运行 |")
+
+describe_artifact() {
+    case "$(basename "$1")" in
+        *Setup*.exe)    echo "Windows 安装版（推荐）" ;;
+        *Portable*.exe) echo "Windows 便携版（不写注册表）" ;;
+        *.exe)          echo "Windows 安装包" ;;
+        *.dmg)          echo "macOS 手动安装（推荐）" ;;
+        *.zip)          echo "macOS 自动更新包（**请不要手动下载**）" ;;
+        *.AppImage)     echo "Linux 免安装版" ;;
+        *.deb)          echo "Linux Debian/Ubuntu 安装包" ;;
+        *)              echo "其他产物" ;;
+    esac
+}
+
 {
-    echo "# AINovel Editor ${TAG}"
+    echo "# 神作（NovelAI）${TAG}"
     echo
-    echo "桌面端写作工具。版本 **${version}**，由 GitHub Actions 在每台目标机器上**原生构建**"
+    echo "神作（英文名 **NovelAI**）是桌面端写作工具。版本 **${version}**，由 GitHub Actions 在每台目标机器上**原生构建**"
     echo "（后端那份可执行文件是 PyInstaller 当场产出的，不能交叉编译——这就是为什么 Windows 的包"
     echo "必须由 Windows 机器产、macOS 的包必须由 macOS 机器产、Linux 的包必须由 Linux 机器产）。"
     echo
-    echo "## 下载哪一个"
+    echo "## 选哪个包"
     echo
-    echo "- **Windows**：装到机器上选 \`*-Setup-*.exe\`（可以自己挑安装目录）；"
-    echo "  不想装、拷进 U 盘直接跑的那种选 \`*-Portable-*.exe\`。"
-    echo "- **macOS**：\`.dmg\` 与 \`*.zip\` 里是同一个 app，装法不同（dmg 拖进 Applications，"
-    echo "  zip 解开就是）；文件名里的 \`arm64\`/\`x64\` 是芯片——Apple M 系列选 arm64，Intel 选 x64。"
-    echo "- **Linux**：\`.AppImage\` 免安装（\`chmod +x\` 之后直接运行）；"
-    echo "  \`.deb\` 给 Debian/Ubuntu 一类发行版用系统包管理器装。"
+    echo "**只需要下载一个文件。** 按你的机器选一行（文件名里的 \`arm64\`/\`x64\` 是芯片架构）："
     echo
-    echo "这次真产出的文件（名字里的版本号出自 \`package.json\` 的 \`version\`）："
+    if [ "${#rows[@]}" -gt 0 ]; then
+        echo "| 你的机器 | 下载这个 | 怎么装 |"
+        echo "|---|---|---|"
+        for row in "${rows[@]}"; do
+            echo "$row"
+        done
+    else
+        echo "（这一发没有可识别的安装包文件名——看下面的完整清单，别凭扩展名猜）"
+    fi
+    echo
+    if [ -n "$mac_arm_zip" ] || [ -n "$mac_x64_zip" ]; then
+        echo "> macOS 的 \`.zip\` 是**应用内自动更新**的载体，不是给人手装的：手动安装请用 \`.dmg\`。"
+        echo
+    fi
+    echo "## 完整文件清单"
+    echo
+    echo "这次真产出的文件（名字里的版本号出自 \`package.json\` 的 \`version\`，括号里是大小）："
     echo
     for f in "${INSTALLERS[@]}"; do
-        echo "- \`$(basename "$f")\`（$(du -h "$f" | cut -f1 | tr -d ' ')）"
+        echo "- \`$(basename "$f")\`（$(du -h "$f" | cut -f1 | tr -d ' ')）—— $(describe_artifact "$f")"
     done
     echo
     echo "## 签名状态"
@@ -153,13 +207,22 @@ fi
     echo
     echo "## 自动更新"
     echo
-    echo "应用内会自己检查这个仓的最新版本（\`latest.yml\` / \`latest-mac.yml\` / \`latest-linux.yml\` 与包同一次产出），"
-    echo "有新版本时提示重启安装；更新过程会先等后端进程真的退出，再动盘上的文件。"
+    echo "装好之后应用会自己检查这个仓的最新版本（\`latest.yml\` / \`latest-mac.yml\` / \`latest-linux.yml\` 与包同一次产出），"
+    echo "有新版本时提示重启安装；更新会先等后端进程真的退出，再动盘上的文件。各平台走的是："
+    echo
+    echo "- **Windows**：\`Setup\` 版走 NSIS 安装包更新；\`Portable\` 版不参与自动更新。"
+    echo "- **macOS**：自动更新读的是 \`.zip\`（这就是它必须出现在发布里的原因）；\`.dmg\` 只用于首次安装。"
+    echo "- **Linux**：\`.AppImage\` 支持应用内更新；\`.deb\` 跟着发行版的包管理器手动升级。"
     echo
     echo "## 校验和（sha256）"
     echo
+    echo "下载后可以自己核一遍：macOS/Linux 用 \`shasum -a 256 <文件>\`，Windows 用 \`Get-FileHash <文件> -Algorithm SHA256\`。"
+    echo
     echo '```'
-    "${checksum_cmd[@]}" "${INSTALLERS[@]}" | sed "s|${DL_DIR}/||"
+    # 只念文件名：`dl/windows-run/...` 那层目录是 CI 的落点，与用户手里的文件无关
+    for f in "${INSTALLERS[@]}"; do
+        printf '%s  %s\n' "$("${checksum_cmd[@]}" "$f" | cut -d' ' -f1)" "$(basename "$f")"
+    done
     echo '```'
     echo
     echo "## 这一发是从哪棵树来的"

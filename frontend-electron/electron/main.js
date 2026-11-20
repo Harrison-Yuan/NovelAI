@@ -264,7 +264,7 @@ function buildMenuTemplate() {
   ]
 
   // macOS 的第一项必须是应用菜单（Cmd+Q / 隐藏 / 关于都在它下面）。
-  // label 跟着语言走：不写的话它会用包名（英文 AINovel Editor），与「神作」不一致。
+  // label 跟着语言走：不写的话它会用包名（英文 NovelAI），与「神作」不一致。
   if (process.platform === 'darwin') {
     template.unshift({ role: 'appMenu', label: locale.dict().appName })
   }
