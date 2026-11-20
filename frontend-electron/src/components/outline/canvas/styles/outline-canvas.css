@@ -1,0 +1,1983 @@
+/**
+ * 大纲画布组件自带的样式（**不依赖任何样式框架，也不依赖调用方的 token**）
+ *
+ * 开源出去之后，接进去的人只需要覆写下面那几个 `--oc-*` 变量就能换主题；
+ * 想加类名走 `classNames` 那七个槽，不需要覆写这里的选择器。
+ *
+ * ⚠️ 为什么变量都带一份**字面量缺省值**（而不是 `var(--ink-tertiary)`）：
+ * 直接引用调用方的 token 就等于把"这份东西长什么样"的一半交给别人 ——
+ * 换一个没有那套 token 的工程，画布会画成一片透明。
+ * 本项目的映射写在 `src/index.css` 那一段 `.oc-root { ... }` 里（**那一边**负责把它接上本仓的设计标准）。
+ */
+
+.oc-root {
+  /* ── 主题变量：想换主题只改这一串 ──
+     阶梯与 `DESIGN_STANDARD.md` 对齐（三级 ink / 三级 surface / 三级 line、6-8-12-16 圆角、
+     多层低透明度阴影、160ms 出缓动）。组件自带一份**字面量**缺省值（不引用调用方的 token，
+     否则换一个工程就画成一片透明）；本仓的接法写在 `src/index.css` 的 `.oc-root` 那一段。 */
+  /* 场地铁**灰**、卡**米白**，两格都不许用纯白：画布是一整屏的面积，纯白 = 对着灯管看。
+     分层靠 `--oc-elev-*` 的阴影和 `--oc-line-*` 的细边，不靠"白 vs 更白"。
+     调用方那侧可以成套换掉这两格（本仓的接法见 `src/index.css`）。 */
+  --oc-bg: #e8e9ec;
+  --oc-surface: #f7f8fa;
+  --oc-surface-2: rgba(0, 0, 0, 0.045);
+  --oc-surface-3: rgba(0, 0, 0, 0.07);
+  --oc-line: rgba(0, 0, 0, 0.06);
+  --oc-line-strong: rgba(0, 0, 0, 0.1);
+  --oc-line-emphasis: rgba(0, 0, 0, 0.16);
+  --oc-ink-1: #1d1d1f;
+  --oc-ink-2: #6e6e73;
+  --oc-ink-3: #86868b;
+
+  /* 品牌：Indigo（标准 §2.1）。`-strong` 是按下/激活那一档。 */
+  --oc-accent: #6366f1;
+  --oc-accent-strong: #4f46e5;
+  /* 压在品牌底上的字（主按钮、激活端口）。⚠️ 不写成 `#fff` 死值：深色档品牌要提亮，
+     底一旦变亮，白字就跟着失效 —— 这一格由外面成套接管（见 index.css 的 `.dark .oc-root`）。 */
+  --oc-on-accent: #ffffff;
+  /* 语义色（标准 §2.5，Apple 语义）：危险动作、待办、失败、已采纳各有各的颜色 */
+  --oc-success: #34c759;
+  --oc-warning: #ff9500;
+  --oc-error: #ff3b30;
+  --oc-info: #5ac8fa;
+  /* 语义色的**文字档**。上面那四枚是给"点 / 底 / 描边"定的，拿去当 11px 小字的颜色只有约 2:1 ——
+     读不出来就得凑近，而"凑近"正是眼睛累的地方（「N 场戏还没归组」那种句子全是这个色）。
+     ⚠️ 这一档不另写死颜色，而是往 `--oc-ink-1` 的方向压：浅档 ink-1 深 ⇒ 自动压深，
+     深档 ink-1 浅 ⇒ 自动提亮。一套公式两档都成立，调用方换主题也不用多接四格。 */
+  --oc-success-text: color-mix(in srgb, var(--oc-success) 55%, var(--oc-ink-1));
+  --oc-warning-text: color-mix(in srgb, var(--oc-warning) 55%, var(--oc-ink-1));
+  --oc-error-text: color-mix(in srgb, var(--oc-error) 55%, var(--oc-ink-1));
+  --oc-info-text: color-mix(in srgb, var(--oc-info) 55%, var(--oc-ink-1));
+
+  /* 圆角分级：控件 8、卡 12、浮层 16、pill 满圆 */
+  --oc-radius-sm: 6px;
+  --oc-radius-md: 8px;
+  --oc-radius-lg: 12px;
+  --oc-radius-xl: 16px;
+  --oc-radius-pill: 999px;
+  --oc-radius: var(--oc-radius-md);
+  --oc-node-radius: var(--oc-radius-lg);
+
+  /* 海拔：光源在上方，越高飘得越远、越软。卡片 1、hover/浮层 2、抽屉与弹层 3。
+     ⚠️ 单层 1px 阴影在浅灰底上"看不出浮着"，多层低透明度才读得出层次（标准 §6）。 */
+  --oc-elev-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.04);
+  --oc-elev-2: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.06);
+  --oc-elev-3: 0 2px 8px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.08);
+
+  /* 动效：只用出缓动，且只给"出现 / 反馈"，不给持续动画（标准 §7） */
+  --oc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --oc-dur: 160ms;
+  --oc-dur-slow: 240ms;
+
+  /* ── 字号阶梯：这一档是"四十岁上下的眼睛"定的，不是"面板塞得下多少"定的 ──
+     口径来自三处：Apple HIG 正文默认 17pt、Material 3 `body-large` 16sp、
+     NN/g 中老年可读性指南（正文 ≥12pt≈16px、行高 ≥1.5、不许靠透明度分层）。
+     原阶梯 10/11/12/13 是标准 §3 从**桌面信息面板**那套抄来的 —— 在"写作"这一屏上偏小：
+     12px 的中文要凑近才读得出笔画，10px 的徽章在米色底上基本是装饰。
+     ⚠️ 卡片标称尺寸被钉死 500×260（`engine/canvasLayout`，那份常量测试认这两个数），
+     所以字号上提是**拿密度换的**：卡上只留一眼要读的那一格，其余压成一行计数。
+     撑卡会连带动布局、吸附、间距与那份测试 —— 那不是可读性，那是重做一套版面。 */
+  --oc-fs-badge: 12px; /* 计数 / 状态 / 字数：原来 10px，是这屏里最吃力的一档 */
+  --oc-fs-aux: 13px; /* 辅助说明、格名 */
+  --oc-fs-body: 15px; /* 卡上正文（可读下限那一档） */
+  --oc-fs-title: 17px; /* 卡名：扫整张图时第一眼要抓住的那一行 */
+  --oc-fs-write: 17px; /* 抽屉里改稿的字号：与标题同档 —— 作者逐字读的就是这一处 */
+  --oc-fs-name: 19px; /* 抽屉头部那个卡片名 */
+  --oc-lh: 1.65; /* 中文长行 1.5 会挤、1.8 起散；1.65 是笔画不粘又不断气的那一档 */
+  --oc-lh-write: 1.8; /* 改稿那一屏：行高给足，光标落在哪一行不会看丢 */
+  --oc-ls: 0.01em; /* 字距略增：老花先丢的是笔画之间的空气，不是笔画本身 */
+
+  /* ── 目标尺寸三档 ──
+     WCAG 2.5.8 的底线是 24×24（AA），Apple 那 44pt 是触屏口径；这块画布是鼠标 + 键盘，
+     取中间一档：普通按钮 34、主行动 40、任何可点的东西不小于 24。
+     ⚠️ 命中区靠 padding / 伪元素撑，**不靠把图标画大** —— 图标画到 20px 只是难看，
+     把手势区扩到 34px 才叫可用（手抖与老花要的是"偏一点也按得到"）。 */
+  --oc-hit-min: 24px;
+  --oc-hit: 34px;
+  --oc-hit-tap: 40px;
+
+  /* ── 标签色板：一条分组 / 一条线一个档 ──
+     哪一条落哪一档由 `engine/laneMath.laneTone` 按 id 算（**删掉中间一条不许让其余的换色**，
+     作者记的是"那条蓝的是主角弧"，不是"它排在第几"）。这里只放颜色，不放判断。
+     ⚠️ 两点选色规矩：
+     · **不含品牌 Indigo 与那四个语义色**（#6366f1 / #34c759 / #ff9500 / #ff3b30 / #5ac8fa）：
+       蓝是"选中 / 连得上"、橙是"这条不行"、绿是"已采纳"、红是"危险"，
+       同一张卡上再叠一条同色的"归属"编码，几种意思就只能靠作者猜；
+     · 八档之间拉开**色相**而不是明暗（缩到 40% 时明暗差最先丢失），且**归属同时以文字标出**
+       —— 颜色只是辅助，认不出色也不该丢信息（色盲与冷屏都靠那行名字兜底）。 */
+  --oc-tone-0: #e8590c;
+  --oc-tone-1: #0ca678;
+  --oc-tone-2: #d6336c;
+  --oc-tone-3: #1098ad;
+  --oc-tone-4: #2f9e44;
+  --oc-tone-5: #ae3ec9;
+  --oc-tone-6: #d4a017;
+  --oc-tone-7: #5c6672;
+  /* 没配上色的地方（比如调用方没给 `tone`）回落成中性线色，不许是黑色或透明 */
+  --oc-tone: var(--oc-line-emphasis);
+
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: var(--oc-ink-1);
+  background: var(--oc-bg);
+  font-size: var(--oc-fs-body);
+  /* 通篇中文：字距给一点点空气（`--oc-ls`），老花读连笔的中文最吃亏的就是这一格气口 */
+  letter-spacing: var(--oc-ls);
+
+  /* 画布上的手势是"拖一张卡 / 点一条 / 框一片"，不是"拉一段文字"。
+     不关掉默认的选区行为，按住第 4 张卡往左拖的时候，手会从第 1/2/3 张卡上滑过去，
+     那三张的正文就一起被涂蓝 —— 作者看到的是"拖一张，选走了三张的字"。
+     ⚠️ 正文那一格（`.oc-cell-text`）要单独放出来：不放开，那一格就点不进编辑。 */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ── 工具条 ── */
+
+/* 工具条按" chrome 13 / 卡面 15 / 改稿 17 "那一阶梯里的最低一档排：
+   它不是作者读的内容，是他伸手去按的控件 —— 所以字号可以小，**命中区不行**（高 34、间距 6）。 */
+.oc-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--oc-line-strong);
+  background: var(--oc-surface);
+}
+
+.oc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--oc-hit);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--oc-radius-md);
+  background: transparent;
+  color: var(--oc-ink-2);
+  font-size: var(--oc-fs-aux);
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--oc-dur) var(--oc-ease),
+    color var(--oc-dur) var(--oc-ease),
+    border-color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-btn:hover {
+  background: var(--oc-surface-2);
+  color: var(--oc-ink-1);
+}
+
+/* 键盘那一档必须显形：只靠 `:hover` 的话，Tab 会停在一个看不见的按钮上
+   （与正文那侧 `index.css` 里 `proposal-btn:focus-visible` 同一条理由）。 */
+.oc-btn:focus-visible,
+.oc-lane-label:focus-visible,
+.oc-lane-fold:focus-visible,
+.oc-assign-item:focus-visible,
+.oc-lanes-unassigned:focus-visible,
+.oc-context-item:focus-visible,
+.oc-lane-card input:focus-visible,
+.oc-search-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--oc-accent) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.oc-btn:disabled {
+  cursor: not-allowed;
+  /* ⚠️ 不许整枚抹成 40% 不透明：那等于把"按不动"寄托在"淡到看不出这里有字"上，
+     而老花的第一反应是凑近去读一句本来就不打算让他读的话。改成墨色降一档 + 边框显形，
+     形状与字都在，只是"不响应" —— 状态靠样式说，不靠把人眼睛叫过来配合。 */
+  color: var(--oc-ink-3);
+  border-color: var(--oc-line-strong);
+  background: var(--oc-surface-2);
+}
+
+.oc-btn-icon {
+  width: var(--oc-hit);
+  padding: 0;
+  justify-content: center;
+}
+
+/* 开着的那一枚：面板内的选中态走品牌淡底（标准 §9 Tab/筛选那一档），
+   颜色之外另配 `aria-pressed` 给读屏 —— 淡底不是唯一凭据。 */
+.oc-btn-on {
+  border-color: color-mix(in srgb, var(--oc-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--oc-accent) 12%, var(--oc-surface));
+  color: var(--oc-accent-strong);
+}
+
+.oc-btn-danger:hover {
+  border-color: color-mix(in srgb, var(--oc-error) 30%, transparent);
+  background: color-mix(in srgb, var(--oc-error) 8%, var(--oc-surface));
+  color: var(--oc-error-text);
+}
+
+/* 主行动那枚（新建一条）：一进这屏最该按的就是它 —— 品牌底白字，一排里只有一个。
+   ⚠️ 一排里只许有一枚 `.oc-btn-primary`：两枚同样重的按钮等于没有主次。 */
+.oc-btn-primary {
+  height: var(--oc-hit-tap);
+  padding: 0 14px;
+  border-color: transparent;
+  border-radius: var(--oc-radius-md);
+  background: var(--oc-accent);
+  color: var(--oc-on-accent);
+  font-size: var(--oc-fs-body);
+  box-shadow: var(--oc-elev-1);
+}
+
+.oc-btn-primary:hover {
+  background: var(--oc-accent-strong);
+  color: var(--oc-on-accent);
+}
+
+.oc-scale {
+  width: 48px;
+  text-align: center;
+  font-size: var(--oc-fs-aux);
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-3);
+}
+
+.oc-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--oc-line-strong);
+}
+
+.oc-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: var(--oc-fs-aux);
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-3);
+}
+
+/* 图标跟着字号走：字放大而图标不放大，读起来就是"小图配大字"，眼睛得在两者之间来回切换。
+   14/12/10 那一套是按 12px 正文配的；现在正文 15、按钮 34，图标同比例上一档。
+   ⚠️ 描边一并加粗：lucide 那 2 是在 24 的视野里定的，缩到 17px 之后实际只有约 1.4px，
+   在非整屏缩放的画布上会发虚 —— 老花先丢的正是细线，不是形状。 */
+.oc-ic {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.4;
+}
+
+.oc-ic-sm {
+  width: 15px;
+  height: 15px;
+}
+
+.oc-ic-xs {
+  width: 13px;
+  height: 13px;
+}
+
+/* ── 落盘下落 / 调用方那块说明 ── */
+
+/* 那一横条说的是"这一次有没有写进去"—— 是要紧话，按正文那一档排（15），不是脚注 */
+.oc-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--oc-line);
+  font-size: var(--oc-fs-body);
+  line-height: var(--oc-lh);
+}
+
+.oc-notice-refused {
+  background: color-mix(in srgb, var(--oc-warning) 10%, transparent);
+  color: var(--oc-warning-text);
+}
+
+.oc-notice-saved {
+  color: var(--oc-success-text);
+}
+
+/* 落盘状态那一枚（工具条右侧）：颜色先于文字被读到 —— 绿 = 都写进盘了，琥珀 = 正在写。
+   只有"正在写"这一档带一圈呼吸；已同步是静状态，不许动（标准 §7：动效只给反馈）。 */
+.oc-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--oc-success-text);
+}
+
+.oc-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.oc-sync-busy {
+  color: var(--oc-warning-text);
+}
+
+.oc-sync-busy .oc-sync-dot {
+  animation: oc-breathe 2.4s var(--oc-ease) infinite;
+}
+
+@keyframes oc-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ── 画布那块（全场只有 `.oc-world` 一处 transform） ── */
+
+.oc-viewport {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  outline: none;
+  background: var(--oc-bg);
+}
+
+.oc-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+}
+
+/*
+ * 网格底纹：**纯视觉**参考，不参与吸附。步长与偏移由 `engine/canvasGrid` 现算
+ * （跟着缩放与平移走）。线只画 1px、透明度很低 —— 4px 一格在 100% 时已经够密，
+ * 再深就是一层灰噪点；缩小之后由那一层换成 16 / 64px 的格子，不会挤成一片。
+ */
+.oc-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--oc-ink-1) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--oc-ink-1) 4%, transparent) 1px, transparent 1px);
+}
+
+/* 框选那一块：屏幕坐标、不套矩阵，所以放在 `.oc-viewport` 里而不是 `.oc-world` 里 */
+.oc-marquee {
+  position: absolute;
+  border: 1px solid var(--oc-accent);
+  background: color-mix(in srgb, var(--oc-accent) 10%, transparent);
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* 右键菜单：一次右键弹两个"新建"入口（屏幕坐标、不套矩阵，与框选同一层） */
+.oc-context-menu {
+  position: absolute;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--oc-line);
+  border-radius: var(--oc-radius-lg);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-3);
+  animation: oc-pop var(--oc-dur) var(--oc-ease);
+}
+
+/* 右键菜单每一行 34 高、15 字：菜单是"看一眼、决定、移鼠标"的地方，
+   行高一矮，那半秒里眼睛要在字与行之间来回两次（中老年对这种来回最敏感）。 */
+.oc-context-item {
+  display: flex;
+  align-items: center;
+  height: var(--oc-hit);
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--oc-radius-sm);
+  background: transparent;
+  color: var(--oc-ink-1);
+  font-size: var(--oc-fs-body);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-context-item:hover {
+  background: var(--oc-surface-2);
+}
+
+/* ── 分组那一圈包络（`LaneBandLayer`，画在边之下） ──
+   框**不吃指针**：它盖住的是大片空白与别人的卡，吃了就点不着卡、也拉不出框选。
+   能点的只有名字那一小块。颜色全来自 `--oc-tone` 那一格（一条标签一个稳定档）。
+   ⚠️ `.oc-lane` 本身只是个定位容器，**什么都不画**；框身（边框 + 底色 + 那圈过渡）
+   只在 `.oc-lane-drawn`（被聚焦或被选中）时才出现。常驻画框 = 让互相覆盖的外接框
+   冒充"框里的都算"，而包络其实是投影，框里完全可能有别人的卡。 */
+.oc-lane-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.oc-lane {
+  position: absolute;
+  border: 1px solid transparent;
+  border-radius: var(--oc-radius-xl);
+  background: none;
+  pointer-events: none;
+  transition:
+    border-color var(--oc-dur) var(--oc-ease),
+    background-color var(--oc-dur) var(--oc-ease);
+}
+
+/* 画出来那一档：虚线 = "这是一圈投影，不是一个盒子"，实线留给悬停/选中那一档 */
+.oc-lane-drawn {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--oc-tone) 55%, transparent);
+  background: color-mix(in srgb, var(--oc-tone) 6%, transparent);
+}
+
+.oc-lane-drawn.oc-lane-hot {
+  border-style: solid;
+  background: color-mix(in srgb, var(--oc-tone) 13%, transparent);
+}
+
+.oc-lane-drawn.oc-lane-selected {
+  border-color: var(--oc-tone);
+}
+
+/* 那一小块名字：满圆 pill + 海拔 1（它浮在框与卡之上，得有一点厚度才不像是卡里的字）。
+   ⚠️ 它是整条包络**唯一的命中区**（框本身不接手势，免得抢卡的拖拽）：
+   13 字 + 3/9 的内边距，是"悬停看聚类"这一动作用鼠标点得中的最小体积。 */
+.oc-lane-label {
+  position: absolute;
+  top: -12px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 260px;
+  min-height: 26px;
+  padding: 3px 9px;
+  overflow: hidden;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-pill);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-1);
+  color: var(--oc-ink-2);
+  font-size: var(--oc-fs-aux);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    border-color var(--oc-dur) var(--oc-ease),
+    color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-lane-label:hover {
+  border-color: var(--oc-tone);
+  color: var(--oc-ink-1);
+}
+
+.oc-lane-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--oc-tone);
+}
+
+.oc-lane-count {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-2);
+}
+
+/* ── 线那一条弧（`LaneArcLayer`，画在卡之上） ──
+   只描边、不填色：它跨几张卡的头顶，填色就把正文糊掉了。
+   ⚠️ 默认 0.45 的透明度是刻意的：一条弧常驻时它是"背景信息"，
+   作者真要看这条线时（悬停/选中）才升到满值 + 加粗。 */
+.oc-lane-arcs {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.oc-lane-arc {
+  stroke: var(--oc-tone);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.45;
+  transition:
+    stroke-width var(--oc-dur) var(--oc-ease),
+    opacity var(--oc-dur) var(--oc-ease);
+}
+
+.oc-lane-arc.oc-lane-hot {
+  stroke-width: 2.6;
+  opacity: 1;
+}
+
+.oc-lane-arc.oc-lane-selected {
+  stroke-width: 2.2;
+  opacity: 0.95;
+}
+
+.oc-lane-arc-hit {
+  stroke: transparent;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.oc-lane-arc-label {
+  fill: var(--oc-tone);
+  font-size: var(--oc-fs-aux);
+  font-weight: 600;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+/* ── 因果边 ──
+   细线是刻意的（1.4px），但底色要够：`line-strong` 在浅灰画布上几乎看不见，
+   取 `line-emphasis` 那一档，主线才读得出"这是读者走的那条路"。 */
+.oc-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.oc-edge {
+  stroke: var(--oc-line-emphasis);
+}
+
+.oc-edge-hot {
+  stroke: var(--oc-accent);
+}
+
+.oc-edge-label {
+  stroke: var(--oc-ink-3);
+}
+
+.oc-edge-arrow {
+  fill: var(--oc-line-strong);
+}
+
+/* 命中路径：可见那条线只有 1.4px，点不中；这一条透明加粗路径只负责"能点着" */
+.oc-edge-hit {
+  stroke: transparent;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.oc-edge-selected {
+  stroke: var(--oc-accent);
+}
+
+/* 边中点那枚「＋」：指针扫过线、或那条线被选中时浮出来（点一下在两场戏之间插一场；
+   与 Dify 线上那一手同形）。半径 13 = 视觉比 `--oc-hit-min` 那一档还宽一点，
+   因为它落在两根线交叉的地方，按偏一点就会抓到别的边。 */
+.oc-edge-add {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.oc-edge-add-hit {
+  fill: var(--oc-surface);
+  stroke: var(--oc-accent);
+  stroke-width: 1.5;
+}
+
+.oc-edge-add-plus {
+  stroke: var(--oc-accent);
+  /* 笔画给足：这枚是画在卡缝里的小图形，2 那档在 0.6 缩放下就成了一粒灰点 */
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.oc-edge-preview {
+  stroke: var(--oc-accent);
+  opacity: 0.85;
+}
+
+.oc-edge-preview-bad {
+  stroke: var(--oc-warning);
+}
+
+/* 对齐参考线：1px、虚线、随容器缩放但线宽不变（non-scaling-stroke） */
+.oc-guides {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.oc-guide {
+  stroke: var(--oc-accent);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.9;
+}
+
+.oc-slot {
+  position: absolute;
+}
+
+/* ── 一张卡 ──
+   标准的卡片那一档（§9）：白底 + `line` 细边 + 海拔 1；hover 时边框加深、升到海拔 2。
+   ⚠️ 卡上最多两层（边框 + 一层阴影），再加底色就成"卡片堆卡片"（标准 §1 克制）。 */
+.oc-node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* 高度由布局给定（`NODE_MAX_H` 封顶）：卡上是预览，装不下的内容在右侧抽屉里改。
+     这里必须 overflow: hidden —— 否则长文会把卡片撑出自己那一格，压到下一层去。 */
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-node-radius);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-1);
+  transition:
+    border-color var(--oc-dur) var(--oc-ease),
+    box-shadow var(--oc-dur) var(--oc-ease),
+    opacity var(--oc-dur) var(--oc-ease);
+}
+
+.oc-node:hover {
+  border-color: var(--oc-line-emphasis);
+  box-shadow: var(--oc-elev-2);
+}
+
+/* 选中：一圈品牌色环 + 边框，不加底色 —— 卡里的正文才是主角，底色一深就把字压灰了。
+   （标准 §9：面板内选中走品牌淡底；那是列表行，卡片区浮在画布上，用环更清楚。） */
+.oc-node-selected {
+  border-color: var(--oc-accent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--oc-accent) 35%, transparent),
+    var(--oc-elev-2);
+}
+
+/* ── 连线端口（因果把手） ──
+   藏在卡的内边缘（卡是 `overflow: hidden`，伸到外面会被裁掉）；指针是 crosshair ——
+   这一枚不是"按一下"，是"拖出去"。
+   ⚠️ **常驻、不靠悬停才出现**（原来这里是 `opacity: 0`）：因果边是这张图的主语，
+   "只有把鼠标停到某张卡上才知道能从它身上拖出一条线"，等于把结构藏进手势里。
+   业界参照物是 React Flow —— 它的默认节点就是常显把手，不是悬停才亮。
+   常驻用 0.55 那一档墨（是"在这儿但别抢读"，不是"要凑近才找得到"），
+   悬停 / 选中 / 键盘停上来 / 正在拖线时提到满墨。
+   尺寸 26：WCAG 2.5.8 的底线是 24，这枚是"拖"的起点，往下一格就会开始拖空。 */
+.oc-port {
+  position: absolute;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+  padding: 0;
+  border: 1px solid var(--oc-line-emphasis);
+  border-radius: 50%;
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-1);
+  cursor: crosshair;
+  opacity: 0.55;
+  transition:
+    opacity var(--oc-dur) var(--oc-ease),
+    background-color var(--oc-dur) var(--oc-ease),
+    border-color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-port-in {
+  left: 5px;
+}
+
+.oc-port-out {
+  right: 5px;
+}
+
+.oc-port-ic {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.4;
+  color: var(--oc-ink-2);
+}
+
+.oc-node:hover .oc-port,
+.oc-node-selected .oc-port,
+.oc-node:focus-within .oc-port,
+/* 正在拖一条线：整张图的端口都现身 —— 作者要看得见"能落到哪几张"，而不是只有一张亮 */
+.oc-root[data-oc-connecting] .oc-port,
+/* 键盘停在端口上必须显形（Tab 到一个看不见的把手 = 这条路对键盘不存在） */
+.oc-port:focus-visible {
+  opacity: 1;
+}
+
+.oc-port:hover,
+.oc-port:focus-visible {
+  border-color: var(--oc-accent);
+  background: var(--oc-accent);
+}
+
+.oc-port:hover .oc-port-ic,
+.oc-port:focus-visible .oc-port-ic {
+  color: var(--oc-on-accent);
+}
+
+/* 拖线时落在某张卡上：合法 = 强调色描边（松手就接得上），非法 = 警告色（松手会被拒，
+   理由已经在那句提示里说了）。只靠预览线变红不够 —— 作者看的是那张卡能不能落。 */
+.oc-node-connect-ok {
+  border-color: var(--oc-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--oc-accent) 35%, transparent);
+}
+
+.oc-node-connect-bad {
+  border-color: var(--oc-warning);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--oc-warning) 40%, transparent);
+}
+
+/* 指针停在某条标签上 ⇒ 它成员之外的卡淡一档（看聚类最快的办法是"只亮这一条"）。
+   ⚠️ 0.28 是压过的：淡到一半以下会读成"这些卡坏了"，淡到 0.7 又分不出层次。
+   文字与边框一起淡（整张卡降 opacity），不单独降文字 —— 那会让卡框看起来还是"活的"。 */
+.oc-node-dimmed {
+  opacity: 0.28;
+}
+
+/* ── 归属色条（常驻）：一条标签一段，从上到下堆 ──
+   这才是"这张卡属于哪一组"的**默认**编码：颜色长在卡身上，永远不撒谎。
+   渐变由 `engine/laneMath.laneStripe` 拼好、经 `--oc-strip` 交进来，这里不配色。
+   ⚠️ 没挂标签就没有这一根（`.oc-node-strip` 根本不会被渲染）：空是常态。
+   4px 走 4px 栅格（3px 在 40% 缩放下会被压成一条断续的糊线）。 */
+.oc-node-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--oc-strip);
+}
+
+/* 聚焦某条标签时，它的成员描一圈同色的边：淡出别的只说"哪些不是"，描边才说"具体是哪几张"。
+   ⚠️ 故意排在选中那条**之前**：作者主动选中的那一圈比"它恰好是某条标签的成员"更近，冲突时让它赢。 */
+.oc-node-lane-focus {
+  border-color: var(--oc-tone);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--oc-tone) 40%, transparent),
+    var(--oc-elev-2);
+}
+
+/* 拖到它身上 = 松手就换到这个位置：虚线框比选中那圈更"临时"，两种状态不会看混 */
+.oc-node-drop-target {
+  outline: 2px dashed var(--oc-accent);
+  outline-offset: 2px;
+}
+
+/* 还没落到盘上的那一条：虚线边 + 一句说明（不许演成"已保存"） */
+.oc-node-provisional {
+  border-style: dashed;
+  box-shadow: none;
+  opacity: 0.85;
+}
+
+/* ── 卡片的版面（五十岁上下的眼睛是这里的验收人） ──
+   四条规矩，它们不是审美偏好，是可用的前提：
+   · **内缩 34px 让出两条边**：连线把手常驻（见下面 `.oc-port`），文字不许压在把手底下。
+     宁可一行少六个字，也不许"字与把手叠在一起靠作者自己分辨"。
+   · **一屏只留一眼要读的那一格**：卡上画「写」+ 一行计数，其余八格不进卡（在抽屉里逐条改）。
+     字号从 12 提到 15 而卡片仍是 500×260，靠的就是这一刀降密度 —— 不是把字压回去，也不是把卡撑大。
+   · **动作有字**：图标单独用时，中老年对它的识别率明显低于"图标 + 两个字"。卡上那两枚因此都带文字。
+   · **不靠透明度分层**：`opacity: 0.75` 那类写法在米色底上会把 13px 的字直接抹没。
+     层次交给墨色三档与细线，透明度只留给"淡出别的卡"那一处（那是比较，不是阅读）。 */
+.oc-node-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 34px 2px;
+}
+
+/* 折叠那枚：命中区 28×28（视觉上只是个箭头）。它决定这张卡露几行，按不准就会被当成"坏了"。 */
+.oc-node-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -10px;
+  padding: 0;
+  border: none;
+  border-radius: var(--oc-radius-sm);
+  background: transparent;
+  color: var(--oc-ink-2);
+  cursor: pointer;
+  transition:
+    color var(--oc-dur) var(--oc-ease),
+    background-color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-node-toggle:hover {
+  background: var(--oc-surface-2);
+  color: var(--oc-ink-1);
+}
+
+.oc-node-id {
+  flex: 0 0 auto;
+  font-size: var(--oc-fs-aux);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  /* id 是"这一场是谁"的硬信息，不许低到第三档墨：13px + ink-3 在米色底上基本读不出笔画 */
+  color: var(--oc-ink-2);
+}
+
+/* 卡片名（作者自己起的那一格）：17px 半粗，是这张卡最该先看见的一行。
+   长了省略号 —— 头部一行不许换行把卡片撑高（那会打乱整张图的排布）。 */
+.oc-node-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--oc-fs-title);
+  font-weight: 600;
+  color: var(--oc-ink-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-node-provisional-note {
+  flex: 0 0 auto;
+  font-size: var(--oc-fs-aux);
+  font-weight: 500;
+  color: var(--oc-warning-text);
+}
+
+.oc-node-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* 动作位缺席时也要把它顶到右边（插槽没给东西 ≠ 布局换了一副） */
+.oc-node-head > .oc-node-actions {
+  margin-left: auto;
+}
+
+.oc-node-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-height: 52px;
+  margin: 0;
+  overflow: hidden;
+  padding: 2px 34px 0;
+}
+
+/* 一枚归属标签：名字（可点 = 钉住只看这一条）+ 那枚"摘掉"的 ×（只读时 × 不画，见 NodeCard）。
+   色签**同时写名字** —— 颜色只是辅助，认不出色也不该丢信息。
+   13px、高 24：它是"这一场属于哪一伙"的答案，不许小成一粒装饰。 */
+.oc-node-lane-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 200px;
+  height: 24px;
+  padding-left: 5px;
+  border-left: 3px solid var(--oc-tone);
+  border-radius: var(--oc-radius-sm);
+  background: color-mix(in srgb, var(--oc-tone) 14%, var(--oc-surface));
+  overflow: hidden;
+}
+
+/* 名字本身是一枚按钮：点它 = 把这条标签钉住（画布上只看这一伙）。
+   把手势挂在"那块颜色"上而不是只有 × 上 —— 作者看到的第一眼是名字，不是那个叉。 */
+.oc-lane-name {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--oc-ink-1);
+  font-family: inherit;
+  font-size: var(--oc-fs-aux);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.oc-lane-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* × 的视觉只有 18，命中区靠 `::after` 撑到 28×24 ——
+   摘标签是个会改到别人身上的动作（它同时从那条标签上拿走一场戏），按错一次的代价不小。 */
+.oc-lane-x {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--oc-radius-sm);
+  background: transparent;
+  color: var(--oc-ink-2);
+  cursor: pointer;
+  transition:
+    background-color var(--oc-dur) var(--oc-ease),
+    color var(--oc-dur) var(--oc-ease);
+}
+
+/* 命中区撑到 `--oc-hit-min`（24，WCAG 2.5.8 那一档底线）：× 本身只有 18，
+   但它做的是"从那条标签上拿走一场戏"——按错一次要在撤销栈里退一步，值 6 个像素。 */
+.oc-lane-x::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--oc-hit-min);
+  height: var(--oc-hit-min);
+  transform: translate(-50%, -50%);
+}
+
+.oc-lane-x:hover {
+  background: color-mix(in srgb, var(--oc-error) 16%, transparent);
+  color: var(--oc-error-text);
+}
+
+.oc-node-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 6px 34px 8px;
+  overflow: hidden;
+}
+
+/* 卡上的预览：不可编辑（编辑在抽屉里），所以不放 `user-select: text` —— 拖动时不许顺手拉选区 */
+.oc-cell-preview {
+  color: var(--oc-ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 「写」那一格是这一场的主体：15px、ink-1、行高 1.6，**五行之后明确截断**。
+   ⚠️ 用 `-webkit-line-clamp` 而不是靠卡片 `overflow:hidden` 硬裁：
+   截断会画出省略号，作者知道"后面还有"；硬裁什么都没有，只让他以为这场戏就这么长。
+   ⚠️ 这个 5 与 `engine/canvasLayout` 的 `LEAD_MAX_LINES` 是同一个数，改一边要改另一边：
+   布局按它算卡高，CSS 按它截字 —— 两边不一致时，卡要么空一截，要么正文被裁去半行。 */
+.oc-cell-lead .oc-cell-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--oc-ink-1);
+  font-size: var(--oc-fs-body);
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+.oc-cell-preview.oc-cell-blank {
+  color: var(--oc-ink-3);
+}
+
+/* 底部那一行计数：「已填 3/9 · 还空 6 格」+ 一个带字的可点目标。
+   它替掉了原来那句 hover 才看得见的"点一下这张卡…"说明 ——
+   作者要的不是"教我这张卡能点"，是"这一场还欠几格"那一读数，而读数本身就该能点开。 */
+.oc-node-edit {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 34px 0;
+  border: none;
+  border-top: 1px solid var(--oc-line);
+  background: transparent;
+  color: var(--oc-ink-2);
+  font-family: inherit;
+  font-size: var(--oc-fs-aux);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-node-edit:hover {
+  color: var(--oc-accent-strong);
+}
+
+.oc-node-edit .oc-ic-xs {
+  margin-left: auto;
+}
+
+.oc-node-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 34px 10px;
+  /* 卡底那句状态是"这一场到哪一步了"（待批 / 已采纳），是要读的话不是脚注 */
+  font-size: var(--oc-fs-aux);
+}
+
+.oc-node-foot:empty {
+  display: none;
+}
+
+/* 卡底那两枚就近动作：常驻 + 带字（原来它们悬停才显形，那是这屏里最容易"找不到入口"的一处）。
+   卡片本身要能整块拖着走，所以这一排 `pointerdown` 一律拦下（见 `NodeCard`）。 */
+.oc-node-tools {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.oc-node-tool {
+  height: 30px;
+  padding: 0 8px;
+  gap: 4px;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-sm);
+  background: var(--oc-surface);
+  color: var(--oc-ink-2);
+  /* 12 那一档是给"读数"的（3/9 这种），带字的按钮是**要读的短句**：至少 13 */
+  font-size: var(--oc-fs-aux);
+}
+
+.oc-node-tool:hover {
+  border-color: var(--oc-line-emphasis);
+  background: var(--oc-surface-2);
+  color: var(--oc-ink-1);
+}
+
+/* ── 右侧编辑抽屉（作者真正打字的地方）──
+   卡上只预览（500×260），九格在这儿逐条改。它挂在 `.oc-viewport` 上、**不套矩阵**：
+   缩放画布时抽屉不该跟着变小（那样字就看不清了）—— 这一屏是"读与写"，不是"看全局"。
+   ⚠️ 宽 520 是**有意超出标准 §10.2 那 320-400 那一档**：那一档量的是"信息面板"
+   （读几行属性、点几个钮），而这里是一篇一篇填正文的**改稿面板**。
+   17px 的中文要 28-32 字一行的行宽才读得顺（行宽太窄会逐字跳，老花最累的就是这个），
+   400px 装进来只剩 22 字一行 —— 那是把手机上的排版搬到大屏。浮在画布上所以给海拔 3 + 一道细边。 */
+.oc-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  width: 520px;
+  max-width: 72%;
+  border-left: 1px solid var(--oc-line-strong);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-3);
+  animation: oc-slide-in-right var(--oc-dur-slow) var(--oc-ease);
+}
+
+/* 头部两行：上面那行是"这一场是谁"（id + 徽标 + 那两枚动作），
+   下面那行才是作者自己起的名字。名字独占一行、19px —— 抽屉里第一处要确认的就是"我在改哪一场"。 */
+.oc-drawer-head {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 12px 16px 12px;
+  border-bottom: 1px solid var(--oc-line);
+}
+
+.oc-drawer-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oc-drawer-id {
+  flex: 0 0 auto;
+  font-size: var(--oc-fs-aux);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-2);
+}
+
+/* 卡片名改在头部那一行上（正文里不再摆一格同名格）。空着时把格名当占位画出来 ——
+   不画，作者看不出这一处能打字（与「空着的格子照画」同一条理由）。 */
+.oc-drawer-head .oc-cell-title-row {
+  min-width: 0;
+}
+
+.oc-cell-title {
+  font-size: var(--oc-fs-name);
+  font-weight: 600;
+  color: var(--oc-ink-1);
+  line-height: 1.4;
+}
+
+.oc-cell-title:empty::before,
+.oc-cell-text:empty::before {
+  content: attr(data-placeholder);
+  color: var(--oc-ink-3);
+  font-weight: 400;
+}
+
+.oc-drawer-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.oc-drawer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+/* ── 一格一块：格名在上、内容在下 ──
+   原来格名与内容是同一行（「冲突形态：……」），中文长 label 后面跟一长段正文，
+   眼睛要先跨过 label 才知道这段是什么；改成上下两块之后各自的边界就是自己的。
+   行宽、行高、字号按"逐字读改稿"定：17px / 1.8。 */
+.oc-cell-field {
+  display: block;
+  margin: 0;
+}
+
+.oc-cell-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: var(--oc-fs-aux);
+  line-height: 1.4;
+}
+
+/* 格名比"辅助说明"高一档：它不是注释，是这一块的标题（作者靠它决定要不要填） */
+.oc-cell-field .oc-cell-label {
+  color: var(--oc-ink-2);
+  font-weight: 600;
+}
+
+.oc-cell-count {
+  margin-left: auto;
+  color: var(--oc-ink-3);
+  font-size: var(--oc-fs-badge);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 内容那一块是一口"井"：底比面板低一档、有一道边，聚焦时描一圈品牌环 ——
+   不许是"一片白纸上写了行字"，那样作者看不出哪儿能下笔。
+   ⚠️ 高度只给一行半（写了字自己长高）：九格平铺一屏，每格多给 14px 就是多滚一整屏，
+   而逐格滚动正是这一屏最该省下来的动作 —— 短的那几格不该占着长格的位置。 */
+.oc-cell-field .oc-cell-text {
+  display: block;
+  min-height: 48px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-lg);
+  background: var(--oc-surface-2);
+  color: var(--oc-ink-1);
+  font-size: var(--oc-fs-write);
+  line-height: var(--oc-lh-write);
+}
+
+.oc-cell-field .oc-cell-text:hover {
+  background: var(--oc-surface-3);
+}
+
+.oc-cell-field .oc-cell-text:focus {
+  border-color: var(--oc-accent);
+  background: var(--oc-surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--oc-accent) 30%, transparent);
+}
+
+/* 空着的那一格：边改成虚线 —— "还没填"与"填了但很短"必须是两种形状，
+   不能只靠字少几个来区分（那是让作者逐格读过去找空位）。 */
+.oc-cell-field .oc-cell-text.oc-cell-blank {
+  border-style: dashed;
+  border-color: var(--oc-line-emphasis);
+}
+
+/* 底部那一排：落盘状态 + 逐场改稿的"上一场 / 下一场"。
+   它常驻、带字、34px 高 —— 作者一篇一篇往下改时，这两个是这一屏按得最多的东西，
+   不该每次都要先把抽屉关掉、回到画布上点下一张卡。 */
+.oc-drawer-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--oc-line);
+  font-size: var(--oc-fs-aux);
+  color: var(--oc-ink-2);
+}
+
+/* 状态那一格（采纳态那句话）：吃掉剩下的宽度、**许它换行**。
+   不许 `nowrap + ellipsis`：抽屉被画布挤窄时那句「agent 建议的、还没批」会裁成半句 ——
+   那是作者决定批不批的唯一依据，裁掉等于把这个功能藏起来了（上一版就坏在这一条上）。 */
+.oc-drawer-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.oc-drawer-step {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.oc-drawer-step .oc-btn {
+  height: var(--oc-hit);
+  gap: 2px;
+  padding: 0 8px;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-sm);
+  color: var(--oc-ink-1);
+}
+
+.oc-drawer-step .oc-btn:hover:not(:disabled) {
+  background: var(--oc-surface-3);
+}
+
+/* ── 左侧「分组与线」那一栏（`LanePanel`） ──
+   与抽屉同一等：挂在 `.oc-viewport` 上、不套矩阵（缩放画布时字不许跟着变小）。
+   它是**挑成员**的地方：包络只能回答"这几张是一伙的"，回答不了"这条标签该挂上谁"。 */
+.oc-lanes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 8;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+  /* 360（标准 §10.2 那一档之内）：字号提到 15 之后 320 装不下"名字 + 计数 + 图钉 + 删除"一行，
+     会把计数挤到第二行 —— 逐行扫标签时最碍事的就是行高不齐 */
+  width: 360px;
+  max-width: 60%;
+  overflow-y: auto;
+  border-right: 1px solid var(--oc-line-strong);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-3);
+  animation: oc-slide-in-left var(--oc-dur-slow) var(--oc-ease);
+}
+
+/* 头部按标准 §10.2：高 48px、标题 13px semibold、横向 padding 16px、右侧操作 h-7。
+   它是 sticky 的 —— 一栏标签拉到几十条时，"哪些线/分组"这个标题和新建钮不能滚走。 */
+.oc-lanes-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--oc-line);
+  background: var(--oc-surface);
+}
+
+/* 栏标题 15 半粗（不是抽屉那种 19）：它是"这一栏是什么"的一句抬头，不是要读的正文 */
+.oc-lanes-title {
+  font-size: var(--oc-fs-body);
+  font-weight: 600;
+  color: var(--oc-ink-1);
+}
+
+.oc-lanes-count {
+  margin-left: auto;
+  font-size: var(--oc-fs-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-3);
+}
+
+.oc-lanes-empty {
+  padding: 10px 12px;
+  color: var(--oc-ink-3);
+  font-size: var(--oc-fs-aux);
+  line-height: var(--oc-lh);
+}
+
+.oc-lanes-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px 8px;
+  border-bottom: 1px solid var(--oc-line);
+}
+
+.oc-lane-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 4px 8px;
+  border-radius: var(--oc-radius-sm);
+  transition: background-color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-lane-row-hot {
+  background: color-mix(in srgb, var(--oc-tone) 10%, transparent);
+}
+
+/* 钉住的那一行：左边一条同色实边（比淡背景稳定 —— 悬停也会淡背景，两者不能看混） */
+.oc-lane-row-pinned {
+  box-shadow: inset 2px 0 0 var(--oc-tone);
+  background: color-mix(in srgb, var(--oc-tone) 14%, transparent);
+}
+
+/* 钉住那一句：单独一行（那栏 288px，还要留给关闭按钮），左边一条同色实边说明它是状态不是提示 */
+.oc-lanes-pinned {
+  margin: 0;
+  padding: 5px 10px 5px 9px;
+  border-left: 2px solid var(--oc-tone);
+  color: var(--oc-ink-2);
+  font-size: var(--oc-fs-badge);
+}
+
+/* 折叠那一枚 28×28（原来 20）：它决定这一条标签露不露出成员，按偏一次就多一次点击。 */
+.oc-lane-fold {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--oc-radius-sm);
+  background: none;
+  color: var(--oc-ink-3);
+  cursor: pointer;
+  transition:
+    background-color var(--oc-dur) var(--oc-ease),
+    color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-lane-fold:hover {
+  background: var(--oc-surface-2);
+  color: var(--oc-ink-1);
+}
+
+.oc-lane-row .oc-cell-title-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 栏里那一行是"一行列表"，不是抽屉那种一整屏一名的版面：同一格内容在两处**不该**长一个样，
+   这里 15 半粗 + 34 的行高，是"逐行挑成员"能一眼扫下去的那一档。
+   （抽屉标题 19 是给"我正在改哪一场"用的，那是确认，不是浏览。） */
+.oc-lane-row .oc-cell-title {
+  font-size: var(--oc-fs-body);
+}
+
+/* 栏里的正文格不套抽屉那口"井"：一栏几十行，每行都画一圈边就把栏撑成一堵框 */
+.oc-lanes .oc-cell-field .oc-cell-text {
+  min-height: 38px;
+  padding: 6px 9px;
+  font-size: var(--oc-fs-body);
+  line-height: var(--oc-lh);
+}
+
+.oc-lanes .oc-cell-head {
+  margin-bottom: 3px;
+}
+
+.oc-lane-row-count {
+  flex: 0 0 auto;
+  min-width: 20px;
+  font-size: var(--oc-fs-badge);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--oc-ink-2);
+}
+
+.oc-lane-detail {
+  flex: 0 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 6px 10px 34px;
+}
+
+.oc-lane-pick {
+  margin: 0;
+  color: var(--oc-ink-2);
+  font-size: var(--oc-fs-aux);
+}
+
+.oc-lane-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.oc-lane-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: var(--oc-radius-sm);
+  color: var(--oc-ink-2);
+  font-size: var(--oc-fs-aux);
+  cursor: pointer;
+  transition: background-color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-lane-card:hover {
+  background: var(--oc-surface-2);
+}
+
+/* 勾选框 18×18（浏览器默认约 13）：那一列是"挑成员"的正身，行又密，
+   小一格就会点错隔壁那一行 —— 而点错一行等于把一场戏挂错了组。 */
+.oc-lane-card input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--oc-accent);
+}
+
+.oc-lane-card {
+  min-height: 30px;
+}
+
+.oc-lane-card span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.oc-lanes-new {
+  justify-content: flex-start;
+  margin-top: 4px;
+}
+
+/* 一条场戏都没挂的标签：点名它（画布上没有框可看，栏里再不说出来，它就成一个哑元素） */
+.oc-lane-row-empty .oc-lane-row-count {
+  color: var(--oc-warning-text);
+  font-weight: 600;
+}
+
+/* ── 查漏那一行（栏底常驻） ──
+   归零之后不消失、换成一句"都归好了"：作者要的结果里包含"我确认过没有漏挂"。 */
+.oc-lanes-unassigned {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 14px;
+  border: none;
+  border-top: 1px solid var(--oc-line-strong);
+  background: var(--oc-surface);
+  color: var(--oc-warning-text);
+  /* 这一行是整栏里唯一会"变绿/变橙"的读数（还有几场没归组）：按正文那一档排 */
+  font-size: var(--oc-fs-body);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--oc-dur) var(--oc-ease),
+    color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-lanes-unassigned:hover:not(:disabled) {
+  background: var(--oc-surface-2);
+}
+
+.oc-lanes-unassigned .oc-lane-dot {
+  background: currentColor;
+}
+
+.oc-lanes-unassigned-on {
+  /* 文字与那枚点都用 `-strong` 那一档：brand-500 当 11px 小字压在纸色上只有约 3.6:1 */
+  color: var(--oc-accent-strong);
+  box-shadow: inset 2px 0 0 var(--oc-accent);
+}
+
+.oc-lanes-unassigned-none {
+  color: var(--oc-ink-3);
+  cursor: default;
+}
+
+/* ── 选区那一排的「归到分组 / 归到线」两排 ── */
+.oc-assign {
+  position: relative;
+}
+
+.oc-assign > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.oc-assign > summary::-webkit-details-marker {
+  display: none;
+}
+
+.oc-assign-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 190px;
+  max-height: 260px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-lg);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-3);
+  animation: oc-pop var(--oc-dur) var(--oc-ease);
+}
+
+.oc-assign-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--oc-radius-sm);
+  background: none;
+  color: var(--oc-ink-2);
+  font-size: var(--oc-fs-aux);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--oc-dur) var(--oc-ease);
+}
+
+.oc-assign-item:hover {
+  background: var(--oc-surface-2);
+  color: var(--oc-ink-1);
+}
+
+.oc-assign-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.oc-assign-none {
+  margin: 0;
+  padding: 4px 6px;
+  color: var(--oc-ink-3);
+  font-size: var(--oc-fs-badge);
+}
+
+.oc-assign-new {
+  color: var(--oc-accent-strong);
+}
+
+/* ── 连线时那两句话 ──
+   底那句：正在拖的时候说"拖到哪儿 / 为什么这条不行"；
+   顶那句：松手被拒之后再说一遍理由（不然它随指针消失就没人看见了）。 */
+.oc-connect-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 7;
+  max-width: 80%;
+  padding: 5px 10px;
+  overflow: hidden;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-pill);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-2);
+  color: var(--oc-ink-2);
+  font-size: var(--oc-fs-aux);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.oc-connect-hint-bad {
+  border-color: color-mix(in srgb, var(--oc-warning) 45%, transparent);
+  color: var(--oc-warning-text);
+}
+
+.oc-connect-notice {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  z-index: 7;
+  max-width: 80%;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--oc-warning) 35%, transparent);
+  border-radius: var(--oc-radius-pill);
+  background: color-mix(in srgb, var(--oc-warning) 12%, var(--oc-surface));
+  color: var(--oc-warning-text);
+  font-size: var(--oc-fs-aux);
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: oc-drop-in var(--oc-dur-slow) var(--oc-ease);
+}
+
+.oc-cell {
+  margin: 0;
+  font-size: var(--oc-fs-aux);
+  line-height: var(--oc-lh);
+}
+
+/* 格名：辅助那一档，比正文低一级但不许到看不清 */
+.oc-cell-label {
+  color: var(--oc-ink-3);
+}
+
+.oc-cell-text {
+  display: inline-block;
+  width: 100%;
+  margin: 0 -4px;
+  padding: 1px 4px;
+  border-radius: var(--oc-radius-sm);
+  outline: none;
+  color: var(--oc-ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  /* 根上那条 `user-select: none` 是为了禁掉"拖动顺手拉选区"；
+     这一格是**正文**，改稿与复制都得能选字，所以单独放回来。 */
+  user-select: text;
+  -webkit-user-select: text;
+  transition:
+    background-color var(--oc-dur) var(--oc-ease),
+    box-shadow var(--oc-dur) var(--oc-ease);
+}
+
+.oc-cell-text:hover {
+  background: var(--oc-surface-2);
+}
+
+/* 正在改的那一格：淡品牌底 + 一圈内描边 —— 光标在哪儿必须一眼看出来。
+   只给背景不给描边的话，浅灰底上的淡灰底几乎读不出"这一格被选中了"。 */
+.oc-cell-text:focus {
+  background: color-mix(in srgb, var(--oc-accent) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oc-accent) 35%, transparent);
+  color: var(--oc-ink-1);
+}
+
+/* ⚠️ 空着的那一格**不用斜体**：中文没有斜体，浏览器会伪倾斜把字拉斜、笔画发虚
+   （这块画布通篇是中文）。空态靠颜色降一档 + 占位那三个字表达。 */
+.oc-cell-blank {
+  color: var(--oc-ink-3);
+}
+
+/* 查找命中：所有命中都淡淡地标出来（作者要知道"这几处都写着"），
+   他此刻停的那一处才重一档 —— 只标当前那一处会让人以为全书只有这一处。 */
+.oc-cell-hit {
+  background: color-mix(in srgb, var(--oc-warning) 18%, transparent);
+}
+
+.oc-cell-hit-current {
+  background: color-mix(in srgb, var(--oc-warning) 38%, transparent);
+  color: var(--oc-ink-1);
+}
+
+/* ── 选中之后那一排 ── */
+
+.oc-selection {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-md);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-2);
+  animation: oc-pop var(--oc-dur) var(--oc-ease);
+}
+
+.oc-selection-count {
+  padding: 0 4px;
+  font-size: var(--oc-fs-aux);
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-2);
+}
+
+/* 「排整齐」那一组：六枚对齐 + 两枚等距。比普通图标按钮再窄一点，
+   否则多选那一排会横着吃掉小半屏（而那排说的其实只有"摆成一条线"一件事）。 */
+.oc-selection-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 3px;
+  border-right: 1px solid var(--oc-line);
+  border-left: 1px solid var(--oc-line);
+}
+
+.oc-selection-group .oc-btn-icon {
+  width: 24px;
+  height: 24px;
+}
+
+/* ── 查找那一层（钉在画布左上角，与右上角那排选区动作各占一边） ── */
+
+.oc-search {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 380px;
+  padding: 3px 6px;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-md);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-2);
+  animation: oc-pop var(--oc-dur) var(--oc-ease);
+  transition: left var(--oc-dur) var(--oc-ease);
+}
+
+/* ⚠️ 标签栏开着时查找框要让开它：两者都钉在左上角，不接就是"⌘F 按了个 invisible"
+   —— 输入框被压在栏底下，作者以为查找坏了。这条只在组件这一头写，
+   调用方那侧不知道这两块各占哪一边。 */
+.oc-root[data-oc-lanes='open'] .oc-search {
+  left: 384px;
+}
+
+.oc-search-icon {
+  flex: 0 0 auto;
+  color: var(--oc-ink-3);
+}
+
+.oc-search-input {
+  flex: 1 1 160px;
+  min-width: 160px;
+  height: 30px;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--oc-ink-1);
+  font-family: inherit;
+  /* 查找框里的字是作者正在读的那一句：13 太小，敲进去的东西自己也看不清 */
+  font-size: var(--oc-fs-body);
+  /* 输入框里那一段话要能选（根上那条 `none` 会继承下来） */
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* 「第 3/12 处」那一读数是作者正在跟的东西，不该比输入框里的字低两档 */
+.oc-search-count {
+  flex: 0 0 auto;
+  font-size: var(--oc-fs-aux);
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-2);
+}
+
+/* 第二行：回绕那一句 / 怎么跳那一句（同一时刻只有一句，见 `SearchBar.tsx`） */
+.oc-search-note {
+  flex: 0 0 100%;
+  padding: 0 4px 3px 22px;
+  font-size: var(--oc-fs-aux);
+  color: var(--oc-ink-2);
+}
+
+/* ── 空画布那个起点（只在什么都还没有时出现，两枚按钮与工具条那两枚是同一对回调） ── */
+
+.oc-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  padding: 24px 28px;
+  border: 1px dashed var(--oc-line-emphasis);
+  border-radius: var(--oc-radius-xl);
+  background: var(--oc-surface);
+  box-shadow: var(--oc-elev-1);
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+/* 空态那两句话是**引导**（"下一步该按哪儿"），不是脚注：15 字 + 第二档墨 */
+.oc-empty p {
+  margin: 0;
+  font-size: var(--oc-fs-body);
+  line-height: var(--oc-lh);
+  color: var(--oc-ink-2);
+}
+
+.oc-empty-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ── 底那两条说明 ── */
+
+/* ── 小地图：钉在右下角、提示行之上（它是路标，不该压住那一行键位说明） ── */
+
+.oc-minimap {
+  position: absolute;
+  right: 12px;
+  bottom: 28px;
+  z-index: 2;
+  overflow: hidden;
+  border: 1px solid var(--oc-line-strong);
+  border-radius: var(--oc-radius-md);
+  background: color-mix(in srgb, var(--oc-surface) 92%, transparent);
+  box-shadow: var(--oc-elev-2);
+  cursor: grab;
+  touch-action: none;
+}
+
+.oc-minimap:active {
+  cursor: grabbing;
+}
+
+.oc-mini-node {
+  fill: var(--oc-line-emphasis);
+}
+
+/* 主线那几张深一档：缩到这么小，靠颜色还分得出读者读的顺序 */
+.oc-mini-main {
+  fill: var(--oc-ink-3);
+}
+
+.oc-mini-window {
+  fill: color-mix(in srgb, var(--oc-accent) 12%, transparent);
+  stroke: var(--oc-accent);
+  stroke-width: 1;
+}
+
+.oc-hint {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  left: 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  font-size: var(--oc-fs-badge);
+  line-height: 1.5;
+  color: var(--oc-ink-3);
+  pointer-events: none;
+}
+
+/* ⚠️ 不许再叠一层 `opacity: 0.7`：那一格本来就是第三档墨，抹到 0.7 之后
+   在米色底上就是"有一行字但读不出" —— 透明度不许用来分层，只许用来说"这一片不是当前对象" */
+.oc-hint-count {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--oc-ink-2);
+}
+
+/* ── 只给读屏软件的那一句（不依赖任何框架的 sr-only） ── */
+
+.oc-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 入场动效：只给"出现"与"反馈"，不给持续动画（标准 §7 克制） ──
+   位移都只有 6-8px：更大的位移在 500px 宽的卡与 400px 的抽屉之间会变成"翻页"，
+   而作者只是在改一格内容，不该每次都被推一次视野。 */
+@keyframes oc-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes oc-drop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes oc-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes oc-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* ⚠️ 这一条不是装饰性的可选项：前庭敏感的作者会被"滑进来的面板"直接打中，
+   而 `opacity: 0` 起手的那几个动画在关掉动效后必须**能正常显示**（否则等于看不见）。
+   所以我们只去掉动画与位移，不去掉任何东西的可见性。 */
+@media (prefers-reduced-motion: reduce) {
+  .oc-root *,
+  .oc-root ::before,
+  .oc-root ::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

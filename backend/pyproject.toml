@@ -1,0 +1,111 @@
+[project]
+name = "ainovel-backend"
+version = "0.1.0"
+description = "AI Novel Creation Assistant Backend"
+readme = "README.md"
+requires-python = ">=3.12"
+# 每一行都要有一个读者（L0-4 依赖格，v4.11）。读者的三种形状，各在行上点名：
+# ① 仓内代码 import；② 别包在运行时按机制拉它（URL 串、schemes、File(...)、extras）；③ CLI 被脚本调用。
+# **v4.11 删掉了 19 条既没有读者、也没有机制来源的声明**：
+# · 从此不再装进环境的 14 条（minio、transformers、onnxruntime、numpy、llama-cpp-python、
+#   huggingface-hub、networkx、qrcode、e2b-code-interpreter、python-socketio、pytz、aiofiles、
+#   ujson、email-validator）；
+# · 仍作为**别包的传递依赖/extras** 在环境里、但"直接声明"属于第二产地的 5 条
+#   （requests→stripe/alipay/wechatpay SDK；cryptography→python-jose[cryptography]；
+#   uvloop/httptools/websockets→uvicorn[standard]）。
+# site-packages 实测 630M → 324M。"撤掉的不许长回来"与"每个声明要有读者"由
+# `backend/tests/test_release_gate.py` Q 组钉着——python-multipart 与 jsonpath-ng 是本格
+# 两次"静态 grep 看不见机制读者"的实证（差点误删真通路），判据的映射/豁免表缺一律报红。
+dependencies = [
+    # 核心依赖
+    "fastapi>=0.109.0",
+    # uvicorn[standard] 的 extras 带入 uvloop / httptools / websockets / python-dotenv——
+    # ws_agent.py 需要的 WebSocket 实现从这里来，别再单独声明一遍（那是第二产地）。
+    "uvicorn[standard]>=0.26.0",
+    "pydantic>=2.5.3",
+    "sqlalchemy>=2.0.27",
+    # 读者形状②：SQLAlchemy 的导入路径就会拉 greenlet（util/_concurrency_py3k.py: from greenlet import getcurrent），
+    # 但它在 SQLAlchemy 那边是**按平台条件成立**的可选依赖，`uv sync` 会把它当多余包卸掉，
+    # 应用随即 ImportError。声明在这里才是根治：以前的做法是每次启动从源码重编译一遍，
+    # 那既没解决"被卸掉"，也解决不了别的（实测官方 universal2 二进制在 arm64 上就能用）。
+    "greenlet>=3.0.0",
+    # 读者形状③：代码 import 住在 backend/alembic/（env.py 加 8 个迁移文件的 `from alembic import op`）。
+    # ⚠️ 它的**命令行走法**（`alembic upgrade head`）2026-11-02 从 start-dev.sh 撤掉了：那次在副本上实测
+    #   rc=1（alembic_version 空 ⇒ 从 <base> 全量重放，首个迁移的 ColumnComment 在 SQLite 上渲染不出来），
+    #   而本仓的表结构一直由 app/models 那份 metadata 决定（app.main.setup_db 的 create_all + 幂等补列）。
+    #   要撤这个依赖，必须连带撤 backend/alembic/ 那批迁移 —— 由 tests/test_bootstrap_paths.py 那条对账钉住。
+    "alembic>=1.13.1",
+    # 读者形状③：开发/打包脚本以 `dotenv` 读 .env（app/core/settings.py:6 也有代码 import）。
+    "python-dotenv>=1.1.0",
+    # 读者形状②（v4.11 差点误删的实证）：project.py:2160/2198 两个文件上传端点
+    # （`UploadFile = File(...)` + chardet 判编码）。fastapi 在**解析依赖那一刻**就要
+    # python-multipart——缺了它，整棵 app 在 import 路由时 RuntimeError，20 个测试文件连收集都过不去。
+    "python-multipart>=0.0.6",
+    # 数据库驱动——读者形状②：settings.py:237 拼出 `postgresql://…` 的连接串，
+    # SQLAlchemy 在运行时按 URL 字符串 import 驱动（docker 那三套 compose 都指向 postgres）。
+    # 桌面端用 sqlite 走不到这行，但**服务器端部署一断，整个 /docker 那条链当场瘫**。
+    "psycopg2-binary>=2.9.6; platform_system != 'Windows'",
+    "psycopg2>=2.9.6; platform_system == 'Windows'",
+    # 身份验证和安全
+    # cryptography 由这个 extras 带进来（HS256 本身用 stdlib）。
+    # ⚠️ v4.13 起它有了直接消费者：app/core/license.py 验离线许可的 Ed25519 签名（函数内
+    # 延迟 import）。直接声明**依然不开**——供给仍只有这一个产地（extras），把 `[cryptography]`
+    # 从 jose 那行摘走会让许可验证静默崩，而 Q 组的宿主对账（_EXTRAS_BACKED）正是拦这一刀的：
+    # 宿主没了当天红。别用"加一条直接声明"去修它，那会造出第二个产地。
+    "python-jose[cryptography]>=3.3.0",
+    # 读者形状②：security.py:19 `CryptContext(schemes=["argon2"])`，passlib 在运行时
+    # import argon2 才认这个 scheme。撤掉这行不是省一个包，是**登录口令哈希当场起不来**。
+    "passlib[bcrypt,argon2]>=1.7.4",
+    "argon2-cffi>=23.1.0",
+    # 模板/渲染：prompt_registry/renderer.py 用 Jinja2 沙箱渲染提示词。
+    "jinja2>=3.1.2",
+    # 读者在 **scripts/make_icons.py:28**（发布链路的图标管线，L0-4 第一格），不在后端代码里。
+    "pillow>=10.2.0",
+    # 支付相关依赖——三个 provider 都住在 app/payment/providers/ 且被 payment 路由 import；
+    # requests 是它们 SDK 的传递依赖（旧版本把它声明成直接依赖 = 第二产地，v4.11 撤）。
+    "alipay-sdk-python>=3.7.0",
+    "wechatpay-py>=0.0.1",
+    "stripe>=13.2.0",
+    # HTTP 客户端（现役只有 httpx：inference / name_generator 等直接 import）。
+    "httpx>=0.25.0",
+    "loguru>=0.7.3",
+    # 编码探测：project.py 导入 chardet 判上传文件的字符集。
+    "chardet>=5.0.0",
+    # token 计数：app/llm/tokenizer_utils.py 有 tiktoken + 字符估算**双轨**，
+    # 撤掉 tiktoken 不会崩，但计数会静默变粗——那是对外数字的精度问题，不在本格射程。
+    "tiktoken>=0.12.0",
+    # JSON 精准编辑（app/tools/atomic/json_edit_tool.py 在函数里 `from jsonpath_ng import parse`）。
+    # ⚠️ **distribution 名是 jsonpath-ng，import 名是 jsonpath_ng**——v4.11 的依赖探测第一版
+    # 就是没映射这一格，把它错报成零读者。判据的映射表缺项时宁可报"这张表不全"。
+    "jsonpath-ng>=1.7.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[dependency-groups]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.1.0",
+    "black>=23.7.0",
+    "ruff>=0.0.285",
+    # 桌面后端的打包工具（scripts/build_backend.sh 直接调它）。必须声明在这里：
+    # 手工 `uv pip install pyinstaller` 装进去的包会被下一次 `uv sync` 剪掉
+    # （start-dev.sh 每次开发都跑 sync），于是"这台机器能打包"变成一种依赖机器记忆的
+    # 偶发属性——而打包链路的失败通常在发布当天才暴露。
+    "pyinstaller>=6.0.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.black]
+line-length = 100
+target-version = ['py312']
+

@@ -1,0 +1,40 @@
+# Docker Compose for Desktop Application
+# 桌面端应用 - 无需Docker服务
+#
+# 桌面端应用使用嵌入式服务,无需外部Docker容器:
+#
+# ✅ 数据库: SQLite (嵌入式)
+#   - 位置: USER_DATA_DIR/novelai.db
+#   - 优势: 零配置,便携,性能足够
+#
+# ✅ 对象存储: 本地文件系统
+#   - 位置: USER_DATA_DIR/uploads/
+#   - 优势: 简单直接,易于备份
+#
+# ✅ 缓存: 内存缓存
+#   - 实现: functools.lru_cache, cachetools
+#   - 优势: 无需外部服务,性能更好
+#
+# ✅ 检索与图谱: 纯 Python,数据都在作品目录里
+#   - 章节检索: 逐章扫正文 (app/novel_services/query/chapter_search.py)
+#   - 关系图谱: L1 的只读投影 (app/services/graph/projection.py)
+#   - 曾经的 FAISS 向量库 / LanceDB / Kuzu 图库都已退役:
+#     同一份事实存两处而不对账,是这一轮改造要根治的病灶
+#
+# 🎯 资源节省:
+#   - 内存: 2GB → 200MB (减少90%)
+#   - 磁盘: 5GB → 500MB (减少90%)
+#   - 启动: 60s → 3s (快20倍)
+#
+# 📝 服务器端部署:
+#   如需服务器端部署(PostgreSQL等),请使用:
+#   docker-compose -f docker-compose.local.yml up -d
+
+version: '3.8'
+
+# 桌面端无需任何Docker服务
+services: {}
+
+volumes: {}
+
+networks: {}
