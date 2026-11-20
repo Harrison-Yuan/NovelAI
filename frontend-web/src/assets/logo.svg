@@ -1,0 +1,67 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- 渐变背景 -->
+  <defs>
+    <linearGradient id="bookGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#A855F7" />
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="2" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+  
+  <!-- 现代化书本形状 -->
+  <path
+    d="M12 8C10.8954 8 10 8.89543 10 10V54C10 55.1046 10.8954 56 12 56H52C53.1046 56 54 55.1046 54 54V20L42 8H12Z"
+    fill="url(#bookGradient)"
+    filter="url(#glow)"
+  />
+  
+  <!-- 折角效果 -->
+  <path
+    d="M42 8L54 20H44C42.8954 20 42 19.1046 42 18V8Z"
+    fill="#8B5CF6"
+  />
+  
+  <!-- 书页 -->
+  <path
+    d="M16 16C16 15.4477 16.4477 15 17 15H39C39.5523 15 40 15.4477 40 16V48C40 48.5523 39.5523 49 39 49H17C16.4477 49 16 48.5523 16 48V16Z"
+    fill="white"
+    opacity="0.9"
+  />
+  
+  <!-- 创意书页线条 -->
+  <path
+    d="M20 22C20 21.4477 20.4477 21 21 21H35C35.5523 21 36 21.4477 36 22C36 22.5523 35.5523 23 35 23H21C20.4477 23 20 22.5523 20 22Z"
+    fill="#CBD5E0"
+  />
+  <path
+    d="M20 28C20 27.4477 20.4477 27 21 27H35C35.5523 27 36 27.4477 36 28C36 28.5523 35.5523 29 35 29H21C20.4477 29 20 28.5523 20 28Z"
+    fill="#CBD5E0"
+  />
+  <path
+    d="M20 34C20 33.4477 20.4477 33 21 33H30C30.5523 33 31 33.4477 31 34C31 34.5523 30.5523 35 30 35H21C20.4477 35 20 34.5523 20 34Z"
+    fill="#CBD5E0"
+  />
+  
+  <!-- 魔法粒子效果 -->
+  <circle cx="48" cy="32" r="2" fill="#F9FAFB" opacity="0.8">
+    <animate attributeName="opacity" values="0.8;0.2;0.8" dur="3s" repeatCount="indefinite" />
+  </circle>
+  <circle cx="44" cy="40" r="1.5" fill="#F9FAFB" opacity="0.6">
+    <animate attributeName="opacity" values="0.6;0.1;0.6" dur="2.5s" repeatCount="indefinite" />
+  </circle>
+  <circle cx="50" cy="44" r="1" fill="#F9FAFB" opacity="0.7">
+    <animate attributeName="opacity" values="0.7;0.3;0.7" dur="2s" repeatCount="indefinite" />
+  </circle>
+  
+  <!-- 星形魔法效果 -->
+  <path
+    d="M28 12L30 8L32 12L36 14L32 16L30 20L28 16L24 14L28 12Z"
+    fill="#F9FAFB"
+    opacity="0.9"
+  >
+    <animate attributeName="opacity" values="0.9;0.5;0.9" dur="3s" repeatCount="indefinite" />
+  </path>
+</svg>

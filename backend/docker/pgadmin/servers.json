@@ -1,0 +1,15 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "AINovel Database",
+      "Group": "Development",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "ainovel",
+      "Username": "ainovel",
+      "SSLMode": "prefer",
+      "PassFile": "/tmp/pgpassfile"
+    }
+  }
+}
+
