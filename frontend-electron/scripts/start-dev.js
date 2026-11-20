@@ -1,8 +1,15 @@
 #!/usr/bin/env node
 
 const { exec, spawn } = require('child_process');
+const path = require('path');
 const util = require('util');
 const execPromise = util.promisify(exec);
+
+// 开发态固定数据目录（仓库内、已被 .gitignore 忽略）。
+// 为什么必须固定：后端的作品库由 `AINOVEL_USER_DATA_DIR` 决定，不设就走系统默认目录。
+// 于是"这次带环境变量启动、下次不带"会读到两个库 —— 用户看到的是"昨天的作品不见了"。
+// 显式给了 `AINOVEL_USER_DATA_DIR` 的仍以它为准（需要隔离数据时照旧覆盖）。
+const DEV_DATA_DIR = path.join(__dirname, '..', '..', '.tmp', 'dev-data');
 
 const PORT = 5888;
 // 后端端口与 electron/backend-manager.js 同源：AINOVEL_PORT > 18888
@@ -112,6 +119,8 @@ async function startDev() {
       cwd: process.cwd(),
       env: {
         ...process.env,
+        // 开发态的作品库固定在这一处（见文件头 DEV_DATA_DIR 的注释）
+        AINOVEL_USER_DATA_DIR: process.env.AINOVEL_USER_DATA_DIR || DEV_DATA_DIR,
         // 默认由 Electron 拉起后端；--no-backend 时显式关闭
         ENABLE_AUTO_BACKEND: NO_BACKEND ? 'false' : 'true'
       }

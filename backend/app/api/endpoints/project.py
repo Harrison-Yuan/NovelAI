@@ -482,6 +482,105 @@ async def get_current_project(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _discover_library_projects() -> List[dict]:
+    """扫作品库（`PROJECTS_ROOT`）里真实存在的作品。
+
+    作品的文件系统是唯一真相，`user_local_projects` 只是索引：索引少一行、
+    或里面的绝对路径因为数据目录搬家而失效，都不该让作品从列表里消失。
+    """
+    import json
+    from app.core import paths as core_paths
+
+    root = Path(core_paths.PROJECTS_ROOT)
+    if not root.is_dir():
+        return []
+
+    found = []
+    for child in sorted(root.iterdir()):
+        if not child.is_dir():
+            continue
+        # create=False：这里只是在"判断它是不是作品"，判定不该在用户的文件夹里建目录
+        config_file = StorageConfig.get_project_config_path(child, create=False)
+        if not config_file.exists():
+            continue
+        try:
+            config = json.loads(config_file.read_text(encoding='utf-8'))
+        except Exception:
+            continue
+        work_name = (config.get('work_name') or '').strip()
+        if not work_name:
+            continue
+        found.append({
+            'path': str(child),
+            'work_id': config.get('work_id') or child.name,
+            'work_name': work_name,
+        })
+    return found
+
+
+def _sync_library_bindings(db: Session, owner: User) -> None:
+    """把作品库里真实存在的作品补进绑定表，并修正失效的路径。
+
+    两个真实事故都落在这条路上：
+    · 数据目录 `%APPDATA%` → `%LOCALAPPDATA%` 迁移只 rename 目录，绑定表里的
+      `project_path` 还是旧绝对路径 ⇒ `/list` 静默过滤，用户看到"作品没了"；
+    · 旧版本在某些路径下没有写绑定（或 DB 被重建）⇒ 盘上有作品、列表里没有。
+    ⇒ 每次列列表前按作品库对一次账：路径失效的按 `work_id` 找回并改门牌号，
+      没绑定的补一行。索引损坏时最多慢一点，不会让作品消失。
+
+    ⚠️ 只在本地桌面形态（ENV == development）跑：服务器形态下作品库可能属于多个账号，
+    自动绑定等于把别人的作品塞给"第一个打开列表的人"。
+    """
+    if ENV != 'development':
+        return
+
+    found = _discover_library_projects()
+    if not found:
+        return
+
+    bindings = db.query(UserLocalProject).filter(
+        UserLocalProject.user_id == owner.id
+    ).all()
+    bound_paths = {b.project_path for b in bindings}
+    by_id = {}
+    by_dir_name = {}
+    for item in found:
+        by_id.setdefault(item['work_id'], item)
+        by_dir_name.setdefault(Path(item['path']).name, item)
+
+    changed = False
+    for binding in bindings:
+        if Path(binding.project_path).exists():
+            continue
+        target = by_id.get(binding.work_id) if binding.work_id else None
+        # 老绑定行可能没有 work_id（那一列是后加的）：目录名就是 work_id，按它认
+        if target is None:
+            target = by_dir_name.get(Path(binding.project_path).name)
+        # 目标路径已经被另一行绑着就不动：两行指向同一部作品会在列表里出现两次
+        if target is None or target['path'] in bound_paths:
+            continue
+        logger.info(f"作品绑定路径已修正: {binding.project_path} -> {target['path']}")
+        binding.project_path = target['path']
+        bound_paths.add(target['path'])
+        changed = True
+
+    for item in found:
+        if item['path'] in bound_paths:
+            continue
+        logger.info(f"作品库里发现未绑定的作品，已补进列表: {item['path']}")
+        db.add(UserLocalProject(
+            user_id=owner.id,
+            project_path=item['path'],
+            work_id=item['work_id'],
+            work_name=item['work_name'],
+        ))
+        bound_paths.add(item['path'])
+        changed = True
+
+    if changed:
+        db.commit()
+
+
 @router.get("/list")
 def list_user_projects(
     db: Session = Depends(get_db),
@@ -500,6 +599,14 @@ def list_user_projects(
     owner = _owner_or_local(db, current_user)
     if owner is None:
         raise HTTPException(status_code=401, detail="未登录")
+
+    # 绑定表只是索引：列列表之前先按作品库对一次账（补缺、修正搬家后的旧路径）。
+    # 自愈失败不许把列表本身带崩——它只是让"找得回来"这件事暂时失效，作品仍在盘上。
+    try:
+        _sync_library_bindings(db, owner)
+    except Exception as exc:
+        db.rollback()
+        logger.warning(f"作品库索引自愈失败（不影响本次列表）: {exc}")
 
     try:
         import json

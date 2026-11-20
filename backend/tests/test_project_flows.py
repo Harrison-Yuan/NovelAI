@@ -402,6 +402,81 @@ def test_ingest_rewrites_binding_path(works_root, tmp_path):
     assert db.execute(select(func.count()).select_from(UserLocalProject)).scalar_one() == 1
 
 
+# ==================== 列表自愈：作品库是唯一真相 ====================
+
+
+def test_list_recovers_a_work_missing_from_the_binding_index(works_root):
+    """绑定表丢一行（DB 重建 / 老版本没绑定）不许让盘上的作品消失。
+
+    作品的**文件系统**是唯一真相，`user_local_projects` 只是索引。列列表之前按
+    作品库对一次账，缺的绑定补回来 —— 否则用户看到的就是"我昨天写的书不见了"。
+    """
+    make_work(works_root / "lost0001", "lost0001", "丢了绑定的书")
+    db = local_db()
+
+    listed = api.list_user_projects(db=db, current_user=None, _=None)
+
+    assert [p["title"] for p in listed["data"]] == ["丢了绑定的书"]
+    owner = mirror_user(db)
+    assert bindings_of(db, owner.id) == [
+        (str(works_root / "lost0001"), "lost0001", "丢了绑定的书")
+    ], "自愈没把绑定写回去：下一次列列表还得再扫一遍"
+
+
+def test_list_repairs_a_binding_whose_path_moved(works_root, tmp_path):
+    """数据目录搬家后绑定里的绝对路径会失效：按 work_id 找回同一部书并改门牌号。
+
+    这就是 `%APPDATA%\\.novelai` → `%LOCALAPPDATA%\\.novelai` 迁移后的形状：
+    目录整体 rename 了，而绑定表里的 `project_path` 还指着旧绝对路径。
+    静默过滤 = 用户眼里"作品没了"。
+    """
+    from app.models import UserLocalProject
+
+    make_work(works_root / "moved001", "moved001", "搬过家的书")
+    db = local_db()
+    api.list_user_projects(db=db, current_user=None, _=None)  # 先让镜像用户建立绑定
+
+    binding = db.query(UserLocalProject).one()
+    binding.project_path = str(tmp_path / "old-data" / "projects" / "moved001")
+    db.commit()
+
+    listed = api.list_user_projects(db=db, current_user=None, _=None)
+
+    assert [p["title"] for p in listed["data"]] == ["搬过家的书"]
+    assert db.query(UserLocalProject).one().project_path == str(works_root / "moved001"), \
+        "旧路径没被改回来：用户下一次启动还得靠扫库兜"
+
+    # 老绑定行可能连 work_id 都没有（那一列是后加的）：目录名就是 work_id，按它也要认回来
+    binding = db.query(UserLocalProject).one()
+    binding.project_path = str(tmp_path / "old-data" / "projects" / "moved001")
+    binding.work_id = None
+    db.commit()
+
+    listed = api.list_user_projects(db=db, current_user=None, _=None)
+
+    assert [p["title"] for p in listed["data"]] == ["搬过家的书"], \
+        "work_id 为空的老绑定行没有被目录名兜住：升级上来的用户仍然看不见作品"
+
+
+def test_list_does_not_auto_bind_the_library_outside_local_mode(works_root, monkeypatch):
+    """服务器形态（ENV != development）不许把作品库自动绑给当前用户。
+
+    本地桌面形态是单用户，"盘上的作品都属于这台机器"成立；服务器上不止一个账号，
+    自动绑定等于把别人的作品交给第一个打开列表的人。
+    """
+    from app.api.deps import ensure_local_user
+
+    make_work(works_root / "shared01", "shared01", "服务器上的书")
+    db = local_db()
+    owner = ensure_local_user(db)
+    monkeypatch.setattr(api, "ENV", "production")
+
+    listed = api.list_user_projects(db=db, current_user=owner, _=None)
+
+    assert listed["data"] == []
+    assert bindings_of(db, owner.id) == [], "服务器形态把作品库自动绑给了当前用户"
+
+
 # ==================== 打开：库外目录不再就地注册 ====================
 
 
