@@ -2110,6 +2110,65 @@ v1.0.7 这一发要读回来的（缺一律不结欠账 16）：
 两个平台的"签没签"是不是各念各的（那份 `SIGNING.json` 一物一目录，就是为了这一格）；
 ⑥ Windows 半边仍绿且 `latest.yml` 与产物仍同源（它不能替 mac 作证，也不能被这次改动无声弄红）。
 
+### 第十七次的第二口（2026-11-20 上午）：v1.0.7 全绿（欠账 16 结）＋发布面 README＋我漏拉代码这一课
+
+**v1.0.7 的读数**（六件事里五件由我这侧匿名独立读到，不依赖作者贴）：
+
+| 那一格 | 读数 |
+|---|---|
+| `prepare` 落号 | 匿名 `git/ref/tags/v1.0.7` → **200**，指向发布面唯一那颗 commit `6e9416df4` |
+| mac 的产物 | `AINovelEditor-1.0.7-arm64.dmg` **187,768,960** B、`…-arm64.zip` **181,272,335** B（+ 两份 blockmap）；Release 共 **9 个资产 `state=uploaded`**、`draft=False` |
+| mac 的 publish | `latest-mac.yml`（515 B）`version: 1.0.7`，dmg 与 zip 的 `size` **与 API 报的同一资产逐字节对上**，sha512 是 88 字符 base64 |
+| 用户能不能匿名下到 | 不带 token：dmg 与 zip 各 `Range: 0-15` → **206**，头两部分是 `50 4b 03 04`（`PK`，真 zip）与 `78 da`（zlib 块，不是 HTML 错误页） |
+| `notes` 第一次真跑 | 正文 **长度 0 → 2090**；两行签名各念各的（`Windows … unsigned` / `macOS … unsigned`，来自两份 `SIGNING.json`）；四条 sha256 真算；出处段贴的是镜像 commit 自己的说明（写明源仓 `c39b489d4`） |
+| Windows 半边 | 仍绿：Setup 149,755,872 / Portable 149,536,614；`latest.yml` 仍 363 B（只登记 Setup） |
+
+⇒ **欠账 16 结**（mac 的打包、publish、匿名可下、元数据同源四格都有读数）。macOS 那一红的修法在真 runner 上兑现的**间接**证据是这两条：它走过了 v1.0.6 死掉的那一步，且自己写下 `unsigned`。
+那两句原话（「签名环境归一：…（unset）…」）仍未贴回——它区分的是"按设计生效"与"因为别的原因过去了"，还欠着。
+
+**发布面 README 两推**：`f9a409e`（第一版）→ `e4c1bec`（按最新代码重做），都是 `main` 上**追加**的 fast-forward，
+`refs/tags/v1.0.6` 与 `v1.0.7` 原样指着 `6e9416df4`（对外那一发的挂点没动过）。
+对外那份与源仓 `docs/publish-face-readme.md` 逐字节 `cmp` 相同 ⇒ 文案只有一个产地。
+
+**我自己这一轮的错，记下来（这是本仓那条律的第五次兑现）**：作者 10:08 已经推上两颗 commit
+（`212d0ea3f` 四平台发布通路、`5ba41a73e` 产品名统一为 神作/NovelAI + Release 页按机器引导），
+而我 **10:15 之后才动手写 README，却没有先 fetch**。结果第一版对外文案一落地就是三处假话：
+名字（`AINovel Editor` 已经不是 `productName`，产物名全变 `NovelAI-*`）、平台面（少了 Linux）、
+以及"Intel 的 Mac 没有包"这句在新通路下不再成立。作者的指示只有一句「先拉取最新代码在最新代码基础上改」，
+它指的就是这件事。**改对外文案之前先 fetch**——文案比代码更容易踩，因为它没有编译报错兜着。
+rebase 让我那颗未推的 commit 换了号（`81f9ec0d8` → `dbacf2f7f`），而 `f9a409e` 的说明里引的是旧号
+⇒ 不 force push 改历史，用后一颗（`e4c1bec`）的说明把映射写清楚。
+
+**作者那两颗顺手修掉了我上一轮抓到的三处里的两处**（`pick_file` 让"下载哪个"从**真产出的文件名**生成；
+校验和去掉 `dl/windows-run/` 那层 CI 落点）。剩下没修的与新抓到的，记成欠账：
+
+· **欠账 18（旧账未修）**：官网隐私页第 2 条仍写 Windows 数据目录是 `%APPDATA%` 下的同名目录，
+  而 `backend/app/core/settings.py:261-265` 用的是 `%LOCALAPPDATA%` 并写明**为什么不能用 APPDATA**
+  （实测被拒绝访问）。照官网找目录的人会找错地方。
+· **欠账 19（新）**：mac 矩阵的 runner 标签与 arch **反了**，而其中一行可能根本不存在。
+  读数：`actions/runner-images` 的 `images/macos` 里只有 `macos-15-Readme.md` 与 `macos-15-arm64-Readme.md`
+  （模板同样只有 `macOS-15.anka.pkr.hcl` 与 `macOS-15.arm64.anka.pkr.hcl`，**没有 intel 后缀那个**）；
+  而**无后缀那份正文里是 `chromedriver-mac-x64`、`JAVA_HOME_*_X64`**，`-arm64` 那份是 `-mac-arm64`、`_arm64`
+  ⇒ `macos-15` 是 x64、`macos-15-arm64` 才是 Apple 芯片。矩阵把 `arch: arm64` 挂在 `macos-15` 上、
+  把 x64 挂在 `macos-15-intel` 上，两头都不对。
+  ⚠️ 但**不要把它读成交付坏了**：`matrix.arch` 只喂给 job 名与产物目录名（`macos-<arch>-run`），
+  **没有递给 electron-builder**，所以每台 runner 出的是自己那一个原生 arch，文件名与索引都对
+  （`pick_file` 读的正是真实文件名）。坏的是：那一发大概率**红在找不到 runner image**，
+  以及 job 标题/目录名与实际 arch 反着写——名字与事实漂开，正是本仓最恨的那一族。
+· **欠账 20（新，会红也不会错得静默）**：`notes` 那一格的 mac 签名读数走 `needs.macos.outputs.signing`，
+  而 `macos` 现在是**矩阵 job**；同时 `dl/` 里会躺着**两份 `platform` 都是 `macos` 的 `SIGNING.json`**。
+  两种可能症状，都不对：(a) 那个注入非空 ⇒ 正文里那行念成多实例的集合（不是 `signed`/`unsigned` 任何一个词）；
+  (b) 它为空 ⇒ 落到 `read_verdict macos`，撞上脚本自己那条「有两份 SIGNING.json——两个家」判据 ⇒ **notes 红**。
+  哪一种是今天的真形状，要一次 tag 触发才念得出来（我没有 GitHub 对矩阵 job 输出的读码，不猜）。
+  修法与它的形状无关：**撤掉三个 `needs.*.outputs` 注入**，让正文只由 `dl/` 里的文件决定，
+  并给 `SIGNING.json` 加一个 `arch`（产地是 `uname -m`），mac 两行分开念。
+· **欠账 21（新射程，目前没有靶子）**：门禁的 `binary_platform()` 判的是**操作系统**（MZ / ELF / Mach-O 头），
+  不判 CPU 架构。⇒ 万一哪天真出现"壳是 arm64、后端是 x86_64"那种包（`scripts/README.md:76-78` 警告过的那一种），
+  **今天没有任何判据会红**。Mach-O 的 cpu type 就在头后面几个字节，扩一格读得出来——但那要有靶子才写。
+
+发布面事实（截至本口）：`main=e4c1bec`，`v1.0.6`/`v1.0.7` → `6e9416df4`；v1.0.7 的 Release 九个资产、
+非草稿、正文 2090 字符。dev 上还有**两颗未推**的 docs commit（`dbacf2f7f`、`7e672ff5d`）等作者推 gitee。
+
 
 **v6.1 的变化**：作者一句「我没有 Windows 电脑，如果让你打 windows 安装文件你能打出来吗」——答案是**打不出可用的**，
 而本轮做的不是去打，是把这句答复从一次对话变成发布门禁里的一条机器检查（`backend/tests/test_release_gate.py` U 组 10 条）。
