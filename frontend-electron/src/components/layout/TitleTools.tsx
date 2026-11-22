@@ -2,12 +2,12 @@
  * 标题栏右侧的两个工具入口（头像左边，从左到右：案头 → 工具）。
  *
  * · **案头**（`PanelRightOpen`）：展开/收起右侧的 AI 对话侧栏，与正文并读，形式与原来一致；
- * · **工具**（`Wrench`）：展开/收起工具工作台 —— 编辑区整块换成"纵向 tab + 详情页"。
+ * · **工具**（`Cog` 齿轮）：展开/收起工具工作台 —— 编辑区整块换成"纵向 tab + 详情页"。
  *
  * 两枚图标各自独立（可以一边开着案头一边看工作台），判据见 `lib/toolPanel.ts`。
  * 没有打开任何作品、也不在编辑/大纲详情页时置灰：这时候两个入口都没有可作用的对象。
  */
-import { PanelRightOpen, Wrench } from 'lucide-react'
+import { Cog, PanelRightOpen } from 'lucide-react'
 
 import { useNovelStore } from '@/stores/novel.store'
 import { useToolPanelStore } from '@/stores/toolPanel.store'
@@ -62,7 +62,7 @@ export function TitleTools() {
         aria-label="工具"
         aria-pressed={workspaceOpen}
       >
-        <Wrench className="w-4 h-4" />
+        <Cog className="w-4 h-4" />
       </button>
     </div>
   )
