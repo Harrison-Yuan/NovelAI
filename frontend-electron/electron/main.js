@@ -1,9 +1,17 @@
-const { app, BrowserWindow, ipcMain, Menu, safeStorage, session, shell, net } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, session, shell, net } = require('electron')
 const path = require('path')
 const BackendManager = require('./backend-manager')
 const { startAutoUpdate } = require('./updater')
 const { isDev } = require('./runtime')
 const locale = require('./locale')
+
+// 开发态的应用图标。打包态的图标是 electron-builder 从 build 段的
+// `resources/icon.{icns,ico,png}` 写进**应用包**的；而 dev 跑的是 Electron 自己的包，
+// 不显式设就是 Electron 默认图标（Dock / 任务栏都是）。
+// 图标同源：`scripts/make_icons.py` 生成的 `resources/icon.png`。
+// ⚠️ `build.files` 只含 dist / electron / package.json，不含 resources/ —— 所以这条路径
+//    **只在开发态有效**，打包态不要读它（那时图标已由 .app / .exe 自带）。
+const APP_ICON = path.join(__dirname, '../resources/icon.png')
 
 // 🔥 修复：开发模式下对 auth.cosvast.com 的过期证书忽略验证
 // 原因：auth.cosvast.com SSL 证书已过期，Electron 会拒绝跳转并显示白屏
@@ -109,6 +117,9 @@ function createWindow(route = '', baseTitle = null, workId = null, kind = 'edito
     minHeight: canvas ? 700 : 768,
     title: windowTitle(baseTitle),
     ...titleBarOptions(kind),
+    // 开发态：Windows/Linux 的窗口与任务栏图标取这里（macOS 这个选项不生效，
+    // Dock 图标走 whenReady 里的 `app.dock.setIcon`）
+    ...(isDev && !isMac ? { icon: APP_ICON } : {}),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -299,6 +310,18 @@ function showAboutDialog() {
 
 // 应用准备就绪
 app.whenReady().then(async () => {
+  // 开发态：把 Electron 的默认 Dock 图标换成产品图标（macOS）。
+  // 打包态的 Dock 图标来自 .app 包里的 icns，与"运行时 Dock 显示什么"是两件事
+  // ——不在这里设，dev 跑起来永远是 Electron 默认图标。
+  if (isDev && isMac) {
+    const icon = nativeImage.createFromPath(APP_ICON)
+    if (icon.isEmpty()) {
+      console.warn(`⚠️  开发态图标读不到：${APP_ICON}（Dock 会显示 Electron 默认图标）`)
+    } else {
+      app.dock.setIcon(icon)
+    }
+  }
+
   // 先把原生文案定下来：后面创建的窗口标题与菜单都用这一份
   locale.load()
   installMenu()
