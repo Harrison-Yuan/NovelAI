@@ -15,7 +15,7 @@ import { describe, test } from 'node:test'
 
 import { needsModelKeySetup, pickerFor, type InventoryAnswer, type ModelEntry } from './modelCatalog.ts'
 
-/** 读组件源码（与 `rightPanel.test.ts` 里那条读 RightToolbar.tsx 的封条同一种写法）：
+/** 读组件源码（与 `toolPanel.test.ts` 里那条读 ToolWorkspace.tsx 的封条同一种写法）：
  *  这个仓的 `test:lib` 只有 node --test、没有 React 渲染夹具，而"入口在不在"恰好是
  *  一次删改就能弄丢、且丢了**不报错**的东西——只是那颗按钮没了、那一行话没人补。 */
 function sourceOf(relPath: string): string {

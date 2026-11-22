@@ -1,37 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNovelStore } from './stores/novel.store'
-import { openOutlineCanvasForWork } from './lib/outlineCanvasWindow'
 import { useAuthStore } from './stores/auth.store'
 import { TabBar } from './components/layout/TabBar'
 import { Sidebar } from './components/layout/Sidebar'
 import { EditorTabs } from './components/layout/EditorTabs'
-import { RightToolbar } from './components/layout/RightToolbar'
+import { ToolWorkspace } from './components/layout/ToolWorkspace'
 import { Resizer } from './components/layout/Resizer'
 import { CommandPalette } from './components/layout/CommandPalette'
 import { NovelEditor } from './components/editor/NovelEditor'
 import { EmptyEditor } from './components/editor/EmptyEditor'
 import { EditorSkeleton } from './components/editor/EditorSkeleton'
 import { ChatPanel } from './components/chat/ChatPanel'
-import { CharacterPanel } from './components/character/CharacterPanel'
-import { SettingPanel } from './components/setting/SettingPanel'
-import { OutlinePanel } from './components/outline/OutlinePanel'
-import { ConflictPanel } from './components/conflict/ConflictPanel'
-import { ForeshadowingPanel } from './components/foreshadowing/ForeshadowingPanel'
-import { RelationshipGraphDialog } from './components/relationship/RelationshipGraphDialog'
-import { OutlineTemplates } from './pages/OutlineTemplates'
 import { OutlineDetail } from './pages/OutlineDetail'
-import { CommunityDrawer } from './components/community/CommunityDrawer'
-import { FloatPanel } from './components/panel/FloatPanel'
-import { useRightPanelStore } from './stores/rightPanel.store'
-import { panelForm } from './lib/rightPanel'
+import { useToolPanelStore } from './stores/toolPanel.store'
 import { useEscapeClose } from './hooks/useEscapeClose'
 import { cn } from './lib/utils'
 import { ImportNovelDialog } from './components/dialogs/ImportNovelDialog'
 import { CreateWorkDialog } from './components/dialogs/CreateWorkDialog'
-import { QuickNameDialog } from './components/dialogs/QuickNameDialog'
 import { ModelKeyDialog } from './components/dialogs/ModelKeyDialog'
 import { KeyboardShortcutsDialog } from './components/dialogs/KeyboardShortcutsDialog'
-import { useEditorStore } from './stores/editor.store'
 import { useShortcut } from './shortcuts/useShortcut'
 import { ToastContainer } from './components/ui/toast'
 import { FeedbackHost } from './components/ui/feedback'
@@ -56,6 +43,7 @@ interface WidthCfg {
   def: number
 }
 const SIDEBAR: WidthCfg = { storageKey: 'novel.sidebarWidth', min: 56, max: 480, def: 256 }
+// 右侧只剩案头侧栏这一块（工具都在工作台里），宽度记忆沿用原来的 key
 const RIGHT_PANEL: WidthCfg = { storageKey: 'novel.rightPanelWidth', min: 320, max: 760, def: 400 }
 
 /** 读取持久化宽度；越界或被手改过的值一律回落到默认值 */
@@ -72,7 +60,6 @@ function App() {
     setCurrentNovel,
     setCurrentChapter,
     setCurrentView,
-    lastOpenedProjectPath,
   } = useNovelStore()
   const { token } = useAuthStore()
 
@@ -167,15 +154,14 @@ function App() {
     return () => window.removeEventListener('focus', onFocus)
   }, [])
 
-  // 右侧工具的开关状态：**唯一真源在 rightPanel.store**（这里曾经是一个 useState）。
-  // 搬走的三个理由（关闭按钮要能就近、切换不能重置面板、开关要能被记住）
-  // 见 stores/rightPanel.store.ts 的文件头。渲染用哪个容器由 lib/rightPanel 的形态判据决定。
-  const activeTool = useRightPanelStore((s) => s.active)
-  const openTool = useRightPanelStore((s) => s.open)
-  const toggleTool = useRightPanelStore((s) => s.toggle)
-  const closeTool = useRightPanelStore((s) => s.close)
-  // 🔥 快速取名对话框（右侧工具栏入口，弹窗类不占用面板布局）
-  const [quickNameOpen, setQuickNameOpen] = useState(false)
+  // 工具入口的开关状态：**唯一真源在 toolPanel.store**。
+  // 两块是彼此独立的：右侧案头侧栏（与正文并读）与工具工作台（顶掉编辑区）。
+  // 分类与去处判据见 lib/toolPanel，不再在这里维护第二份清单。
+  const docked = useToolPanelStore((s) => s.docked)
+  const closeDocked = useToolPanelStore((s) => s.closeDocked)
+  const workspaceOpen = useToolPanelStore((s) => s.workspaceOpen)
+  const openWorkspace = useToolPanelStore((s) => s.openWorkspace)
+  const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
   // 🔥 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起）
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
@@ -198,27 +184,31 @@ function App() {
     },
   })
 
-  // 🔥 面板宽度状态（localStorage 持久化，拖动分割条调整）
-  // 右侧内容用哪种容器由 `lib/rightPanel.panelForm` 判：只有"要与正文并读"的那几个
-  // 才推挤布局（dock），查阅/挑选类走覆盖浮层，独立任务走弹窗。那张表就是分类判据，
-  // 别再在这里维护第二份清单 —— 两边各写一份，迟早出现"归了类却没人按它渲染"。
-  const form = panelForm(activeTool)
-  const isDockedTool = form === 'docked'
-
-  // 🔥 驻留面板一旦打开过就**留在树上**（切走只是隐藏），因为它们是分钟级编辑器：
-  // 内部有搜索词、选中的条目、滚动位置这些本地 state，而条件渲染 = 卸载 = 全丢。
-  // "查一眼大纲再切回来"是每天都会发生的动作，不该每次都从头找。
-  // 浮层与弹窗不在此列 —— 它们本来就是用完即走的一次性容器。
-  const [openedDocked, setOpenedDocked] = useState<readonly string[]>([])
+  // 🔥 案头侧栏一旦打开过就**留在树上**（收起只是隐藏）：对话轮次是组件内的本地 state，
+  // 条件渲染 = 卸载 = 整段对话没了。"问一句再收起来"是每天都会发生的动作。
+  const [aiOpened, setAiOpened] = useState(docked === 'ai-assistant')
   useEffect(() => {
-    const id = activeTool
-    if (!id || panelForm(id) !== 'docked') return
-    setOpenedDocked((prev) => (prev.includes(id) ? prev : [...prev, id]))
-  }, [activeTool])
+    if (docked === 'ai-assistant') setAiOpened(true)
+  }, [docked])
 
-  // Esc 收口在**这一处**：驻留面板与浮层共用同一个开关状态，两处各写一个监听
-  // 就变成"两处都在决定谁收这次 Esc"。压着确认框时不让路，判据见 hooks/useEscapeClose。
-  useEscapeClose(closeTool, form !== null)
+  // 工作台同理：开过一次就留在树上（收起只隐藏）。里面每一页都有搜索词、选中条目、
+  // 滚动位置这些本地 state，"收起来回正文写两句再打开"不该让它们全部重置。
+  const [workspaceVisited, setWorkspaceVisited] = useState(workspaceOpen)
+  useEffect(() => {
+    if (workspaceOpen) setWorkspaceVisited(true)
+  }, [workspaceOpen])
+
+  // Esc 收口在**这一处**：工作台盖在编辑器上，先收它；否则收案头侧栏。
+  // 两处各写一个监听就变成"两处都在决定谁收这次 Esc"。压着确认框时不让路，
+  // 判据见 hooks/useEscapeClose。
+  const closeTopmost = () => {
+    if (workspaceOpen) {
+      closeWorkspace()
+      return
+    }
+    closeDocked()
+  }
+  useEscapeClose(closeTopmost, workspaceOpen || docked !== null)
 
   const [sidebarWidth, setSidebarWidth] = useState(() => readStoredWidth(SIDEBAR))
   const [rightPanelWidth, setRightPanelWidth] = useState(() => readStoredWidth(RIGHT_PANEL))
@@ -258,26 +248,6 @@ function App() {
     }
   }, [token])
 
-  // 处理工具选择
-  const handleToolSelect = (toolId: string) => {
-    // 取名是弹窗类工具，不占用右侧面板（所以它不在 rightPanel 的三档分类里）
-    if (toolId === 'quick-name') {
-      setQuickNameOpen(true)
-      return
-    }
-    // 点的是当前激活的那一个 ⇒ 收起来。这条对三种容器形态一致（见 lib/rightPanel.nextActive）
-    toggleTool(toolId)
-  }
-
-  // 🔥 取名选中 → 插入编辑器光标处
-  const handleSelectName = (name: string) => {
-    const editor = useEditorStore.getState().editor
-    if (editor) {
-      editor.chain().focus().insertContent(name).run()
-    }
-    setQuickNameOpen(false)
-  }
-
   // ==================== 标题栏 / 命令面板 动作 ====================
 
   // 切换作品：冲刷保存 → 主进程聚焦已有窗口或新开窗口
@@ -291,9 +261,9 @@ function App() {
     await ingestAndOpenWork()
   }
 
-  // 模版中心：打开右侧的模版浮层（它是"挑一个就走"的查阅型，不占版面，见 lib/rightPanel）
+  // 模版中心：展开工作台并停在「模版」页（挑一个就走的那种查阅，见 lib/toolPanel）
   const handleTemplates = () => {
-    openTool('templates')
+    openWorkspace('templates')
     setCurrentView('editor')
   }
 
@@ -304,39 +274,17 @@ function App() {
   // 现在脏账目按章节记在 store 里，落盘由计时器 / ⌘S / 切章前 flush 三处触发同一动作。
 
   const inEditor = currentView === 'editor' && currentNovel
-  // 右侧工具栏/面板在编辑页与大纲详情页都展示（模版详情保持面板可用）
-  // 大纲画布**不在此列**：它是一扇盖在一切都上面的窗，右侧面板该照常留在底下
+  // 案头侧栏与工具工作台在编辑页与大纲详情页都可用；大纲画布是一扇独立窗口，不在此列
   const showPanel = inEditor || currentView === 'outline-detail'
+  // 工作台顶掉的是编辑区，所以只在有编辑区可顶的时候展开
+  const showWorkspace = showPanel && workspaceOpen
+  const aiOpen = docked === 'ai-assistant'
 
-  /** 驻留面板的内容。id 到组件的对应关系只此一处，容器形态由 `lib/rightPanel` 决定 */
-  const renderDockedPanel = (id: string) => {
-    switch (id) {
-      case 'ai-assistant':
-        return <ChatPanel />
-      case 'characters':
-        return currentNovel ? <CharacterPanel workId={currentNovel.id} /> : null
-      case 'foreshadowing':
-        return <ForeshadowingPanel projectPath={lastOpenedProjectPath || ''} />
-      case 'worldbuilding':
-        return currentNovel ? <SettingPanel workId={currentNovel.id} /> : null
-      case 'conflicts':
-        return currentNovel ? <ConflictPanel workId={currentNovel.id} /> : null
-      case 'outline':
-        return (
-          <OutlinePanel
-            projectPath={lastOpenedProjectPath || ''}
-            onOpenCanvas={() =>
-              void openOutlineCanvasForWork(currentNovel?.id ?? null, currentNovel?.work_name || '')
-            }
-          />
-        )
-      default:
-        // 只有"分到 docked 一档、但这里没登记组件"才会走到 —— 新增工具时两处要一起加。
-        // 报出来而不是静默画一片空白：空白看起来像加载慢，而它其实是漏接线。
-        console.error(`[rightPanel] 没有为驻留面板 ${id} 登记组件`)
-        return null
-    }
-  }
+  // 离开可用版面（关掉作品、回到空态）时把工作台收掉，
+  // 免得下次进来先看到上一次翻到一半的资料页
+  useEffect(() => {
+    if (!showPanel && workspaceOpen) closeWorkspace()
+  }, [showPanel, workspaceOpen, closeWorkspace])
 
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-background">
@@ -384,40 +332,62 @@ function App() {
 
         {/* 中间主内容区 */}
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          {/* 🔥 编辑器顶部章节 tab 条：仅编辑页显示；无已打开章节时自身返回 null */}
-          {currentView === 'editor' && currentNovel && <EditorTabs />}
-          {booting ? (
-            <EditorSkeleton />
-          ) : currentView === 'outline-detail' ? (
-            <OutlineDetail />
-          ) : currentView === 'empty' ? (
-            <EmptyEditor
-              onNewWork={() => setCreateOpen(true)}
-              onImportWork={() => setImportOpen(true)}
-              onOpenWork={handleOpenWork}
-            />
-          ) : currentChapter ? (
-            <NovelEditor />
-          ) : currentNovel ? (
-            <div className="flex-1 flex items-center justify-center bg-paper-page">
-              <div className="text-center space-y-4">
-                <FileText className="w-16 h-16 text-ink-secondary mx-auto" />
-                <h2 className="text-2xl font-semibold">欢迎使用 神作</h2>
-                <p className="text-muted-foreground">请从左侧选择一个章节开始编辑</p>
+          {/* 编辑器区：工作台展开时**只隐藏不卸载** —— TipTap 卸载会丢光标、选区与
+              尚未落盘的编辑态，而"看一眼资料再回来"最不该付这个代价。
+              章节 tab 条随编辑区一起藏起来（工作台里没有"当前章节"这件事）。 */}
+          <div
+            className={cn(
+              'flex-1 min-h-0 flex flex-col overflow-hidden',
+              showWorkspace && 'hidden'
+            )}
+          >
+            {/* 🔥 编辑器顶部章节 tab 条：仅编辑页显示；无已打开章节时自身返回 null */}
+            {currentView === 'editor' && currentNovel && <EditorTabs />}
+            {booting ? (
+              <EditorSkeleton />
+            ) : currentView === 'outline-detail' ? (
+              <OutlineDetail />
+            ) : currentView === 'empty' ? (
+              <EmptyEditor
+                onNewWork={() => setCreateOpen(true)}
+                onImportWork={() => setImportOpen(true)}
+                onOpenWork={handleOpenWork}
+              />
+            ) : currentChapter ? (
+              <NovelEditor />
+            ) : currentNovel ? (
+              <div className="flex-1 flex items-center justify-center bg-paper-page">
+                <div className="text-center space-y-4">
+                  <FileText className="w-16 h-16 text-ink-secondary mx-auto" />
+                  <h2 className="text-2xl font-semibold">欢迎使用 神作</h2>
+                  <p className="text-muted-foreground">请从左侧选择一个章节开始编辑</p>
+                </div>
               </div>
+            ) : (
+              <EmptyEditor
+                onNewWork={() => setCreateOpen(true)}
+                onImportWork={() => setImportOpen(true)}
+                onOpenWork={handleOpenWork}
+              />
+            )}
+          </div>
+
+          {/* 工具工作台：顶掉编辑区（纵向 tab｜详情页），成员见 lib/toolPanel。
+              开过之后收起只隐藏不卸载 —— 各页的搜索词/选中项/滚动位置要留住。 */}
+          {showPanel && workspaceVisited && (
+            <div
+              className={cn(
+                'flex-1 min-h-0 flex overflow-hidden',
+                !showWorkspace && 'hidden'
+              )}
+            >
+              <ToolWorkspace />
             </div>
-          ) : (
-            <EmptyEditor
-              onNewWork={() => setCreateOpen(true)}
-              onImportWork={() => setImportOpen(true)}
-              onOpenWork={handleOpenWork}
-            />
           )}
         </main>
 
-        {/* 右侧分割条：拖动调整驻留面板宽度；右移=变窄。
-            只在真的有驻留面板占着版面时才出现 —— 浮层与弹窗不占布局（见 lib/rightPanel）。 */}
-        {showPanel && isDockedTool && (
+        {/* 右侧分割条：拖动调整案头侧栏宽度；右移=变窄。只在侧栏真的占着版面时出现 */}
+        {showPanel && aiOpen && (
           <Resizer
             cssVar="--panel-w"
             targetRef={layoutRef}
@@ -427,51 +397,25 @@ function App() {
             defaultValue={RIGHT_PANEL.def}
             direction={-1}
             onCommit={commitPanelWidth}
-            label="功能面板"
+            label="案头"
           />
         )}
 
-        {/* 驻留面板容器 - 宽度读容器上的 CSS 变量，面板内部 w-full 响应拉伸。
-            ⚠️ 容器在**关掉之后也留在树上**（整块 display:none），这是 keep-alive 的一半：
-            另一半是里面那几块面板各自 `hidden`。只留容器不留面板，或反过来，都保不住
-            面板内部的搜索词/选中项/滚动位置 —— 而那正是"切走再切回被重置"的成因。
+        {/* 案头侧栏容器 - 宽度读容器上的 CSS 变量，面板内部 w-full 响应拉伸。
+            ⚠️ 容器在**收起之后也留在树上**（整块 display:none）：对话轮次是 ChatPanel
+            自己的本地 state，条件渲染 = 卸载 = 整段对话没了。
             宽度给的是 CSS 变量，所以隐藏时不占位置，编辑区会被完整还回来。 */}
-        {showPanel && openedDocked.length > 0 && (
+        {showPanel && aiOpened && (
           <div
             style={{ width: 'var(--panel-w)' }}
             className={cn(
               'h-full flex-shrink-0 max-w-[55vw] overflow-hidden',
-              isDockedTool ? 'flex' : 'hidden'
+              aiOpen ? 'flex' : 'hidden'
             )}
           >
-            {openedDocked.map((id) => (
-              <div key={id} className={cn('h-full w-full', id !== activeTool && 'hidden')}>
-                {renderDockedPanel(id)}
-              </div>
-            ))}
+            <ChatPanel />
           </div>
         )}
-
-        {/* 浮层（非模态，覆盖编辑区，可拖宽）：查阅/挑选型，用完即走，不需要与正文并读 */}
-        {showPanel && activeTool === 'community' && <CommunityDrawer onClose={closeTool} />}
-        {showPanel && activeTool === 'templates' && (
-          <FloatPanel
-            storageKey="novel.templatesWidth"
-            defaultWidth={520}
-            minWidth={400}
-            maxWidth={720}
-          >
-            <OutlineTemplates />
-          </FloatPanel>
-        )}
-
-        {/* 关系图谱弹窗 - 需要独占空间的独立任务 */}
-        {showPanel && activeTool === 'relationship' && currentNovel && (
-          <RelationshipGraphDialog workId={currentNovel.id} onClose={closeTool} />
-        )}
-
-        {/* 右侧工具栏 - 固定在最右侧 */}
-        {showPanel && <RightToolbar onToolSelect={handleToolSelect} activeTool={activeTool} />}
       </div>
 
       {/* 命令面板 */}
@@ -498,16 +442,9 @@ function App() {
         }}
       />
 
-      {/* 快速取名弹窗（右侧工具栏入口） */}
-      <QuickNameDialog
-        open={quickNameOpen}
-        onOpenChange={setQuickNameOpen}
-        onSelectName={handleSelectName}
-      />
-
       {/* 大纲画布**不挂在这一层**：作者 2026-11-03 第三次改口，画布搬进一只独立窗口
           （`#/outline-canvas?work=xxx`，由 `main.tsx` 那一处按 hash 分叉挂载）。
-          这一头只负责那枚按钮 —— 在这里挂一份画布会同时得到两个入口指同一屏，
+          这一头只负责工作台里那枚按钮 —— 在这里挂一份画布会同时得到两个入口指同一屏，
           而其中一条改了快捷键/尺寸，另一条不会跟着改。 */}
 
       {/* 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起） */}

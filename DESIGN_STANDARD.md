@@ -331,29 +331,30 @@
 - **对话面板**（案头）：Header(模型选择) → 消息流（滚动，倒序） → Footer(输入框+发送)
 - **社区面板**（圈子）：Header(标题+发帖) → Tab(分类) → 排序行 → 帖子列表
 
-### 10.4 右侧工具的三种容器形态
+### 10.4 工具入口的三种去处
 
-右侧内容**不再只有一种形态**。原先 7 个工具挤在同一块推挤面板里，而它们的内容性质差得很远，
-于是长出三类形式缺陷（都不是"空间够不够"的问题）：关闭动作在最远处、切换即卸载、
-开关状态不持久。现在按"**这个内容与正文是什么关系**"分为三档，判据与成员由
-`frontend-electron/src/lib/rightPanel.ts` 单点给出（纯函数，可单测）：
+最右侧那条 64px 工具条已撤掉：入口收进标题栏右侧、头像左边 —— **案头**（`PanelRightOpen`）
+与**工具**（`Wrench`）。点击后按"这个内容与正文是什么关系"落到三种去处，判据与成员由
+`frontend-electron/src/lib/toolPanel.ts` 单点给出（纯函数，可单测）：
 
-| 形态 | 判据 | 成员 | 表现 |
+| 去处 | 判据 | 成员 | 表现 |
 |---|---|---|---|
-| `docked` 驻留推挤 | 要与正文**并读**，且是分钟级编辑 | 案头 / 大纲 / 角色 / 伏笔 / 设定 / 矛盾 | 占版面、可拖宽、切走保状态（keep-alive） |
-| `float` 覆盖浮层 | **用完就关**：查阅、挑选，不需要并读 | 圈子 / 模版 | 覆盖编辑区、可拖宽、不推挤正文 |
-| `modal` 居中弹窗 | 需要独占空间的**独立任务** | 关系图谱 | 居中模态，遮住其余区域 |
+| `docked` 右侧侧栏 | 要与正文**并读**、边写边看 | 案头 | 占版面、可拖宽、收起保状态（keep-alive） |
+| `workspace` 工作台页 | 一屏只做一件事的**详情页**（列表↔详情） | 大纲 / 角色 / 伏笔 / 设定 / 矛盾 / 模版 / 圈子 | 顶掉编辑区：左侧纵向 tab｜右侧详情页，切 tab 不卸载 |
+| `dialog` 弹窗 | 独立的**一次性任务** | 取名 / 关系图谱 | 覆盖在页面之上，不占版面 |
 
-由此派生的三条规矩：
+由此派生的四条规矩：
 
-1. **收起按钮在手边**：驻留面板的 X 由 `PanelShell` 统一画（壳那一处就能关，不穿 `onClose` 形参）；
-   自持头部的浮层（模板库）自画 X。关闭动作永远不该"跑回最右那条 64px 工具条再点一次"。
-2. **Esc 收口一处**：驻留与浮层共用 `hooks/useEscapeClose`，上面压着确认框时让路。
-3. **只有驻留面板值得被记住**：开关状态存进 `stores/rightPanel.store.ts`，且持久化时过一遍
-   `persistedActive` —— 浮层与弹窗是一次性动作，重启后自己弹回来是打断而非体贴。
+1. **收起按钮在手边**：工作台页的 X 由 `PanelShell` 统一画（收起工作台 = 把编辑区还给正文）；
+   自持头部的模版页自画 X；标题栏那两枚图标再点一次同样能收。
+2. **Esc 收口一处**：`hooks/useEscapeClose` —— 先收工作台、再收案头，上面压着弹窗时让路。
+3. **只记该记的**：案头的开合与"工作台停在哪一页"写进 `stores/toolPanel.store.ts`；
+   工作台**是否展开**不落盘（它顶掉正文，重启后应先看见稿子）。
+4. **编辑区只隐藏不卸载**：工作台展开时 TipTap 实例留在树上 —— 卸载会丢光标、选区与
+   尚未落盘的编辑态，而这正是"看一眼资料再回来"最不该付的代价。
 
-> 新增右侧工具时，必须先在 `lib/rightPanel.ts` 里给它定档；忘了定档会被
-> `rightPanel.test.ts` 的封条（直接读 `RightToolbar.tsx` 的 id 清单）挡下。
+> 新增工具时，必须先在 `lib/toolPanel.ts` 里给它定去处；忘了定档会被
+> `toolPanel.test.ts` 的封条（直接读 `ToolWorkspace.tsx` 的 id 清单）挡下。
 
 ### 10.5 「圣经列表↔详情」类面板的统一规格
 
@@ -364,7 +365,7 @@
 
 | 区域 | 统一做法 |
 |---|---|
-| 容器形态 | 一律 `docked`（与正文并读，见 §10.4） |
+| 容器形态 | 一律 `workspace` 工作台页（见 §10.4） |
 | 列表 ↔ 详情 | **单栏全宽切换**：选中某条 → 详情铺满；返回 → 列表铺满。不做左右分栏 |
 | 打开行为 | **列表优先**：打开面板看到列表，不自动把第一条推进详情（作者自己点选要看哪条） |
 | 面板 Header | 图标 + 标题 + **一个**主操作按钮（`variant="outline" className="h-7 text-xs gap-1 px-2"`） |
@@ -406,7 +407,8 @@
 | 官网 | `frontend-web/tailwind.config.js` | 深色 tokens（`brand/ink/surface/line/圆角/阴影/动画/渐变`） |
 | 桌面端 | `frontend-electron/tailwind.config.js` | 浅色 tokens + CSS 变量（`index.css` 定义 light/dark 双值） |
 | 桌面端布局 | `frontend-electron/src/components/panel/PanelShell.tsx` | 面板统一骨架组件 |
-| 右侧形态判据 | `frontend-electron/src/lib/rightPanel.ts` | 三档容器分类 + 选择/持久化纯判据（§10.4） |
-| 开关真源 | `frontend-electron/src/stores/rightPanel.store.ts` | 右侧"开着哪个"的唯一真源 + 只持久化驻留面板 |
+| 工具去处判据 | `frontend-electron/src/lib/toolPanel.ts` | 三种去处分类 + 工作台默认页（§10.4） |
+| 开关真源 | `frontend-electron/src/stores/toolPanel.store.ts` | 案头侧栏与工具工作台的唯一真源 + 持久化边界 |
+| 工作台版面 | `frontend-electron/src/components/layout/ToolWorkspace.tsx` | 纵向 tab｜详情页，切 tab 保状态 |
 
 > 新增 UI 一律从上述 tokens 取色取样式；出现本文件未定义的色值/字号，视为偏离标准，需先补充本文件。

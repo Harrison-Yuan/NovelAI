@@ -13,7 +13,7 @@
  * 后端那条通路（五格各自的读路真交出这一格）不靠这里的文本封条证明，
  * 它住在 `backend/tests/test_frontend_bible_routes.py` —— 那边跑真路由，这边只管说人话。
  * 该仓没有 React 渲染夹具（只有 node --test），所以"按钮在不在、字段长在哪一行"
- * 用读源码的封条钉，与 `rightPanel.test.ts` / `unsentInput.test.ts` 同一个理由。
+ * 用读源码的封条钉，与 `toolPanel.test.ts` / `unsentInput.test.ts` 同一个理由。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

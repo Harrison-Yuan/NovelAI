@@ -75,16 +75,14 @@ export function UserMenu() {
     <div className="relative">
       <button
         onClick={() => setShowMenu(!showMenu)}
-        className="p-2 hover:bg-surface-2 rounded-md transition-colors flex items-center gap-2"
+        className="p-2 hover:bg-surface-2 rounded-md transition-colors flex items-center"
         title={displayName}
       >
-        {/* 头像：与首页一致，显示 name 的首字母 */}
+        {/* 头像：与首页一致，显示 name 的首字母。名字不再单独挂在头像右边
+            （标题栏要留给两枚工具图标），完整名字在 title 与下拉菜单里 */}
         <div className="w-6 h-6 bg-brand-gradient rounded-full flex items-center justify-center text-on-brand text-xs font-bold">
           {name ? name.charAt(0).toUpperCase() : 'U'}
         </div>
-        <span className="text-sm text-ink-secondary hidden sm:inline max-w-[100px] truncate">
-          {displayName}
-        </span>
       </button>
 
       {/* 下拉菜单 */}

@@ -2,12 +2,13 @@
  * 标题栏 — 作品级操作区
  *
  * 左：作品切换下拉 + 保存状态
- * 右：用户菜单
- * （业务入口全部收敛进下拉 / 命令面板，不再堆标签）
+ * 右：工具入口（案头 / 工作台）+ 头像（名字不再单独展示）
+ * （业务入口全部收敛进下拉 / 命令面板 / 工具工作台，不再堆标签）
  */
 
 import { Menu as MenuIcon } from 'lucide-react'
 import { WorkSwitcher } from '@/components/layout/WorkSwitcher'
+import { TitleTools } from '@/components/layout/TitleTools'
 import { UserMenu } from '@/components/layout/UserMenu'
 import { dragRegion, noDragRegion, showAppMenuButton, titleBarInsets } from '@/lib/titleBar'
 import { useNovelStore } from '@/stores/novel.store'
@@ -94,8 +95,10 @@ export function TabBar({
           )}
         </div>
 
-        {/* 用户菜单 */}
-        <div className="px-2 flex-shrink-0" style={noDragRegion}>
+        {/* 工具入口（案头 / 工作台）+ 用户菜单：两枚工具图标在头像左边，
+            头像右边不再单独挂作者名（名字留在头像的 title 与下拉菜单里） */}
+        <div className="px-2 flex items-center gap-1 flex-shrink-0" style={noDragRegion}>
+          <TitleTools />
           <UserMenu />
         </div>
       </div>

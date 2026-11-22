@@ -1,15 +1,13 @@
 /**
  * 大纲模板库
  *
- * 由编辑器右侧工具栏「模版」入口唤起的**覆盖浮层**（见 lib/rightPanel 的形态判据：
- * "挑一个就走"的查阅型，不与正文并读，所以不占版面）。
- * 点击模板在主区域打开大纲详情，并**顺手收起自己** —— 选完还留一块浮层盖在
- * 刚打开的大纲上只会挡路。
+ * 工具工作台里的「模版」页（见 lib/toolPanel 的去处判据：一屏一件事的详情页）。
+ * 点击模板在主区域打开大纲详情，并**顺手收起工作台** —— 选完还占着编辑区只会挡路。
  */
 
 import { useState, useEffect } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
-import { useRightPanelStore } from '@/stores/rightPanel.store'
+import { useToolPanelStore } from '@/stores/toolPanel.store'
 import { OutlineTemplate } from '@/types/outline.types'
 import { novelApi } from '@/api/novel.api'
 import { ImportTemplateDialog } from '@/components/dialogs/ImportTemplateDialog'
@@ -26,7 +24,7 @@ const outlineCategories = [
 
 export function OutlineTemplates() {
   const { setCurrentView } = useNovelStore()
-  const closePanel = useRightPanelStore((s) => s.close)
+  const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [importDialogOpen, setImportDialogOpen] = useState(false)
@@ -76,10 +74,10 @@ export function OutlineTemplates() {
     return matchCategory && matchSearch
   })
 
-  // 处理模板点击：主区域打开大纲详情，并收起这块浮层（挑完就走）
+  // 处理模板点击：主区域打开大纲详情，并收起工作台（挑完就走）
   const handleTemplateClick = (template: OutlineTemplate) => {
     setCurrentView('outline-detail', template.id)
-    closePanel()
+    closeWorkspace()
   }
 
   // 处理导入成功
@@ -104,16 +102,15 @@ export function OutlineTemplates() {
             <Download className="w-3.5 h-3.5" />
             导入
           </button>
-          {/* 收起这一块浮层：翻遍整个浮层只有一个入口（右侧工具条）才算"关闭动作远"，
-              而这轮改造要治的正是那个。驻留面板的 X 由 PanelShell 统一画，
-              这里自持头部，就自己画一个（Esc 与再点工具栏图标同样能收）。 */}
+          {/* 收起工作台：翻遍整屏只有一个入口（标题栏那枚工具图标）就算"关闭动作远"，
+              这里自持头部，就自己画一个（Esc 与再点工具图标同样能收）。 */}
           <button
-            onClick={closePanel}
+            onClick={closeWorkspace}
             className="flex items-center justify-center w-7 h-7 rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-surface-3 transition-colors"
-            title="收起浮层（Esc）"
+            title="收起工作台（Esc）"
           >
             <X className="w-4 h-4" />
-            <span className="sr-only">收起浮层</span>
+            <span className="sr-only">收起工作台</span>
           </button>
         </div>
       </div>

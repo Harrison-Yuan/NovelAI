@@ -2250,11 +2250,12 @@ def test_no_borrowed_feature_name_survives_in_the_ui_or_the_website() -> None:
         + "\n  ".join(offenders)
     )
 
-    toolbar = (ROOT / "frontend-electron" / "src" / "components" / "layout" / "RightToolbar.tsx").read_text(
+    # v5.0 起工具入口收进标题栏（`TitleTools.tsx`），64px 工具条不再存在
+    toolbar = (ROOT / "frontend-electron" / "src" / "components" / "layout" / "TitleTools.tsx").read_text(
         encoding="utf-8"
     )
     assert _OWN_ASSISTANT_NAME in toolbar, (
-        f"撤掉旧名之后没有给新名：工具条上找不到 {_OWN_ASSISTANT_NAME} 这一档的 label"
+        f"撤掉旧名之后没有给新名：标题栏入口上找不到 {_OWN_ASSISTANT_NAME} 这一档的 label"
         "（面板不许空着一个 label，也不许退回别人的名字）"
     )
 
