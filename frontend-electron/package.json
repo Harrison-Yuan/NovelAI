@@ -1,6 +1,6 @@
 {
   "name": "ainovel-editor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "AI Novel Editor - Desktop application built with Electron, React, TipTap",
   "homepage": "https://www.cosvast.com",
   "main": "electron/main.js",
