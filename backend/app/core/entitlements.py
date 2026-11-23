@@ -48,10 +48,11 @@ FEATURE_PLAN: Dict[str, SubscriptionPlan] = {
     "伏笔与冲突追踪": SubscriptionPlan.FREE,
     "世界观与力量体系": SubscriptionPlan.FREE,
     "章节版本历史与回退": SubscriptionPlan.FREE,
-    # 「人物关系图谱」那一项已撤：图谱界面与它的两个读端点一起删掉了（2026-11）。
-    # 关系/势力现在由 agent 的 `read_relationships` 工具读，没有独立的 HTTP 挂点，
-    # 也就没有"关档位即不可用"的链可走 —— 挂在 FEATURE_PLAN 里会变成一条无人执行的承诺，
-    # 而那是 v4.7 撤掉的那批对外谎的同一形状。
+    # 「人物关系图谱」界面与它的两个读端点已删（2026-11），但这件事仍在：读端是 agent 的
+    # `read_relationships` 工具。它没有独立 HTTP 端点，挂点是那个工具函数体第一行的
+    # `check_feature("人物关系与势力管理")`——与「结构与节奏分析」同一种进程内判定，
+    # 不是一条无人执行的承诺。
+    "人物关系与势力管理": SubscriptionPlan.FREE,
     "快速起名": SubscriptionPlan.FREE,
     "结构与节奏分析": SubscriptionPlan.FREE,
     "文风基线测量": SubscriptionPlan.FREE,

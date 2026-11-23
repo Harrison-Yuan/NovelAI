@@ -250,8 +250,11 @@ def foundation_section(state: dict) -> str:
     # 「世界设定 N 条（organizations K）」——在这里再算一遍就是第二个产地，
     # 而两份计数迟早漂开（`read_foundations` 走 storage、这里若另起一次读盘就是两处判定）。
     # 这一格只做一件事：把工具名与它的射程说清，让模型知道"该查什么、能查到什么"。
+    # ⚠️ `counts` 是 Optional：作品还没有 worldbuilding 那份文件时它是 None（STATE_ABSENT），
+    # 直接 `.get` 会让这一整段常驻前缀抛异常（判据 test_readiness 那一组就是这么红的）。
+    worldbuilding = foundations.of("worldbuilding")
     if foundations.of("characters").content_count or \
-            foundations.of("worldbuilding").counts.get("organizations"):
+            (worldbuilding.counts or {}).get("organizations"):
         lines.append(
             "\n**关系与势力**：人物之间的关系、以及某个势力的首领/成员/层级，"
             "都可以用 `read_relationships(subject=\"某人名或势力名\")` 查（只读）。"

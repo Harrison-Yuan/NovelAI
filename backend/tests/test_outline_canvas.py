@@ -253,7 +253,12 @@ def test_the_canvas_has_exactly_one_entry_and_it_is_a_separate_window():
     app = _frontend_code("App.tsx")
     assert "<OutlineCanvas" not in app, "主编辑器那棵树里还挂着画布 ⇒ 同一屏两个入口"
     assert "currentView === 'outline-canvas'" not in app, "主区里还留着画布那一档"
-    assert "openOutlineCanvasForWork(" in app, "那枚按钮不再开窗口了（App 这一头没接上）"
+    # 版面收进工作台之后（bae39cb6c），那枚按钮住在 ToolWorkspace 里；App 只负责路由，
+    # 不再直接持有开窗动作 —— 判据跟着入口搬家，但"只剩一条通路"这件事不变。
+    workspace = _frontend_code("components/layout/ToolWorkspace.tsx")
+    assert "openOutlineCanvasForWork(" in workspace, (
+        "那枚按钮不再开窗口了（工作台这一头没接上）"
+    )
 
     store = _frontend_code("stores/novel.store.ts")
     assert "'outline-canvas'" not in store, (

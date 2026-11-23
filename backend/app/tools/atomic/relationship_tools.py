@@ -22,6 +22,7 @@
 from difflib import get_close_matches
 from typing import Any, Dict, List, Sequence, Set, Tuple
 
+from app.core.entitlements import check_feature
 from app.core.logging_config import get_logger
 from app.services.chapter.chapter_identity import format_id
 from app.services.graph.projection import (
@@ -240,6 +241,10 @@ def _referenced_payload(subject: str, merged, wb, limit: int) -> Dict[str, Any]:
 
 async def _read_relationships_fn(subject: str = "", limit: int = _DEFAULT_LIMIT) -> ToolResult:
     """查一个人或一个势力的关系。`subject` 必填（validation 层已挡缺失）。"""
+    # 进程内挂点（L1-1）：这项能力没有独立 HTTP 端点，它由 agent 调用 —— 与
+    # 「结构与节奏分析」同一种形状。放在 try 之外，被拦时不许落到兜底 except
+    # 变成一句"读取关系失败"（那会把"档位没解锁"伪装成故障）。
+    check_feature("人物关系与势力管理")
     project_path = _get_project_path()
     if not project_path:
         return fail("未打开任何作品项目", ErrorCode.PROJECT_CLOSED)

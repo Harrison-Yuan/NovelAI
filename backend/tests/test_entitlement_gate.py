@@ -42,6 +42,7 @@ from app.schemas.payment import SubscriptionPlan
 from app.services.project.project_context import project_context
 from app.services.project.project_manager import ProjectManager
 from app.services.style import style_snapshot
+from app.tools.atomic.relationship_tools import _read_relationships_fn
 from app.tools.knowledge.structure_analysis_tool import analyze_structure
 
 WORK_ID = "gate0001"
@@ -115,11 +116,13 @@ HTTP_PROBES: Dict[str, Callable[[TestClient, Path], Any]] = {
     "AI 写作助手": lambda c, w: c.get("/api/ws-agent/chat/history", params={"limit": 1}),
 }
 
-#: 进程内挂点：这两项能力没有独立 HTTP 入口——一项是 agent 工具（产出进对话），
+#: 进程内挂点：这几项能力没有独立 HTTP 入口——两项是 agent 工具（产出进对话），
 #: 一项是注入给模型、并在使用它的那一帧摊给作者看的投影。探针直接调那个入口函数。
 CALL_PROBES: Dict[str, Callable[[Path], Any]] = {
     "结构与节奏分析": lambda w: asyncio.run(analyze_structure()),
     "文风基线测量": lambda w: style_snapshot(w),
+    # 关系/势力：图谱界面删掉之后只剩 agent 的只读工具，没有 HTTP 面可打。
+    "人物关系与势力管理": lambda w: asyncio.run(_read_relationships_fn(subject="不存在的人")),
 }
 
 
