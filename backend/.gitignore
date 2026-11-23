@@ -1,0 +1,157 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+# ⚠️ `build_backend.spec` 是这条模板规则的**例外**，而且是打包链的输入：
+# `build_backend.sh` 跑的正是 `pyinstaller build_backend.spec`，两条测试判据
+# （`test_frozen_build_inputs.py`）也直接读它——它不是 PyInstaller 生成的垃圾，是我们写的。
+# 模板那条 `*.spec` 挡的是"现场跑 `pyinstaller main.py` 时自动生成的 spec"，那个才该丢。
+# 不反选会怎样：它今天已经被跟踪所以照常工作，但任何人重加它（改名、拆第二个 spec、
+# 在别的机器上补一份）都会撞上一句一声不响的"这个文件不存在"——
+# 与本仓 `.gitignore` 吃掉 `src/lib/utils.ts` 与 `build/` 里的图标是同一族病。
+!build_backend.spec
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Testing
+.coverage
+htmlcov/
+.pytest_cache/
+.tox/
+# 🔥 删掉模板带来的 test_*.py / *_test.py：这两条会在任意层级匹配，
+# 把 tests/ 下真正的 pytest 文件一起吞掉。临时调试脚本已由下方
+# 根锚定的 /test_*.py 规则覆盖，不需要在这里全局屏蔽测试。
+tests/__pycache__/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Application data
+*.sqlite
+*.sqlite3
+sqlite_db.db
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Environment variables
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+
+# Alembic revisions (optionally)
+# alembic/versions/
+
+# Cognee 数据目录（开发环境）
+data/cognee/
+
+# 用户数据目录（如果在项目内）
+.novelai/
+
+# ==================== 模型和向量库 ====================
+# AI 模型文件（通常很大，不应提交）
+# 必须锚定到根目录：写成 models/ 会连 app/models/ 一起忽略掉，
+# 于是新加的 SQLAlchemy 模型文件被静默排除在版本控制之外（已跟踪的才幸免）
+/models/
+*.onnx
+*.onnx_data
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.h5
+*.pb
+*.ckpt
+
+# FAISS 索引文件
+data/faiss/
+data/faiss_*/
+*.faiss
+*.index
+
+# 图谱现在是 L1 的只读投影，不再有独立的图库文件
+data/graph_db/
+
+# LanceDB 向量数据库
+data/lancedb/
+*.lance
+
+# ==================== 临时文件和缓存 ====================
+# 提取结果临时文件
+extraction_results/
+*_步骤*.json
+*_stage_*.json
+
+# 临时文件
+*.tmp
+*.temp
+*.bak
+*.backup
+*_old.py
+*_backup.py
+*_header.py
+
+# 调试脚本
+debug_*.py
+# 🔥 必须带前导斜杠：本意是忽略 backend/ 根下随手写的临时脚本，
+# 不带斜杠会在任意层级匹配，把 tests/ 下真正的 pytest 文件也一起吞掉
+# （曾有 5 个测试文件因此从未进过版本控制）。
+/test_*.py
+reextract_*.py
+store_to_*.py
+
+# ==================== Node.js (如果有前端) ====================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+
+# ==================== 其他 ====================
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# 压缩文件
+*.zip
+*.tar.gz
+*.rar
+
+# 大文件标记
+*.large

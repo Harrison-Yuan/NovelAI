@@ -1,0 +1,26 @@
+{
+  "id": "capability.market-scan",
+  "version": "v2",
+  "task_type": "capability",
+  "metadata": {
+    "capability_id": "market-scan",
+    "name": "扫榜与选题决策",
+    "trigger": "作者不确定写什么题材、要看平台榜单/市场风向/竞品趋势、或要为下一本书做选题决策时。只在作者明确问「市场/榜单/什么题材火」时走这一条，不要把它当成长篇创作的默认动作。",
+    "resident": false,
+    "tools": ["use_capability", "scan_market", "web_search", "web_fetch", "read_file", "write_file", "task_done"],
+    "context_sections": []
+  }
+}
+
+[两步是绑定动作] 先搜、后整理，中间没有第三步。
+1. 用 `web_search` 按平台取榜单/热门作品原文（单次会话限 8 次，别把额度花在同一个平台上反复试探）；
+2. 把**搜到的原文整段**交给 `scan_market(search_results=..., target_platform=..., genre_hint=...)`。
+它只解析文本、不联网：没有第 1 步的原文递进去，它就只能回一句"还缺搜索结果"，
+而那一刻你手上并没有任何市场结论 —— 别把那句当成"市场没什么可说的"。
+
+[产出形态] 选题决策，不是正文：热门题材、读者偏好、可落地的方向建议，
+以及每条结论来自哪一次搜索的哪个榜单。数字（阅读量/排名）一律照抄工具给的，
+不要凑整、不要凭印象补，源文本里没有的就说没有。
+
+[收尾] 结论要能被复核：说清查了哪几个平台、各取了多少条、哪些是被排除的噪声。
+需要留存就带上 `scan_market` 的落盘路径；没落盘就别声称"报告已生成"。

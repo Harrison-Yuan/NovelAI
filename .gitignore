@@ -1,0 +1,396 @@
+# Dependencies
+node_modules/
+*/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+# ⚠️ 下面这条与后面的 `/lib/` 都**锚到仓根**（前导 `/`）。原样写 `downloads/`、`lib/`、`public`
+# 会在**任意深度**命中同名目录，而这个仓库里的源码正好叫这些名字。
+# 实测（在 /tmp 造一棵同结构树、用 `git show HEAD:.gitignore` 原样喂给 `git check-ignore -v`）：
+#   .gitignore:22:lib/    → frontend-web/src/lib/utils.ts
+#   .gitignore:159:public → frontend-web/public/images/team/a.jpg
+#   .gitignore:159:public → public/downloads/app-1.0.dmg
+# 这条族**不是第一次咬人**：`4f3f69ade fix(repo): frontend-electron/src/lib 不再被 .gitignore 吞掉`
+# 已经为 `lib/` 打过一次局部补丁（在文件末尾加 `!frontend-electron/src/lib/**` 反向豁免），
+# 病根留着 ⇒ 下一个受害者是 `frontend-web/src/lib/`：官网 23 处 `import { cn } from "@/lib/utils"`
+# 在库里没有对应文件、`pnpm run build` 必挂，而 `git status` 对被忽略的文件连"未跟踪"都不显示。
+# 判据：`scripts/release_gate.py::ignored_source_gaps`（源码目录里不许存在被忽略的文件）。
+/downloads/
+eggs/
+.eggs/
+/lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+PIPFILE.lock
+
+# Virtual environments
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.venv/
+.env/
+
+# Environment variables
+# ⚠️ 这一族全部**锚到仓根**（前导斜杠）。不锚的话它们是"任意深度命中"的裸模式，
+# 会连子项目里**该提交**的构建期配置一起吃掉——这次撞的就是 `frontend-electron/.env.production`
+# （Vite 在构建期内联接口/认证地址，发布机上没有 `.env`，这份文件是唯一来源；
+# 它被吞掉的形状是"打包后登录不了"，而 `git status` 连"未跟踪"都不显示）。
+# 同一条律的先例是 `lib/`、`public`、`downloads/` 那三条裸模式吃掉 `src/lib/`（v4.1，
+# 那次留下的教训原话：豁免看起来是在修问题，实际是替坏规则找一个允许它存在的理由）。
+# 深层目录该挡的那些，下面 70 行起是按目录逐条列出来的（那才是它们该有的产地）。
+/.env
+/.env.local
+/.env.prod
+/.env.production
+/.env.development
+/.env.development.local
+/.env.test.local
+/.env.production.local
+
+# Backend environment files
+backend/.env
+backend/.env.local
+backend/.env.prod
+backend/docker/.env
+backend/docker/.env.local
+backend/docker/.env.prod
+backend/docker/.env.auth
+
+# 含明文阿里云凭据，不入库
+backend/build-push.sh
+
+# Frontend environment files
+frontend/.env
+frontend/.env.local
+frontend/.env.production
+frontend-web/.env
+frontend-web/.env.local
+frontend-electron/.env
+frontend-electron/.env.local
+# tsc 编译产物（vite.config.ts 编译输出）
+frontend-electron/vite.config.js
+frontend-electron/vite.config.d.ts
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+sqlite_db.db
+
+# Backend 数据库文件（明确排除）
+backend/data/*.db
+backend/data/**/*.db
+backend/data/*.sqlite
+backend/data/**/*.sqlite
+backend/data/*.sqlite3
+backend/data/**/*.sqlite3
+backend/data/novel.db
+backend/data/faiss/
+backend/data/cursor_index/
+backend/data/character_index/
+backend/data/relationship_index/
+backend/data/indexer/
+
+# Logs
+logs/
+*.log
+app.log
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage directory used by tools like istanbul
+coverage/
+*.lcov
+
+# nyc test coverage
+.nyc_output
+
+# Dependency directories
+jspm_packages/
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Optional npm cache directory
+.npm
+
+# Optional eslint cache
+.eslintcache
+
+# Optional stylelint cache
+.stylelintcache
+
+# Microbundle cache
+.rpt2_cache/
+.rts2_cache_cjs/
+.rts2_cache_es/
+.rts2_cache_umd/
+
+# Optional REPL history
+.node_repl_history
+
+# Output of 'npm pack'
+*.tgz
+
+# Yarn Integrity file
+.yarn-integrity
+
+# parcel-bundler cache (https://parceljs.org/)
+.cache
+.parcel-cache
+
+# Next.js build output
+.next
+out
+
+# Nuxt.js build / generate output
+.nuxt
+dist
+
+# Gatsby files
+.cache/
+# 这里原有单独一行 `public`（Gatsby 的产物目录名，本仓没有 Gatsby）。实测它会任意深度命中
+# `frontend-web/public/**`——那是 Vite 的**静态资产源码目录**（`index.html` 里引用的图片、
+# 以及将来真要放安装包的地方），一条给 Gatsby 的死模板规则凭什么吃本仓源码？故删除。
+# （`frontend-web/public/` 目前还不存在，所以这一条今天还没咬到人；留着它，第一个往那里
+# 放资产的人就会重复 `lib/` 的事故：写了、`git add` 不上、`git status` 一声不响。）
+# 判据同一条：release_gate.ignored_source_gaps。
+
+# Vuepress build output
+.vuepress/dist
+
+# Serverless directories
+.serverless/
+
+# FuseBox cache
+.fusebox/
+
+# DynamoDB Local files
+.dynamodb/
+
+# TernJS port file
+.tern-port
+
+# Stores VSCode versions used for testing VSCode extensions
+.vscode-test
+
+# yarn v2
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# IDE and Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+
+# Build outputs
+build/
+dist/
+out/
+
+# Test coverage
+coverage/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv
+# .python-version  # 注释掉，因为 uv 需要这个文件
+
+# pipenv
+Pipfile.lock
+
+# poetry
+poetry.lock
+
+# uv
+# ⚠️ uv.lock **必须进版本库**（上线清单 L0-4 第二格）：pyproject.toml 里 39 条依赖有 37 条是 `>=`
+# 开区间 ⇒ 只有锁文件能回答"这一天装的是哪些版本"。它曾经被这条规则吃掉（盘上有、库里没有），
+# 于是镜像与桌面包都不可复现、故障回溯不到"哪天的依赖"。别把它加回来。
+.venv/
+
+# celery beat schedule file
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath parsed files
+*.sage.py
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# mkdocs documentation
+/site
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# pytype static type analyzer
+.pytype/
+
+# Cython debug symbols
+cython_debug/
+
+# （原先这里有一条 `alembic/versions/*.py`，v3.4 删掉）
+# 它是**根锚定**的，只匹配仓库根的 alembic/，而本仓没有那个目录——迁移在 `backend/alembic/versions/`，
+# 实测根本没被这条规则吃过（8 个迁移都在库里）。留着它的唯一效果是让读的人以为迁移会被吃掉，
+# 上线清单就被它误导过一次。迁移产物（`*.pyc`）由上面的 __pycache__ 规则管。
+
+# Secrets and sensitive files
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets.toml
+.secrets.toml
+
+# Deployment
+.vercel
+.netlify
+
+# Deployment scripts with credentials
+deploy.sh
+deploy-frontend.sh
+deploy-all.sh
+*.deploy.sh
+*-deploy.sh
+
+# Local development
+.local
+
+# Cache directories
+.cache/
+.tmp/
+
+# Backup files
+*.bak
+*.backup
+*.old
+
+# AI Novel 项目数据文件
+# 索引和缓存数据（运行时生成）
+backend/data/
+backend/data/faiss/
+backend/data/character_index/
+backend/data/cursor_index/
+backend/data/indexer/
+
+# Faiss 向量索引文件
+*.index
+*.pkl
+*.mmap
+
+# 用户上传的文件
+backend/uploads/
+backend/storage/
+
+# 临时数据和缓存
+backend/tmp/
+backend/cache/
+
+# Electron 构建产物
+frontend-electron/dist/
+frontend-electron/out/
+frontend-electron/.webpack/
+frontend-electron/release/
+
+# （原先这里是两行 `!frontend-electron/src/lib/` 反向豁免，v4.1 删掉。）
+# 那是 4f3f69ade 给裸 `lib/` 打的局部补丁——只救了一个目录，病根还在，于是接着吞掉
+# `frontend-web/src/lib/`。现在 `lib/` 已锚成 `/lib/`，`frontend-*/src/lib/` 本来就不该命中，
+# 豁免成了空转：留着它，下一个人会以为还需要这类豁免，或者照着再给新目录加一条 ⇒ 局部补丁
+# 越积越多，没人回头改病根。删。
+
+# Python 测试覆盖
+.coverage
+htmlcov/
+.pytest_cache/
+.tox/
+
+# 大模型缓存
+.cache/huggingface/
+.cache/torch/
+.cache/transformers/
+
+# Jupyter Notebook 检查点
+.ipynb_checkpoints/
+
+# macOS 特定
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows 特定
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# 编辑器备份文件
+*~
+*.swp
+*.swo
+*.swn
+casdoor/
+analysis_claude_code/
+claurst/
+oh-story-claudecode/
+AI-Novel-Writing-Assistant/
+trae-agent/
+codex/
+deepseek-harness/

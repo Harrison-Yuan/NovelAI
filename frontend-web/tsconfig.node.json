@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    // 产物丢到 node_modules/.tmp，不允许落在项目根：根目录下若有 vite.config.js，
+    // Vite 会优先加载 .js 而忽略 .ts，导致改了 vite.config.ts 却不生效。
+    "outDir": "./node_modules/.tmp/tsconfig.node",
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowSyntheticDefaultImports": true,
+    "strict": true
+  },
+  "include": ["vite.config.ts"]
+}
