@@ -55,17 +55,20 @@ export function UserMenu() {
     }
   }
 
-  // 未登录状态：点击登录打开账号密码弹窗
+  // 未登录状态：一颗空头像（与登录后的渐变圆同尺寸），点击打开账号密码弹窗。
+  // 与标题栏左侧图标同一口径（h-7 w-7 / hover:bg-surface-3），不再是一枚红框文字按钮。
   if (!isAuthenticated) {
     return (
       <>
         <button
           onClick={() => setShowLogin(true)}
-          className="p-2 hover:bg-surface-2 rounded-md transition-colors flex items-center gap-2 border border-error text-error"
+          className="flex h-7 w-7 items-center justify-center rounded-md transition-colors text-ink-secondary hover:bg-surface-3 hover:text-ink-primary"
           title="登录"
+          aria-label="登录"
         >
-          <User className="w-5 h-5 text-error" />
-          <span className="text-sm text-error font-medium">登录</span>
+          <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line-2">
+            <User className="w-3.5 h-3.5" />
+          </span>
         </button>
         <LoginDialog open={showLogin} onOpenChange={setShowLogin} />
       </>
@@ -80,7 +83,7 @@ export function UserMenu() {
     <div className="relative">
       <button
         onClick={() => setShowMenu(!showMenu)}
-        className="p-2 hover:bg-surface-2 rounded-md transition-colors flex items-center"
+        className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-surface-3"
         title={displayName}
       >
         {/* 头像：与首页一致，显示 name 的首字母。名字不再单独挂在头像右边

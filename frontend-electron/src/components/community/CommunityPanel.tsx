@@ -1,5 +1,5 @@
 /**
- * 圈子面板（创作者社区）
+ * 圈子面板（创作者社区）—— 弹窗的内容体，标题与关闭按钮由 `CommunityDialog` 提供。
  *
  * 功能（M1）：
  * - Tab 筛选：全部 / 交流 / 反馈 / 建议
@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
-import { MessageSquare, ThumbsUp, Plus, RefreshCw, Send, X } from 'lucide-react'
+import { MessageSquare, ThumbsUp, Plus, RefreshCw, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -75,12 +75,7 @@ function Avatar({ name, id }: { name: string; id: number }) {
   )
 }
 
-interface CommunityPanelProps {
-  /** 关闭面板（浮层形态时由宿主传入） */
-  onClose?: () => void
-}
-
-export function CommunityPanel({ onClose }: CommunityPanelProps) {
+export function CommunityPanel() {
   const [category, setCategory] = useState<CommunityCategory | 'all'>('all')
   const [sort, setSort] = useState<CommunitySort>('latest')
   const [posts, setPosts] = useState<CommunityPost[]>([])
@@ -212,39 +207,8 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
 
   return (
     <div className="h-full w-full flex flex-col bg-paper-card">
-      {/* 头部 */}
-      <div className="px-3 pt-3 pb-2 flex items-center justify-between">
-        <h3 className="text-[13px] font-semibold text-ink-primary">圈子</h3>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => loadPosts()}
-            className="p-1.5 rounded-md hover:bg-surface-2 text-ink-tertiary transition-colors"
-            title="刷新"
-          >
-            <RefreshCw className={cn('w-3.5 h-3.5', loading && 'animate-spin')} />
-          </button>
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-md hover:bg-surface-2 text-ink-tertiary transition-colors"
-              title="关闭"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <Button
-            size="sm"
-            className="h-7 px-2.5 gap-1 text-xs bg-brand-gradient hover:opacity-90 border-0 shadow-none"
-            onClick={() => setShowComposer((v) => !v)}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            发帖
-          </Button>
-        </div>
-      </div>
-
-      {/* 分类 Tab + 排序 */}
-      <div className="px-3 flex items-center gap-0.5">
+      {/* 分类 Tab + 排序 / 刷新 / 发帖（标题在弹窗头部，这里不再重复） */}
+      <div className="px-3 pt-2.5 pb-2 flex items-center gap-0.5">
         {CATEGORY_TABS.map((tab) => (
           <button
             key={tab.value}
@@ -274,6 +238,21 @@ export function CommunityPanel({ onClose }: CommunityPanelProps) {
               {s === 'latest' ? '最新' : '最热'}
             </button>
           ))}
+          <button
+            onClick={() => loadPosts()}
+            className="p-1.5 rounded-md hover:bg-surface-2 text-ink-tertiary transition-colors"
+            title="刷新"
+          >
+            <RefreshCw className={cn('w-3.5 h-3.5', loading && 'animate-spin')} />
+          </button>
+          <Button
+            size="sm"
+            className="ml-1 h-7 px-2.5 gap-1 text-xs bg-brand-gradient hover:opacity-90 border-0 shadow-none"
+            onClick={() => setShowComposer((v) => !v)}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            发帖
+          </Button>
         </div>
       </div>
 

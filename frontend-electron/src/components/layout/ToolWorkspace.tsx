@@ -11,10 +11,9 @@
  * 弹窗选中的名字直接填进名称输入框，不再是全局工具入口。
  */
 import { useEffect, useState } from 'react'
-import { BookOpen, GitBranch, Layers, MessagesSquare, Users, Zap } from 'lucide-react'
+import { BookOpen, GitBranch, Layers, Users, Zap } from 'lucide-react'
 
 import { CharacterPanel } from '@/components/character/CharacterPanel'
-import { CommunityPanel } from '@/components/community/CommunityPanel'
 import { ConflictPanel } from '@/components/conflict/ConflictPanel'
 import { ForeshadowingPanel } from '@/components/foreshadowing/ForeshadowingPanel'
 import { OutlinePanel } from '@/components/outline/OutlinePanel'
@@ -41,7 +40,6 @@ const ENTRIES: WorkspaceEntry[] = [
   { id: 'conflicts', label: '矛盾', icon: <Zap className="w-5 h-5" /> },
   { id: 'foreshadowing', label: '伏笔', icon: <GitBranch className="w-5 h-5" /> },
   { id: 'worldbuilding', label: '设定', icon: <Layers className="w-5 h-5" /> },
-  { id: 'community', label: '圈子', icon: <MessagesSquare className="w-5 h-5" /> },
 ]
 
 export function ToolWorkspace() {
@@ -49,7 +47,6 @@ export function ToolWorkspace() {
   const projectPath = useNovelStore((s) => s.lastOpenedProjectPath) || ''
   const workspaceTool = useToolPanelStore((s) => s.workspaceTool)
   const setWorkspaceTool = useToolPanelStore((s) => s.setWorkspaceTool)
-  const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
 
   // 存下来的 tab 可能是历史版本里已经删掉的一页 —— 回落到默认页，而不是画一片空白
   const active = isWorkspaceTool(workspaceTool) ? workspaceTool : DEFAULT_WORKSPACE_TOOL
@@ -77,8 +74,6 @@ export function ToolWorkspace() {
         return <ForeshadowingPanel projectPath={projectPath} />
       case 'worldbuilding':
         return currentNovel ? <SettingPanel workId={currentNovel.id} /> : null
-      case 'community':
-        return <CommunityPanel onClose={closeWorkspace} />
       default:
         // 只有"分到工作台一档、但这里没登记组件"才会走到 —— 新增入口时两处要一起加
         console.error(`[toolPanel] 没有为工作台入口 ${id} 登记组件`)
