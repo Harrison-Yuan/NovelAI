@@ -311,8 +311,8 @@ else:
 CORS_ORIGINS = settings.get("AINOVEL_CORS_ORIGINS", [
     "http://localhost:5888", 
     "http://127.0.0.1:5888", 
-    "http://localhost:5173", 
-    "http://127.0.0.1:5173", 
+    "http://localhost:5188", 
+    "http://127.0.0.1:5188", 
     f"http://localhost:{SERVER_PORT}", 
     f"http://127.0.0.1:{SERVER_PORT}", 
     "app://.",

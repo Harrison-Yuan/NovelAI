@@ -18,8 +18,8 @@ interface LoginDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-// 官网地址（设备授权页承载，开发默认 localhost:5173，生产配置为官网域名）
-const WEB_BASE_URL = import.meta.env.VITE_WEB_BASE_URL || 'http://localhost:5173'
+// 官网地址（设备授权页承载，开发默认 localhost:5188，生产配置为官网域名）
+const WEB_BASE_URL = import.meta.env.VITE_WEB_BASE_URL || 'http://localhost:5188'
 
 // 登录方式：微信扫码（推荐）/ 浏览器授权（兜底）
 type LoginMode = 'wechat' | 'device'

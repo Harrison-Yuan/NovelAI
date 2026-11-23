@@ -2034,7 +2034,7 @@ compose 里声明的 container_name：docker-compose.local.yml 有 ainovel-postg
 还要分清一件事实，否则这条账会被读成"平台在漏"：**平台多用户之间今天没有这条通路** ——
 网关角色（`AINOVEL_ROLE=gateway`）只挂 `router.py:98` 那张白名单（只有 inference），圣经这几格
 只在桌面角色挂载（`routers_for_role`）。所以这个缺口的现实形状是"**别的进程 / 同网段的人动你这台机器上当前那部书**"，不是"平台上甲看得到乙的书"。
-边界条件也别记错：`--host 0.0.0.0` 才是暴露面；CORS 在 development 只放行 `localhost:5888/5173` 等本机源，
+边界条件也别记错：`--host 0.0.0.0` 才是暴露面；CORS 在 development 只放行 `localhost:5888/5188` 等本机源，
 但 CORS 只约束浏览器里的跨源 JS，**拦不住 curl、本机进程、同网段客户端**；`ENV=production` 那份 origins 是占位值 `["https://yourdomain.com"]`，没人改过。
 
 ### ② 收口之前先量"谁因此在失去东西"（这条律在 §二十二 用过一次，形状相同）
