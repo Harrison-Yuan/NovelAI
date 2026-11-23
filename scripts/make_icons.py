@@ -16,6 +16,9 @@
 所以动效做成预览：`resources/previews/icon-anim.gif`（一道高光斜扫过底板），
 给人眼过一遍用；发布物仍是静态图。
 
+**官网那一枚也在这里出**：`frontend-web/src/assets/logo.png`（512px）是同一块底板的降采样。
+官网自己手绘一份 SVG 就是第二个产地——产品图标换了、官网还挂着上一版，两边都不会报错。
+
 **为什么放 `resources/`**：`build/` 被两层 .gitignore 忽略（`frontend-electron/.gitignore:36`
 与根 `.gitignore:16,207`），图标放进去等于永远不会进版本库——实测 `git check-ignore` 命中。
 源资产不该住在名字被当作构建产物的目录里。
@@ -48,6 +51,10 @@ SOURCE_ARTWORK = OUT_DIR / "logo-source.png"
 #: 预览图落这里：它们是"给人看一眼对不对"的产物，随时可重生成，不该进版本库。
 #: 交付物是 `icon.icns` / `icon.ico` / `icon.png` 三个，被 `package.json` 的 build 段引用。
 PREVIEW_DIR = OUT_DIR / "previews"
+
+#: 官网（frontend-web）导航栏与 favicon 用的同一枚标记。放这里而不是让前端手绘一份 SVG：
+#: 两份图形一旦分开维护，产品图标换了、官网还挂着上一版，而两边都不会报错。
+WEB_ASSET = REPO / "frontend-web" / "src" / "assets" / "logo.png"
 
 #: 画布边长。macOS 图标规范是 1024 的方形画布，其余尺寸由它降采样。
 CANVAS = 1024
@@ -353,6 +360,11 @@ def main() -> int:
     write_icns(OUT_DIR / "icon.png", OUT_DIR / "icon.icns")
     write_ico(OUT_DIR / "icon.png", OUT_DIR / "icon.ico")
     print(f"✅ 交付物写入 {OUT_DIR}（png / icns / ico；预览在 {PREVIEW_DIR}，不进版本库）")
+
+    # 官网用同一枚标记（512 足够导航栏与 favicon 的 2x 显示）
+    WEB_ASSET.parent.mkdir(parents=True, exist_ok=True)
+    tile.resize((512, 512), Image.LANCZOS).save(WEB_ASSET)
+    print(f"✅ 官网标记写入 {WEB_ASSET}")
     return 0
 
 

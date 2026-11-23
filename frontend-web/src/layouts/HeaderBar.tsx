@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuthState, useLogout } from "@/store";
 import Logo from "@/components/common/Logo";
+import SiteTopBar, { SITE_TOP_BAR_ROW } from "@/components/common/SiteTopBar";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -60,19 +61,10 @@ export default function HeaderBar() {
     }
   };
 
-  // 动态设置HeaderBar样式
-  const getHeaderClass = () => {
-    const baseClass = "fixed top-0 w-full z-50 transition-all duration-300";
-
-    if (scrolled) {
-      return cn(
-        baseClass,
-        "bg-black/60 backdrop-blur-xl border-b border-line-1 shadow-apple",
-      );
-    }
-
-    return cn(baseClass, "bg-transparent");
-  };
+  // 顶部条背景：位置口径在 SiteTopBar 里，这里只决定"这一屏要不要毛玻璃底"
+  const headerClass = scrolled
+    ? "bg-black/60 backdrop-blur-xl border-b border-line-1 shadow-apple"
+    : "bg-transparent";
 
   // 移动端菜单项
   const mobileMenuItems = [
@@ -108,13 +100,13 @@ export default function HeaderBar() {
   ];
 
   return (
-    <header className={getHeaderClass()}>
-      <div className="container mx-auto px-4">
-        <div className="flex h-16 items-center justify-between">
+    <>
+      <SiteTopBar className={cn("transition-all duration-300", headerClass)}>
+        <div className={SITE_TOP_BAR_ROW}>
           {/* Logo */}
           <div className="flex items-center">
             <Link to="/" className="mr-4">
-              <Logo mode="light" size="md" />
+              <Logo size="md" />
             </Link>
           </div>
 
@@ -278,7 +270,7 @@ export default function HeaderBar() {
             )}
           </div>
         </div>
-      </div>
+      </SiteTopBar>
       {/* 微信绑定对话框（已登录用户） */}
       <WeChatLoginDialog
         open={showWechatBind}
@@ -286,6 +278,6 @@ export default function HeaderBar() {
         mode="bind"
         onSuccess={handleWechatBound}
       />
-    </header>
+    </>
   );
 }

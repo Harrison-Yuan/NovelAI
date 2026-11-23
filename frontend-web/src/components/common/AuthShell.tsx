@@ -1,7 +1,9 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import Logo from "@/components/common/Logo";
+import SiteTopBar, { SITE_TOP_BAR_ROW } from "@/components/common/SiteTopBar";
 import { fadeUp } from "@/lib/motion";
 
 /**
@@ -28,6 +30,20 @@ export default function AuthShell({
         <div className="absolute top-[40%] left-[-10%] w-[500px] h-[500px] rounded-full bg-brand-blue/[0.05] blur-[120px]" />
       </div>
 
+      {/* 左上角：产品标记 + 名称，点回首页。位置口径与 HeaderBar 同源（SiteTopBar + 64px 行高），
+          站内从首页切到登录/注册时 logo 不横跳也不上下移 */}
+      <SiteTopBar>
+        <div className={SITE_TOP_BAR_ROW}>
+          <Link
+            to="/"
+            aria-label="返回首页"
+            className="mr-4 rounded-xl outline-none transition-opacity duration-200 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-brand-400/40"
+          >
+            <Logo size="md" />
+          </Link>
+        </div>
+      </SiteTopBar>
+
       <motion.div
         initial="hidden"
         animate="visible"
@@ -36,11 +52,6 @@ export default function AuthShell({
           className
         )}
       >
-        {/* Logo */}
-        <motion.div variants={fadeUp} custom={0} className="flex justify-center mb-8">
-          <Logo mode="light" />
-        </motion.div>
-
         {/* 标题 */}
         <motion.div variants={fadeUp} custom={1} className="text-center mb-8">
           <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-ink-primary">

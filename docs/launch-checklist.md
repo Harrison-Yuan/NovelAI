@@ -5207,6 +5207,14 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   同一次改动补上了旧 `spec` 缺的 **512@2x（1024px）** 那一档——缺它 Dock 里会发虚。
   仍然成立的那半句：**占位图标最坏的地方是它不会报错**——所以这里认的是"脚本一条命令可重出全套"，
   不是某一次导出的二进制。
+  ⚠️ **2026-11-23 又一处改口：官网那枚标记不再手绘**。同一脚本现在多写一份
+  `frontend-web/src/assets/logo.png`（512px，1024 画布的 LANCZOS 降采样），导航栏、登录页与
+  favicon 都用它；原来的手绘 `frontend-web/src/assets/logo.svg` 已删除。理由与上面同根：
+  两份图形分开维护就是两个产地，产品图标换版后官网会继续挂着旧图，而构建不会报错。
+  同一天，安装包层面的显示名也改了口径：`build.mac.extendInfo.CFBundleDisplayName = 神作`
+  （Dock 悬停 / Finder 显示名）、`build.nsis.shortcutName = 神作`（Windows 快捷方式名）、
+  `build.linux.desktop.Name = 神作`（Linux 启动器名）。`productName` 仍是 `NovelAI`：
+  它决定 `userData` 目录与产物命名，改了会搬走已有用户的登录态，所以只改**显示名**这一层。
 
 
 #### 剩余项

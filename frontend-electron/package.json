@@ -117,7 +117,10 @@
         "dmg"
       ],
       "icon": "resources/icon.icns",
-      "artifactName": "NovelAI-${version}-mac-${arch}.${ext}"
+      "artifactName": "NovelAI-${version}-mac-${arch}.${ext}",
+      "extendInfo": {
+        "CFBundleDisplayName": "神作"
+      }
     },
     "dmg": {
       "artifactName": "NovelAI-${version}-mac-${arch}.${ext}"
@@ -132,6 +135,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
+      "shortcutName": "神作",
       "artifactName": "NovelAI-Setup-${version}-win-${arch}.${ext}"
     },
     "portable": {
@@ -144,7 +148,10 @@
       ],
       "category": "Office",
       "icon": "resources/icon.png",
-      "artifactName": "NovelAI-${version}-linux-${arch}.${ext}"
+      "artifactName": "NovelAI-${version}-linux-${arch}.${ext}",
+      "desktop": {
+        "Name": "神作"
+      }
     },
     "appImage": {
       "artifactName": "NovelAI-${version}-linux-${arch}.${ext}"
