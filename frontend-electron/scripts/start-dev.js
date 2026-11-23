@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
 const { exec, spawn } = require('child_process');
-const path = require('path');
 const util = require('util');
 const execPromise = util.promisify(exec);
 
-// 开发态固定数据目录（仓库内、已被 .gitignore 忽略）。
-// 为什么必须固定：后端的作品库由 `AINOVEL_USER_DATA_DIR` 决定，不设就走系统默认目录。
-// 于是"这次带环境变量启动、下次不带"会读到两个库 —— 用户看到的是"昨天的作品不见了"。
-// 显式给了 `AINOVEL_USER_DATA_DIR` 的仍以它为准（需要隔离数据时照旧覆盖）。
-const DEV_DATA_DIR = path.join(__dirname, '..', '..', '.tmp', 'dev-data');
+// 开发态**不再**给用户数据目录兜一个仓库内的固定值：`pnpm dev` 曾经把它钉在
+// `.tmp/dev-data`，而 `dev:frontend` + `dev:backend`、打包后的应用都读
+// `app/core/settings.py` 的系统默认目录（macOS/Linux 是 `~/.novelai`）。
+// 同一个作者于是看到两个作品库：一边有之前创建的作品与配好的 key，另一边是空白的
+// —— "每次启动都找不到之前的作品"就是这么来的。数据目录只有一个产地（后端 settings），
+// 需要隔离数据时在环境里显式给 `AINOVEL_USER_DATA_DIR`，其余情况一律共用。
 
 const PORT = 5888;
 // 后端端口与 electron/backend-manager.js 同源：AINOVEL_PORT > 18888
@@ -119,8 +119,8 @@ async function startDev() {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        // 开发态的作品库固定在这一处（见文件头 DEV_DATA_DIR 的注释）
-        AINOVEL_USER_DATA_DIR: process.env.AINOVEL_USER_DATA_DIR || DEV_DATA_DIR,
+        // 数据目录不再在这里指定：交给后端的 `app/core/settings.py`（唯一产地）。
+        // 作者 shell 里显式设了 AINOVEL_USER_DATA_DIR 的，会随 `...process.env` 原样传下去。
         // 默认由 Electron 拉起后端；--no-backend 时显式关闭
         ENABLE_AUTO_BACKEND: NO_BACKEND ? 'false' : 'true'
       }
