@@ -4,11 +4,11 @@
  * 版面：`纵向 tab（图标 + 名称）｜当前详情页`。成员与去处由 `lib/toolPanel.ts` 单点给出，
  * 这里只负责画。原先最右侧那条 64px 工具条撤掉后，工具栏的每一项都在这条纵向 tab 上。
  *
- * 两个必须守住的行为：
- * 1. **切 tab 不卸载**：详情页里有搜索词、选中条目、滚动位置（分钟级编辑），
- *    条件渲染 = 卸载 = 全丢。第一次进过哪页，那页就留在树上，切走只是隐藏。
- * 2. **取名仍是弹窗**：它不是"一屏一件事的详情页"，塞进 tab 会让 tab 语义分裂
- *    （有的切换页面、有的弹窗），所以点这个入口只开原来的弹窗，不动当前 tab。
+ * 必须守住的行为：**切 tab 不卸载** —— 详情页里有搜索词、选中条目、滚动位置（分钟级编辑），
+ * 条件渲染 = 卸载 = 全丢。第一次进过哪页，那页就留在树上，切走只是隐藏。
+ *
+ * 「取名」不在这一屏：它已下沉到角色表单里（角色名称右侧那颗按钮），
+ * 弹窗选中的名字直接填进名称输入框，不再是全局工具入口。
  */
 import { useEffect, useState } from 'react'
 import {
@@ -17,7 +17,6 @@ import {
   Layers,
   LayoutTemplate,
   MessagesSquare,
-  Sparkles,
   Users,
   Zap,
 } from 'lucide-react'
@@ -27,12 +26,10 @@ import { CommunityPanel } from '@/components/community/CommunityPanel'
 import { ConflictPanel } from '@/components/conflict/ConflictPanel'
 import { ForeshadowingPanel } from '@/components/foreshadowing/ForeshadowingPanel'
 import { OutlinePanel } from '@/components/outline/OutlinePanel'
-import { QuickNameDialog } from '@/components/dialogs/QuickNameDialog'
 import { SettingPanel } from '@/components/setting/SettingPanel'
 import { OutlineTemplates } from '@/pages/OutlineTemplates'
 import { openOutlineCanvasForWork } from '@/lib/outlineCanvasWindow'
 import { DEFAULT_WORKSPACE_TOOL, isWorkspaceTool } from '@/lib/toolPanel'
-import { useEditorStore } from '@/stores/editor.store'
 import { useNovelStore } from '@/stores/novel.store'
 import { useToolPanelStore } from '@/stores/toolPanel.store'
 import { cn } from '@/lib/utils'
@@ -55,26 +52,14 @@ const ENTRIES: WorkspaceEntry[] = [
   { id: 'worldbuilding', label: '设定', icon: <Layers className="w-5 h-5" /> },
   { id: 'templates', label: '模版', icon: <LayoutTemplate className="w-5 h-5" /> },
   { id: 'community', label: '圈子', icon: <MessagesSquare className="w-5 h-5" /> },
-  { id: 'quick-name', label: '取名', icon: <Sparkles className="w-5 h-5" /> },
 ]
-
-type Overlay = 'quick-name' | null
 
 export function ToolWorkspace() {
   const currentNovel = useNovelStore((s) => s.currentNovel)
   const projectPath = useNovelStore((s) => s.lastOpenedProjectPath) || ''
   const workspaceTool = useToolPanelStore((s) => s.workspaceTool)
   const setWorkspaceTool = useToolPanelStore((s) => s.setWorkspaceTool)
-  const workspaceOpen = useToolPanelStore((s) => s.workspaceOpen)
   const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
-
-  const [overlay, setOverlay] = useState<Overlay>(null)
-
-  // 收起工作台时把弹窗一起收掉：这块组件收起后仍留在树上（保状态），
-  // 不重置的话，下次展开会连上一次没关的弹窗一起弹回来
-  useEffect(() => {
-    if (!workspaceOpen) setOverlay(null)
-  }, [workspaceOpen])
 
   // 存下来的 tab 可能是历史版本里已经删掉的一页 —— 回落到默认页，而不是画一片空白
   const active = isWorkspaceTool(workspaceTool) ? workspaceTool : DEFAULT_WORKSPACE_TOOL
@@ -82,28 +67,6 @@ export function ToolWorkspace() {
   useEffect(() => {
     setOpened((prev) => (prev.includes(active) ? prev : [...prev, active]))
   }, [active])
-
-  // 取名是一次性动作：不动当前 tab，只在上面盖一个弹窗
-  const handleEntryClick = (id: string) => {
-    if (id === 'quick-name') {
-      setOverlay(id)
-      return
-    }
-    setWorkspaceTool(id)
-  }
-
-  // 名称要落进正文：插完就退回编辑器，否则插入的是被工作台挡住的另一屏。
-  // 工作台在收起前是 `display:none`，对着隐藏的编辑器 `focus()` 不生效 ——
-  // 所以先收起，等这一帧渲染完（编辑区重新可见）再把光标落回去。
-  const handleSelectName = (name: string) => {
-    const editor = useEditorStore.getState().editor
-    setOverlay(null)
-    closeWorkspace()
-    if (!editor) return
-    requestAnimationFrame(() => {
-      editor.chain().focus().insertContent(name).run()
-    })
-  }
 
   const renderEntry = (id: string) => {
     switch (id) {
@@ -142,7 +105,7 @@ export function ToolWorkspace() {
         {ENTRIES.map((entry) => (
           <button
             key={entry.id}
-            onClick={() => handleEntryClick(entry.id)}
+            onClick={() => setWorkspaceTool(entry.id)}
             className={cn(
               'flex flex-col items-center justify-center gap-1 w-14 h-14 rounded-lg transition-colors',
               entry.id === active
@@ -165,13 +128,6 @@ export function ToolWorkspace() {
           </div>
         ))}
       </section>
-
-      {/* 快速取名：选中即落进正文 */}
-      <QuickNameDialog
-        open={overlay === 'quick-name'}
-        onOpenChange={(open) => setOverlay(open ? 'quick-name' : null)}
-        onSelectName={handleSelectName}
-      />
     </div>
   )
 }

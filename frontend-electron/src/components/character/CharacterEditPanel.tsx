@@ -5,10 +5,12 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
-import { Lightbulb, ChevronLeft } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Lightbulb, ChevronLeft, Sparkles } from 'lucide-react'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
 import { CharacterRelationshipsSection } from './CharacterRelationshipsSection'
+import { QuickNameDialog } from '@/components/dialogs/QuickNameDialog'
 import {
   AdoptionFlipButton,
   AdoptionStateLine,
@@ -45,6 +47,7 @@ export function CharacterEditPanel({
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
   const [loadingChapters, setLoadingChapters] = useState(false)
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [showNameDialog, setShowNameDialog] = useState(false)
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
   // 当传入的character变化时，更新本地状态
@@ -135,6 +138,25 @@ export function CharacterEditPanel({
     [saveField]
   )
 
+  /**
+   * 取名器选中：先关弹窗，再把名字填进名称输入框并**立刻落盘**。
+   *
+   * 不靠输入框的 blur：弹窗是从按钮打开的，作者选完名字不会再触发一次失焦；
+   * 也不留防抖 —— 若之前正在改名，那条旧定时器会把选中的名字覆盖掉，先清掉它。
+   */
+  const handlePickName = useCallback(
+    (name: string) => {
+      setShowNameDialog(false)
+      if (debounceTimers.current['name']) {
+        clearTimeout(debounceTimers.current['name'])
+        delete debounceTimers.current['name']
+      }
+      setEditedCharacter((prev) => ({ ...prev, name }))
+      void saveField('name', name)
+    },
+    [saveField]
+  )
+
   return (
     <div className="flex-1 min-w-0 bg-paper-card border-r border-line-1 flex flex-col h-full">
       {/* 头部 */}
@@ -218,16 +240,30 @@ export function CharacterEditPanel({
             {/* 角色名称 */}
             <div>
               <label className="block text-xs font-medium text-ink-primary mb-1.5">角色名称</label>
-              <Input
-                value={editedCharacter.name}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  handleFieldChange('name', e.target.value)
-                }
-                onBlur={(e: React.FocusEvent<HTMLInputElement>) =>
-                  handleFieldBlur('name', e.target.value)
-                }
-                placeholder="输入角色名称"
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  className="flex-1"
+                  value={editedCharacter.name}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                    handleFieldChange('name', e.target.value)
+                  }
+                  onBlur={(e: React.FocusEvent<HTMLInputElement>) =>
+                    handleFieldBlur('name', e.target.value)
+                  }
+                  placeholder="输入角色名称"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 gap-1 text-xs"
+                  onClick={() => setShowNameDialog(true)}
+                  title="打开取名器，选中即填入"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  取名
+                </Button>
+              </div>
               <p className="text-xs text-ink-secondary mt-1 flex items-center gap-1">
                 <Lightbulb className="h-3 w-3" />
                 修改名称会自动更新提及关系，但不会修改章节内容
@@ -355,6 +391,13 @@ export function CharacterEditPanel({
           />
         )}
       </div>
+
+      {/* 取名器：选中即关窗并填进上面的「角色名称」 */}
+      <QuickNameDialog
+        open={showNameDialog}
+        onOpenChange={setShowNameDialog}
+        onSelectName={handlePickName}
+      />
     </div>
   )
 }

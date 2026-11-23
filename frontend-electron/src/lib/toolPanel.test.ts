@@ -12,7 +12,6 @@ import { describe, test } from 'node:test'
 
 import {
   DEFAULT_WORKSPACE_TOOL,
-  DIALOG_TOOLS,
   DOCKED_TOOLS,
   isWorkspaceTool,
   toolHome,
@@ -32,14 +31,8 @@ describe('去处分类', () => {
     }
   })
 
-  test('一次性任务走弹窗，不占 tab', () => {
-    for (const id of DIALOG_TOOLS) {
-      assert.equal(toolHome(id), 'dialog')
-    }
-  })
-
-  test('三档互不重叠（一个 id 只能有一个去处，否则分流处就成了掷骰子）', () => {
-    const all = [...DOCKED_TOOLS, ...WORKSPACE_TOOLS, ...DIALOG_TOOLS]
+  test('两档互不重叠（一个 id 只能有一个去处，否则分流处就成了掷骰子）', () => {
+    const all = [...DOCKED_TOOLS, ...WORKSPACE_TOOLS]
     assert.equal(new Set(all).size, all.length)
   })
 

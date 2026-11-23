@@ -3,13 +3,16 @@
  *
  * 版面调整（v5.0）：最右侧那条 64px 工具条撤掉，工具入口收进标题栏头像左边的一枚
  * 「工具」图标；点开后**编辑区整块换成工具工作台**（左侧纵向 tab + 右侧详情页）。
- * 于是"工具打开在哪"从三档容器变成了三种去处：
+ * 于是"工具打开在哪"从三档容器变成了两种去处：
  *
  * | 去处 | 判据 | 成员 |
  * |---|---|---|
  * | `docked` 右侧侧栏 | 要与正文**并读**、边写边看的 AI 对话 | 案头 |
  * | `workspace` 工作台页 | 一屏只做一件事的**详情页**（列表↔详情），看的时候人不在正文里 | 大纲 / 角色 / 伏笔 / 设定 / 矛盾 / 模版 / 圈子 |
- * | `dialog` 弹窗 | 独立的**一次性任务**，不需要占任何版面 | 取名 |
+ *
+ * ⚠️ 原先还有第三档 `dialog`（取名）。取名已下沉到角色表单里 —— 角色名称右侧那颗按钮
+ * 打开同一个弹窗，选中的名字直接填进名称输入框。它不再是"全局工具入口"，
+ * 这一档随最后一个成员一起撤掉；再出现"一次性任务"时按同理先在下游局部开弹窗。
  *
  * 两条由此派生的规矩：
  *   · **案头与工作台各自独立开关**。工作台是"离开正文去看资料"，案头是"边写边问"，
@@ -25,7 +28,7 @@
  * `components/layout/ToolWorkspace.tsx` 的 id 清单，漏了定档会被挡下。
  */
 /** 工具打开在哪种容器里。 */
-export type ToolHome = 'docked' | 'workspace' | 'dialog'
+export type ToolHome = 'docked' | 'workspace'
 
 /** 右侧侧栏：与正文并读的常驻内容（当前只有案头） */
 export const DOCKED_TOOLS = ['ai-assistant'] as const
@@ -41,12 +44,8 @@ export const WORKSPACE_TOOLS = [
   'community',
 ] as const
 
-/** 点一下只开弹窗、不占 tab 也不占版面的一次性任务 */
-export const DIALOG_TOOLS = ['quick-name'] as const
-
 const DOCKED: readonly string[] = DOCKED_TOOLS
 const WORKSPACE: readonly string[] = WORKSPACE_TOOLS
-const DIALOG: readonly string[] = DIALOG_TOOLS
 
 /** 工作台第一次展开时停在哪个 tab。大纲是"看这本书的骨架"，最像进门第一眼。 */
 export const DEFAULT_WORKSPACE_TOOL = 'outline'
@@ -62,7 +61,6 @@ export function toolHome(toolId: string | null | undefined): ToolHome | null {
   if (!toolId) return null
   if (DOCKED.includes(toolId)) return 'docked'
   if (WORKSPACE.includes(toolId)) return 'workspace'
-  if (DIALOG.includes(toolId)) return 'dialog'
   return null
 }
 

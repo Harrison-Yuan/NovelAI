@@ -331,17 +331,19 @@
 - **对话面板**（案头）：Header(模型选择) → 消息流（滚动，倒序） → Footer(输入框+发送)
 - **社区面板**（圈子）：Header(标题+发帖) → Tab(分类) → 排序行 → 帖子列表
 
-### 10.4 工具入口的三种去处
+### 10.4 工具入口的两种去处
 
 最右侧那条 64px 工具条已撤掉：入口收进标题栏右侧、头像左边 —— **案头**（`PanelRightOpen`）
-与**工具**（`Cog` 齿轮）。点击后按"这个内容与正文是什么关系"落到三种去处，判据与成员由
+与**工具**（`Cog` 齿轮）。点击后按"这个内容与正文是什么关系"落到两种去处，判据与成员由
 `frontend-electron/src/lib/toolPanel.ts` 单点给出（纯函数，可单测）：
 
 | 去处 | 判据 | 成员 | 表现 |
 |---|---|---|---|
 | `docked` 右侧侧栏 | 要与正文**并读**、边写边看 | 案头 | 占版面、可拖宽、收起保状态（keep-alive） |
 | `workspace` 工作台页 | 一屏只做一件事的**详情页**（列表↔详情） | 大纲 / 角色 / 伏笔 / 设定 / 矛盾 / 模版 / 圈子 | 顶掉编辑区：左侧纵向 tab｜右侧详情页，切 tab 不卸载 |
-| `dialog` 弹窗 | 独立的**一次性任务** | 取名 | 覆盖在页面之上，不占版面 |
+
+> 原先的第三档 `dialog`（取名）已撤：取名下沉到角色表单里，入口在角色名称右侧，
+> 选中的名字直接填进名称输入框。它不再是全局工具入口，这一档随最后一个成员一起删掉。
 
 由此派生的四条规矩：
 
@@ -407,7 +409,7 @@
 | 官网 | `frontend-web/tailwind.config.js` | 深色 tokens（`brand/ink/surface/line/圆角/阴影/动画/渐变`） |
 | 桌面端 | `frontend-electron/tailwind.config.js` | 浅色 tokens + CSS 变量（`index.css` 定义 light/dark 双值） |
 | 桌面端布局 | `frontend-electron/src/components/panel/PanelShell.tsx` | 面板统一骨架组件 |
-| 工具去处判据 | `frontend-electron/src/lib/toolPanel.ts` | 三种去处分类 + 工作台默认页（§10.4） |
+| 工具去处判据 | `frontend-electron/src/lib/toolPanel.ts` | 两种去处分类 + 工作台默认页（§10.4） |
 | 开关真源 | `frontend-electron/src/stores/toolPanel.store.ts` | 案头侧栏与工具工作台的唯一真源 + 持久化边界 |
 | 工作台版面 | `frontend-electron/src/components/layout/ToolWorkspace.tsx` | 纵向 tab｜详情页，切 tab 保状态 |
 
