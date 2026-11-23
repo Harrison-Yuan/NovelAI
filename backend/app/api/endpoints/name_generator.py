@@ -64,7 +64,7 @@ async def generate_names(
         category_name = category_map.get(request.category, '人物')
         
         prompt_parts = [
-            f"请为小说生成50个{category_name}名字。",
+            f"请为小说生成30个{category_name}名字。",
             f"风格：{request.location}风格。"
         ]
         
@@ -223,7 +223,7 @@ async def generate_names(
         prompt_parts.append("2. 不要有序号、标点或其他说明")
         prompt_parts.append("3. 名字要符合小说场景，有文化内涵")
         prompt_parts.append("4. 结合用户灵感生成符合要求的名字")
-        prompt_parts.append("5. 确保返回50个名字")
+        prompt_parts.append("5. 确保返回30个名字")
         
         prompt = "\n".join(prompt_parts)
         
@@ -235,13 +235,26 @@ async def generate_names(
         response = await llm.chat(
             messages=[Message(role="user", content=prompt)],
             temperature=0.8,
-            max_tokens=500,
+            # 30 个名字需要足够的输出预算，且 V4 默认 thinking=enabled ——
+            # 思考与正文共享 max_tokens，500 会先被 reasoning_content 吃满，
+            # content 空着回来（本端点历史上两次 500 都是这个形状）。
+            max_tokens=2000,
+            thinking={"type": "disabled"},
         )
 
         from app.llm.response_cleaner import clean as clean_response
         content = clean_response(response.content) if response.content else ""
         if not content:
-            logger.error(f"DeepSeek 返回空内容, reasoning: {response.reasoning_content[:200] if response.reasoning_content else '无'}")
+            logger.error(
+                f"DeepSeek 返回空内容, finish_reason={response.finish_reason}, "
+                f"completion_tokens={response.completion_tokens}, "
+                f"reasoning: {response.reasoning_content[:200] if response.reasoning_content else '无'}"
+            )
+            if response.finish_reason == "length":
+                raise HTTPException(
+                    status_code=500,
+                    detail="生成名字失败：输出在 token 上限处被截断，请重试",
+                )
             raise HTTPException(status_code=500, detail="未能生成有效的名字")
         
         # 解析名字列表
@@ -259,6 +272,11 @@ async def generate_names(
 
         return NameGenerateResponse(names=names)
 
+    except HTTPException:
+        # 内层已经给出准确的 status/detail（500 空内容、504 超时），
+        # 不能再被下面那条 except Exception 抓去包一层「生成名字失败: 500: …」——
+        # 那样 504 会变成 500，客户端也读不到原本那句话。
+        raise
     except httpx.TimeoutException:
         logger.error("DeepSeek API 超时")
         raise HTTPException(status_code=504, detail="生成名字超时，请重试")
