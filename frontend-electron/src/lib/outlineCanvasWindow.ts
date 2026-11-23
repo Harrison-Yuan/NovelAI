@@ -44,7 +44,10 @@ export async function resolveWorkPath(workId: string): Promise<{ path: string; t
 }
 
 /**
- * 点那枚「画布」按钮要做的事。
+ * 点那枚「画布」按钮（或在模板库里点中一个模板）要做的事。
+ *
+ * `templateId` 有值时这扇窗开在**模板预览**：只读画这份模板的画布，头部给「套用此模板」；
+ * 同一本书已经有画布窗时，主进程把这条模板推给那扇窗（不让第二扇窗去写同一份 outline.json）。
  *
  * @returns 一句人话：开出来了 / 已有窗口调到前台 / 浏览器里开了新标签 / 没能开。
  *   **每一种结果都说得出来**，因为这一枚按钮要是按下去没动静，作者无法区分
@@ -52,12 +55,13 @@ export async function resolveWorkPath(workId: string): Promise<{ path: string; t
  */
 export async function openOutlineCanvasWindow(
   workId: string,
-  workTitle: string
+  workTitle: string,
+  templateId?: string | null
 ): Promise<'opened' | 'focused' | 'new-tab' | 'failed'> {
   const bridge = window.electronAPI
   if (bridge?.openOutlineCanvasWindow) {
     try {
-      const res = (await bridge.openOutlineCanvasWindow(workId, workTitle)) as
+      const res = (await bridge.openOutlineCanvasWindow(workId, workTitle, templateId ?? null)) as
         | { success?: boolean; focused?: boolean; error?: string }
         | undefined
       if (!res?.success) return 'failed'
@@ -70,7 +74,11 @@ export async function openOutlineCanvasWindow(
   // 没有 Electron 壳（纯 vite 浏览器 dev）：开一扇新标签页跑同一条路由。
   // 用 `window.open` 而不是改 `location.hash` —— 分叉在 `main.tsx` 加载那一次读 hash，
   // 原地改 hash 不会重新分叉，结果是外壳还在、画布没挂上。
-  const tab = window.open(`${window.location.pathname}${canvasWindowHash(workId)}`, '_blank', 'noopener')
+  const tab = window.open(
+    `${window.location.pathname}${canvasWindowHash(workId, templateId)}`,
+    '_blank',
+    'noopener'
+  )
   return tab ? 'new-tab' : 'failed'
 }
 
@@ -82,12 +90,16 @@ export async function openOutlineCanvasWindow(
  * · `focused` = 那本书的画布窗口已经开着，把它调到前台 ⇒ 什么都不补（窗口自己会跳到眼前）；
  * · `failed` ⇒ 说"没能开出来"，而不是留一声响都没有。
  */
-export async function openOutlineCanvasForWork(workId: string | null, workTitle: string): Promise<void> {
+export async function openOutlineCanvasForWork(
+  workId: string | null,
+  workTitle: string,
+  templateId?: string | null
+): Promise<void> {
   if (!workId) {
     toast.error('还没有打开作品，画布不知道该画哪一本')
     return
   }
-  const where = await openOutlineCanvasWindow(workId, workTitle || '作品')
+  const where = await openOutlineCanvasWindow(workId, workTitle || '作品', templateId)
   if (where === 'failed') toast.error('画布窗口没能开出来（桌面壳没接上这条通路）')
 }
 

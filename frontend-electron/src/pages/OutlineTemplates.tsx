@@ -3,7 +3,8 @@
  *
  * 入口在大纲面板的头部，紧挨着「画布」那枚按钮 —— 两枚都是"离开这块只读面板去做事"：
  * 画布开独立窗口逐条摆，模板库在这里挑一套现成的结构。
- * 挑中一个 → 主区域打开大纲详情，并收起工作台（挑完就走，别挡着正文）。
+ * 挑中一个 → **复用这本书的画布窗口**（`lib/outlineCanvasWindow`，一书一窗）：
+ * 窗口里只读预览这份模板，头部「套用此模板」才写进这本书。主区那页模板详情已撤掉。
  *
  * ⚠️ 它不再是工具工作台的一页（`lib/toolPanel` 的去处表里已没有 `templates`）：
  * 模板库只在"看大纲"这个语境里成立，单独占一条纵向 tab 是把它抬高了一档。
@@ -21,8 +22,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useNovelStore } from '@/stores/novel.store'
-import { useToolPanelStore } from '@/stores/toolPanel.store'
 import { novelApi } from '@/api/novel.api'
+import { openOutlineCanvasForWork } from '@/lib/outlineCanvasWindow'
 import { OutlineTemplate } from '@/types/outline.types'
 import { cn } from '@/lib/utils'
 
@@ -40,8 +41,7 @@ interface OutlineTemplatesDialogProps {
 }
 
 export function OutlineTemplatesDialog({ open, onOpenChange }: OutlineTemplatesDialogProps) {
-  const { setCurrentView } = useNovelStore()
-  const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
+  const currentNovel = useNovelStore((s) => s.currentNovel)
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [templates, setTemplates] = useState<OutlineTemplate[]>([])
@@ -89,11 +89,14 @@ export function OutlineTemplatesDialog({ open, onOpenChange }: OutlineTemplatesD
     return matchCategory && matchSearch
   })
 
-  // 处理模板点击：主区域打开大纲详情，收起工作台并关掉弹窗（挑完就走）
+  // 处理模板点击：复用这本书的画布窗口，把模板交给它做只读预览（不另开一页、不另开一扇窗）
   const handleTemplateClick = (template: OutlineTemplate) => {
-    setCurrentView('outline-detail', template.id)
     onOpenChange(false)
-    closeWorkspace()
+    void openOutlineCanvasForWork(
+      currentNovel?.id ?? null,
+      currentNovel?.work_name || '',
+      template.id
+    )
   }
 
   return (
@@ -106,7 +109,7 @@ export function OutlineTemplatesDialog({ open, onOpenChange }: OutlineTemplatesD
             大纲模板库
           </DialogTitle>
           <DialogDescription className="text-[11px] text-ink-tertiary">
-            挑一套现成的结构 —— 点开先在主区域看它的大纲详情。
+            挑一套现成的结构 —— 点开后在画布窗口里预览，确认了再套用到当前作品。
           </DialogDescription>
         </DialogHeader>
 

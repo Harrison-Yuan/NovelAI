@@ -513,19 +513,30 @@ ipcMain.handle('open-editor', (event, { workId, workTitle }) => {
  * · 它**不要求"这本书已在某处开着"**：作者可以从作品库直接开画布看大纲。
  * · 路由是 `#/outline-canvas?work=xxx`，`main.tsx` 那一头据此**只挂画布**，不挂编辑台外壳
  *   （挂了两套启动副作用，就得到第二个不知道自己该保存什么的工作台）。
+ *
+ * 模板预览（2026-11-23）：模板库点中一个模板也要走进这扇窗，而不是在主区另开一页。
+ * · 新开的窗把模板带在路由里（`&template=xxx`），容器开机即进预览；
+ * · 那本书的画布窗**已经开着**时不另开第二扇（两扇窗会争同一份 outline.json），
+ *   而是把"看哪个模板"推给已经开着的那一扇（`canvas:show-template`，`null` = 退出预览）。
  */
-ipcMain.handle('open-outline-canvas-window', (event, { workId, workTitle }) => {
+ipcMain.handle('open-outline-canvas-window', (event, { workId, workTitle, templateId }) => {
   if (!workId) return { success: false, error: '缺少 workId' }
 
   const existing = canvasWindows.get(workId)
   if (existing && !existing.isDestroyed()) {
     if (existing.isMinimized()) existing.restore()
     existing.focus()
+    // 窗还在加载时监听器尚未挂上，这一条会丢 —— 等它加载完再推一次
+    const pushTemplate = () =>
+      existing.webContents.send('canvas:show-template', { templateId: templateId || null })
+    if (existing.webContents.isLoading()) existing.webContents.once('did-finish-load', pushTemplate)
+    else pushTemplate()
     return { success: true, focused: true }
   }
 
+  const templateQuery = templateId ? `&template=${encodeURIComponent(templateId)}` : ''
   createWindow(
-    `#/outline-canvas?work=${encodeURIComponent(workId)}`,
+    `#/outline-canvas?work=${encodeURIComponent(workId)}${templateQuery}`,
     `${workTitle || '作品'} · 大纲画布`,
     workId,
     'canvas'

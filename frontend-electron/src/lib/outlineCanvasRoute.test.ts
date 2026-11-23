@@ -27,19 +27,35 @@ function mainProcessRouteLine(): string {
 describe('拼与拆对称', () => {
   test('拼出去再拆回来，作品 id 原样', () => {
     for (const id of ['proj_001', '/Users/x/我的书', 'a?b=c&d', '100%25', '带 空格 的 id']) {
-      assert.deepEqual(parseCanvasWindowRoute(canvasWindowHash(id)), { canvas: true, workId: id }, id)
+      assert.deepEqual(parseCanvasWindowRoute(canvasWindowHash(id)), {
+        canvas: true, workId: id, templateId: null,
+      }, id)
+    }
+  })
+
+  test('带模板的那条 hash 拆回来，模板 id 也原样', () => {
+    for (const id of ['template_x7n52z', 'a?b=c&d', '带 空格 的 id']) {
+      assert.deepEqual(parseCanvasWindowRoute(canvasWindowHash('proj_001', id)), {
+        canvas: true, workId: 'proj_001', templateId: id,
+      }, id)
     }
   })
 
   test('不带 work 的那条路由仍是画布窗口，但作品是 `null`（不许当成"随便哪一本"）', () => {
-    assert.deepEqual(parseCanvasWindowRoute(CANVAS_ROUTE), { canvas: true, workId: null })
+    assert.deepEqual(parseCanvasWindowRoute(CANVAS_ROUTE), {
+      canvas: true, workId: null, templateId: null,
+    })
     // 这条决定容器画什么：`null` 时它必须说"这条路由没带作品编号"，而不是画一块空白或猜一本
-    assert.deepEqual(parseCanvasWindowRoute(`${CANVAS_ROUTE}?`), { canvas: true, workId: null })
+    assert.deepEqual(parseCanvasWindowRoute(`${CANVAS_ROUTE}?`), {
+      canvas: true, workId: null, templateId: null,
+    })
   })
 
   test('编辑窗口那条路由不许被认成画布', () => {
-    assert.deepEqual(parseCanvasWindowRoute('#/?work=proj_001'), { canvas: false, workId: null })
-    assert.deepEqual(parseCanvasWindowRoute(''), { canvas: false, workId: null })
+    assert.deepEqual(parseCanvasWindowRoute('#/?work=proj_001'), {
+      canvas: false, workId: null, templateId: null,
+    })
+    assert.deepEqual(parseCanvasWindowRoute(''), { canvas: false, workId: null, templateId: null })
     // 前缀像但不是（`#/outline-canvasaurus`）：靠 `startsWith` 认会误判 ⇒ 必须整段等于或跟 `?`
     assert.deepEqual(parseCanvasWindowRoute('#/outline-canvasaurus?work=x').canvas, false,
       '前缀匹配太松：一条没人认的路由会被当成画布窗口挂起来')

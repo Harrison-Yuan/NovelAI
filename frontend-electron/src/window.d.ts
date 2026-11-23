@@ -20,8 +20,18 @@ export interface ElectronBridge {
   /**
    * 打开大纲画布窗口（一书一画布窗：已开则调到前台）。
    * 它**不认领**作品归属 —— 画布窗口不进 `editorWindows` 那张表（理由见 main.js 那条 handler）。
+   * `templateId` 有值时那扇窗开在模板预览。
    */
-  openOutlineCanvasWindow: (workId: string, workTitle: string) => Promise<unknown>
+  openOutlineCanvasWindow: (
+    workId: string,
+    workTitle: string,
+    templateId?: string | null
+  ) => Promise<unknown>
+  /**
+   * 画布窗已经开着时，主进程把「要看哪个模板」推给那一扇窗（`null` = 退出预览）。
+   * 返回取消订阅的函数。
+   */
+  onCanvasShowTemplate?: (callback: (payload: { templateId: string | null }) => void) => () => void
   /** defaultPath：作品库根目录，保证框里看到的就是库里有的 */
   openDirectory: (defaultPath?: string) => Promise<{
     canceled: boolean

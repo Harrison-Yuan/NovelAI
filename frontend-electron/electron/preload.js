@@ -19,8 +19,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // 🔥 大纲画布窗口（一书一画布窗：已开则调到前台）。它**不进** 作品→窗口 那张表：
   // 画布不认领作品归属，正文窗口的映射不能被它抢走（理由见 main.js 那条 handler 的注释）。
-  openOutlineCanvasWindow: (workId, workTitle) =>
-    ipcRenderer.invoke('open-outline-canvas-window', { workId, workTitle }),
+  // `templateId` 有值时那扇窗开在模板预览（点模板库里的模板走这条）。
+  openOutlineCanvasWindow: (workId, workTitle, templateId) =>
+    ipcRenderer.invoke('open-outline-canvas-window', { workId, workTitle, templateId }),
+
+  // 画布窗已经开着时，主进程不另开第二扇窗，直接把"要看哪个模板"推给那一扇
+  // （`null` = 退出模板预览，回到这本书自己的大纲）。
+  onCanvasShowTemplate: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on('canvas:show-template', handler)
+    return () => ipcRenderer.removeListener('canvas:show-template', handler)
+  },
   
   // 打开文件夹选择对话框（defaultPath：作品库根目录，保证框里看到的就是库里有的）
   openDirectory: (defaultPath) => ipcRenderer.invoke('dialog:openDirectory', defaultPath),

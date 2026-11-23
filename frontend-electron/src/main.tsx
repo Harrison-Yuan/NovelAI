@@ -30,6 +30,10 @@ if (import.meta.env.DEV && !route.canvas) {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {route.canvas ? <OutlineCanvasWindow workId={route.workId} /> : <App />}
+    {route.canvas ? (
+      <OutlineCanvasWindow workId={route.workId} templateId={route.templateId} />
+    ) : (
+      <App />
+    )}
   </React.StrictMode>
 )

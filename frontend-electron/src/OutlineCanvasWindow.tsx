@@ -33,13 +33,19 @@
  *   这一头接住就写进 localStorage —— 所有窗口同源，主窗口与画布窗口共用那一份按键）。
  * · **没有"点外面关掉"这一说**：这是一块编辑面，误点不该毁掉正在写的窗。关它有标题栏那枚红按钮、
  *   头部那枚「收起」、以及 Esc 三条明确的动作。
+ *
+ * 模板预览（2026-11-23）：模板库点中一个模板不再跳主区那页模板详情，而是把 `template=xxx`
+ * 交给这扇窗（`#/outline-canvas?work=…&template=…`）——只读画模板的画布，头部给
+ * 「套用此模板」，套用成功后才切回这本书自己的大纲。同一本书已有画布窗时，主进程把模板
+ * 推给那一扇（`canvas:show-template`），不另开第二扇去争同一份 outline.json。
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { Loader2, Menu as MenuIcon, RefreshCw, X } from 'lucide-react'
+import { Loader2, Menu as MenuIcon, Download, RefreshCw, Undo2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { outlineApi } from '@/api/world-bible.api'
+import { novelApi } from '@/api/novel.api'
 import { showAppMenuButton, titleBarInsets } from '@/lib/titleBar'
 import { toast } from '@/stores/toast.store'
 import { tokenRefreshManager } from '@/utils/tokenRefreshManager'
@@ -66,9 +72,11 @@ import type { OutlineView } from './types/outline.types'
 interface OutlineCanvasWindowProps {
   /** 从 hash 里读出来的作品 id；`null` = 这条路由没带作品（必须说出来，不许画一块空白窗）。 */
   workId: string | null
+  /** 从 hash 里读出来的模板 id；有值 = 这扇窗开在模板预览（只读，头部给「套用此模板」）。 */
+  templateId?: string | null
 }
 
-export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
+export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowProps) {
   const [projectPath, setProjectPath] = useState('')
   const [workTitle, setWorkTitle] = useState('')
   const [resolving, setResolving] = useState(true)
@@ -77,6 +85,21 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
   const [view, setView] = useState<OutlineView>(EMPTY_OUTLINE_VIEW)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState('')
+
+  // 模板预览：`previewId` 是"现在该看哪个模板"，`preview` 是它读回来的只读数据
+  const [previewId, setPreviewId] = useState<string | null>(templateId ?? null)
+  const [preview, setPreview] = useState<{ id: string; title: string; view: OutlineView } | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const [applying, setApplying] = useState(false)
+
+  // 同一本书已有画布窗时，主进程把「看哪个模板」推给这一扇（`null` = 退出预览）
+  useEffect(() => {
+    const off = window.electronAPI?.onCanvasShowTemplate?.((payload) => {
+      setPreviewId(payload.templateId ?? null)
+    })
+    return off
+  }, [])
 
   /**
    * 先认路，再读书：这一扇窗口是新起的渲染进程，令牌要自己恢复一遍
@@ -158,8 +181,70 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
     [projectPath]
   )
 
-  // 标题栏那句书名（认得出就说得出，认不出只说"大纲画布"，不编一个名字）
-  const barTitle = workTitle ? `《${workTitle}》· 大纲画布` : '大纲画布'
+  // 预览哪份模板是唯一那条读路；换模板/退出预览都走这一个 effect
+  useEffect(() => {
+    if (!previewId) {
+      setPreview(null)
+      setPreviewError('')
+      return
+    }
+    let cancelled = false
+    const loadPreview = async () => {
+      setPreviewLoading(true)
+      try {
+        const data = await novelApi.getOutlineTemplateDetail(previewId)
+        if (cancelled) return
+        if (!data?.view) {
+          setPreview(null)
+          setPreviewError('这个模板还没有画布数据，不能预览也不能套用。')
+        } else {
+          setPreview({
+            id: previewId,
+            title: data.title || data.name || '大纲模板',
+            view: data.view as OutlineView,
+          })
+          setPreviewError('')
+        }
+      } catch (error) {
+        if (cancelled) return
+        const e = error as { backendMessage?: string; message?: string }
+        setPreview(null)
+        setPreviewError(e?.backendMessage || e?.message || '这个模板没读出来')
+      } finally {
+        if (!cancelled) setPreviewLoading(false)
+      }
+    }
+    void loadPreview()
+    return () => {
+      cancelled = true
+    }
+  }, [previewId])
+
+  /** 把预览中的模板写进这本书；后端只允许写空大纲，拒绝理由原样念出来。 */
+  const applyPreview = async () => {
+    if (!preview?.id) return
+    setApplying(true)
+    setPreviewError('')
+    try {
+      const result = await novelApi.applyOutlineTemplate(preview.id, projectPath)
+      toast.success(result?.message || '已套用模板')
+      // 退出预览 → 屏幕切回这本书自己的大纲（后端刚写进去的那一份）
+      setPreviewId(null)
+      await load()
+    } catch (error) {
+      const e = error as { backendMessage?: string; message?: string }
+      setPreviewError(e?.backendMessage || e?.message || '套用模板失败')
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  // 标题栏那句书名（模板预览时说的是模板名，别让它看起来像这本书的大纲）
+  const barTitle = previewId
+    ? `模板预览${preview?.title ? ` · ${preview.title}` : ''}`
+    : workTitle
+      ? `《${workTitle}》· 大纲画布`
+      : '大纲画布'
 
   if (resolving) {
     return (
@@ -185,47 +270,98 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
         title={barTitle}
         hintTitle={projectPath}
         hint={
-          '主线从左到右是叙事顺序；事件能分叉、合入，分组与线是标签，不占排布。' +
-          '改动逐条落盘，坐标与视角只留在这台机器上。' +
-          '关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。'
+          previewId
+            ? '这是模板的画布预览（只读）。点「套用此模板」才会写进这本书；后端只允许写空大纲，已有内容时会被拒绝。'
+            : '主线从左到右是叙事顺序；事件能分叉、合入，分组与线是标签，不占排布。' +
+              '改动逐条落盘，坐标与视角只留在这台机器上。' +
+              '关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。'
         }
         actions={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0"
-              onClick={() => void load()}
-              disabled={loading}
-              title="重新读取（后端说「先刷新」之后就按这枚）"
-            >
-              {loading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              <span className="ml-1 text-[11px]">重新读取</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0"
-              onClick={() => {
-                closeCanvasWindow()
-                toast.info('已收起大纲画布')
-              }}
-              title="收起画布（Esc）"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span className="ml-1 text-[11px]">收起</span>
-            </Button>
-          </>
+          previewId ? (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                onClick={() => void applyPreview()}
+                disabled={applying || !preview}
+                title="把这份结构写进这本书（只对空大纲生效）"
+              >
+                {applying ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span className="ml-1 text-[11px]">套用此模板</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                onClick={() => setPreviewId(null)}
+                title="退出模板预览，回到这本书自己的大纲"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span className="ml-1 text-[11px]">退出预览</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  closeCanvasWindow()
+                  toast.info('已收起大纲画布')
+                }}
+                title="收起画布（Esc）"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span className="ml-1 text-[11px]">收起</span>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                onClick={() => void load()}
+                disabled={loading}
+                title="重新读取（后端说「先刷新」之后就按这枚）"
+              >
+                {loading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span className="ml-1 text-[11px]">重新读取</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  closeCanvasWindow()
+                  toast.info('已收起大纲画布')
+                }}
+                title="收起画布（Esc）"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span className="ml-1 text-[11px]">收起</span>
+              </Button>
+            </>
+          )
         }
       />
 
-      {failed && (
+      {!previewId && failed && (
         <div className="border-b border-line-1 bg-warning/10 px-4 py-2 text-[11px] leading-relaxed text-warning">
           {failed}
+        </div>
+      )}
+
+      {previewId && previewError && (
+        <div className="border-b border-line-1 bg-warning/10 px-4 py-2 text-[11px] leading-relaxed text-warning">
+          {previewError}
         </div>
       )}
 
@@ -235,7 +371,24 @@ export function OutlineCanvasWindow({ workId }: OutlineCanvasWindowProps) {
           ⚠️ 画布自己那条老规矩照旧：作者手上还有没落盘的编辑（dirty/saving）时它不拿读数覆盖画布，
           那一条改法下一次重读就补上 —— 不让正在敲的字凭空没了。 */}
       <div className="min-h-0 flex-1">
-        {loading && projectPath ? (
+        {previewId ? (
+          previewLoading ? (
+            <Spinner text="读取模板…" />
+          ) : preview ? (
+            <div className="flex h-full flex-col">
+              <div className="border-b border-line-1 bg-brand-500/5 px-3 py-1.5 text-[11px] leading-relaxed text-ink-secondary">
+                只读预览：套用只对空大纲生效；这本书已有大纲内容时，后端会拒绝，盘上一个字都不会改。
+              </div>
+              <div className="min-h-0 flex-1">
+                <OutlineCanvas data={toCanvasData(preview.view)} readOnly messages={OUTLINE_CANVAS_MESSAGES} />
+              </div>
+            </div>
+          ) : (
+            <div className="flex h-full items-center justify-center px-6 text-center text-[12px] leading-relaxed text-ink-tertiary">
+              {previewError || '这个模板没有画布可看。'}
+            </div>
+          )
+        ) : loading && projectPath ? (
           <Spinner text="读取大纲…" />
         ) : (
           <OutlineCanvas

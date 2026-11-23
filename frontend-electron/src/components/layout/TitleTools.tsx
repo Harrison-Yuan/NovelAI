@@ -25,8 +25,7 @@ export function TitleTools() {
   const workspaceOpen = useToolPanelStore((s) => s.workspaceOpen)
   const toggleWorkspace = useToolPanelStore((s) => s.toggleWorkspace)
 
-  const enabled =
-    !!currentNovel && (currentView === 'editor' || currentView === 'outline-detail')
+  const enabled = !!currentNovel && currentView === 'editor'
   const aiOpen = docked === 'ai-assistant'
 
   return (

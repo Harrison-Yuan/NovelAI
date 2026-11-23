@@ -11,7 +11,6 @@ import { NovelEditor } from './components/editor/NovelEditor'
 import { EmptyEditor } from './components/editor/EmptyEditor'
 import { EditorSkeleton } from './components/editor/EditorSkeleton'
 import { ChatPanel } from './components/chat/ChatPanel'
-import { OutlineDetail } from './pages/OutlineDetail'
 import { useToolPanelStore } from './stores/toolPanel.store'
 import { useEscapeClose } from './hooks/useEscapeClose'
 import { cn } from './lib/utils'
@@ -267,8 +266,8 @@ function App() {
   // 现在脏账目按章节记在 store 里，落盘由计时器 / ⌘S / 切章前 flush 三处触发同一动作。
 
   const inEditor = currentView === 'editor' && currentNovel
-  // 案头侧栏与工具工作台在编辑页与大纲详情页都可用；大纲画布是一扇独立窗口，不在此列
-  const showPanel = inEditor || currentView === 'outline-detail'
+  // 案头侧栏与工具工作台只在编辑页可用；大纲画布是一扇独立窗口，不在此列
+  const showPanel = inEditor
   // 工作台顶掉的是编辑区，所以只在有编辑区可顶的时候展开
   const showWorkspace = showPanel && workspaceOpen
   const aiOpen = docked === 'ai-assistant'
@@ -338,8 +337,6 @@ function App() {
             {currentView === 'editor' && currentNovel && <EditorTabs />}
             {booting ? (
               <EditorSkeleton />
-            ) : currentView === 'outline-detail' ? (
-              <OutlineDetail />
             ) : currentView === 'empty' ? (
               <EmptyEditor
                 onNewWork={() => setCreateOpen(true)}

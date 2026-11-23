@@ -276,7 +276,14 @@ def test_the_canvas_has_exactly_one_entry_and_it_is_a_separate_window():
     assert "setCurrentView" not in panel, "面板自己去切主区了：入口的归属又长出第二处"
 
     root = _frontend_code("main.tsx")
-    assert re.search(r"route\.canvas \? <OutlineCanvasWindow", root), (
+    # 认的是"两支互斥地接在同一处三元里"，不是某一种换行/括号写法 ——
+    # 原先钉 `route\.canvas \? <OutlineCanvasWindow` 这一条，画布窗口要接 `templateId`
+    # 而把那一支换成多行括号后被判红，红的却不是封条要守的那件事。
+    assert re.search(
+        r"route\.canvas\s*\?\s*\(?\s*<OutlineCanvasWindow[^>]*/>\s*\)?\s*:\s*\(?\s*<App\s*/>",
+        root,
+        re.S,
+    ), (
         "`main.tsx` 不再按 hash 分叉 ⇒ 画布窗口会连编辑台外壳一起挂起来"
         "（两套启动副作用、两次『这本书归谁』）"
     )
