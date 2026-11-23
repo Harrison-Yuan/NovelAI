@@ -38,6 +38,9 @@ build
 # 图标预览（`scripts/make_icons.py` 每次重生成；交付物只有 resources/icon.png、icon.icns 与 icon.ico）
 resources/previews/
 
+# 开发态应用包（`scripts/dev-app-bundle.js` 从 Electron.app 复制并改名，约 233MB，可随时重建）
+.dev-app/
+
 # OS files
 Thumbs.db
 

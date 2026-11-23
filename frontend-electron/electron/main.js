@@ -11,6 +11,10 @@ const locale = require('./locale')
 // 图标同源：`scripts/make_icons.py` 生成的 `resources/icon.png`。
 // ⚠️ `build.files` 只含 dist / electron / package.json，不含 resources/ —— 所以这条路径
 //    **只在开发态有效**，打包态不要读它（那时图标已由 .app / .exe 自带）。
+//
+// 程序坞里那个**名字**同理，但连运行时 API 都没有：系统读的是应用包里的
+// CFBundleName / CFBundleDisplayName，`app.setName()` 只改进程内部。开发态由
+// `scripts/dev-app-bundle.js` 复制并改名 Electron.app 解决，不在主进程里动手。
 const APP_ICON = path.join(__dirname, '../resources/icon.png')
 
 // 🔥 修复：开发模式下对 auth.cosvast.com 的过期证书忽略验证

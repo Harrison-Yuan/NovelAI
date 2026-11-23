@@ -5215,6 +5215,12 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   （Dock 悬停 / Finder 显示名）、`build.nsis.shortcutName = 神作`（Windows 快捷方式名）、
   `build.linux.desktop.Name = 神作`（Linux 启动器名）。`productName` 仍是 `NovelAI`：
   它决定 `userData` 目录与产物命名，改了会搬走已有用户的登录态，所以只改**显示名**这一层。
+  ⚠️ 这几个键只作用于**打包产物**。`pnpm dev` 跑的是 `node_modules/electron/dist/Electron.app`，
+  系统读它包里的 `CFBundleName / CFBundleDisplayName`，Electron 没有改这个的 API
+  （`app.setName()` 只改进程内部）。所以开发态另走一条路：`scripts/dev-app-bundle.js`
+  把那只包复制到 `.dev-app/神作.app` 并改写两个键，`scripts/launch-electron.js` 从复制品启动；
+  复制品被 `.gitignore` 挡着，可按 stamp（Electron 版本 + 显示名）复用或重建，
+  **不改 node_modules**（pnpm store 是硬链接共享的）。
 
 
 #### 剩余项
