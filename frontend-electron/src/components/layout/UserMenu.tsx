@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { User, LogOut, Settings, Link2 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth.store'
 import { authApi } from '@/api/auth.api'
+import { isWechatBound } from '@/lib/authIdentity'
 import { tokenSecureStore } from '@/utils/tokenSecureStore'
 import { LoginDialog } from '@/components/dialogs/LoginDialog'
 import { BindWechatDialog } from '@/components/dialogs/BindWechatDialog'
@@ -10,7 +11,7 @@ import { openModelKeyDialog } from '@/stores/modelKeyDialog.store'
 export function UserMenu() {
   // 与首页 Dashboard 使用相同的逻辑：直接从 authStore 获取 name
   // 注意：使用解构赋值方式，与首页 Dashboard 保持一致
-  const { name, token, email } = useAuthStore()
+  const { name, token, email, wechatBound } = useAuthStore()
 
   const [showMenu, setShowMenu] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
@@ -18,6 +19,10 @@ export function UserMenu() {
 
   // 判断是否已登录：只要有 token 就认为已登录（与首页逻辑一致）
   const isAuthenticated = !!token
+  // 已绑定微信（含扫码登录的账号）不再给「绑定微信」入口。
+  // 除了 store 里那格（登录/刷新时写入），这里也认邮箱约定：远端认证服务还没带
+  // `wechat_bound` 时，扫码账号的 `wx_…@wechat.local` 也能立即判定。
+  const wechatBoundNow = isWechatBound({ wechat_bound: wechatBound, email })
 
   const clearAuth = useAuthStore((state) => state.clearAuth)
 
@@ -96,16 +101,20 @@ export function UserMenu() {
 
           {/* 菜单项 */}
           <div className="py-1">
-            <button
-              onClick={() => {
-                setShowMenu(false)
-                setShowBindWechat(true)
-              }}
-              className="w-full px-4 py-2 text-sm text-ink-primary hover:bg-surface-2 flex items-center gap-2 transition-colors"
-            >
-              <Link2 className="w-4 h-4" />
-              绑定微信
-            </button>
+            {/* 已绑定微信（含微信扫码登录的账号）不再显示这一项：再点一次只会被
+                后端拒绝「该账号已绑定微信」，入口本身没有意义 */}
+            {!wechatBoundNow && (
+              <button
+                onClick={() => {
+                  setShowMenu(false)
+                  setShowBindWechat(true)
+                }}
+                className="w-full px-4 py-2 text-sm text-ink-primary hover:bg-surface-2 flex items-center gap-2 transition-colors"
+              >
+                <Link2 className="w-4 h-4" />
+                绑定微信
+              </button>
+            )}
             <button
               onClick={() => {
                 // 「设置」目前只有这一格可给：BYOK 之后作者在这台机器上唯一要配的东西

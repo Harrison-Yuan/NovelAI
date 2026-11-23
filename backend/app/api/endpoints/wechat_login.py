@@ -370,6 +370,10 @@ def get_login_status(session_id: str, db: Session = Depends(get_db)):
                     "email": user.email,
                     "name": user.name,
                     "is_admin": user.is_admin,
+                    # 扫码登录走到这里时，这一条 openid 的绑定必然已经存在
+                    # （`_find_or_create_user` 只返回查到的或刚建的绑定用户）。
+                    # 界面上的「绑定微信」入口靠这一格消失。
+                    "wechat_bound": True,
                 },
             },
         )

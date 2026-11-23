@@ -22,6 +22,7 @@ from app.models import DeviceAuthSession, User
 from app.schemas.base import ApiResponse
 from app.services.auth import (
     create_access_token,
+    has_wechat_binding,
     hash_password,
     issue_refresh_token,
     rotate_refresh_token,
@@ -60,7 +61,22 @@ class LogoutRequest(BaseModel):
 
 # ==================== 工具函数 ====================
 
-def _auth_response(user: User, refresh_token: str, message: str) -> ApiResponse:
+def _user_payload(db: Session, user: User) -> dict:
+    """用户信息的唯一形状：登录 / 刷新 / 设备授权 / me 共用，免得某一格少一个字段。
+
+    `wechat_bound` 决定界面上的「绑定微信」入口要不要出现 —— 微信扫码登录的用户
+    本来就已绑定，不该再被要求绑一次。
+    """
+    return {
+        "id": user.id,
+        "email": user.email,
+        "name": user.name,
+        "is_admin": user.is_admin,
+        "wechat_bound": has_wechat_binding(db, user.id),
+    }
+
+
+def _auth_response(db: Session, user: User, refresh_token: str, message: str) -> ApiResponse:
     """构造登录/刷新成功响应（只返回必要字段）"""
     return ApiResponse(
         success=True,
@@ -70,12 +86,7 @@ def _auth_response(user: User, refresh_token: str, message: str) -> ApiResponse:
             "refresh_token": refresh_token,
             "token_type": "bearer",
             "expires_in": 60 * 60,  # 与 access token 默认有效期一致（秒）
-            "user": {
-                "id": user.id,
-                "email": user.email,
-                "name": user.name,
-                "is_admin": user.is_admin,
-            },
+            "user": _user_payload(db, user),
         },
     )
 
@@ -104,7 +115,7 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
     logger.info(f"✅ 新用户注册: {email}")
 
     refresh = issue_refresh_token(db, user)
-    return _auth_response(user, refresh, "注册成功")
+    return _auth_response(db, user, refresh, "注册成功")
 
 
 @router.post("/login")
@@ -120,7 +131,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
 
     logger.info(f"✅ 用户登录: {email}")
     refresh = issue_refresh_token(db, user)
-    return _auth_response(user, refresh, "登录成功")
+    return _auth_response(db, user, refresh, "登录成功")
 
 
 @router.post("/refresh")
@@ -133,7 +144,7 @@ def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
             detail="刷新令牌无效或已过期，请重新登录",
         )
     user, new_refresh = result
-    return _auth_response(user, new_refresh, "刷新成功")
+    return _auth_response(db, user, new_refresh, "刷新成功")
 
 
 @router.post("/logout")
@@ -144,17 +155,9 @@ def logout(body: LogoutRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/me")
-def me(user: User = Depends(get_current_user)):
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """当前用户信息"""
-    return ApiResponse(
-        success=True,
-        data={
-            "id": user.id,
-            "email": user.email,
-            "name": user.name,
-            "is_admin": user.is_admin,
-        },
-    )
+    return ApiResponse(success=True, data=_user_payload(db, user))
 
 
 # ==================== 设备授权（RFC 8628）====================
@@ -230,7 +233,7 @@ def poll_device_token(body: DeviceTokenRequest, db: Session = Depends(get_db)):
         if user is None:
             raise HTTPException(status_code=401, detail="授权用户不存在")
         refresh = issue_refresh_token(db, user)
-        return _auth_response(user, refresh, "登录成功")
+        return _auth_response(db, user, refresh, "登录成功")
 
     if session.status == "used":
         raise HTTPException(status_code=410, detail="授权码已使用，请重新发起")

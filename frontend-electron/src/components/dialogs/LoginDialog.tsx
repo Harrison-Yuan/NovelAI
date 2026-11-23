@@ -10,6 +10,7 @@ import {
   Clock,
 } from 'lucide-react'
 import { authApi, type AuthData } from '@/api/auth.api'
+import { isWechatBound } from '@/lib/authIdentity'
 import { useAuthStore } from '@/stores/auth.store'
 
 interface LoginDialogProps {
@@ -70,7 +71,14 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
     const user = data.user
     const displayName =
       (user?.name && user.name.trim()) || (user?.email && user.email.split('@')[0]) || '用户'
-    setAuth(data.access_token, user?.id, displayName, user?.email, data.refresh_token)
+    setAuth(
+      data.access_token,
+      user?.id,
+      displayName,
+      user?.email,
+      data.refresh_token,
+      isWechatBound(user)
+    )
     setSuccess('登录成功')
     setTimeout(() => onOpenChange(false), 800)
   }

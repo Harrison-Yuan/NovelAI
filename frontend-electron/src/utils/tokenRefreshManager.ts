@@ -13,6 +13,7 @@
  * 详见 `electron/main.js` 认证那一段的注释。
  */
 
+import { isWechatBound } from '@/lib/authIdentity'
 import { useAuthStore } from '@/stores/auth.store'
 import { tokenSecureStore } from '@/utils/tokenSecureStore'
 
@@ -76,7 +77,14 @@ class TokenRefreshManager {
 
       const authStore = useAuthStore.getState()
       if (result.user) {
-        authStore.setAuth(result.accessToken, result.user.id, result.user.name || '', result.user.email || '')
+        authStore.setAuth(
+          result.accessToken,
+          result.user.id,
+          result.user.name || '',
+          result.user.email || '',
+          undefined,
+          isWechatBound(result.user)
+        )
       } else {
         authStore.setToken(result.accessToken)
       }

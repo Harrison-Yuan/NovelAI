@@ -55,7 +55,13 @@ export interface ElectronBridge {
     refreshSession: (force?: boolean) => Promise<{
       ok: boolean
       accessToken?: string
-      user?: { id: string | number; name?: string; email?: string } | null
+      user?: {
+        id: string | number
+        name?: string
+        email?: string
+        /** 账号是否已绑定微信（由后端认证响应带出） */
+        wechat_bound?: boolean
+      } | null
       cached?: boolean
       reason?: 'missing' | 'unreadable' | 'undecryptable' | 'rejected' | 'network' | 'malformed' | 'cancelled'
       status?: number

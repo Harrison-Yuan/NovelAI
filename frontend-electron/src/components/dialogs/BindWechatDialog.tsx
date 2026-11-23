@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X, RefreshCw, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react'
 import { authApi } from '@/api/auth.api'
+import { useAuthStore } from '@/stores/auth.store'
 
 interface BindWechatDialogProps {
   open: boolean
@@ -18,6 +19,7 @@ const WECHAT_POLL_INTERVAL = 2000
 export function BindWechatDialog({ open, onOpenChange }: BindWechatDialogProps) {
   const [status, setStatus] = useState<BindStatus>('loading')
   const [msg, setMsg] = useState('')
+  const markWechatBound = useAuthStore((state) => state.markWechatBound)
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const sessionRef = useRef('')
@@ -89,6 +91,8 @@ export function BindWechatDialog({ open, onOpenChange }: BindWechatDialogProps) 
           if ('status' in result && result.status === 'success') {
             stopPolling()
             setStatus('success')
+            // 绑定成功后菜单里的入口立即消失（下一次刷新也会从后端带回同一结论）
+            markWechatBound()
           } else if ('status' in result && result.status === 'expired') {
             stopPolling()
             setStatus('expired')

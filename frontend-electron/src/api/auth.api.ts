@@ -10,6 +10,8 @@ export interface AuthUser {
   email: string
   name?: string
   is_admin?: boolean
+  /** 这个账号是否已绑定微信（决定界面上还要不要出现「绑定微信」） */
+  wechat_bound?: boolean
 }
 
 export interface AuthData {
