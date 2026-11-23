@@ -31,6 +31,8 @@ export interface UserInfo {
   username?: string;
   name?: string;
   avatar?: string;
+  /** 账号是否绑过微信（认证响应带出；旧服务端没有这一格） */
+  wechat_bound?: boolean;
   createdAt?: string;
   updatedAt?: string;
   created_at?: string;
