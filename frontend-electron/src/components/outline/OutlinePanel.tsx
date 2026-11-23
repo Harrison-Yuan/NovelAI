@@ -15,6 +15,8 @@
  *
  * **这一块面板仍然只读**（2026-11-03 三次改口之后剩下的那句实话）：
  * 逐条改事件落在**大纲画布**那扇独立窗口（右上角那枚「画布」开的，`src/OutlineCanvasWindow.tsx`）。
+ * 紧挨着它的「模版」开的是模板库弹窗（`pages/OutlineTemplates.tsx`）：挑中一套结构后
+ * 在主区域打开大纲详情，本面板自己不写盘。
  * 画布这一天换了两次版面：主区视图 → 弹窗（「画布使用弹窗形式，这样方便用户操作」）→
  * 独立窗口（「我预期应该是以一个新窗口来展示大纲画布。这样才有更大更灵活的空间编辑大纲画布」）。
  * 两次都**整条撤掉旧通路**，不留两条入口指同一屏；面板自己从头到尾不切主区、不写存储。
@@ -30,10 +32,11 @@
  * （`OutlineCanvasAdoption.tsx`）：画布组件从此不认识"采纳态"这一格。
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, BookOpen, RefreshCw, Waypoints } from 'lucide-react'
+import { AlertTriangle, BookOpen, LayoutTemplate, RefreshCw, Waypoints } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { PanelShell } from '@/components/panel/PanelShell'
+import { OutlineTemplatesDialog } from '@/pages/OutlineTemplates'
 import { outlineApi } from '@/api/world-bible.api'
 import { adoptionBadge, isPendingAdoption } from '@/lib/entryAdoption'
 import type { OutlineCell, OutlineRowView, OutlineView } from '@/types/outline.types'
@@ -67,6 +70,8 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
   const [view, setView] = useState<OutlineView>(EMPTY)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState('')
+  // 模板库是这一屏的弹窗（入口在头部「画布」旁边），开关跟着面板走
+  const [templatesOpen, setTemplatesOpen] = useState(false)
 
   const load = useCallback(async () => {
     if (!projectPath) {
@@ -99,106 +104,121 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
     view.edges.length === 0
 
   return (
-    <PanelShell
-      title="大纲"
-      icon={<BookOpen className="w-4 h-4" />}
-      actions={
-        <div className="flex items-center gap-0.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={onOpenCanvas}
-            className="h-7 px-1.5 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
-            title="在画布上逐条改（事件 + 因果边 + 分组 + 线；这里仍然只能看）"
-          >
-            <Waypoints className="w-3.5 h-3.5" />
-            画布
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={load}
-            className="h-7 w-7 p-0 text-ink-tertiary hover:text-ink-primary"
-            title="重新读取"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span className="sr-only">重新读取</span>
-          </Button>
-        </div>
-      }
-    >
-      {loading && <Line>加载中...</Line>}
+    <>
+      <PanelShell
+        title="大纲"
+        icon={<BookOpen className="w-4 h-4" />}
+        actions={
+          <div className="flex items-center gap-0.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onOpenCanvas}
+              className="h-7 px-1.5 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
+              title="在画布上逐条改（事件 + 因果边 + 分组 + 线；这里仍然只能看）"
+            >
+              <Waypoints className="w-3.5 h-3.5" />
+              画布
+            </Button>
+            {/* 模板库与画布是同一类动作：离开这块只读面板去"动"大纲的结构 */}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setTemplatesOpen(true)}
+              className="h-7 px-1.5 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
+              title="从模板库挑一套现成的大纲结构"
+            >
+              <LayoutTemplate className="w-3.5 h-3.5" />
+              模版
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={load}
+              className="h-7 w-7 p-0 text-ink-tertiary hover:text-ink-primary"
+              title="重新读取"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span className="sr-only">重新读取</span>
+            </Button>
+          </div>
+        }
+      >
+        {loading && <Line>加载中...</Line>}
 
-      {failed && <Warn text={failed} />}
+        {failed && <Warn text={failed} />}
 
-      {!loading && !failed && !view.exists && (
-        <Line>
-          这本书还没有大纲文件。要动它，按上面那枚「画布」逐条摆 ——
-          或者直接在这块面板旁边对着正文读它。想让 agent
-          起草也可以（它建的每一条要你打标才进得了模型）。
-        </Line>
-      )}
-
-      {!loading && !failed && view.exists && !view.parsable && (
-        <div className="space-y-1.5">
-          <Warn
-            text={
-              `这份大纲在盘上，但系统读不出来：${view.parse_error || '未知原因'}。` +
-              '内容没被改动，也没被删 —— 是**我们**对不上它的形状。'
-            }
-          />
-          {/* 笼统一句"读不懂"作者无从动手；逐条指名到哪一行哪一格才是能改的东西。 */}
-          {view.missing_cells.map((m, i) => (
-            <p key={`m${i}`} className="text-[11px] leading-relaxed pl-2 text-ink-secondary">
-              <span className="text-ink-tertiary">{m.where}</span> —— {m.what}
-            </p>
-          ))}
-        </div>
-      )}
-
-      {!loading && view.unknown_keys.length > 0 && <Unknown items={view.unknown_keys} />}
-
-      {!loading && view.pending_count > 0 && (
-        <Line>
-          这屏里另有 {view.pending_count} 条**还没打标**的建议（行上画着「待批」那一枚）。
-          它们不进模型的上下文 —— 不是你定的东西，系统不会替你照着写。
-        </Line>
-      )}
-
-      {!loading && view.parsable && view.groups.length > 0 && (
-        <Section title={`分组（${view.group_count} 组）`}>
-          {view.groups.map((row) => (
-            <Event key={`g-${row.id}`} row={row} heading={row.label} />
-          ))}
-        </Section>
-      )}
-
-      {!loading && view.parsable && view.threads.length > 0 && (
-        <Section title={`线（${view.thread_count} 条）`}>
-          {view.threads.map((row) => (
-            <Event key={`t-${row.id}`} row={row} heading={row.label} />
-          ))}
-        </Section>
-      )}
-
-      {!loading && view.parsable && view.events.length > 0 && (
-        <Section title={`事件（${view.event_count} 场）`}>
-          {view.events.map((row) => (
-            // 标题用投影交的 `label`（作者起的卡片名；空着时后端已回落成 id）
-            <Event key={`e-${row.id}`} row={row} heading={row.label} />
-          ))}
-        </Section>
-      )}
-
-      {!loading && view.parsable && nothing && (
-        <div className="space-y-1">
+        {!loading && !failed && !view.exists && (
           <Line>
-            这份大纲读进来了，但里面一条内容都没有。按上面那枚「画布」就可以开始摆第一条。
+            这本书还没有大纲文件。要动它，按上面那枚「画布」逐条摆 ——
+            或者从「模版」里挑一套现成的结构。想让 agent
+            起草也可以（它建的每一条要你打标才进得了模型）。
           </Line>
-          <Legend labels={view.cell_labels} />
-        </div>
-      )}
-    </PanelShell>
+        )}
+
+        {!loading && !failed && view.exists && !view.parsable && (
+          <div className="space-y-1.5">
+            <Warn
+              text={
+                `这份大纲在盘上，但系统读不出来：${view.parse_error || '未知原因'}。` +
+                '内容没被改动，也没被删 —— 是**我们**对不上它的形状。'
+              }
+            />
+            {/* 笼统一句"读不懂"作者无从动手；逐条指名到哪一行哪一格才是能改的东西。 */}
+            {view.missing_cells.map((m, i) => (
+              <p key={`m${i}`} className="text-[11px] leading-relaxed pl-2 text-ink-secondary">
+                <span className="text-ink-tertiary">{m.where}</span> —— {m.what}
+              </p>
+            ))}
+          </div>
+        )}
+
+        {!loading && view.unknown_keys.length > 0 && <Unknown items={view.unknown_keys} />}
+
+        {!loading && view.pending_count > 0 && (
+          <Line>
+            这屏里另有 {view.pending_count} 条**还没打标**的建议（行上画着「待批」那一枚）。
+            它们不进模型的上下文 —— 不是你定的东西，系统不会替你照着写。
+          </Line>
+        )}
+
+        {!loading && view.parsable && view.groups.length > 0 && (
+          <Section title={`分组（${view.group_count} 组）`}>
+            {view.groups.map((row) => (
+              <Event key={`g-${row.id}`} row={row} heading={row.label} />
+            ))}
+          </Section>
+        )}
+
+        {!loading && view.parsable && view.threads.length > 0 && (
+          <Section title={`线（${view.thread_count} 条）`}>
+            {view.threads.map((row) => (
+              <Event key={`t-${row.id}`} row={row} heading={row.label} />
+            ))}
+          </Section>
+        )}
+
+        {!loading && view.parsable && view.events.length > 0 && (
+          <Section title={`事件（${view.event_count} 场）`}>
+            {view.events.map((row) => (
+              // 标题用投影交的 `label`（作者起的卡片名；空着时后端已回落成 id）
+              <Event key={`e-${row.id}`} row={row} heading={row.label} />
+            ))}
+          </Section>
+        )}
+
+        {!loading && view.parsable && nothing && (
+          <div className="space-y-1">
+            <Line>
+              这份大纲读进来了，但里面一条内容都没有。按上面那枚「画布」就可以开始摆第一条。
+            </Line>
+            <Legend labels={view.cell_labels} />
+          </div>
+        )}
+      </PanelShell>
+
+      <OutlineTemplatesDialog open={templatesOpen} onOpenChange={setTemplatesOpen} />
+    </>
   )
 }
 

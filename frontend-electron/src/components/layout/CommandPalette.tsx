@@ -1,7 +1,7 @@
 /**
  * 全局命令面板（⌘K / Ctrl+K）
  *
- * 入口：切换作品 / 章节跳转 / 功能命令（新建、打开、管理、模版、统一标点）
+ * 入口：切换作品 / 章节跳转 / 功能命令（新建、打开、管理、统一标点）
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -12,7 +12,6 @@ import {
   FolderOpen,
   Quote,
   Search,
-  Sparkles,
   FileText,
   Upload,
 } from 'lucide-react'
@@ -35,7 +34,6 @@ interface CommandPaletteProps {
   onNewWork: () => void
   onImportWork: () => void
   onOpenWork: () => void
-  onOpenTemplates: () => void
 }
 
 interface PaletteItem {
@@ -77,7 +75,6 @@ export function CommandPalette({
   onNewWork,
   onImportWork,
   onOpenWork,
-  onOpenTemplates,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [works, setWorks] = useState<WorkMeta[]>([])
@@ -209,15 +206,6 @@ export function CommandPalette({
         group: '命令',
         keywords: '入库 找回 打开 本地 目录 迁移 备份',
         run: onOpenWork,
-      },
-      {
-        id: 'cmd-templates',
-        label: '大纲模板库',
-        hint: '',
-        icon: <Sparkles className="w-4 h-4 text-brand-500" />,
-        group: '命令',
-        keywords: '模版 大纲 模板',
-        run: onOpenTemplates,
       },
       {
         // 后端那道闸门拒写时点名的就是这枚命令（`punctuation.PUNCTUATION_ONLY_REFUSAL`），

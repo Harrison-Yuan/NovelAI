@@ -160,7 +160,6 @@ function App() {
   const docked = useToolPanelStore((s) => s.docked)
   const closeDocked = useToolPanelStore((s) => s.closeDocked)
   const workspaceOpen = useToolPanelStore((s) => s.workspaceOpen)
-  const openWorkspace = useToolPanelStore((s) => s.openWorkspace)
   const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
   // 🔥 键盘快捷键参考浮层（按 ? 或 ⌘/ 唤起）
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -259,12 +258,6 @@ function App() {
   // 入库 / 找回作品：选一个作品目录，收进作品库唯一根后打开
   const handleOpenWork = async () => {
     await ingestAndOpenWork()
-  }
-
-  // 模版中心：展开工作台并停在「模版」页（挑一个就走的那种查阅，见 lib/toolPanel）
-  const handleTemplates = () => {
-    openWorkspace('templates')
-    setCurrentView('editor')
   }
 
   // 🔥 自动保存已移入 novel.store.saveChapterNow：
@@ -426,7 +419,6 @@ function App() {
         onNewWork={() => setCreateOpen(true)}
         onImportWork={() => setImportOpen(true)}
         onOpenWork={handleOpenWork}
-        onOpenTemplates={handleTemplates}
       />
 
       {/* 新建作品弹窗（下拉/空编辑器/命令面板共用） */}

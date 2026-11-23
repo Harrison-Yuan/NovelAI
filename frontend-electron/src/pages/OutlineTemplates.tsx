@@ -1,16 +1,29 @@
 /**
- * 大纲模板库
+ * 大纲模板库（弹窗）
  *
- * 工具工作台里的「模版」页（见 lib/toolPanel 的去处判据：一屏一件事的详情页）。
- * 点击模板在主区域打开大纲详情，并**顺手收起工作台** —— 选完还占着编辑区只会挡路。
+ * 入口在大纲面板的头部，紧挨着「画布」那枚按钮 —— 两枚都是"离开这块只读面板去做事"：
+ * 画布开独立窗口逐条摆，模板库在这里挑一套现成的结构。
+ * 挑中一个 → 主区域打开大纲详情，并收起工作台（挑完就走，别挡着正文）。
+ *
+ * ⚠️ 它不再是工具工作台的一页（`lib/toolPanel` 的去处表里已没有 `templates`）：
+ * 模板库只在"看大纲"这个语境里成立，单独占一条纵向 tab 是把它抬高了一档。
+ * 弹窗由 `OutlinePanel` 持有开关，这里只负责画。
  */
 
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Search, TrendingUp, FileText, Sparkles } from 'lucide-react'
+
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { useNovelStore } from '@/stores/novel.store'
 import { useToolPanelStore } from '@/stores/toolPanel.store'
-import { OutlineTemplate } from '@/types/outline.types'
 import { novelApi } from '@/api/novel.api'
-import { Search, TrendingUp, FileText, Sparkles, X } from 'lucide-react'
+import { OutlineTemplate } from '@/types/outline.types'
 import { cn } from '@/lib/utils'
 
 // 大纲分类
@@ -21,7 +34,12 @@ const outlineCategories = [
   { id: 'opening', name: '开头模板' },
 ]
 
-export function OutlineTemplates() {
+interface OutlineTemplatesDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+export function OutlineTemplatesDialog({ open, onOpenChange }: OutlineTemplatesDialogProps) {
   const { setCurrentView } = useNovelStore()
   const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
   const [selectedCategory, setSelectedCategory] = useState('all')
@@ -29,12 +47,7 @@ export function OutlineTemplates() {
   const [templates, setTemplates] = useState<OutlineTemplate[]>([])
   const [loading, setLoading] = useState(true)
 
-  // 从数据库加载模板
-  useEffect(() => {
-    loadTemplates()
-  }, [])
-
-  const loadTemplates = async () => {
+  const loadTemplates = useCallback(async () => {
     try {
       setLoading(true)
       const data = await novelApi.getOutlineTemplates()
@@ -44,7 +57,12 @@ export function OutlineTemplates() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
+
+  // 每次打开都重取一遍：使用次数这类计数只在打开这一下才有意义
+  useEffect(() => {
+    if (open) loadTemplates()
+  }, [open, loadTemplates])
 
   const allTemplates = templates
 
@@ -71,138 +89,132 @@ export function OutlineTemplates() {
     return matchCategory && matchSearch
   })
 
-  // 处理模板点击：主区域打开大纲详情，并收起工作台（挑完就走）
+  // 处理模板点击：主区域打开大纲详情，收起工作台并关掉弹窗（挑完就走）
   const handleTemplateClick = (template: OutlineTemplate) => {
     setCurrentView('outline-detail', template.id)
+    onOpenChange(false)
     closeWorkspace()
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-background">
-      {/* 面板头部：标题 + 收起 */}
-      <div className="flex-none flex items-center justify-between gap-2 px-4 py-3 border-b border-line-1">
-        <div className="flex items-center gap-2 min-w-0">
-          <Sparkles className="w-4 h-4 text-primary flex-shrink-0" />
-          <h2 className="text-sm font-semibold truncate">大纲模板库</h2>
-        </div>
-        <div className="flex items-center gap-1 flex-shrink-0">
-          {/* 收起工作台：翻遍整屏只有一个入口（标题栏那枚工具图标）就算"关闭动作远"，
-              这里自持头部，就自己画一个（Esc 与再点工具图标同样能收）。 */}
-          <button
-            onClick={closeWorkspace}
-            className="flex items-center justify-center w-7 h-7 rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-surface-3 transition-colors"
-            title="收起工作台（Esc）"
-          >
-            <X className="w-4 h-4" />
-            <span className="sr-only">收起工作台</span>
-          </button>
-        </div>
-      </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl gap-0 p-0 overflow-hidden">
+        {/* 头部：标题写清"这是挑结构的地方"，关掉用右上角那枚 X（Dialog 自带） */}
+        <DialogHeader className="px-4 py-3 pr-12 border-b border-line-1">
+          <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
+            <Sparkles className="w-4 h-4 text-primary" />
+            大纲模板库
+          </DialogTitle>
+          <DialogDescription className="text-[11px] text-ink-tertiary">
+            挑一套现成的结构 —— 点开先在主区域看它的大纲详情。
+          </DialogDescription>
+        </DialogHeader>
 
-      {/* 搜索栏 */}
-      <div className="flex-none px-4 py-2">
-        <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-          <input
-            type="text"
-            placeholder="搜索模板名称或描述..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-8 pr-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
-          />
-        </div>
-      </div>
-
-      {/* 分类标签 */}
-      <div className="flex-none px-4 pb-2">
-        <div className="flex gap-1.5 flex-wrap">
-          {categoriesWithCount.map((category) => (
-            <button
-              key={category.id}
-              onClick={() => setSelectedCategory(category.id)}
-              className={cn(
-                'px-2.5 py-1 rounded-full text-xs transition-colors',
-                selectedCategory === category.id
-                  ? 'bg-brand-500 text-on-brand'
-                  : 'bg-surface-2 text-ink-secondary hover:bg-surface-3'
-              )}
-            >
-              {category.name}
-              {category.count !== undefined && (
-                <span
-                  className={cn(
-                    'ml-1 text-[11px]',
-                    selectedCategory === category.id ? 'opacity-80' : 'opacity-60'
-                  )}
-                >
-                  ({category.count})
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 模板列表 */}
-      <div className="flex-1 overflow-y-auto px-3 pb-3">
-        {loading ? (
-          <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-2 border-primary border-t-transparent" />
-            <p className="mt-3 text-sm">加载模板中...</p>
+        {/* 搜索栏 */}
+        <div className="px-4 py-2">
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+            <input
+              type="text"
+              placeholder="搜索模板名称或描述..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+            />
           </div>
-        ) : filteredTemplates.length > 0 ? (
-          <div className="space-y-2">
-            {filteredTemplates.map((template) => (
-              <div
-                key={template.id}
-                onClick={() => handleTemplateClick(template)}
+        </div>
+
+        {/* 分类标签 */}
+        <div className="px-4 pb-2">
+          <div className="flex gap-1.5 flex-wrap">
+            {categoriesWithCount.map((category) => (
+              <button
+                key={category.id}
+                onClick={() => setSelectedCategory(category.id)}
                 className={cn(
-                  'group relative bg-card border border-line-1 rounded-lg p-3.5 cursor-pointer',
-                  'transition-all duration-200 hover:shadow-md hover:border-brand-300/60'
+                  'px-2.5 py-1 rounded-full text-xs transition-colors',
+                  selectedCategory === category.id
+                    ? 'bg-brand-500 text-on-brand'
+                    : 'bg-surface-2 text-ink-secondary hover:bg-surface-3'
                 )}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0 mb-0.5">
-                      <h3 className="font-medium text-sm truncate group-hover:text-brand-500 transition-colors">
-                        {template.name}
-                      </h3>
-                      {template.hasCanvas ? (
-                        <span className="shrink-0 rounded bg-brand-500/10 px-1.5 py-0.5 text-[10px] text-brand-500">
-                          可套用{template.eventCount ? ` · ${template.eventCount} 场` : ''}
-                        </span>
-                      ) : (
-                        <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-ink-tertiary">
-                          参考
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-muted-foreground line-clamp-2">
-                      {template.description}
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-2 pt-2 border-t border-line-1 flex items-center gap-4 text-[11px] text-muted-foreground">
-                  <span className="flex items-center gap-1">
-                    <TrendingUp className="w-3 h-3" />
-                    {template.usageCount?.toLocaleString()} 次使用
+                {category.name}
+                {category.count !== undefined && (
+                  <span
+                    className={cn(
+                      'ml-1 text-[11px]',
+                      selectedCategory === category.id ? 'opacity-80' : 'opacity-60'
+                    )}
+                  >
+                    ({category.count})
                   </span>
-                  <span className="flex items-center gap-1 min-w-0">
-                    <FileText className="w-3 h-3" />
-                    <span className="truncate">{template.author}</span>
-                  </span>
-                </div>
-              </div>
+                )}
+              </button>
             ))}
           </div>
-        ) : (
-          <div className="flex flex-col items-center py-16 text-muted-foreground">
-            <FileText className="w-12 h-12 text-muted-foreground/30 mb-3" />
-            <p className="text-sm">未找到相关模板</p>
-            <p className="text-xs text-muted-foreground/70 mt-1">试试其他搜索词或分类</p>
-          </div>
-        )}
-      </div>
-    </div>
+        </div>
+
+        {/* 模板列表 */}
+        <div className="h-[52vh] overflow-y-auto px-3 pb-3">
+          {loading ? (
+            <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
+              <div className="inline-block animate-spin rounded-full h-8 w-8 border-2 border-primary border-t-transparent" />
+              <p className="mt-3 text-sm">加载模板中...</p>
+            </div>
+          ) : filteredTemplates.length > 0 ? (
+            <div className="space-y-2">
+              {filteredTemplates.map((template) => (
+                <div
+                  key={template.id}
+                  onClick={() => handleTemplateClick(template)}
+                  className={cn(
+                    'group relative bg-card border border-line-1 rounded-lg p-3.5 cursor-pointer',
+                    'transition-all duration-200 hover:shadow-md hover:border-brand-300/60'
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 mb-0.5">
+                        <h3 className="font-medium text-sm truncate group-hover:text-brand-500 transition-colors">
+                          {template.name}
+                        </h3>
+                        {template.hasCanvas ? (
+                          <span className="shrink-0 rounded bg-brand-500/10 px-1.5 py-0.5 text-[10px] text-brand-500">
+                            可套用{template.eventCount ? ` · ${template.eventCount} 场` : ''}
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-ink-tertiary">
+                            参考
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground line-clamp-2">
+                        {template.description}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-2 pt-2 border-t border-line-1 flex items-center gap-4 text-[11px] text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      <TrendingUp className="w-3 h-3" />
+                      {template.usageCount?.toLocaleString()} 次使用
+                    </span>
+                    <span className="flex items-center gap-1 min-w-0">
+                      <FileText className="w-3 h-3" />
+                      <span className="truncate">{template.author}</span>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center py-16 text-muted-foreground">
+              <FileText className="w-12 h-12 text-muted-foreground/30 mb-3" />
+              <p className="text-sm">未找到相关模板</p>
+              <p className="text-xs text-muted-foreground/70 mt-1">试试其他搜索词或分类</p>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }

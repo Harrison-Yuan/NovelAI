@@ -11,15 +11,7 @@
  * 弹窗选中的名字直接填进名称输入框，不再是全局工具入口。
  */
 import { useEffect, useState } from 'react'
-import {
-  BookOpen,
-  GitBranch,
-  Layers,
-  LayoutTemplate,
-  MessagesSquare,
-  Users,
-  Zap,
-} from 'lucide-react'
+import { BookOpen, GitBranch, Layers, MessagesSquare, Users, Zap } from 'lucide-react'
 
 import { CharacterPanel } from '@/components/character/CharacterPanel'
 import { CommunityPanel } from '@/components/community/CommunityPanel'
@@ -27,7 +19,6 @@ import { ConflictPanel } from '@/components/conflict/ConflictPanel'
 import { ForeshadowingPanel } from '@/components/foreshadowing/ForeshadowingPanel'
 import { OutlinePanel } from '@/components/outline/OutlinePanel'
 import { SettingPanel } from '@/components/setting/SettingPanel'
-import { OutlineTemplates } from '@/pages/OutlineTemplates'
 import { openOutlineCanvasForWork } from '@/lib/outlineCanvasWindow'
 import { DEFAULT_WORKSPACE_TOOL, isWorkspaceTool } from '@/lib/toolPanel'
 import { useNovelStore } from '@/stores/novel.store'
@@ -50,7 +41,6 @@ const ENTRIES: WorkspaceEntry[] = [
   { id: 'conflicts', label: '矛盾', icon: <Zap className="w-5 h-5" /> },
   { id: 'foreshadowing', label: '伏笔', icon: <GitBranch className="w-5 h-5" /> },
   { id: 'worldbuilding', label: '设定', icon: <Layers className="w-5 h-5" /> },
-  { id: 'templates', label: '模版', icon: <LayoutTemplate className="w-5 h-5" /> },
   { id: 'community', label: '圈子', icon: <MessagesSquare className="w-5 h-5" /> },
 ]
 
@@ -87,8 +77,6 @@ export function ToolWorkspace() {
         return <ForeshadowingPanel projectPath={projectPath} />
       case 'worldbuilding':
         return currentNovel ? <SettingPanel workId={currentNovel.id} /> : null
-      case 'templates':
-        return <OutlineTemplates />
       case 'community':
         return <CommunityPanel onClose={closeWorkspace} />
       default:
