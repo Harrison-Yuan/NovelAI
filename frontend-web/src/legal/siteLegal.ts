@@ -52,11 +52,24 @@ export const LEGAL_ROUTES = {
  * ⚠️ 开放注册以外的形态（网页端工作区、可下载的包）时改这一处，各页跟着走；
  *    有判据钉着：`test_release_gate.py::test_the_availability_story_has_exactly_one_origin`。
  */
+const GITHUB_REPO = "Harrison-Yuan/NovelAI-public";
+
 export const RELEASE_STATUS = {
-  /** 桌面上今天有没有可自助获取的安装包；网页端有没有创作工作区 */
+  /**
+   * 官网**自助托管**的安装包（`public/downloads/`）有没有。
+   *
+   * 今天是 false：安装包由 GitHub Releases 分发，下载页给的是外链（`downloadUrl`）。
+   * 这两件事刻意分开记 —— 「官网有没有包可下载」与「包在不在我们的服务器上」不是同一件事。
+   * 翻成 true 之前必须先有 `public/downloads/` 里的包与签名，判据钉着
+   * （`test_release_gate.py::test_the_availability_story_has_exactly_one_origin`）。
+   */
   available: false,
+  /** GitHub 仓库：发布页与 API 的唯一产地（下载页按平台从这里挑资产） */
+  repo: GITHUB_REPO,
+  /** 安装包的对外分发地址：GitHub Releases 的最新一版（四平台资产都在那一页） */
+  downloadUrl: `https://github.com/${GITHUB_REPO}/releases/latest`,
   /** 下载页：安装包这一件事 */
-  downloadNote: "桌面端尚未公开发布，官网不提供下载",
+  downloadNote: "安装包在 GitHub Releases 发布，可按系统直接下载",
   /** 各页 CTA：注册这一步现在真能完成，创作要等安装包交付 */
-  createNote: "账号现在就能注册；创作在桌面端进行，安装包发布后即可登录使用",
+  createNote: "账号现在就能注册；创作在桌面端进行，安装包可从 GitHub Releases 获取",
 } as const;
