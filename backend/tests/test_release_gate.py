@@ -1877,7 +1877,6 @@ POLICY_THIRD_PARTIES = {
     "微信开放平台": "open.weixin.qq.com",
     "DuckDuckGo": "html.duckduckgo.com",
     "Tavily": "api.tavily.com",
-    "第三方写作平台": "pcwrite.yuewen.com",
 }
 
 #: 已经整条撤掉的通路：它连"历史名"都不许留在对外正文里（读者看到服务名只会怀疑它还在）。

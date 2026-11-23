@@ -1,44 +1,93 @@
 /**
  * 大纲模板详情页
+ *
+ * 只做两件事：**看**（只读画布）与**套用**（仅空大纲可写，后端硬校验）。
+ *
+ * 旧版这一页画的是 `mindMap` 那棵树，右上角「使用模板」没有 onClick —— 一条从
+ * "看"到"用"都没有的通路。现在模板的唯一形状是画布：后端把推导好的 canvas 投影成
+ * 与 `GET /api/outline` 同一份读数（`view`），这一页照着它画。
  */
 
-import { useState, useEffect } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNovelStore } from '@/stores/novel.store'
 import { novelApi } from '@/api/novel.api'
-import { MarkmapView } from '@/components/outline/MarkmapView'
+import { toast } from '@/stores/toast.store'
+import { OutlineCanvas } from '@/components/outline/canvas'
+import {
+  OUTLINE_CANVAS_MESSAGES,
+  toCanvasData,
+} from '@/components/outline/outlineCanvasBridge'
+import type { OutlineView } from '@/types/outline.types'
 import { Button } from '@/components/ui/button'
-import { ArrowLeft, Download, Share2, TrendingUp, FileText, Sparkles, Loader2 } from 'lucide-react'
+import { ArrowLeft, Download, FileText, Loader2, Sparkles } from 'lucide-react'
+
+interface TemplateDetail {
+  id: string
+  title?: string
+  name?: string
+  description?: string
+  author?: string
+  usageCount?: number
+  hasCanvas?: boolean
+  view?: OutlineView
+}
 
 export function OutlineDetail() {
   const { currentTemplateId, setCurrentView } = useNovelStore()
-  const [template, setTemplate] = useState<any>(null)
+  const projectPath = useNovelStore((s) => s.lastOpenedProjectPath) || ''
+  const [template, setTemplate] = useState<TemplateDetail | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string>('')
+  const [error, setError] = useState('')
+  const [applying, setApplying] = useState(false)
 
-  // 从 API 加载模板详情
   useEffect(() => {
     if (!currentTemplateId) {
       setLoading(false)
       return
     }
 
+    let cancelled = false
     const loadTemplate = async () => {
       try {
         setLoading(true)
         const data = await novelApi.getOutlineTemplateDetail(currentTemplateId)
-        console.log('模板数据:', data)
-        console.log('mindMap:', data?.mindMap)
-        setTemplate(data)
+        if (!cancelled) setTemplate(data)
       } catch (err) {
         console.error('加载模板详情失败:', err)
-        setError('加载模板详情失败')
+        if (!cancelled) setError('加载模板详情失败')
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
 
     loadTemplate()
+    return () => {
+      cancelled = true
+    }
   }, [currentTemplateId])
+
+  const data = useMemo(
+    () => (template?.view ? toCanvasData(template.view) : null),
+    [template]
+  )
+
+  const apply = async () => {
+    if (!template || !projectPath) return
+    setApplying(true)
+    setError('')
+    try {
+      const result = await novelApi.applyOutlineTemplate(template.id, projectPath)
+      toast.success(result?.message || '已套用模板')
+      setCurrentView('editor')
+    } catch (err) {
+      // 后端的拒绝（409 已有大纲 / 400 没有画布数据）必须原样念出来，
+      // 折成一句"失败了"会让作者以为可以再点一次
+      const e = err as { backendMessage?: string; message?: string }
+      setError(e?.backendMessage || e?.message || '套用模板失败')
+    } finally {
+      setApplying(false)
+    }
+  }
 
   if (loading) {
     return (
@@ -51,7 +100,7 @@ export function OutlineDetail() {
     )
   }
 
-  if (error || !template) {
+  if (!template) {
     return (
       <div className="h-full flex items-center justify-center">
         <div className="text-center">
@@ -59,12 +108,15 @@ export function OutlineDetail() {
           <p className="text-muted-foreground">{error || '模板不存在'}</p>
           <Button variant="outline" className="mt-4" onClick={() => setCurrentView('editor')}>
             <ArrowLeft className="w-4 h-4 mr-2" />
-            返回列表
+            返回
           </Button>
         </div>
       </div>
     )
   }
+
+  const title = template.title || template.name || ''
+  const canApply = Boolean(template.hasCanvas)
 
   return (
     <div className="h-full flex flex-col bg-background">
@@ -72,7 +124,6 @@ export function OutlineDetail() {
       <div className="flex-none border-b bg-card">
         <div className="px-6 py-4">
           <div className="flex items-center justify-between">
-            {/* 左侧：返回按钮和标题 */}
             <div className="flex items-center gap-4">
               <Button variant="ghost" size="sm" onClick={() => setCurrentView('editor')}>
                 <ArrowLeft className="w-4 h-4 mr-2" />
@@ -84,47 +135,58 @@ export function OutlineDetail() {
               <div>
                 <h1 className="text-xl font-bold flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-primary" />
-                  {template.title}
+                  {title}
                 </h1>
                 <p className="text-sm text-muted-foreground mt-1">{template.description}</p>
               </div>
             </div>
 
-            {/* 右侧：操作按钮 */}
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-4 text-sm text-muted-foreground mr-4">
-                <div className="flex items-center gap-1">
-                  <TrendingUp className="w-4 h-4" />
-                  <span>{template.usageCount?.toLocaleString()} 次使用</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <FileText className="w-4 h-4" />
-                  <span>{template.author}</span>
-                </div>
-              </div>
-
-              <Button variant="outline" size="sm">
-                <Share2 className="w-4 h-4 mr-2" />
-                分享
-              </Button>
-              <Button size="sm">
-                <Download className="w-4 h-4 mr-2" />
+              {template.view && (
+                <span className="text-xs text-muted-foreground mr-2">
+                  {template.view.event_count} 场戏 · {template.view.group_count} 分组 ·{' '}
+                  {template.view.thread_count} 条线
+                </span>
+              )}
+              <Button
+                size="sm"
+                onClick={apply}
+                disabled={!canApply || applying || !projectPath}
+                title={
+                  !projectPath
+                    ? '先打开一部作品再套用'
+                    : canApply
+                      ? '把这份画布套进当前作品（已有大纲时不会覆盖）'
+                      : '这个模板还没有画布数据'
+                }
+              >
+                {applying ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4 mr-2" />
+                )}
                 使用模板
               </Button>
             </div>
           </div>
         </div>
+        {error && (
+          <p className="px-6 pb-3 text-xs leading-relaxed text-warning">{error}</p>
+        )}
       </div>
 
-      {/* 思维导图内容区 */}
-      <div className="flex-1 overflow-hidden">
-        {template.mindMap ? (
-          <MarkmapView rootNode={template.mindMap} />
+      {/* 画布内容区 */}
+      <div className="flex-1 min-h-0 overflow-hidden">
+        {data ? (
+          <OutlineCanvas data={data} readOnly messages={OUTLINE_CANVAS_MESSAGES} />
         ) : (
           <div className="h-full flex items-center justify-center">
-            <div className="text-center">
+            <div className="text-center max-w-sm">
               <FileText className="w-16 h-16 mx-auto text-muted-foreground/30 mb-4" />
-              <p className="text-muted-foreground">该模板暂无思维导图数据</p>
+              <p className="text-muted-foreground">这个模板还没有画布数据</p>
+              <p className="text-xs text-muted-foreground/70 mt-2 leading-relaxed">
+                目前只为「开头模板」「细纲模板」推导了画布；其余模板只作写作方法参考，暂不能套用。
+              </p>
             </div>
           </div>
         )}

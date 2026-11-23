@@ -93,32 +93,27 @@ export interface OutlineView {
 }
 
 /**
- * 思维导图节点
- */
-export interface MindMapNode {
-  id: string
-  topic: string // 节点主题/标题
-  children?: MindMapNode[] // 子节点
-  expanded?: boolean // 是否展开
-  direction?: 'left' | 'right' // 方向（仅根节点的子节点）
-  note?: string // 备注
-  tags?: string[] // 标签
-}
-
-/**
- * 大纲模板
+ * 大纲模板（列表摘要 + 详情共用）
+ *
+ * ⚠️ 模板的**唯一形状是画布**（`events / edges / groups / threads`）。旧那套
+ * `mindMap` 树已经随展示层一并下线 —— 它既画不出画布的因果图，也没有任何一条
+ * 从"看"到"用"的通路。`mindmap` 仍留在后端 JSON 里，但只作为**推导源**，不进界面。
  */
 export interface OutlineTemplate {
   id: string
   name: string // 模板名称
+  title?: string
   description: string // 模板描述
-  category: string // 分类（如：玄幻、都市、言情等）
+  category: string // 分类（opening / detailed / general）
   thumbnail?: string // 缩略图
-  mindMap: MindMapNode // 思维导图根节点
-  author?: string // 作者
-  usageCount?: number // 使用次数
+  author?: string
+  usageCount?: number
   createdAt?: string
   updatedAt?: string
+  /** 后端已推导好画布数据 ⇒ 可套用。general 那批今天还没有，点进去只作参考。 */
+  hasCanvas?: boolean
+  /** 画布里的第一条数（列表上显示"含 N 场戏"）。 */
+  eventCount?: number
 }
 
 /**

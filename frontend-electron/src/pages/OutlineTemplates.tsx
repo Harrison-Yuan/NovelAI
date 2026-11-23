@@ -10,8 +10,7 @@ import { useNovelStore } from '@/stores/novel.store'
 import { useToolPanelStore } from '@/stores/toolPanel.store'
 import { OutlineTemplate } from '@/types/outline.types'
 import { novelApi } from '@/api/novel.api'
-import { ImportTemplateDialog } from '@/components/dialogs/ImportTemplateDialog'
-import { Search, TrendingUp, FileText, Sparkles, Download, X } from 'lucide-react'
+import { Search, TrendingUp, FileText, Sparkles, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 // 大纲分类
@@ -27,14 +26,12 @@ export function OutlineTemplates() {
   const closeWorkspace = useToolPanelStore((s) => s.closeWorkspace)
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
-  const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [templates, setTemplates] = useState<OutlineTemplate[]>([])
   const [loading, setLoading] = useState(true)
 
   // 从数据库加载模板
   useEffect(() => {
     loadTemplates()
-     
   }, [])
 
   const loadTemplates = async () => {
@@ -80,28 +77,15 @@ export function OutlineTemplates() {
     closeWorkspace()
   }
 
-  // 处理导入成功
-  const handleImportSuccess = () => {
-    loadTemplates()
-  }
-
   return (
     <div className="h-full w-full flex flex-col bg-background">
-      {/* 面板头部：标题 + 导入 */}
+      {/* 面板头部：标题 + 收起 */}
       <div className="flex-none flex items-center justify-between gap-2 px-4 py-3 border-b border-line-1">
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="w-4 h-4 text-primary flex-shrink-0" />
           <h2 className="text-sm font-semibold truncate">大纲模板库</h2>
         </div>
         <div className="flex items-center gap-1 flex-shrink-0">
-          <button
-            onClick={() => setImportDialogOpen(true)}
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-brand-500 hover:bg-brand-300/10 transition-colors"
-            title="导入模板"
-          >
-            <Download className="w-3.5 h-3.5" />
-            导入
-          </button>
           {/* 收起工作台：翻遍整屏只有一个入口（标题栏那枚工具图标）就算"关闭动作远"，
               这里自持头部，就自己画一个（Esc 与再点工具图标同样能收）。 */}
           <button
@@ -179,9 +163,20 @@ export function OutlineTemplates() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
-                    <h3 className="font-medium text-sm mb-0.5 truncate group-hover:text-brand-500 transition-colors">
-                      {template.name}
-                    </h3>
+                    <div className="flex items-center gap-1.5 min-w-0 mb-0.5">
+                      <h3 className="font-medium text-sm truncate group-hover:text-brand-500 transition-colors">
+                        {template.name}
+                      </h3>
+                      {template.hasCanvas ? (
+                        <span className="shrink-0 rounded bg-brand-500/10 px-1.5 py-0.5 text-[10px] text-brand-500">
+                          可套用{template.eventCount ? ` · ${template.eventCount} 场` : ''}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-ink-tertiary">
+                          参考
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-muted-foreground line-clamp-2">
                       {template.description}
                     </p>
@@ -208,13 +203,6 @@ export function OutlineTemplates() {
           </div>
         )}
       </div>
-
-      {/* 导入对话框 */}
-      <ImportTemplateDialog
-        open={importDialogOpen}
-        onOpenChange={setImportDialogOpen}
-        onImportSuccess={handleImportSuccess}
-      />
     </div>
   )
 }

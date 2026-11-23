@@ -140,8 +140,8 @@ const heroFeatures = [
     icon: <BookOpen size={26} className="text-brand-300" />,
     title: "情节规划",
     description:
-      "故事弧与情节点由你落笔，成体系的结构模板可以整份导入；梳理时 AI 会拆步骤做跨章分析，给出节奏与情绪曲线。",
-    points: ["多叙事结构模板", "故事弧与情节点", "结构与节奏分析"],
+      "故事弧与事件节点由你落笔，成体系的结构模板可以整份套进空大纲；梳理时 AI 会拆步骤做跨章分析，给出节奏与情绪曲线。",
+    points: ["多叙事结构模板", "事件与因果画布", "结构与节奏分析"],
   },
 ];
 
@@ -160,8 +160,9 @@ const gridFeatures = [
   },
   {
     icon: <FileText size={22} className="text-brand-300" />,
-    title: "大纲与导图",
-    description: "大纲按层级组织，可视化导图展开看，模板整份导入后逐条改。",
+    title: "大纲与画布",
+    description:
+      "事件、因果边、分组与线在一张画布上摆；现成的结构模板可以整份套进空大纲，再逐条改。",
   },
   {
     icon: <Zap size={22} className="text-brand-300" />,

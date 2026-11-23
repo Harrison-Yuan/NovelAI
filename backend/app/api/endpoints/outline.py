@@ -13,12 +13,13 @@
 · 读（作者面）：`GET /api/outline` → 交读侧读数（**全部**条目，带采纳态，他要照着它批）
 · 读（agent 面）：不走 HTTP，走常驻注入段 `outline_context_section`（只念已采纳的那几条）
 
-外加两列模板只读端点（`/templates`、`/templates/{id}`），它们与 `outline.json` **无关**：
-读的是静态 `app/data/outline_templates.json`。
+外加模板只读端点（`/templates`、`/templates/{id}`）与一条套用端点
+（`POST /templates/{id}/apply`，仅空大纲可写）：前两条读的是静态
+`app/data/outline_templates.json`，与 `outline.json` **无关**。
 
 ⚠️ 名字撞车这件事在这只文件里发生过三次，读代码的人容易串：
 ① `app/models/__init__.py::Outline` 是**数据库表 `outlines`** 那个 ORM 类，
-   写它的是 `outline_import.py`（那条"写了没人读"的账见 N10）；
+   今天没有活写入方（最后一个写它的模板导入端点已随这次改造下线，见 N10）；
 ② `app/schemas/outline.py` 是另一套零消费者的形状（L0-4 待删）；
 ③ 这里的 `Outline` 才是 `.novelai/world_bible/outline.json` 那一份。
 """
@@ -30,12 +31,14 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_user, TokenUser
 from app.core.entitlements import require_feature
+from app.core.exceptions import AuthorAssetUnreadable, unreadable_refusal
 from app.schemas.base import ApiResponse
 from app.services.world_bible import WorldBibleManager
 from app.services.world_bible.models import Outline, find_adoption_entry
 from app.services.world_bible.outline_edit import (
     ENTRY_ACTIONS, OutlineEditError, apply_outline_edit, collections,
 )
+from app.services.world_bible.outline_view import project_outline
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -247,6 +250,7 @@ async def get_outline_templates(
         # 只返回前端需要的摘要字段
         items = []
         for t in templates:
+            canvas = t.get("canvas")
             items.append({
                 "id": t.get("id"),
                 "name": t.get("title", ""),
@@ -254,6 +258,9 @@ async def get_outline_templates(
                 "category": t.get("category", ""),
                 "description": t.get("description") or "",
                 "tags": t.get("tags") or [],
+                # 有没有推导好的画布数据：列表据此说"可套用"，而不是让作者点进去才发现是空的
+                "hasCanvas": bool(canvas),
+                "eventCount": len((canvas or {}).get("events") or []),
             })
         
         return ApiResponse(success=True, data={"items": items, "total": len(items)})
@@ -280,12 +287,80 @@ async def get_outline_template_detail(
         # 🔥 前端期望 camelCase 字段名（JSON 文件是 snake_case）
         data = dict(template)
         data["name"] = data.get("title", "")
-        data["mindMap"] = data.pop("mindmap", data.pop("mindMap", None))
         data["usageCount"] = data.pop("usage_count", data.get("usageCount", 0))
-        
+
+        # 画布模板：`canvas` 是模型形状（套用时原样写进 outline.json），
+        # `view` 是同一份数据的只读投影（界面直接照着画，不另拼格子名）。
+        canvas = template.get("canvas")
+        data["hasCanvas"] = bool(canvas)
+        if canvas:
+            data["canvas"] = canvas
+            data["view"] = project_outline(canvas).to_api()
+
         return ApiResponse(success=True, data=data)
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"获取模板详情失败: {e}")
         raise HTTPException(500, str(e))
+
+
+@router.post("/templates/{template_id}/apply")
+async def apply_outline_template(
+    template_id: str,
+    project_path: str = Query(..., description="项目路径"),
+    current_user: TokenUser = Depends(get_current_user),
+    _: None = Depends(require_feature("大纲管理与模板导入")),
+):
+    """把模板的画布数据套进当前作品的大纲。
+
+    边界只有一条，但必须硬：**作品已有任何大纲内容就不写**。
+    大纲是作者自己的东西，一次"顺手套个模板"整份盖掉，是这一格最贵的失败。
+    写入照旧走 `save_module` —— 读不懂 409、陈旧副本 409、覆盖前落基线都在那一步里。
+    """
+    try:
+        from app.services.local_template_service import LocalTemplateService
+
+        template = LocalTemplateService().get_template_by_id(template_id)
+        if not template:
+            raise HTTPException(404, f"模板不存在: {template_id}")
+
+        canvas = template.get("canvas")
+        if not canvas:
+            raise HTTPException(
+                status_code=400,
+                detail="这个模板还没有画布数据（目前只对开头/细纲两类做了推导），不能套用。",
+            )
+
+        wb = WorldBibleManager.get_instance(Path(project_path))
+        try:
+            current = wb.outline
+        except AuthorAssetUnreadable as e:
+            # 读不懂就不许写：拿一份模板盖掉一份我们没读懂的文件，等于替作者清空它
+            raise unreadable_refusal("outline", e)
+
+        if current.events or current.edges or current.groups or current.threads:
+            raise HTTPException(
+                status_code=409,
+                detail=f"《{template.get('title', '')}》没有套用：这本书已经有大纲内容。"
+                       "模板只会用在一份空大纲上，已有内容不会被覆盖。",
+            )
+
+        wb._outline = Outline(**canvas)
+        wb.save_module("outline")
+
+        logger.info(f"已套用大纲模板: {template_id} -> {project_path}")
+        return ApiResponse(
+            success=True,
+            message=f"已套用《{template.get('title', '')}》",
+            data={
+                "event_count": len(canvas.get("events") or []),
+                "group_count": len(canvas.get("groups") or []),
+                "thread_count": len(canvas.get("threads") or []),
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"套用模板失败: {e}")
+        raise HTTPException(500, f"套用模板失败: {e}")

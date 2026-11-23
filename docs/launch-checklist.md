@@ -3196,7 +3196,7 @@ N 组两条判据写下去、路径 bug 修好之后第一次跑，`test_the_web
   `downloadNote` + `createNote`），Home/Features/Download 三页只引用它。下载页那一句话原本
   有**两份硬写**（v4.2 撤下载按钮时改了平台卡片那处，hero 那句没跟着改）——这正是四处各写一次的病；
 · **FeaturesPage 六张卡逐项重写**：世界观圣经（设定候选由 AI 提炼、你确认后入库——
-  `bible_candidates.py` 的 adopt/ignore 是真通路）、大纲与导图（`MarkmapView` + 模板导入）、
+  `bible_candidates.py` 的 adopt/ignore 是真通路）、大纲与画布（模板套进空大纲 + 只读预览）、
   AI 成文与改稿（`create_chapter` + 版本快照 + 逐行 diff）、故事状态账本（`read_story_state`，
   角色/地点/物品/势力现状与未回收伏笔从章节索引现算）；「七步」「细纲自动生成」「一致性检查」「多语言」撤掉；
 · **HomePage**「开始创作」按钮：已登录分支原来是 `navigate("/")`——**停在本页的空转按钮**，
@@ -3267,7 +3267,7 @@ langsmith 的唯一读者：app/core/langsmith_config.py —— 而它靠 get_cu
 **封条**：`test_release_gate.py` 新增 M 组 **3 条**（全文件 **89 条收集**），**变异 8 条全杀**
 （`/tmp/mutate_v46.py`）——两头都钉，因为这两件事是同一个错的两个方向：
 · `test_every_third_party_named_in_the_policy_has_a_code_origin`（正向）：政策点名的每家第三方
-  （支付宝 / 微信支付 / DeepSeek / OpenAI / 微信开放平台 / DuckDuckGo / Tavily / 第三方写作平台）
+  （支付宝 / 微信支付 / DeepSeek / OpenAI / 微信开放平台 / DuckDuckGo / Tavily）
   逐个要求"代码里真存在一个出网符号"，产地表与政策清单**双向对账**（谁漂开都红）。
   ⚠️ 后端源码只取**代码行**：`llm/deepseek.py` 的注释里也写着 `https://api.deepseek.com/v1`，
   连注释一起算就会把"通路删了而政策还列着"判成绿。

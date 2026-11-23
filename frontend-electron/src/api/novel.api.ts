@@ -14,14 +14,16 @@ export const novelApi = {
     return response.data.data
   },
 
-  // 导入模板
-  async importYuewenTemplate(params: {
-    template_id: string
-    cookies?: string
-    x_check_token?: string
-    timestamp?: string
-  }): Promise<any> {
-    const response = await apiClient.post('/api/outline/import-yuewen-template', params)
+  // 把模板的画布数据套进当前作品（仅空大纲可写，后端已硬校验）
+  async applyOutlineTemplate(
+    templateId: string,
+    projectPath: string
+  ): Promise<{ success: boolean; message?: string; data?: { event_count: number } }> {
+    const response = await apiClient.post(
+      `/api/outline/templates/${templateId}/apply`,
+      null,
+      { params: { project_path: projectPath } }
+    )
     return response.data
   },
 }

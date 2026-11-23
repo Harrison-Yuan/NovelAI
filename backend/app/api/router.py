@@ -9,7 +9,7 @@ from app.api.endpoints import (
     model_config,  # 🔑 用户自带 key 的读写与验真（b2；全仓**唯一**收到凭据的请求体，见审计脱敏）
     name_generator, settings, global_index, global_index_sse, project, jobs,
     # 世界圣经 API（基于文件系统，不依赖数据库）
-    characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
+    characters_new, conflicts_new, foreshadowing, worldbuilding, outline,
     bible_candidates,  # 📚 L1 → 圣经候选（采纳/忽略）
     bible_adoption,  # ✅ 作者给已落盘的条目打标（采纳/退回）—— agent 可见性的唯一交付通道
     community,  # 📢 圈子（创作者社区：交流/反馈/建议）
@@ -63,8 +63,6 @@ api_router.include_router(conflicts_new.router, prefix="/conflicts", tags=["worl
 api_router.include_router(foreshadowing.router, prefix="/foreshadowing", tags=["world-bible-foreshadowing"])
 api_router.include_router(worldbuilding.router, prefix="/worldbuilding", tags=["world-bible-worldbuilding"])
 api_router.include_router(outline.router, prefix="/outline", tags=["world-bible-outline"])
-# 大纲模板导入（越风模板等外部来源），与 outline 共用 /outline 前缀
-api_router.include_router(outline_import.router, prefix="/outline", tags=["world-bible-outline"])
 # 📚 L1 → 圣经候选：候选列表 + 采纳 / 忽略（前端四个面板的候选区都走这里）
 api_router.include_router(bible_candidates.router, prefix="/bible", tags=["world-bible-candidates"])
 # ✅ 作者给**已落盘的条目**打标（采纳 / 退回）。与候选那条线分开：候选采纳是"把派生的东西

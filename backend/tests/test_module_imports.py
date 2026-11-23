@@ -447,10 +447,10 @@ DEAD_ORM_CLASSES = [
     "WorkConflictSystem",
 ]
 #: 留下的 20 张：账号与鉴权 5 张、作品绑定 1 张、支付 2 张、审计 1 张、圈子 3 张，
-#: 加上被保留侧的 FK / relationship 牵着的 8 张内容表（works / volumes / chapters /
+#: 那 8 张是"僵尸"不是"垃圾"：被保留侧的 FK / relationship 牵着（works / volumes / chapters /
 #: chapter_characters / characters / character_categories / outlines / work_worldbuilding）。
-#: 那 8 张是"僵尸"不是"垃圾"：`outline_import` 这条活端点还往 `outlines` 写（N10 待产品决策），
-#: 所以这一刀不碰它们 —— 碰了就是替作者把一条还没定形的线先拍死。
+#: `outlines` 的最后一个写入方（越风模板导入端点）已随大纲模板改造下线，这张表今天没有活写入；
+#: 但它仍挂在 work 关系链上，删表要走一次迁移 —— 这一刀不碰。
 KEPT_TABLES = [
     "audit_logs",
     "chapter_characters",
