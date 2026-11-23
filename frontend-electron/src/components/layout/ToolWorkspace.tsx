@@ -7,8 +7,8 @@
  * 两个必须守住的行为：
  * 1. **切 tab 不卸载**：详情页里有搜索词、选中条目、滚动位置（分钟级编辑），
  *    条件渲染 = 卸载 = 全丢。第一次进过哪页，那页就留在树上，切走只是隐藏。
- * 2. **关系 / 取名仍是弹窗**：它们不是"一屏一件事的详情页"，塞进 tab 会让 tab 语义分裂
- *    （有的切换页面、有的弹窗），所以点这两个入口只开原来的弹窗，不动当前 tab。
+ * 2. **取名仍是弹窗**：它不是"一屏一件事的详情页"，塞进 tab 会让 tab 语义分裂
+ *    （有的切换页面、有的弹窗），所以点这个入口只开原来的弹窗，不动当前 tab。
  */
 import { useEffect, useState } from 'react'
 import {
@@ -17,7 +17,6 @@ import {
   Layers,
   LayoutTemplate,
   MessagesSquare,
-  Network,
   Sparkles,
   Users,
   Zap,
@@ -29,7 +28,6 @@ import { ConflictPanel } from '@/components/conflict/ConflictPanel'
 import { ForeshadowingPanel } from '@/components/foreshadowing/ForeshadowingPanel'
 import { OutlinePanel } from '@/components/outline/OutlinePanel'
 import { QuickNameDialog } from '@/components/dialogs/QuickNameDialog'
-import { RelationshipGraphDialog } from '@/components/relationship/RelationshipGraphDialog'
 import { SettingPanel } from '@/components/setting/SettingPanel'
 import { OutlineTemplates } from '@/pages/OutlineTemplates'
 import { openOutlineCanvasForWork } from '@/lib/outlineCanvasWindow'
@@ -57,11 +55,10 @@ const ENTRIES: WorkspaceEntry[] = [
   { id: 'worldbuilding', label: '设定', icon: <Layers className="w-5 h-5" /> },
   { id: 'templates', label: '模版', icon: <LayoutTemplate className="w-5 h-5" /> },
   { id: 'community', label: '圈子', icon: <MessagesSquare className="w-5 h-5" /> },
-  { id: 'relationship', label: '关系', icon: <Network className="w-5 h-5" /> },
   { id: 'quick-name', label: '取名', icon: <Sparkles className="w-5 h-5" /> },
 ]
 
-type Overlay = 'relationship' | 'quick-name' | null
+type Overlay = 'quick-name' | null
 
 export function ToolWorkspace() {
   const currentNovel = useNovelStore((s) => s.currentNovel)
@@ -86,9 +83,9 @@ export function ToolWorkspace() {
     setOpened((prev) => (prev.includes(active) ? prev : [...prev, active]))
   }, [active])
 
-  // 取名/关系是一次性动作：不动当前 tab，只在上面盖一个弹窗
+  // 取名是一次性动作：不动当前 tab，只在上面盖一个弹窗
   const handleEntryClick = (id: string) => {
-    if (id === 'quick-name' || id === 'relationship') {
+    if (id === 'quick-name') {
       setOverlay(id)
       return
     }
@@ -168,11 +165,6 @@ export function ToolWorkspace() {
           </div>
         ))}
       </section>
-
-      {/* 关系图谱：需要独占空间的独立任务 */}
-      {overlay === 'relationship' && currentNovel && (
-        <RelationshipGraphDialog workId={currentNovel.id} onClose={() => setOverlay(null)} />
-      )}
 
       {/* 快速取名：选中即落进正文 */}
       <QuickNameDialog

@@ -106,7 +106,6 @@ HTTP_PROBES: Dict[str, Callable[[TestClient, Path], Any]] = {
     "章节版本历史与回退": lambda c, w: c.get(
         "/api/project/chapter/versions", params={"chapter_id": "chapter_00001"}
     ),
-    "人物关系图谱": lambda c, w: c.get(f"/api/works/{WORK_ID}/graph-relationships"),
     "快速起名": lambda c, w: c.post(
         "/api/name-generator/random-surname",
         json={"location": "中国", "surname_type": "single"},

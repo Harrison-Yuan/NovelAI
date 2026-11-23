@@ -7,7 +7,7 @@
     "name": "跨章一致性与结构体检",
     "trigger": "要横跨多章核对设定/人物/伏笔是否自相矛盾，或评估整体结构健康度（节奏地图、情绪曲线、黄金三章）时。判据是「需要同时看很多章」；只查一个字面词用 search_chapters，只看当前进度用 read_story_state，都不必走这一条。",
     "resident": false,
-    "tools": ["index_status", "extract_chapter_l1", "analyze_structure", "search_chapters", "read_story_state", "grep", "read_file", "task_done"],
+    "tools": ["index_status", "extract_chapter_l1", "analyze_structure", "search_chapters", "read_story_state", "read_relationships", "grep", "read_file", "task_done"],
     "context_sections": ["story_so_far", "index_coverage", "quality_debt"]
   }
 }

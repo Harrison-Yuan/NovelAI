@@ -44,7 +44,7 @@ MODULES = [
     "app.tools.knowledge.reverse_import_tool",
     "app.tools.atomic.story_state_tools",
     "app.tools.atomic.file_tools",
-    "app.api.endpoints.graph_relationships",
+    "app.tools.atomic.relationship_tools",
     "app.api.endpoints.characters_new",
     "app.api.endpoints.project",
     "app.api.endpoints.global_index",

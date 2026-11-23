@@ -159,11 +159,11 @@ def test_unknown_character_is_404_not_silently_saved(project):
     assert exc.value.status_code == 404
 
 
-# ==================== 闭环：存进去的关系上得了图 ====================
+# ==================== 闭环：存进去的关系读得回来 ====================
 
 
-def test_saved_relationship_shows_up_on_the_graph(project):
-    """闭环：面板写进去的那份，就是图谱读出来的那份（同一存储，两条断言）
+def test_saved_relationship_shows_up_in_the_projection(project):
+    """闭环：面板写进去的那份，就是 agent `read_relationships` 读到的那份。
 
     ⚠️ 这一章的正文必须真存在：投影只折叠**在册**章的 L1（`live_l1_files`），
     光往 `l1_index/` 里塞一份文件，造出来的是"删章没清派生"的残局而不是正常的一章。
@@ -186,14 +186,15 @@ def test_saved_relationship_shows_up_on_the_graph(project):
     add_character(project, "c_luchen", "陆沉", origin_chapters=[1])
     call(api.save_character_relationships("c_luchen", req({"target": "白砚", "type": "姐姐"})))
 
-    from app.api.endpoints import graph_relationships as graph_api
+    # 读端 = 工具的同一份数据层（agent 的 `read_relationships` 走的就是这条）
+    from app.services.graph.projection import get_projection, merge_user_relationships
+    from app.tools.atomic.relationship_tools import _user_edges
+    from app.services.world_bible import WorldBibleManager
 
-    nodes, edges = graph_api._Assembler(
-        project, graph_api._load_projection(project),
-    ).graph(None, 50, 200, "importance")
+    wb = WorldBibleManager.get_instance(project)
+    merged = merge_user_relationships(get_projection(project), _user_edges(wb))
 
-    user_edges = [e for e in edges if e.get("origin") == "user"]
-    assert [(e["source"], e["target"], e["relationship_label"]) for e in user_edges] == [
-        ("person_陆沉", "person_白砚", "姐姐"),
+    user_edges = [e for e in merged.relationships if e.origin == "user"]
+    assert [(e.source, e.target, e.relation_type) for e in user_edges] == [
+        ("陆沉", "白砚", "姐姐"),
     ]
-    assert {n["name"] for n in nodes} == {"陆沉", "白砚", "陆沉开棺"}

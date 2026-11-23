@@ -5,11 +5,10 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Input } from '@/components/ui/input'
-import { Button } from '@/components/ui/button'
-import { Network, Lightbulb, ChevronLeft } from 'lucide-react'
+import { Lightbulb, ChevronLeft } from 'lucide-react'
 import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
-import { CharacterRelationshipDialog } from './CharacterRelationshipDialog'
+import { CharacterRelationshipsSection } from './CharacterRelationshipsSection'
 import {
   AdoptionFlipButton,
   AdoptionStateLine,
@@ -19,7 +18,7 @@ import type { EntryAdoption } from '@/lib/entryAdoption'
 
 interface CharacterEditPanelProps {
   character: Character
-  characters: Character[] // 所有角色列表，用于关系网
+  characters: Character[] // 所有角色列表，用于关系表里「对方」一栏的名字提示
   onClose?: () => void
   onSave: (character: Character) => void
   onFieldChange?: (characterId: string, field: string, value: string) => void
@@ -42,11 +41,10 @@ export function CharacterEditPanel({
   onProposalResolved,
 }: CharacterEditPanelProps) {
   const [editedCharacter, setEditedCharacter] = useState<Character>(character)
-  const [activeTab, setActiveTab] = useState<'info' | 'chapters'>('info')
+  const [activeTab, setActiveTab] = useState<'info' | 'chapters' | 'relationships'>('info')
   const [mentionedChapters, setMentionedChapters] = useState<MentionedChapter[]>([])
   const [loadingChapters, setLoadingChapters] = useState(false)
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
-  const [showRelationshipDialog, setShowRelationshipDialog] = useState(false)
   const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
   // 当传入的character变化时，更新本地状态
@@ -167,7 +165,7 @@ export function CharacterEditPanel({
               </span>
             )}
           </div>
-          {/* 关系网按钮 */}
+          {/* 这一条现在 agent 读不读得到：判据与措辞在 lib/entryAdoption，这里只摆出来 */}
           <div className="flex items-center gap-1 shrink-0">
             <AdoptionFlipButton
               grid="characters"
@@ -175,15 +173,6 @@ export function CharacterEditPanel({
               adoption={character.adoption}
               onFlipped={onAdoptionFlipped}
             />
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-xs shrink-0"
-              onClick={() => setShowRelationshipDialog(true)}
-            >
-              <Network className="w-3.5 h-3.5 mr-1" />
-              查看关系网
-            </Button>
           </div>
         </div>
 
@@ -208,6 +197,16 @@ export function CharacterEditPanel({
             onClick={() => setActiveTab('chapters')}
           >
             提及章节
+          </button>
+          <button
+            className={`flex-1 px-4 py-2 text-xs font-medium transition-colors ${
+              activeTab === 'relationships'
+                ? 'text-brand-500 border-b-2 border-brand-500 bg-brand-300/20'
+                : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-2'
+            }`}
+            onClick={() => setActiveTab('relationships')}
+          >
+            关系
           </button>
         </div>
       </div>
@@ -327,7 +326,7 @@ export function CharacterEditPanel({
               />
             </div>
           </>
-        ) : (
+        ) : activeTab === 'chapters' ? (
           <div className="space-y-2">
             <p className="text-xs text-ink-secondary mb-3">该角色出现的章节列表（自动检测）</p>
 
@@ -349,17 +348,13 @@ export function CharacterEditPanel({
               </div>
             )}
           </div>
+        ) : (
+          <CharacterRelationshipsSection
+            characterId={character.id}
+            knownNames={characters.map((c) => c.name)}
+          />
         )}
       </div>
-
-      {/* 关系网弹窗 */}
-      {showRelationshipDialog && (
-        <CharacterRelationshipDialog
-          characters={characters}
-          currentCharacterId={character.id}
-          onClose={() => setShowRelationshipDialog(false)}
-        />
-      )}
     </div>
   )
 }

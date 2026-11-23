@@ -8,9 +8,12 @@
   —— 同一个类里两个词；
 · 起名器 `QuickNameDialog.config.ts` 那条 `id: 'character'` 的 `name` 又写「人物」。
 
-⇒ 本文件钉四件事：① 模型可见面里紧挨着 `characters` 的那个中文词必须等于产地；
-② 产地仍然只有一处；③ **作者的引语一个字不许改**（统一格名时最容易顺手改掉）；
-④ **权益功能名「人物关系图谱」不许被这次统一扫掉**（它指的是 graph 那件事，不是这一格）。
+⇒ 本文件钉三件事：① 模型可见面里紧挨着 `characters` 的那个中文词必须等于产地；
+② 产地仍然只有一处；③ **作者的引语一个字不许改**（统一格名时最容易顺手改掉）。
+
+⚠️ 原来还有第 ④ 条：权益功能名「人物关系图谱」不许被这次统一扫掉。
+2026-11 图谱界面连端点一起删除之后，那个权益项也撤了（`FEATURE_PLAN` 里不再有它），
+所以那条判据的靶子没了 —— 跟着撤，而不是改成一句恒真的断言。
 """
 import re
 from pathlib import Path
@@ -87,13 +90,18 @@ def test_the_quoted_author_words_stay_verbatim():
 
 
 def test_the_entitlement_feature_name_is_not_swept_in():
-    """「人物关系图谱」是**权益功能名**，指的是 graph 那件事，不是 characters 这一格。
-    顺手把它一起改掉，等于借一次措辞统一做一场无关的权益表重构（还会打断 `require_feature`）。"""
+    """「人物关系图谱」这条权益项撤了，撤的理由必须留在能查到的地方。
+
+    2026-11 删掉图谱界面与两个读端点之后，`FEATURE_PLAN` 里那一项没有 HTTP 挂点，
+    而 `test_entitlement_gate.py` 要求每一项能力都有一条"关档位即不可用"的链可走。
+    ⇒ 撤项，而不是留一条无人执行的承诺。这条判据钉"它真的撤干净了"：
+    名字不许回来（回来就意味着又有一条对外承诺没有执行方）。
+    """
     from app.core.entitlements import FEATURE_PLAN
 
-    assert "人物关系图谱" in FEATURE_PLAN, "权益功能名被这次统一扫掉了"
-    graph = (APP / "api" / "endpoints" / "graph_relationships.py").read_text(encoding="utf-8")
-    assert graph.count('require_feature("人物关系图谱")') == 2, "端点与权益表的名字对不上了"
+    assert "人物关系图谱" not in FEATURE_PLAN, (
+        "图谱已删除，这个权益项却回来了：它会变成一条没有执行方的对外承诺"
+    )
 
 
 def test_the_frontend_uses_the_same_word_for_the_same_partition():

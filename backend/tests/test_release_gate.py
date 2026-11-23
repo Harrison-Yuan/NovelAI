@@ -2032,7 +2032,10 @@ PRICING_CAPABILITIES = {
     "伏笔与冲突追踪": "Foreshadowing",
     "世界观与力量体系": "power_systems",
     "章节版本历史与回退": "save_version",
-    "人物关系图谱": "get_graph_relationships",
+    # 图谱界面撤了，但"关系与势力"这件事仍在：数据源（角色关系 + 势力名册）没动，
+    # 读端换成 agent 的 `read_relationships` 工具。"产地必须挑会被执行的那一处"——
+    # 工具变量名与端点函数名同属这一类（同表里 `analyze_structure_tool` 就是工具）。
+    "人物关系与势力管理": "read_relationships_tool",
     "快速起名": "generate_names",
     "结构与节奏分析": "analyze_structure_tool",
     "文风基线测量": "StyleFeatures",

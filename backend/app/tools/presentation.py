@@ -162,6 +162,13 @@ def _read_story_state(args, result):
     return Presentation(KIND_READ, "读了故事状态与人物关系")
 
 
+def _read_relationships(args, result):
+    """查某个人或某个势力的关系。主体就是作者嘴里的那个名字，原样念出去。"""
+    subject = str(args.get("subject") or "").strip()
+    return Presentation(KIND_READ, f"查了 {_q(subject)} 的关系" if subject
+                        else "查了人物与势力关系")
+
+
 def _read_goal(args, result):
     return Presentation(KIND_PLAN, "回看了当前目标")
 
@@ -363,6 +370,7 @@ def _task_done(args, result):
 PRESENTATIONS: Dict[str, Callable[[Dict[str, Any], Any], Presentation]] = {
     "read_file": _read_file,
     "read_story_state": _read_story_state,
+    "read_relationships": _read_relationships,
     "read_goal": _read_goal,
     "read_chapter_version_diff": _read_version_diff,
     "read_asset_version_diff": _read_asset_diff,

@@ -11,7 +11,7 @@
       "use_capability", "read_file", "write_file", "create_chapter", "edit_file", "json_edit",
       "edit_world_bible",
       "glob", "grep", "read_chapter_version_diff", "read_asset_version_diff",
-      "read_story_state", "search_chapters", "index_status", "extract_chapter_l1",
+      "read_story_state", "read_relationships", "search_chapters", "index_status", "extract_chapter_l1",
       "deslop_chapter", "analyze_structure", "sequential_thinking",
       "read_goal", "create_goal", "update_goal",
       "spawn_subagent", "submit_job", "query_job", "task_done"

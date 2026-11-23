@@ -655,9 +655,9 @@ GET/工具 search_chapters(query, limit)
 > 已有的存量壳没人清：`chapter_migrate --apply` 会顺手删掉 `registry/`、`cache/`、
 > `indexes/l1_atomic_units/`、`indexes/l2_arcs/` 这几个，其余空壳直接 `rm -rf` 即可，不用对账。
 
-## 十二、关系图谱（L1 的只读投影，无独立存储）
+## 十二、关系与势力（L1 的只读投影，无独立存储）
 
-图谱**没有自己的存储**：每次请求从 `l1_index/*.json` 的 `graph_data` 现算
+图谱**没有自己的存储**：每次查询从 `l1_index/*.json` 的 `graph_data` 现算
 （`app/services/graph/projection.py`，带 `(name, size, mtime_ns)` 指纹缓存），
 再并上世界圣经角色条目里手填的关系（`origin=user`）。
 
@@ -665,9 +665,10 @@ GET/工具 search_chapters(query, limit)
 |---|---|
 | 事件、参与者、事件间因果/动机、状态变更 | `l1_index/*.json` 的 `graph_data`（`ESMGraphBuilder` 的产物） |
 | 手填的角色关系 | `world_bible/characters.json` 的 `Character.relationships`（API：`characters_new.py`） |
-| 图上的人/物/地点标签 | `graph_data` 里的实体 label，认不出的兜底成 person |
+| 返回里的人/物/地点标签 | `graph_data` 里的实体 label，认不出的兜底成 person |
 
-- 读端点：`app/api/endpoints/graph_relationships.py`（`/graph-relationships`、`/chapters-with-graph`）
+- 读入口：agent 工具 `read_relationships`（`app/tools/atomic/relationship_tools.py`）；
+  可视化界面与 HTTP 端点 `/graph-relationships` 已删（2026-11）
 - 没有"重建图谱"这一步：删了 L1 就是删了图，`_purge_chapter_derived` 只管删 L1
 - 以前这里另存一份 KuzuDB 图库（`services/knowledge_graph/`，已删）。同一份事实存两处、
   两处之间没有对账，结果一句写错的 `CREATE TABLE` 让整条写入链停摆了很久，

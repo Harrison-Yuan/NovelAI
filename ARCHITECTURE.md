@@ -1764,21 +1764,26 @@ L1 文件路径：`.novelai/indexes/l1_index/{chapter_id}.json`，定位只有�
 工具返回的 `detailed_summary` 就是章节摘要，另外还回 `event_count` / `entity_count` /
 `conflict_count` / `open_loop_count` 四个计数——**不需要再 `read_file` 那个 L1 JSON 确认结果**。
 
-### 6.5 关系图谱：L1 的只读投影
+### 6.5 关系与势力：L1 的只读投影（经 `read_relationships` 工具读）
 
 图谱不是一个存储，是一段现算的代码：`app/services/graph/projection.py`。
 
 ```
 l1_index/*.json 的 graph_data ──┐
-                                ├─→ build_projection() ─→ Projection（不可变）─→ /graph-relationships
+                                ├─→ build_projection() ─→ Projection（不可变）─→ read_relationships 工具
 world_bible/characters.json ────┘        ↑ 指纹 (name, size, mtime_ns) 命中则复用
   的 Character.relationships
 ```
 
+可视化界面与它的 HTTP 读端点已删除（2026-11）。投影没有跟着删：它现在是 agent 的
+`read_relationships` 工具（`app/tools/atomic/relationship_tools.py`）的数据层，
+一次回答"某人的关系 / 别人对他的关系 / 所属势力 / 势力名册与内部关系"。
+作者侧的手填入口是角色详情里的**关系表**（`CharacterRelationshipsSection`），不再是图。
+
 `Projection` 里六样东西，各自只有一个来源：事件 / 实体 / 参与 / 因果 / 关系 / 状态变更。
 前五个从 `graph_data` 的 nodes+edges 现算（`ESMGraphBuilder` 是 `graph_data` 的唯一生产者），
 第六个（手填关系）从圣经角色条目读，并进 `relationships` 时标 `origin="user"` 并优先于
-提取出的同向边 —— 用户说过"他们是师徒"，比提取器猜的"敌对"更该出现在图上。
+提取出的同向边 —— 用户说过"他们是师徒"，比提取器猜的"敌对"更该被 agent 读到。
 
 **为什么不做成存储**（这一段是本轮改造的结论，别再走回头路）：
 
@@ -1792,13 +1797,13 @@ world_bible/characters.json ────┘        ↑ 指纹 (name, size, mtime
 | 想加的东西 | 加在哪 | 说明 |
 |---|---|---|
 | 新的事件/实体字段 | `ESMGraphBuilder` 的 `graph_data`（生产者）+ `projection._build` 的对应 dataclass | 两端各一处，不新增落盘文件 |
-| 新的边类型 | `projection.py` 的 `_PHYSICAL_CAUSALITY` / `_PSYCHOLOGICAL_CAUSALITY` 词表 + 端点的 `_CAUSALITY_LABELS` | 词表与中文标注必须同时改，图上才有字 |
-| 新的视图（时间轴、泳道、按人物筛选） | 只加 `_Assembler` 的方法，**不加存储、不加端点** | 投影已经是全量数据，视图是切片 |
+| 新的边类型 | `projection.py` 的 `_PHYSICAL_CAUSALITY` / `_PSYCHOLOGICAL_CAUSALITY` 词表 + 端点/工具的 `_CAUSALITY_LABELS` | 词表与中文标注必须同时改，返回里才有字 |
+| 新的查询切片（按势力、按章、按阵营） | 只加 `relationship_tools` 的取数方法，**不加存储、不加端点** | 投影已经是全量数据，查询是切片 |
 | 用户可编辑的新事实 | 世界圣经的条目字段 + 一条覆盖式 API | 派生数据永远不许写进圣经（不变量 N1） |
 
 三条硬约束：
 
-- **图上不许出现盘上没有的边**。前端曾经按章节顺序自造 `sequence` "因果"边，
+- **返回里不许出现盘上没有的边**。前端曾经按章节顺序自造 `sequence` "因果"边，
   那是把叙述顺序当因果，读者看到的推理链是编出来的 —— 已删。
 - **展示用的章节标题一律现算**（`chapter_utils.get_chapter().display_label`），
   且挂在每次请求的 `_Assembler` 实例上。挂到模块级字典上会把 A 书第 1 章的标题

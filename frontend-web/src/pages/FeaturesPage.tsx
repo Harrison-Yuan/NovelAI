@@ -6,7 +6,7 @@ import {
   Feather,
   BookOpen,
   Globe,
-  Network,
+  Users,
   FileText,
   Zap,
   Swords,
@@ -130,7 +130,11 @@ const heroFeatures = [
     title: "角色与关系",
     description:
       "角色卡、分类与关系由你自己维护；需要时 AI 按内置的角色设计方法论帮你补性格、语言风格与对话区分度。",
-    points: ["角色卡与分类管理", "关系逐条落到图谱", "角色现状从章节现算"],
+    points: [
+      "角色卡与分类管理",
+      "关系逐条登记在角色卡上",
+      "角色现状从章节现算",
+    ],
   },
   {
     icon: <BookOpen size={26} className="text-brand-300" />,
@@ -149,9 +153,10 @@ const gridFeatures = [
       "环境、社会、规则与历史逐条登记；AI 从已写章节里提炼设定候选，你确认后才入库。",
   },
   {
-    icon: <Network size={22} className="text-brand-300" />,
-    title: "角色关系图谱",
-    description: "可视化角色关系网络，理清人物纠葛，发现隐藏冲突与叙事可能。",
+    icon: <Users size={22} className="text-brand-300" />,
+    title: "人物关系与势力",
+    description:
+      "人物之间的关系一条条登记在角色卡上，势力的首领与成员同样登记；AI 写作与梳理时能按人、按势力随时查，不靠一张看不过来的图。",
   },
   {
     icon: <FileText size={22} className="text-brand-300" />,

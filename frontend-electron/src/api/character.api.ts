@@ -182,26 +182,14 @@ export const getCharacters = async (): Promise<CharacterListResponse> => {
 
 // ==================== 手填角色关系 ====================
 // 关系存在角色条目上（char.relationships，有向：本条目 → target），
-// 不再是另一套 SQL 表。后端只给"读全书关系"和"整份覆盖某个角色的关系"，
-// 所以下面的增/改/删都是先读回整份、改完再写回去。
+// 不再是另一套 SQL 表。后端只给"读某个角色"和"整份覆盖某个角色的关系"，
+// 所以角色详情里的关系表是一次读取 + 一次整份覆盖。
 
-/** 一条手填关系：对方名字 + 关系词 + 说明。关系词直接写中文，图上照这个字面标注 */
+/** 一条手填关系：对方名字 + 关系词 + 说明。关系词直接写中文 */
 export interface CharacterRelationshipItem {
   target: string
   type: string
   description: string
-}
-
-/** 摊平到全书的一条关系：source 是建档角色，target 只是个名字（可以还没建档） */
-export interface CharacterRelationship extends CharacterRelationshipItem {
-  source_id: string
-  source_name: string
-}
-
-/** 全书手填的角色关系（图谱上 origin=user 的那批边就是这里的数据） */
-export const getCharacterRelationships = async (): Promise<CharacterRelationship[]> => {
-  const response = await apiClient.get('/api/characters/relationships/list')
-  return response.data?.data?.items || []
 }
 
 /** 整份覆盖一个角色的手填关系 */
@@ -212,46 +200,3 @@ export const saveCharacterRelationships = async (
   await apiClient.put(`/api/characters/${characterId}/relationships`, { items })
 }
 
-const itemsOf = async (characterId: string): Promise<CharacterRelationshipItem[]> => {
-  const detail = await getCharacter(characterId)
-  return detail.relationships || []
-}
-
-/** 一个角色身上 (target, type) 唯一：后端就按这个去重，改/删靠它定位那条 */
-const sameRelationship = (
-  item: CharacterRelationshipItem,
-  rel: CharacterRelationship
-): boolean => item.target === rel.target && item.type === rel.type
-
-export const addCharacterRelationship = async (
-  characterId: string,
-  item: CharacterRelationshipItem
-): Promise<void> => {
-  const items = await itemsOf(characterId)
-  await saveCharacterRelationships(characterId, [...items, item])
-}
-
-export const updateCharacterRelationship = async (
-  relationship: CharacterRelationship,
-  next: CharacterRelationshipItem
-): Promise<void> => {
-  const characterId = relationship.source_id
-  const items = await itemsOf(characterId)
-  if (!items.some(item => sameRelationship(item, relationship))) {
-    throw new Error(`角色「${relationship.source_name}」的这条关系已经不在了，请刷新后重试`)
-  }
-  await saveCharacterRelationships(
-    characterId,
-    items.map(item => (sameRelationship(item, relationship) ? next : item))
-  )
-}
-
-export const deleteCharacterRelationship = async (
-  relationship: CharacterRelationship
-): Promise<void> => {
-  const items = await itemsOf(relationship.source_id)
-  await saveCharacterRelationships(
-    relationship.source_id,
-    items.filter(item => !sameRelationship(item, relationship))
-  )
-}

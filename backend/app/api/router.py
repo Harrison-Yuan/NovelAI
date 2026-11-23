@@ -7,7 +7,7 @@ from app.api.endpoints import (
     inference,  # 🔀 推理网关：OpenAI 兼容的转发（gateway 角色白名单里唯一认领的一条）
     model_catalog,  # 📋 桌面端问"平台现在能服务哪些模型"（3b；**不**在网关白名单里——它是问的一方）
     model_config,  # 🔑 用户自带 key 的读写与验真（b2；全仓**唯一**收到凭据的请求体，见审计脱敏）
-    name_generator, settings, graph_relationships, global_index, global_index_sse, project, jobs,
+    name_generator, settings, global_index, global_index_sse, project, jobs,
     # 世界圣经 API（基于文件系统，不依赖数据库）
     characters_new, conflicts_new, foreshadowing, worldbuilding, outline, outline_import,
     bible_candidates,  # 📚 L1 → 圣经候选（采纳/忽略）
@@ -42,7 +42,8 @@ api_router.include_router(model_catalog.router, tags=["model-catalog"])
 api_router.include_router(model_config.router, tags=["model-config"])
 api_router.include_router(settings.router, tags=["settings"])
 # 手填角色关系已并入世界圣经的角色条目（characters_new 的 /characters/relationships/*）
-api_router.include_router(graph_relationships.router, tags=["graph-relationships"])
+# 关系图谱的读端点 `/works/{id}/graph-relationships` 已删除：可视化界面撤掉之后，
+# 关系与势力只经 agent 的 `read_relationships` 工具读（数据层仍是 services/graph/projection.py）。
 api_router.include_router(global_index.router)
 api_router.include_router(global_index_sse.router)  # ✅ SSE 进度推送
 # agent_query.router 已弃用，使用新的Ln动态层级

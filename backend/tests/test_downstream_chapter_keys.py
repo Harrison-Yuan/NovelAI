@@ -155,8 +155,7 @@ def test_graph_has_no_store_of_its_own():
     # 注释里还可以讲"kuzu 为什么被拆"，代码里不许再引它
     for rel in ("app/api/endpoints/project.py",
                 "app/services/summary/unified_index_extractor.py",
-                "app/services/summary/ln_recursive_builder.py",
-                "app/api/endpoints/graph_relationships.py"):
+                "app/services/summary/ln_recursive_builder.py"):
         src = _read(rel)
         assert "knowledge_graph" not in src, rel
         assert "get_kuzu_client" not in src, rel

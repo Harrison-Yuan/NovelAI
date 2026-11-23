@@ -9,7 +9,7 @@
  * |---|---|---|
  * | `docked` 右侧侧栏 | 要与正文**并读**、边写边看的 AI 对话 | 案头 |
  * | `workspace` 工作台页 | 一屏只做一件事的**详情页**（列表↔详情），看的时候人不在正文里 | 大纲 / 角色 / 伏笔 / 设定 / 矛盾 / 模版 / 圈子 |
- * | `dialog` 弹窗 | 独立的**一次性任务**，不需要占任何版面 | 取名 / 关系图谱 |
+ * | `dialog` 弹窗 | 独立的**一次性任务**，不需要占任何版面 | 取名 |
  *
  * 两条由此派生的规矩：
  *   · **案头与工作台各自独立开关**。工作台是"离开正文去看资料"，案头是"边写边问"，
@@ -42,7 +42,7 @@ export const WORKSPACE_TOOLS = [
 ] as const
 
 /** 点一下只开弹窗、不占 tab 也不占版面的一次性任务 */
-export const DIALOG_TOOLS = ['quick-name', 'relationship'] as const
+export const DIALOG_TOOLS = ['quick-name'] as const
 
 const DOCKED: readonly string[] = DOCKED_TOOLS
 const WORKSPACE: readonly string[] = WORKSPACE_TOOLS
