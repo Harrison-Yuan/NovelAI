@@ -52,6 +52,7 @@
 
 const { app, dialog, BrowserWindow } = require('electron')
 const { autoUpdater } = require('electron-updater')
+const fs = require('fs')
 const { isDev } = require('./runtime')
 const locale = require('./locale')
 // 下载页的产地仍是 package.json（`homepage`），不在这里写死域名：换了官网只改那一处
@@ -117,6 +118,65 @@ function releaseNotesText(notes) {
   return text.length > 500 ? `${text.slice(0, 500)}…` : text
 }
 
+/** 把字节数说成人话：作者要的是"还差多少"，不是 1073741824。 */
+function formatBytes(bytes) {
+  const value = Number(bytes)
+  if (!Number.isFinite(value) || value <= 0) return ''
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`
+  return `${Math.max(1, Math.round(value / 1024 ** 2))} MB`
+}
+
+/** 这次更新要落盘多少字节。拿不到 `size` 就不猜（预检退回"不拦"）。 */
+function updateDownloadSize(info) {
+  const files = Array.isArray(info && info.files) ? info.files : []
+  let total = 0
+  for (const file of files) {
+    const size = Number(file && file.size)
+    if (Number.isFinite(size) && size > 0) total += size
+  }
+  return total > 0 ? total : null
+}
+
+/**
+ * 下载前先问磁盘：装完要同时留新旧两份，所以按"下载体积 × 2"要空间。
+ *
+ * 话术按作者读到的顺序写：**这次要多少 → 现在还剩多少 → 还差多少 → 下一步做什么**。
+ * 只说"空间不足"等于让他自己去算，而那正是他刚点"下载并安装"时以为已经解决的事。
+ */
+async function ensureDiskSpace(info) {
+  const size = updateDownloadSize(info)
+  if (!size) return true
+
+  let free = null
+  try {
+    const stats = await fs.promises.statfs(app.getPath('userData'))
+    free = stats.bavail * stats.bsize
+  } catch (error) {
+    // 问不到磁盘就不拦：真不够时下载会失败，那边还有一次 ENOSPC 的翻译
+    return true
+  }
+
+  const required = size * 2
+  if (free >= required) return true
+
+  const message =
+    `这次更新要下载 ${formatBytes(size)}，安装时还要再占一份，至少得空出 ${formatBytes(required)}；` +
+    `现在只剩 ${formatBytes(free)}。`
+  console.warn(`⚠️ 磁盘空间不够，本次不下载：需要 ${required} 字节，可用 ${free} 字节`)
+  setState({ status: 'error', message, action: 'check' })
+  await showMessage({
+    type: 'warning',
+    buttons: ['知道了'],
+    title: '磁盘空间不够，这次没下载',
+    message,
+    detail:
+      `再腾出 ${formatBytes(required - free)} 就能更新。清理一下磁盘，` +
+      '然后点标题栏那枚更新图标重试。\n\n这一次没有开始下载，不会留下半截文件。',
+    noLink: true,
+  })
+  return false
+}
+
 /**
  * 把 electron-updater 的错误翻成"入口上能显示的一句话 + 该做什么"。
  *
@@ -140,6 +200,9 @@ function humanizeError(error) {
     low.includes('timeout')
   ) {
     return { message: '连不上更新服务器（可能是网络或代理）。稍后再试一次。', action: 'check' }
+  }
+  if (low.includes('enospc') || low.includes('no space')) {
+    return { message: '磁盘满了，更新包没下下来。清理一些空间后再点更新。', action: 'check' }
   }
   return { message: `更新出错了：${raw.slice(0, 160)}`, action: 'check' }
 }
@@ -192,6 +255,8 @@ async function askAndDownload(info) {
     setState({ status: 'idle', version: '', action: 'check' })
     return
   }
+  // 先问磁盘再弹"下载并安装"：不能用一颗必然失败的按钮去换作者的期待
+  if (!(await ensureDiskSpace(info))) return
   const notes = releaseNotesText(info.releaseNotes)
   console.log(`🔁 发现新版本 ${info.version}，等待作者确认是否下载`)
 
