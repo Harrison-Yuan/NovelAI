@@ -270,6 +270,38 @@ def apply_plan(plan: ProjectPlan) -> None:
     _drop_derived(plan)
 
 
+#: 同一部作品最多留几份迁移备份。
+#:
+#: 不是 1：备份是"迁移改坏了还能回去"的安全网，只留一份意味着第二次迁移就把第一份顶掉，
+#: 而第二次迁移本身也可能是在一个已经不对的状态上跑的。3 份足够覆盖连续几次迁移，
+#: 总量也可控（每份是 chapters/ 与 .novelai/ 的副本，不是整部书的所有历史版本）。
+MAX_MIGRATION_BACKUPS_PER_PROJECT = 3
+
+
+def _prune_old_backups(backup_root: Path, prefix: str, keep: Path) -> None:
+    """删掉同一部作品的旧迁移备份，只留最近 N 份（含这次刚写的）。
+
+    失败只告警：清理是收尾动作，删不掉旧备份不该让一次成功的迁移报错。
+    """
+    try:
+        siblings = [
+            path
+            for path in backup_root.iterdir()
+            if path.is_dir() and path.name.startswith(prefix) and path != keep
+        ]
+    except OSError as exc:
+        logger.warning(f"  · 旧迁移备份扫不动（{backup_root}）: {exc}")
+        return
+
+    ordered = sorted(siblings, key=lambda path: path.stat().st_mtime, reverse=True)
+    for stale in ordered[MAX_MIGRATION_BACKUPS_PER_PROJECT - 1:]:
+        try:
+            shutil.rmtree(stale)
+            logger.info(f"  · 清理旧迁移备份: {stale.name}")
+        except OSError as exc:
+            logger.warning(f"  · 旧迁移备份没删掉（{stale.name}）: {exc}")
+
+
 def _backup_project(project_path: Path) -> Optional[Path]:
     """把要动到的东西整个复制一份：chapters/ 与 .novelai/。
 
@@ -304,6 +336,9 @@ def _backup_project(project_path: Path) -> Optional[Path]:
     for part in parts:
         if part.is_dir():
             shutil.copytree(part, dst / part.name)
+    _prune_old_backups(
+        backup_root, f"{project_path.name}{ProjectManager.BACKUP_MARKER}", dst
+    )
     return dst
 
 

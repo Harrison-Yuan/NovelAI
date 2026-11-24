@@ -110,12 +110,14 @@ def setup_logging():
         return
     
     # 2. 文件输出 - 普通日志（带轮转）
+    #   retention 从 30 天收到 14 天：桌面端是作者自己的机器，日志只在"上一次出问题"时有用；
+    #   更久的留着只会在他的 C 盘里一直躺着（压缩后单份不大，但每天三份 × 一年也是几千个文件）。
     logger.add(
         _LOG_DIR / "app_{time:YYYY-MM-DD}.log",
         format=FILE_FORMAT,
         level="INFO",
         rotation="00:00",      # 每天午夜轮转
-        retention="30 days",   # 保留30天
+        retention="14 days",   # 保留14天
         compression="zip",     # 压缩旧日志
         encoding="utf-8",
         backtrace=True,
@@ -128,7 +130,7 @@ def setup_logging():
         format=FILE_FORMAT,
         level="ERROR",
         rotation="100 MB",     # 100MB 轮转
-        retention="90 days",   # 保留90天
+        retention="30 days",   # 保留30天（比普通日志长一档：它是排查的起点）
         compression="zip",
         encoding="utf-8",
         backtrace=True,
@@ -153,7 +155,7 @@ def setup_logging():
             format=JSON_FORMAT,
             level="INFO",
             rotation="00:00",
-            retention="30 days",
+            retention="14 days",
             compression="zip",
             encoding="utf-8",
             serialize=True,  # 自动序列化为 JSON

@@ -74,5 +74,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return () => ipcRenderer.removeListener('updater:state', handler)
     },
   },
+
+  // 本机缓存：只含可再生成的那一类（Chromium HTTP 缓存 / 更新包残留）。
+  // 作品、日志、账号设置不在这条路上，清理不会碰它们。
+  storage: {
+    stats: () => ipcRenderer.invoke('storage:stats'),
+    clean: () => ipcRenderer.invoke('storage:clean'),
+  },
 })
 

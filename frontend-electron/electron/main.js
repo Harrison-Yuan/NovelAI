@@ -1,9 +1,24 @@
 const { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, session, shell, net } = require('electron')
 const path = require('path')
+// 同步 API 用这个名字：模块下方另有一份 `const fs = require('fs').promises`，
+// 两者同名会在解析期直接报 "Identifier 'fs' has already been declared"。
+const fileSystem = require('fs')
 const BackendManager = require('./backend-manager')
 const updater = require('./updater')
 const { isDev } = require('./runtime')
 const locale = require('./locale')
+
+// Chromium 的 HTTP 缓存默认落在 userData（Windows 上是 Roaming），会涨到几百 MB，
+// 而它**可再生成**——所以单独指到 LocalAppData 并设上限。
+// localStorage / cookies / 登录态仍留在 userData：那是设置与身份，不是垃圾。
+// 这两个 switch 必须在 app ready 之前给，之后再给就只对下一次启动生效。
+if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+  app.commandLine.appendSwitch(
+    'disk-cache-dir',
+    path.join(process.env.LOCALAPPDATA, 'NovelAI', 'cache')
+  )
+}
+app.commandLine.appendSwitch('disk-cache-size', String(128 * 1024 * 1024))
 
 // 开发态的应用图标。打包态的图标是 electron-builder 从 build 段的
 // `resources/icon.{icns,ico,png}` 写进**应用包**的；而 dev 跑的是 Electron 自己的包，
@@ -393,6 +408,10 @@ app.whenReady().then(async () => {
     stopBackend: () => backendManager.stopAndWait(5000),
     getParentWindow: () => mainWindow,
   })
+
+  // 更新包残留超过 7 天就删：它们是可再生成的，不该在作者盘里常驻。
+  // 正在下载时这个函数自己会跳过 pending（见 `pruneUpdaterCache`）。
+  pruneUpdaterCache()
 })
 
 // 应用退出前停止后端（仅当后端是由 Electron 启动的）
@@ -431,6 +450,121 @@ app.on('window-all-closed', () => {
 ipcMain.handle('updater:state', () => updater.getUpdaterState())
 ipcMain.handle('updater:check', () => updater.checkForUpdates())
 ipcMain.handle('updater:install', () => updater.installUpdate())
+
+// ==================== 本机缓存（可再生成的那一类）====================
+//
+// 盘上分三类：作品与设置（`userData` / `.novelai`，**绝不在这里删**）、
+// 可再生成的缓存（Chromium HTTP 缓存、更新包残留）。这个入口只碰第二类，
+// 并把"删了多少"如实报出来——作者点的是"清理"，不是"清空"。
+const UPDATE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+/** electron-updater 的缓存根：包名随打包方式变，探测几个候选，不猜唯一的那个。 */
+function updaterCacheRoots() {
+  const localBase = process.env.LOCALAPPDATA || app.getPath('userData')
+  return [
+    ...new Set([
+      path.join(localBase, `${app.getName()}-updater`),
+      path.join(localBase, 'NovelAI-updater'),
+      path.join(localBase, 'ainovel-editor-updater'),
+    ]),
+  ]
+}
+
+/** 目录占用（字节）。读不到的条目按 0 算——统计不该因为一个坏文件失败。 */
+function walkBytes(target) {
+  let stat
+  try {
+    stat = fileSystem.lstatSync(target)
+  } catch {
+    return 0
+  }
+  if (!stat.isDirectory()) return stat.size
+  let entries = []
+  try {
+    entries = fileSystem.readdirSync(target)
+  } catch {
+    return 0
+  }
+  return entries.reduce((sum, entry) => sum + walkBytes(path.join(target, entry)), 0)
+}
+
+function updateCacheBytes() {
+  return updaterCacheRoots().reduce((sum, root) => sum + walkBytes(root), 0)
+}
+
+/**
+ * 删更新包残留。默认只删超过 7 天的；`all` 是作者主动点"清理"时才用的。
+ *
+ * 正在下载时**不碰 pending**：那里面是这次正在用的块，删掉等于把一次下载打断。
+ */
+function pruneUpdaterCache({ all = false, now = Date.now() } = {}) {
+  const downloading = updater.getUpdaterState().status === 'downloading'
+  let freed = 0
+  for (const root of updaterCacheRoots()) {
+    const pending = path.join(root, 'pending')
+    let versions = []
+    try {
+      versions = fileSystem.readdirSync(pending)
+    } catch {
+      continue
+    }
+    for (const version of versions) {
+      if (downloading) break
+      const dir = path.join(pending, version)
+      let files = []
+      try {
+        files = fileSystem.readdirSync(dir)
+      } catch {
+        continue
+      }
+      for (const file of files) {
+        const target = path.join(dir, file)
+        try {
+          const stat = fileSystem.statSync(target)
+          if (all || now - stat.mtimeMs > UPDATE_CACHE_MAX_AGE_MS) {
+            fileSystem.rmSync(target, { force: true })
+            freed += stat.size
+          }
+        } catch {
+          // 单个文件删不掉不影响其它
+        }
+      }
+    }
+  }
+  return freed
+}
+
+async function browserCacheBytes() {
+  try {
+    return await session.defaultSession.getCacheSize()
+  } catch {
+    return 0
+  }
+}
+
+ipcMain.handle('storage:stats', async () => {
+  const browser = await browserCacheBytes()
+  const update = updateCacheBytes()
+  return { cacheBytes: browser + update, browserBytes: browser, updateBytes: update }
+})
+
+ipcMain.handle('storage:clean', async () => {
+  const before = await browserCacheBytes()
+  try {
+    await session.defaultSession.clearCache()
+  } catch {
+    // 清不掉不算失败：它会在下次启动按上限重写
+  }
+  const freedUpdate = pruneUpdaterCache({ all: true })
+  const after = await browserCacheBytes()
+  const update = updateCacheBytes()
+  return {
+    freedBytes: Math.max(0, before - after) + freedUpdate,
+    cacheBytes: after + update,
+    browserBytes: after,
+    updateBytes: update,
+  }
+})
 
 // 基础通信
 ipcMain.handle('ping', () => {

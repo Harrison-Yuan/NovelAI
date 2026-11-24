@@ -12,6 +12,7 @@
  */
 
 import type { UpdaterState } from '@/lib/updater'
+import type { StorageStats } from '@/lib/storage'
 
 export interface ElectronBridge {
   ping: () => Promise<string>
@@ -49,6 +50,11 @@ export interface ElectronBridge {
     install: () => Promise<UpdaterState>
     /** 返回取消订阅的函数 */
     onState: (callback: (state: UpdaterState) => void) => () => void
+  }
+  /** 本机缓存：只含可再生成的那一类（HTTP 缓存 / 更新包），不含作品与日志 */
+  storage: {
+    stats: () => Promise<StorageStats>
+    clean: () => Promise<StorageStats & { freedBytes: number }>
   }
   /**
    * 弹出应用菜单（自绘标题栏的「菜单」按钮用；Windows/Linux 才有这个按钮）。

@@ -43,6 +43,7 @@ import { useModelKeyDialogStore } from '@/stores/modelKeyDialog.store'
 import { cn } from '@/lib/utils'
 import { confirmDialog } from '@/components/ui/feedback'
 import { CustomProviderForm } from '@/components/dialogs/CustomProviderForm'
+import { StorageSection } from '@/components/dialogs/StorageSection'
 import {
   apiFailureText,
   cardStateOf,
@@ -491,7 +492,7 @@ export function ModelKeyDialog() {
     >
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>配置模型</DialogTitle>
+          <DialogTitle>设置</DialogTitle>
           <DialogDescription>
             用你自己的 API key：应用不代付，也不把它传到哪里去。也可以接入任何 OpenAI
             兼容的服务（Kimi、GLM、OpenRouter、本机的 Ollama 等）。没配 key
@@ -609,6 +610,8 @@ export function ModelKeyDialog() {
               {storageLine(configPath)}
             </div>
           )}
+
+          <StorageSection />
         </div>
       </DialogContent>
     </Dialog>
