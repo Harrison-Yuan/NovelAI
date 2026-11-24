@@ -105,6 +105,8 @@ export type CanvasMessageKey =
   | 'node.insertAfterTitle'
   | 'node.insertAfterLabel'
   | 'node.deleteTitle'
+  /** 删的是画布上的节点（带因果边）时那一句：要说得清边会跟着走、撤销会跟着回来。 */
+  | 'node.deleteEventTitle'
   | 'node.deleteLabel'
   | 'node.detachLaneTitle'
   | 'node.pinLaneTitle'
@@ -216,14 +218,14 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'context.newSequenceAfter': '在这条之后新建{noun}',
 
   'selection.delete': '删掉这一条',
-  'selection.deleteSequenceTitle': '删掉队列里这一条（撤销会建回来：内容一样，编号会变）',
-  'selection.deleteLaneTitle': '删掉这一条横道，别处挂在它身上的标签会一起摘掉；撤销会重建一条（新号）并把这些标签补回去',
+  'selection.deleteSequenceTitle': '删掉这场戏（连着它的 {edges} 条因果边一起删；撤销会把边一起建回来，编号会变）',
+  'selection.deleteLaneTitle': '删掉这一条（分组或线）会把别处事件身上的这个标签一起摘掉；撤销会重建一条（新号）并把这些标签补回去',
   'selection.moveBack': '往前挪一拍（改列表位置 = 改顺序；那边没有 order 这一格可写）',
   'selection.moveForward': '往后挪一拍',
   'selection.many': '已选 {n} 条',
   'selection.clear': '取消选择',
   'selection.deleteMany': '删掉这 {n} 条',
-  'selection.deleteManyTitle': '删掉选中的 {n} 条（撤销会建回来：内容一样，编号会变）',
+  'selection.deleteManyTitle': '删掉选中的 {n} 场戏（连着它们的 {edges} 条因果边一起删；撤销会把边一起建回来，编号会变）',
   'selection.arrange': '排整齐',
   'arrange.alignLeft': '左对齐',
   'arrange.alignCenterX': '水平居中',
@@ -260,6 +262,7 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'node.insertAfterTitle': '在这条之后新建{noun}',
   'node.insertAfterLabel': '插入',
   'node.deleteTitle': '删掉{noun}（可撤销：撤销会建一条新号的回来，内容一样）',
+  'node.deleteEventTitle': '删掉{noun}（连着它的 {edges} 条因果边一起删；撤销会把边一起建回来，编号会变）',
   'node.deleteLabel': '删除',
   'node.detachLaneTitle': '从「{lane}」里摘掉这一条（它在画布上的位置不动）',
   'node.pinLaneTitle': '只看挂这一条的卡（再点一次取消）',

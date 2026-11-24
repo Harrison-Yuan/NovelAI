@@ -192,6 +192,14 @@ export interface CanvasCommand {
    * 中间那一步的编号是上一步的产物。
    */
   followUp?(receipt: CanvasReceipt, phase: 'apply' | 'revert'): CanvasPatch[]
+  /**
+   * 后续补丁里的 `create` 回来之后，把它换成本地那一条。
+   *
+   * 只有当 followUp 会**新建**东西时才需要（目前只有"撤销删事件"：边的两端要等
+   * 事件的新号回来才建得出来）。少了这一步，本地留着的还是那个已经被删的旧号，
+   * 下一次编辑就会带着一个不存在的编号发出去。
+   */
+  adoptFollowUp?(receipt: CanvasReceipt, state: CanvasState): void
   patchFor(phase: 'apply' | 'revert'): CanvasPatch[]
   apply(state: CanvasState): void
   revert(state: CanvasState): void

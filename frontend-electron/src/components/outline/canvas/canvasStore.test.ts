@@ -259,6 +259,76 @@ describe('边：一场戏引出 / 导致另一场，分叉与合入', () => {
     await s.dispatch(deleteNode(ctx, 'event', 'r_001'), w.fn)
     assert.equal(s.edgeById('e_001'), undefined, '删了节点还留着指向它的边')
   })
+
+  test('撤销删事件：被连带删掉的边要一起建回来，两端改认新号', async () => {
+    const LINKED: CanvasData = {
+      ...DATA,
+      events: [...DATA.events, { id: 'r_000', cells: { what: '前一场', why: '', next: '' } }],
+      edges: [
+        { id: 'e_001', from: 'r_001', to: 'r_002', main: true },
+        { id: 'e_002', from: 'r_000', to: 'r_001', main: false },
+      ],
+    }
+    const s = new CanvasStore(LINKED)
+    const w = fakeWrite('ok', [{}, { entry_id: 'r_009' }, { entry_id: 'e_009' }, { entry_id: 'e_010' }])
+    await s.dispatch(deleteNode(ctx, 'event', 'r_001'), w.fn)
+    assert.deepEqual(s.getState().edges, [], '删事件没把指着它的边删掉')
+
+    await s.undo(w.fn)
+    assert.ok(s.nodeById('r_009'), '撤销没有把卡建回来')
+    assert.deepEqual(
+      s.getState().edges.map((edge) => [edge.id, edge.from, edge.to, edge.main]),
+      [
+        ['e_009', 'r_009', 'r_002', true],
+        ['e_010', 'r_000', 'r_009', false],
+      ],
+      '撤销只把卡建回来、边丢了（或者还指着那个已经不存在的旧号）'
+    )
+    assert.deepEqual(
+      w.sent.slice(-2).map((patch) => patch.fields),
+      [
+        { from_id: 'r_009', to_id: 'r_002', main: true },
+        { from_id: 'r_000', to_id: 'r_009', main: false },
+      ],
+      '盘上没有把边重建回来'
+    )
+  })
+
+  test('批量删事件：撤销时边等所有卡都回来才建（两端都在这一批也接得上）', async () => {
+    const LINKED: CanvasData = {
+      ...DATA,
+      events: [...DATA.events, { id: 'r_000', cells: { what: '前一场', why: '', next: '' } }],
+      edges: [
+        { id: 'e_001', from: 'r_001', to: 'r_002', main: true },
+        { id: 'e_002', from: 'r_000', to: 'r_001', main: false },
+      ],
+    }
+    const s = new CanvasStore(LINKED)
+    const w = fakeWrite('ok', [
+      {}, {},
+      { entry_id: 'r_010' }, { entry_id: 'r_011' },
+      { entry_id: 'e_010' }, { entry_id: 'e_011' },
+    ])
+    await s.dispatch(deleteMany(ctx, ['r_000', 'r_001']), w.fn)
+    assert.deepEqual(s.getState().edges, [])
+
+    await s.undo(w.fn)
+    assert.deepEqual(
+      s.getState().edges.map((edge) => [edge.id, edge.from, edge.to]),
+      [
+        ['e_010', 'r_010', 'r_002'],
+        ['e_011', 'r_011', 'r_010'],
+      ],
+      '批量撤销之后边没回来，或者两端还停在这一批的旧号上'
+    )
+    assert.deepEqual(
+      w.sent.slice(-2).map((patch) => patch.fields),
+      [
+        { from_id: 'r_010', to_id: 'r_002', main: true },
+        { from_id: 'r_011', to_id: 'r_010', main: false },
+      ]
+    )
+  })
 })
 
 describe('边的中间插入一条：一次动作、一条撤销', () => {
@@ -727,7 +797,7 @@ describe('措辞表：作者看得见的那几句话都要有产地', () => {
   /** 组件**只会**替换这些名字（`t()` 的调用面）。表里出现一个没在这里列出的，作者就看见 `{count}`。 */
   const PASSABLE = {
     noun: '一条记录', unit: '条', label: '改一格内容', detail: '那边说的那句话',
-    lanes: '第一组', n: 2, sequence: 12, lane: 3, shown: 9, total: 4, width: 800, height: 600, at: 1,
+    lanes: '第一组', n: 2, edges: 2, sequence: 12, lane: 3, shown: 9, total: 4, width: 800, height: 600, at: 1,
     filled: 3, empty: 6,
   }
 

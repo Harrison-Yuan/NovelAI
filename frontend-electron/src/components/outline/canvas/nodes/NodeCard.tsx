@@ -93,6 +93,13 @@ interface NodeCardProps {
    */
   onInsertAfter?: () => void
   onDelete?: () => void
+  /**
+   * 删这一条会连带删掉几条因果边。
+   *
+   * 只有画布上的节点（事件）才有边；分组/线不传 ⇒ 用那句通用话。
+   * 传了就要让作者在按下之前看见"边也会走"—— 删完才发现因果链没了是另一种惊吓。
+   */
+  deleteEdges?: number
   /** 插槽里那句"那边已经改好了"的回写口（不发补丁、不进撤销栈）。 */
   onCommitPayload: (payload: Record<string, unknown>) => void
   onToggleCollapse: () => void
@@ -125,6 +132,7 @@ export function NodeCard(props: NodeCardProps) {
     renderStatus,
     onInsertAfter,
     onDelete,
+    deleteEdges,
     onCommitPayload,
     onToggleCollapse,
     onStartConnect,
@@ -313,7 +321,15 @@ export function NodeCard(props: NodeCardProps) {
                 <button
                   type="button"
                   className="oc-btn oc-node-tool oc-btn-danger"
-                  title={t('node.deleteTitle', { noun: column.noun }, messages)}
+                  title={
+                    deleteEdges === undefined
+                      ? t('node.deleteTitle', { noun: column.noun }, messages)
+                      : t(
+                          'node.deleteEventTitle',
+                          { noun: column.noun, edges: deleteEdges },
+                          messages
+                        )
+                  }
                   onClick={onDelete}
                 >
                   <X className="oc-ic-xs" />

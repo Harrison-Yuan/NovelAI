@@ -214,7 +214,7 @@ export function LanePanel(props: LanePanelProps) {
                       type="button"
                       className="oc-btn oc-btn-icon oc-btn-danger"
                       onClick={() => onDelete(row.id)}
-                      title={t('node.deleteTitle', { noun: section.spec.noun }, messages)}
+                      title={t('selection.deleteLaneTitle', undefined, messages)}
                     >
                       <Trash2 className="oc-ic-xs" />
                     </button>

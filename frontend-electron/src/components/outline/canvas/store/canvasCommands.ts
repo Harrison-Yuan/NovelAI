@@ -464,12 +464,24 @@ export function pasteEvents(ctx: CommandContext, items: PasteEvent[]): CanvasCom
 
 /**
  * 删一条（事件 / 分组 / 线 / 边）。引用方向决定连带清理（见模块头）。
- * 撤销 = 重建成**新号**，删分组/线时还要把事件身上被摘的标签改回新号（`followUp`）。
+ * 撤销 = 重建成**新号**：删分组/线时把事件身上被摘的标签改回新号（`followUp`）；
+ * 删事件时被连带删掉的边要**一起建回来**（`followUp` 建边、`adoptFollowUp` 接新号）——
+ * 只重建卡片的话，因果链会在下一次重新读数时整段消失。
  */
 export function deleteNode(ctx: CommandContext, column: CanvasColumn, id: string): CanvasCommand {
   let snap: Snapshot | null = null
   let gone: CanvasNodeData | null = null
   let stripped: Array<{ id: string; values: string[] }> = []
+  /** 这一条当前的号：撤销/重做会把它换成重建回来的新号，后续动作必须认新的那个。 */
+  let liveId = id
+  /** 这一轮 apply 摘的是哪个号的标签（撤销时按它换回新号）。 */
+  let strippedFrom = id
+  /** 删事件时被连带删掉的边（内容快照里有，盘上没有）。 */
+  let cutEdges: CanvasEdge[] = []
+  /** 这一轮 apply 删的是哪个号 —— 撤销时按它把边的两端换成新号。 */
+  let cutFrom = id
+  /** 撤销时要换新号的边，按 `followUp` 发出的顺序排队。 */
+  let restoreQueue: CanvasEdge[] = []
   const collection = collectionOf(ctx, column)
   const attr = column === 'group' ? 'groupIds' : 'threadIds'
   const field = column === 'group' ? 'groups' : 'threads'
@@ -479,21 +491,24 @@ export function deleteNode(ctx: CommandContext, column: CanvasColumn, id: string
     apply(state) {
       snap = capture(state)
       const list = listOf(state, column)
-      gone = list.find((node) => node.id === id) ?? null
+      gone = list.find((node) => node.id === liveId) ?? null
       if (column === 'event') {
-        state.events = state.events.filter((node) => node.id !== id)
+        cutFrom = liveId
+        cutEdges = state.edges.filter((edge) => edge.from === liveId || edge.to === liveId)
+        state.events = state.events.filter((node) => node.id !== liveId)
         // 删事件连带删所有指着它的边
-        state.edges = state.edges.filter((edge) => edge.from !== id && edge.to !== id)
+        state.edges = state.edges.filter((edge) => edge.from !== liveId && edge.to !== liveId)
       } else if (column === 'group' || column === 'thread') {
+        strippedFrom = liveId
         stripped = state.events
-          .filter((node) => (node[attr] ?? []).includes(id))
+          .filter((node) => (node[attr] ?? []).includes(liveId))
           .map((node) => ({ id: node.id, values: [...(node[attr] ?? [])] }))
         const list2 = listOf(state, column)
-        if (column === 'group') state.groups = list2.filter((node) => node.id !== id)
-        else state.threads = list2.filter((node) => node.id !== id)
+        if (column === 'group') state.groups = list2.filter((node) => node.id !== liveId)
+        else state.threads = list2.filter((node) => node.id !== liveId)
         state.events = state.events.map((node) =>
-          (node[attr] ?? []).includes(id)
-            ? { ...node, [attr]: (node[attr] ?? []).filter((v: string) => v !== id) }
+          (node[attr] ?? []).includes(liveId)
+            ? { ...node, [attr]: (node[attr] ?? []).filter((v: string) => v !== liveId) }
             : node
         )
       }
@@ -502,39 +517,71 @@ export function deleteNode(ctx: CommandContext, column: CanvasColumn, id: string
       if (snap) restore(state, snap)
     },
     patchFor(phase) {
-      if (phase === 'apply') return [{ collection, action: 'delete', entry_id: id }]
+      if (phase === 'apply') return [{ collection, action: 'delete', entry_id: liveId }]
       if (!snap || !gone) return []
-      if (column === 'event') {
-        return [{ collection, action: 'create', fields: { ...gone.cells } }]
-      }
       return [{ collection, action: 'create', fields: { ...gone.cells } }]
     },
     adopt(receipt, state) {
       const fresh = receipt.entry_id
       if (!fresh) return
+      const previous = liveId
+      liveId = fresh
       const rename = (list: CanvasNodeData[]): CanvasNodeData[] =>
-        list.map((node) => (node.id === id ? { ...node, id: fresh } : node))
+        list.map((node) => (node.id === previous ? { ...node, id: fresh } : node))
       state.events = rename(state.events)
       state.groups = rename(state.groups)
       state.threads = rename(state.threads)
       // 分组/线重建成新号 ⇒ 别处事件身上那个旧标签也要改认新号
       if (column === 'group' || column === 'thread') {
         state.events = state.events.map((node) =>
-          (node[attr] ?? []).includes(id)
-            ? { ...node, [attr]: (node[attr] ?? []).map((v: string) => (v === id ? fresh : v)) }
+          (node[attr] ?? []).includes(previous)
+            ? {
+                ...node,
+                [attr]: (node[attr] ?? []).map((v: string) => (v === previous ? fresh : v)),
+              }
             : node
         )
       }
+      // 事件重建成新号 ⇒ 本地那些边的两端跟着改，否则边指向一个已经不在的号
+      if (column === 'event') {
+        state.edges = state.edges.map((edge) => ({
+          ...edge,
+          from: edge.from === previous ? fresh : edge.from,
+          to: edge.to === previous ? fresh : edge.to,
+        }))
+      }
+    },
+    adoptFollowUp(receipt, state) {
+      if (column !== 'event') return
+      const edge = restoreQueue.shift()
+      const fresh = receipt.entry_id
+      if (!edge || !fresh) return
+      state.edges = state.edges.map((item) => (item.id === edge.id ? { ...item, id: fresh } : item))
     },
     followUp(receipt, phase) {
-      if (phase !== 'revert' || (column !== 'group' && column !== 'thread')) return []
+      if (phase !== 'revert') return []
+      if (column === 'event') {
+        const fresh = receipt.entry_id
+        if (!fresh || !cutEdges.length) return []
+        restoreQueue = [...cutEdges]
+        return cutEdges.map((edge) => ({
+          collection: 'edges',
+          action: 'create' as const,
+          fields: {
+            from_id: edge.from === cutFrom ? fresh : edge.from,
+            to_id: edge.to === cutFrom ? fresh : edge.to,
+            main: edge.main,
+          },
+        }))
+      }
+      if (column !== 'group' && column !== 'thread') return []
       const fresh = receipt.entry_id
       if (!fresh || !stripped.length) return []
       return stripped.map((item) => ({
         collection: collectionOf(ctx, 'event'),
         action: 'update' as const,
         entry_id: item.id,
-        fields: { [field]: item.values.map((v) => (v === id ? fresh : v)) },
+        fields: { [field]: item.values.map((v) => (v === strippedFrom ? fresh : v)) },
       }))
     },
   }
@@ -574,20 +621,30 @@ export function deleteMany(ctx: CommandContext, ids: string[]): CanvasCommand {
   let snap: Snapshot | null = null
   let gone: Array<{ node: CanvasNodeData; index: number }> = []
   let rebuild: string[] = []
+  /** 这一批当前的号（撤销/重做会逐个换成重建回来的新号）。 */
+  const liveIds = new Set(ids)
+  /** 被连带删掉的边，以及它们的旧号 → 重建回来的新号。 */
+  let cutEdges: CanvasEdge[] = []
+  let renamed = new Map<string, string>()
+  /** 撤销时边要等**所有卡片**都回来才建得出来（两端可能都在这一批里）。 */
+  let edgesPending = false
+  let restoreQueue: CanvasEdge[] = []
   const collection = collectionOf(ctx, 'event')
-  const wanted = new Set(ids)
   return {
     label: t('cmd.delete', { noun: nounOf(ctx, 'event') }, ctx.messages),
     content: true,
     apply(state) {
       snap = capture(state)
-      gone = state.events.map((node, index) => ({ node, index })).filter((item) => wanted.has(item.node.id))
-      state.events = state.events.filter((node) => !wanted.has(node.id))
-      state.edges = state.edges.filter((edge) => !wanted.has(edge.from) && !wanted.has(edge.to))
+      gone = state.events.map((node, index) => ({ node, index })).filter((item) => liveIds.has(item.node.id))
+      cutEdges = state.edges.filter((edge) => liveIds.has(edge.from) || liveIds.has(edge.to))
+      state.events = state.events.filter((node) => !liveIds.has(node.id))
+      state.edges = state.edges.filter((edge) => !liveIds.has(edge.from) && !liveIds.has(edge.to))
     },
     revert(state) {
       if (snap) restore(state, snap)
       rebuild = [...gone].sort((a, b) => a.index - b.index).map((item) => item.node.id)
+      renamed = new Map()
+      edgesPending = cutEdges.length > 0
     },
     patchFor(phase) {
       if (phase === 'apply') {
@@ -602,6 +659,35 @@ export function deleteMany(ctx: CommandContext, ids: string[]): CanvasCommand {
       const fresh = receipt.entry_id
       if (!old || !fresh) return
       state.events = state.events.map((node) => (node.id === old ? { ...node, id: fresh } : node))
+      liveIds.delete(old)
+      liveIds.add(fresh)
+      renamed.set(old, fresh)
+      // 边的两端跟着换；另一端若还没回来，等它自己那一轮 adopt 再换
+      state.edges = state.edges.map((edge) => ({
+        ...edge,
+        from: renamed.get(edge.from) ?? edge.from,
+        to: renamed.get(edge.to) ?? edge.to,
+      }))
+    },
+    adoptFollowUp(receipt, state) {
+      const edge = restoreQueue.shift()
+      const fresh = receipt.entry_id
+      if (!edge || !fresh) return
+      state.edges = state.edges.map((item) => (item.id === edge.id ? { ...item, id: fresh } : item))
+    },
+    followUp(_receipt, phase) {
+      if (phase !== 'revert' || !edgesPending || rebuild.length) return []
+      edgesPending = false
+      restoreQueue = [...cutEdges]
+      return cutEdges.map((edge) => ({
+        collection: 'edges',
+        action: 'create' as const,
+        fields: {
+          from_id: renamed.get(edge.from) ?? edge.from,
+          to_id: renamed.get(edge.to) ?? edge.to,
+          main: edge.main,
+        },
+      }))
     },
   }
 }

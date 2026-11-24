@@ -259,7 +259,12 @@ export class CanvasStore {
   ): Promise<void> {
     if (!command.followUp) return
     for (const patch of command.followUp(receipt, phase)) {
-      await write(this.resolvePatch(patch))
+      const sent = this.resolvePatch(patch)
+      const followReceipt = await write(sent)
+      // 后续补丁也可能**新建**东西（撤销删事件时要把边建回来）：它的真号同样得接住。
+      if (sent.action === 'create' && command.adoptFollowUp) {
+        command.adoptFollowUp(followReceipt, this.state)
+      }
     }
   }
 

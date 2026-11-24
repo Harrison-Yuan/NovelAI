@@ -1019,6 +1019,10 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
                   renderActions={renderNodeActions}
                   renderStatus={renderNodeStatus}
                   onDelete={readOnly ? undefined : () => requestDelete(node.id)}
+                  deleteEdges={
+                    state.edges.filter((edge) => edge.from === node.id || edge.to === node.id)
+                      .length
+                  }
                   onCommitPayload={(payload) => store.commitPayload(node.id, payload)}
                   onToggleCollapse={() => actions.toggleCollapse(node.id)}
                   onStartConnect={
@@ -1228,6 +1232,14 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
             column={selectedColumn}
             count={state.selection.length}
             canDeleteMany={selectionAllEvents}
+            deleteEdges={
+              selectedColumn === 'event'
+                ? state.edges.filter(
+                    (edge) =>
+                      state.selection.includes(edge.from) || state.selection.includes(edge.to)
+                  ).length
+                : undefined
+            }
             readOnly={readOnly}
             messages={messages}
             // 归标签：只有选区里有事件才给（分组与线不挂分组、也不挂线）

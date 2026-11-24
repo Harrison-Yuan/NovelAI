@@ -47,6 +47,8 @@ interface SelectionBarProps {
   count: number
   /** 多选里**全是事件**才给批量删。 */
   canDeleteMany: boolean
+  /** 删掉这一批会连带删掉几条因果边（只有全是事件时才传）。 */
+  deleteEdges?: number
   onDelete: () => void
   onClear: () => void
   /** 多选时「排整齐」那六枚（不传 = 那一组不画，只读与单条都属于这一档）。 */
@@ -122,6 +124,7 @@ export function SelectionBar(props: SelectionBarProps) {
     column,
     count,
     canDeleteMany,
+    deleteEdges,
     onDelete,
     onClear,
     onAlign,
@@ -184,7 +187,7 @@ export function SelectionBar(props: SelectionBarProps) {
             type="button"
             className="oc-btn oc-btn-danger"
             onClick={onDelete}
-            title={t('selection.deleteManyTitle', { n: count }, messages)}
+            title={t('selection.deleteManyTitle', { n: count, edges: deleteEdges ?? 0 }, messages)}
           >
             <Trash2 className="oc-ic-sm" />
             {t('selection.deleteMany', { n: count }, messages)}
@@ -201,11 +204,10 @@ export function SelectionBar(props: SelectionBarProps) {
       </div>
     )
   }
-  const deleteTitle = t(
-    column === 'event' ? 'selection.deleteSequenceTitle' : 'selection.deleteLaneTitle',
-    undefined,
-    messages
-  )
+  const deleteTitle =
+    column === 'event'
+      ? t('selection.deleteSequenceTitle', { edges: deleteEdges ?? 0 }, messages)
+      : t('selection.deleteLaneTitle', undefined, messages)
   return (
     <div className="oc-selection">
       {menus}
