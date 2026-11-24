@@ -98,7 +98,14 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const sessionIdRef = useRef<string>('')
   const viewedRef = useRef<string>('')
   const sseClientRef = useRef<ChatStreamHandle | null>(null)
-  const completedRef = useRef(false)
+  /**
+   * 已经收过尾的会话（按 session_id）。
+   *
+   * 这里曾经是一个全局布尔：切到别的会话再切回来，第二段的帧就被当成"尾巴"扔掉，
+   * 于是正文不再长、`DONE` 也不收尾 —— 屏幕永远停在"运行中"。
+   * 收尾是**每一条会话各自**的事，切走再切回不该把在跑的那条判成已结束。
+   */
+  const completedRef = useRef<Set<string>>(new Set())
   const activeTurnRef = useRef<number | null>(null)
   const requestIdRef = useRef(0)   // 递增序号：旧连接的延迟事件按序号丢弃
   /** 每发一轮 +1。用来认出"迟到的一轮复核"：见 `hydrate` 里那道闸。
@@ -116,6 +123,13 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    *  装的都是同一个 `TranscriptState`、同一个 `applyPatch` —— 子没有第二套形状。
    */
   const [others, setOthers] = useState<Record<string, TranscriptState>>({})
+  /** `others` 的同步镜像：`open()` 要**当场**读它决定"切回实时那份还是重读盘"，
+   *  而 state 在同一帧里读不到刚写进去的值。只经 `replaceOthers` / `putOther` 两处写。 */
+  const othersRef = useRef<Record<string, TranscriptState>>({})
+  const replaceOthers = useCallback((next: Record<string, TranscriptState>) => {
+    othersRef.current = next
+    setOthers(next)
+  }, [])
 
   /** 每一格桶"是怎么来的"：实时流写进来 / 历史拉回来 / 拉失败 / 还没去过。
    *  它与 `others` 必须同时变，所以只有 `putOther` 一个写入口。 */
@@ -127,10 +141,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
    *  当成"还没读过的历史"，于是每一帧都去重发一次 GET。 */
   const putOther = useCallback(
     (sessionId: string, make: (prev: TranscriptState) => TranscriptState) => {
-      setOthers(prev => ({ ...prev, [sessionId]: make(prev[sessionId] ?? emptyTranscript()) }))
-      setChildFetch(prev => markFilled(prev, sessionId))
+      const prev = othersRef.current
+      replaceOthers({ ...prev, [sessionId]: make(prev[sessionId] ?? emptyTranscript()) })
+      setChildFetch(prevState => markFilled(prevState, sessionId))
     },
-    [],
+    [replaceOthers],
   )
 
   const setActive = useCallback((turn: number | null) => {
@@ -176,11 +191,13 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   }, [putOther])
 
   const endOfStream = useCallback((streamSid: string) => {
-    completedRef.current = true
+    if (streamSid) completedRef.current.add(streamSid)
     setIsStreaming(false)
     if (streamSid !== viewedRef.current) {
-      // 收尾的这条会话不在屏幕上（父跑完了，而作者正看着子；或反之）：
-      // 别拿那条会话的权威去覆盖现在这份 —— 两份状态说的不是同一件事。
+      // 收尾的这条会话不在屏幕上（父跑完了，而作者正看着子；或作者切去了别的会话）：
+      // 别拿那条会话的权威去覆盖现在这份。但要把它自己那一格**按盘收口** ——
+      // 否则切回去时看到的还是逐字预览，缺了收尾那条定稿消息。
+      if (streamSid) void hydrate(streamSid)
       return
     }
     if (activeTurnRef.current !== null) {
@@ -258,8 +275,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
 
       case EventType.CONTENT:
       case EventType.THOUGHT: {
-        // ⛔ 收尾之后不再收预览：尾巴上的帧不该把已经定稿的那格改活
-        if (completedRef.current) return
+        // ⛔ 收尾之后不再收预览：尾巴上的帧不该把已经定稿的那格改活。
+        // 判据按**这条会话自己**有没有收过尾 —— 切走再切回的那条还在跑，
+        // 它没写过 `DONE`，就不该被别的会话的收尾连坐。
+        if (completedRef.current.has(sid)) return
         const ev = event as ContentEvent | ThoughtEvent
         // 副作用先看：章节列表与未处置账本是**磁盘**的派生视图，跟"屏幕上在看哪条会话"无关
         if (ev.type === EventType.CONTENT) runActions((ev as ContentEvent).actions)
@@ -282,7 +301,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       }
 
       case EventType.DONE: {
-        if (completedRef.current) return
+        if (completedRef.current.has(sid)) return
         endOfStream(sid)
         // 回合收尾无条件重拉一次章节列表。
         // 列表是磁盘的派生视图，而"通知前端重拉"是一串按工具名点名的白名单 ——
@@ -310,9 +329,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     async (message: string, context?: Record<string, any>) => {
       try {
         setError(null)
-        completedRef.current = false
-        setIsStreaming(true)
         const sid = (context?.session_id as string) || ''
+        // 同一条会话再发一轮：它又要开始流了，之前那次收尾不许再拦预览帧
+        if (sid) completedRef.current.delete(sid)
+        setIsStreaming(true)
         sessionIdRef.current = sid
         viewedRef.current = sid        // 发出去的那一轮就是正在看的这条
         setActive(null)
@@ -320,7 +340,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         // 桶清空而不清空它，下一轮点开委派格就会被报成"它没留下过程"（其实是没去拉）。
         inFlightRef.current.clear()
         setChildFetch({})
-        setOthers({})
+        replaceOthers({})
 
         const currentRequestId = ++requestIdRef.current
         streamGenRef.current += 1
@@ -392,24 +412,30 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     setIsStreaming(false)
     // 后端写下 turn/end(interrupted) 需要一点时间：稍等一下再读那份权威
     await new Promise((r) => setTimeout(r, 400))
-    // 复核屏幕上这一条（取消按钮只可能在它正是这条流的时候出现）
-    void hydrate(viewedRef.current)
+    // 复核**这条连接真正在跑的那条会话** —— 作者可能已经切到别的会话在看历史，
+    // 取消按钮针对的仍然是被停掉的那一轮，不能让它的格子停在逐字预览上。
+    void hydrate(sessionIdRef.current || viewedRef.current)
   }, [hydrate])
 
-  /** 换会话：整份状态换成那个会话的投影（同一形状，实时那条流照旧往上并） */
+  /**
+   * 换会话：只换"在看谁"，不碰"哪条流在跑"。
+   *
+   * 这里曾经无条件 `completedRef = true` 并删掉这个会话的实时桶 —— 于是"切走再切回"
+   * 会把还在跑的那条判成已收尾：正文不再增长、`DONE` 被丢掉、界面永远停在运行中。
+   * 现在优先把**桶里那份实时投影**接回屏幕；桶只在该会话收尾后才由 `hydrate` 按盘收口。
+   */
   const open = useCallback(async (sessionId: string) => {
-    // 只改"在看谁"，不改"哪条流在跑"：后者属于那个真正在运行的会话，
-    // 混在一起就会让父运行的收尾去复核子的投影。
     viewedRef.current = sessionId
-    completedRef.current = true
     setActive(null)
-    // 同一个会话不能既有"屏幕上这份"又有"桶里那份"两份局部真相
-    setOthers(prev => {
-      if (!(sessionId in prev)) return prev
-      const next = { ...prev }
+    const live = othersRef.current[sessionId]
+    if (live) {
+      // 同一个会话不能既有"屏幕上这份"又有"桶里那份"两份局部真相：搬过来，桶删掉
+      const next = { ...othersRef.current }
       delete next[sessionId]
-      return next
-    })
+      replaceOthers(next)
+      setTranscript(live)
+      return
+    }
     // 桶没了，"那格已经读过"的判断也就没了：回到父那一格再展开时得重新去读盘，
     // 否则它会以 ready + 空 turns 的样子出现 —— 那是"它没干活"的口气。
     setChildFetch(prev => forgetChild(prev, sessionId))
@@ -418,12 +444,16 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       return
     }
     try {
-      setTranscript(fromTranscriptResponse(await getTranscript(sessionId)))
+      const fold = fromTranscriptResponse(await getTranscript(sessionId))
+      // 这一段等待期间作者可能已经又切走了：迟到的那份投影不许盖在新看的那条上
+      if (viewedRef.current !== sessionId) return
+      setTranscript(fold)
     } catch (e) {
+      if (viewedRef.current !== sessionId) return
       console.error('[SSE] 加载会话投影失败:', e)
       setTranscript(emptyTranscript())
     }
-  }, [setActive])
+  }, [replaceOthers, setActive])
 
   const reset = useCallback(() => {
     if (sseClientRef.current) {
@@ -442,9 +472,27 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     setTranscript(emptyTranscript())
     inFlightRef.current.clear()
     setChildFetch({})
-    setOthers({})
+    replaceOthers({})
+    completedRef.current.clear()
     setError(null)
-  }, [setActive])
+  }, [replaceOthers, setActive])
+
+  /**
+   * 一条会话被删掉之后，把它在内存里的痕迹一起清掉。
+   *
+   * 不这么做的话：`completed` 那集合会一直留着这个号；若它刚好在 `others` 里有一格
+   * 实时投影，下次误切到它会先看见一份"已经不存在的会话"的内容。
+   */
+  const forgetSession = useCallback((sessionId: string) => {
+    if (!sessionId) return
+    completedRef.current.delete(sessionId)
+    if (sessionId in othersRef.current) {
+      const next = { ...othersRef.current }
+      delete next[sessionId]
+      replaceOthers(next)
+    }
+    setChildFetch(prev => forgetChild(prev, sessionId))
+  }, [replaceOthers])
 
   const turns: TurnView[] = listTurns(transcript)
 
@@ -489,11 +537,14 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     // 停在别的会话上时，发送框与停止按钮针对的不该是它。
     // 委派那一格里子的进度不看这个标志 —— 它看子那些格子的 `state`，那是数据。
     isStreaming: isStreaming && viewedRef.current === sessionIdRef.current,
+    /** 这条连接正在跑哪条会话（没在跑就是空串）。切换会话后仍能据此说清"谁在跑"。 */
+    runningSessionId: isStreaming ? sessionIdRef.current : '',
     error,
     send,
     cancel,
     open,
     reset,
     hydrate,
+    forgetSession,
   }
 }

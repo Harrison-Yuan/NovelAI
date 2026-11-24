@@ -124,37 +124,83 @@ async def get_session_transcript(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _session_and_descendants(session_id: str):
+    """这条会话 + 它派生出来的全部子会话（fork 的与委派的都算）。
+
+    为什么删除要连子：子会话是**独立的事件流文件**，删父只删一个文件，列表里就会
+    留下一串指向不存在父级的 `↳`；委派的子甚至不进清单，成了谁也看不见的孤儿。
+    血缘头（`session_created_header`）是唯一的判据，这里不靠 id 命名约定。
+    """
+    from app.services.summary.storage_config import StorageConfig
+
+    events_dir = (
+        StorageConfig.get_project_storage_dir(Path(project_context.get_project_path()))
+        / "agent" / "events"
+    )
+    wanted = [session_id]
+    seen = {session_id}
+    frontier = [session_id]
+    while frontier:
+        parent = frontier.pop()
+        for item in project_context.list_chat_sessions(parent_session=parent):
+            child = item["session_id"]
+            if child in seen:
+                continue
+            seen.add(child)
+            wanted.append(child)
+            frontier.append(child)
+    return [(sid, events_dir / f"{sid}.jsonl") for sid in wanted]
+
+
 @router.delete("/sessions/{session_id}")
 async def delete_chat_session(
     session_id: str,
     current_user: TokenUser = Depends(get_current_user)
 ):
     """
-    删除聊天会话（删除事件流文件，不可恢复）
+    删除聊天会话（连带它的子会话；删除事件流文件，不可恢复）
 
     Response:
     {
         "session_id": "session_123",
-        "deleted": true
+        "deleted": true,
+        "deleted_ids": ["session_123", "session_124"]
     }
     """
     try:
-        events_file = _session_events_file(session_id)
-        if not events_file.exists():
+        _validate_session_id(session_id)
+        if not project_context.is_project_open():
+            raise HTTPException(status_code=400, detail="未打开任何作品项目")
+
+        targets = _session_and_descendants(session_id)
+        if not targets[0][1].exists():
             raise HTTPException(status_code=404, detail=f"会话不存在: {session_id}")
 
-        # 运行中的会话不可删除（取消令牌在 SSE 结束时统一 cleanup）
+        # 运行中的会话不可删除（取消令牌在 SSE 结束时统一 cleanup）；子会话在跑也一样 ——
+        # 删了父却留下一条还在往盘上写的子，下一次读清单就会看见一个没有父级的孤儿。
         from app.langgraph_agent.cancellation_manager import get_cancellation_manager
-        if session_id in get_cancellation_manager().get_active_sessions():
-            raise HTTPException(status_code=409, detail="会话正在执行中，请先取消后再删除")
+        active = get_cancellation_manager().get_active_sessions()
+        running = [sid for sid, _ in targets if sid in active]
+        if running:
+            raise HTTPException(
+                status_code=409,
+                detail=f"会话正在执行中，请先取消后再删除：{'、'.join(running)}",
+            )
 
-        lock = await session_lock_manager.get_lock(session_id)
-        async with lock:
-            events_file.unlink()
-        await session_lock_manager.cleanup_lock(session_id)
+        deleted = []
+        for sid, path in targets:
+            if not path.exists():
+                continue
+            lock = await session_lock_manager.get_lock(sid)
+            async with lock:
+                path.unlink()
+            await session_lock_manager.cleanup_lock(sid)
+            deleted.append(sid)
 
-        logger.info(f"🗑 会话已删除: session={session_id}, user={current_user.id}")
-        return {"session_id": session_id, "deleted": True}
+        logger.info(
+            f"🗑 会话已删除: session={session_id}, 连带={len(deleted) - 1}, user={current_user.id}"
+        )
+        return {"session_id": session_id, "deleted": True, "deleted_ids": deleted}
 
     except HTTPException:
         raise

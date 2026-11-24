@@ -70,6 +70,7 @@ export function ChatPanel() {
     unclaimed,
     activeTurn,
     isStreaming,
+    runningSessionId,
     childView,
     loadChild,
     send,
@@ -77,6 +78,7 @@ export function ChatPanel() {
     open,
     reset: resetStream,
     hydrate,
+    forgetSession,
   } = useChatStream({
     onError: (error) => {
       console.error('Chat error:', error)
@@ -219,6 +221,16 @@ export function ChatPanel() {
   const dispatchMessage = (text: string): boolean => {
     if (!text.trim() || isStreaming) return false
 
+    // 一次只能有一条流：停在别的会话上时，这里再发会把那条正在跑的连接顶掉 ——
+    // 旧会话后端还在跑，前端却再也看不见、也取消不了。与其让它悄悄失联，不如先说清楚。
+    if (runningSessionId && runningSessionId !== (currentSessionId ?? '')) {
+      toast({
+        title: '另一条对话正在运行',
+        description: '先回到那条对话把它停下，再在这里发送。',
+      })
+      return false
+    }
+
     // 检查是否选择了作品
     if (!currentNovel?.id) {
       // 这句话没有对应的"一轮运行"，所以它不进投影（投影只折事件流里发生过的事）
@@ -276,8 +288,9 @@ export function ChatPanel() {
       lastLoadedSessionRef.current = sessionId
       open(sessionId)
     } else {
-      lastLoadedSessionRef.current = null
-      resetStream()
+      // 没有下一条可切（例如把当前会话删了、一条都不剩）⇒ 回到"新对话"的本来形状：
+      // 清投影、清当前号；号仍由后端在第一条消息之后发。
+      handleNewSession()
     }
   }
 
@@ -399,6 +412,10 @@ export function ChatPanel() {
         currentSessionId={currentSessionId}
         onSessionChange={handleSessionChange}
         onNewSession={handleNewSession}
+        onSessionDeleted={(ids) => {
+          // 删掉的那几条在内存里的实时投影也一并清掉；正在看的那条由对话框自己切走
+          for (const id of ids) forgetSession(id)
+        }}
       />
 
       {/* 消息列表 - Cursor 风格 */}

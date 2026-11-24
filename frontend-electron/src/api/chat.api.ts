@@ -88,6 +88,22 @@ export const chatApi = {
   },
 
   /**
+   * 删除一条会话（连带它的子会话）
+   *
+   * 子会话（fork 的与委派的）是独立事件流文件；后端按血缘递归删，
+   * 返回的 `deleted_ids` 是这次真正删掉的清单 —— 前端据此把列表与内存投影一起收拾干净。
+   * 运行中的会话会 409（必须先停止）：删一个还在往盘上写的流只会留下半份事实。
+   */
+  async deleteSession(sessionId: string): Promise<{
+    session_id: string
+    deleted: boolean
+    deleted_ids: string[]
+  }> {
+    const response = await apiClient.delete(`/api/ws-agent/sessions/${sessionId}`)
+    return response.data
+  },
+
+  /**
    * 从某一轮之后另开一条会话（界面上那枚「从这里继续」）
    *
    * 参数是**轮号**，不是事件编号：作者点的是"我说的那句话之后"，

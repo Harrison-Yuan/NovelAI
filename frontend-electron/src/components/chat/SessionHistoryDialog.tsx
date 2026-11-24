@@ -1,173 +1,225 @@
 import { useState, useEffect } from 'react'
-import { getChatSessions, type ChatSession } from '@/api/chat.api'
-import { MessageSquare, Plus, Clock } from 'lucide-react'
+import { chatApi, getChatSessions, type ChatSession } from '@/api/chat.api'
+import { MessageSquare, Plus, Clock, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog'
+import { confirmDialog } from '@/components/ui/feedback'
+import { toast } from '@/stores/toast.store'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 interface SessionHistoryDialogProps {
-    open: boolean
-    onOpenChange: (open: boolean) => void
-    currentSessionId: string | null
-    onSessionChange: (sessionId: string) => void
-    onNewSession: () => void
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  currentSessionId: string | null
+  onSessionChange: (sessionId: string | null) => void
+  onNewSession: () => void
+  /** 删除成功之后把这次真正删掉的 id 交出去（父组件据此清掉内存里的实时投影） */
+  onSessionDeleted: (deletedIds: string[]) => void
 }
 
 export function SessionHistoryDialog({
-    open,
-    onOpenChange,
-    currentSessionId,
-    onSessionChange,
-    onNewSession
+  open,
+  onOpenChange,
+  currentSessionId,
+  onSessionChange,
+  onNewSession,
+  onSessionDeleted,
 }: SessionHistoryDialogProps) {
-    const [sessions, setSessions] = useState<ChatSession[]>([])
-    const [loading, setLoading] = useState(false)
+  const [sessions, setSessions] = useState<ChatSession[]>([])
+  const [loading, setLoading] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
-    // 加载会话列表
-    useEffect(() => {
-        const loadSessions = async () => {
-            if (!open) return
+  // 加载会话列表
+  useEffect(() => {
+    const loadSessions = async () => {
+      if (!open) return
 
-            setLoading(true)
-            try {
-                const response = await getChatSessions()
-                if (response.success) {
-                    setSessions(response.data.sessions)
-                }
-            } catch (error) {
-                console.error('加载会话列表失败:', error)
-            } finally {
-                setLoading(false)
-            }
+      setLoading(true)
+      try {
+        const response = await getChatSessions()
+        if (response.success) {
+          setSessions(response.data.sessions)
         }
-
-        loadSessions()
-    }, [open])
-
-    // 格式化时间
-    const formatTime = (timestamp: string) => {
-        const date = new Date(timestamp)
-        const now = new Date()
-        const diff = now.getTime() - date.getTime()
-        const minutes = Math.floor(diff / 60000)
-        const hours = Math.floor(diff / 3600000)
-        const days = Math.floor(diff / 86400000)
-
-        if (minutes < 1) return '刚刚'
-        if (minutes < 60) return `${minutes}分钟前`
-        if (hours < 24) return `${hours}小时前`
-        if (days < 7) return `${days}天前`
-        return date.toLocaleDateString('zh-CN')
+      } catch (error) {
+        console.error('加载会话列表失败:', error)
+      } finally {
+        setLoading(false)
+      }
     }
 
-    const handleSessionClick = (sessionId: string) => {
-        onSessionChange(sessionId)
-        onOpenChange(false)
+    loadSessions()
+  }, [open])
+
+  // 格式化时间
+  const formatTime = (timestamp: string) => {
+    const date = new Date(timestamp)
+    const now = new Date()
+    const diff = now.getTime() - date.getTime()
+    const minutes = Math.floor(diff / 60000)
+    const hours = Math.floor(diff / 3600000)
+    const days = Math.floor(diff / 86400000)
+
+    if (minutes < 1) return '刚刚'
+    if (minutes < 60) return `${minutes}分钟前`
+    if (hours < 24) return `${hours}小时前`
+    if (days < 7) return `${days}天前`
+    return date.toLocaleDateString('zh-CN')
+  }
+
+  const handleSessionClick = (sessionId: string) => {
+    onSessionChange(sessionId)
+    onOpenChange(false)
+  }
+
+  const handleNewSession = () => {
+    onNewSession()
+    onOpenChange(false)
+  }
+
+  /**
+   * 删一条会话（连带它派生出来的子会话）。
+   *
+   * 删除的是**事实源**（事件流文件），不可恢复；所以先问一句，并且把"连带"写进那一句里。
+   * 正在看的那条被删掉时，自动切到剩下的最近一条；一条都不剩就回"新对话"。
+   */
+  const handleDelete = async (session: ChatSession) => {
+    const ok = await confirmDialog({
+      title: '删除这条对话？',
+      message: `「${session.title || '新对话'}」会被删掉，它派生出来的子对话也一起删，不能恢复。`,
+      confirmText: '删除',
+      danger: true,
+    })
+    if (!ok) return
+
+    setDeletingId(session.session_id)
+    try {
+      const data = await chatApi.deleteSession(session.session_id)
+      const gone = data.deleted_ids?.length ? data.deleted_ids : [session.session_id]
+      const remaining = sessions.filter((item) => !gone.includes(item.session_id))
+      setSessions(remaining)
+      onSessionDeleted(gone)
+      if (currentSessionId && gone.includes(currentSessionId)) {
+        const next = remaining.find((item) => !item.parent_session) ?? remaining[0]
+        onSessionChange(next ? next.session_id : null)
+      }
+    } catch (error) {
+      const { getErrorMessage } = await import('@/utils/errorHandler')
+      toast.error(getErrorMessage(error))
+    } finally {
+      setDeletingId(null)
     }
+  }
 
-    const handleNewSession = () => {
-        onNewSession()
-        onOpenChange(false)
-    }
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[500px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <MessageSquare className="h-5 w-5" />
+            对话历史
+          </DialogTitle>
+        </DialogHeader>
 
-    return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-[500px]">
-                <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2">
-                        <MessageSquare className="h-5 w-5" />
-                        对话历史
-                    </DialogTitle>
-                </DialogHeader>
+        <div className="space-y-2">
+          {/* 新建对话按钮 */}
+          <button
+            onClick={handleNewSession}
+            className="w-full flex items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-line-1 hover:border-brand hover:bg-brand/10 transition-colors group"
+          >
+            <div className="flex items-center justify-center w-10 h-10 rounded-full bg-brand/15 group-hover:bg-brand/20 transition-colors">
+              <Plus className="h-5 w-5 text-brand" />
+            </div>
+            <span className="text-sm font-medium text-ink-primary group-hover:text-brand">
+              新建对话
+            </span>
+          </button>
 
-                <div className="space-y-2">
-                    {/* 新建对话按钮 */}
+          {/* 会话列表 */}
+          <div className="max-h-[400px] overflow-y-auto space-y-2">
+            {loading ? (
+              <div className="text-center py-8 text-[13px] text-ink-secondary">加载中...</div>
+            ) : sessions.length === 0 ? (
+              <div className="text-center py-8 text-[13px] text-ink-secondary">暂无历史对话</div>
+            ) : (
+              sessions.map((session) => {
+                const active = session.session_id === currentSessionId
+                return (
+                  <div
+                    key={session.session_id}
+                    className={cn(
+                      'w-full flex items-start gap-1 rounded-lg border transition-all',
+                      active
+                        ? 'border-brand bg-brand/10'
+                        : 'border-line-1 hover:border-line-2 hover:bg-surface-2'
+                    )}
+                  >
+                    {/* 主体：点它切到这条会话。删除是旁边那一枚独立按钮，
+                        放进同一只 button 里会变成嵌套按钮（HTML 不允许，也会误触）。 */}
                     <button
-                        onClick={handleNewSession}
-                        className="w-full flex items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-line-1 hover:border-brand hover:bg-brand/10 transition-colors group"
+                      type="button"
+                      onClick={() => handleSessionClick(session.session_id)}
+                      className="flex flex-1 items-start gap-3 px-4 py-3 min-w-0 text-left"
                     >
-                        <div className="flex items-center justify-center w-10 h-10 rounded-full bg-brand/15 group-hover:bg-brand/20 transition-colors">
-                            <Plus className="h-5 w-5 text-brand" />
+                      {/* 图标 */}
+                      <div
+                        className={cn(
+                          'flex items-center justify-center w-10 h-10 rounded-full flex-shrink-0',
+                          active ? 'bg-brand/15' : 'bg-surface-2'
+                        )}
+                      >
+                        <MessageSquare
+                          className={cn('h-5 w-5', active ? 'text-brand' : 'text-ink-secondary')}
+                        />
+                      </div>
+
+                      {/* 内容 */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <h3
+                            className={cn(
+                              'text-sm font-medium truncate',
+                              active ? 'text-brand' : 'text-ink-primary'
+                            )}
+                          >
+                            {/* ↳ = 它是从别处另开的一条（沿用原名）。
+                                不写"分叉"：那是要人先懂一个实现概念。 */}
+                            {session.parent_session && (
+                              <span className="text-ink-tertiary mr-1">↳</span>
+                            )}
+                            {session.title || '新对话'}
+                          </h3>
+                          {active && (
+                            <div className="h-2 w-2 rounded-full bg-brand flex-shrink-0" />
+                          )}
                         </div>
-                        <span className="text-sm font-medium text-ink-primary group-hover:text-brand">
-                            新建对话
-                        </span>
+                        <div className="flex items-center gap-2 text-xs text-ink-secondary">
+                          <Clock className="h-3 w-3" />
+                          <span>{formatTime(session.updated_at)}</span>
+                          <span>·</span>
+                          <span>{session.message_count} 条消息</span>
+                        </div>
+                      </div>
                     </button>
 
-                    {/* 会话列表 */}
-                    <div className="max-h-[400px] overflow-y-auto space-y-2">
-                        {loading ? (
-                            <div className="text-center py-8 text-[13px] text-ink-secondary">
-                                加载中...
-                            </div>
-                        ) : sessions.length === 0 ? (
-                            <div className="text-center py-8 text-[13px] text-ink-secondary">
-                                暂无历史对话
-                            </div>
-                        ) : (
-                            sessions.map((session) => (
-                                <button
-                                    key={session.session_id}
-                                    onClick={() => handleSessionClick(session.session_id)}
-                                    className={cn(
-                                        "w-full flex items-start gap-3 px-4 py-3 rounded-lg border transition-all text-left",
-                                        session.session_id === currentSessionId
-                                            ? "border-brand bg-brand/10"
-                                            : "border-line-1 hover:border-line-2 hover:bg-surface-2"
-                                    )}
-                                >
-                                    {/* 图标 */}
-                                    <div className={cn(
-                                        "flex items-center justify-center w-10 h-10 rounded-full flex-shrink-0",
-                                        session.session_id === currentSessionId
-                                            ? "bg-brand/15"
-                                            : "bg-surface-2"
-                                    )}>
-                                        <MessageSquare className={cn(
-                                            "h-5 w-5",
-                                            session.session_id === currentSessionId
-                                                ? "text-brand"
-                                                : "text-ink-secondary"
-                                        )} />
-                                    </div>
-
-                                    {/* 内容 */}
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between gap-2 mb-1">
-                                            <h3 className={cn(
-                                                "text-sm font-medium truncate",
-                                                session.session_id === currentSessionId
-                                                    ? "text-brand"
-                                                    : "text-ink-primary"
-                                            )}>
-                                                {/* ↳ = 它是从别处另开的一条（沿用原名）。
-                                                    不写"分叉"：那是要人先懂一个实现概念。 */}
-                                                {session.parent_session && (
-                                                    <span className="text-ink-tertiary mr-1">↳</span>
-                                                )}
-                                                {session.title || "新对话"}
-                                            </h3>
-                                            {session.session_id === currentSessionId && (
-                                                <div className="h-2 w-2 rounded-full bg-brand flex-shrink-0" />
-                                            )}
-                                        </div>
-                                        <div className="flex items-center gap-2 text-xs text-ink-secondary">
-                                            <Clock className="h-3 w-3" />
-                                            <span>{formatTime(session.updated_at)}</span>
-                                            <span>·</span>
-                                            <span>{session.message_count} 条消息</span>
-                                        </div>
-                                    </div>
-                                </button>
-                            ))
-                        )}
-                    </div>
-                </div>
-            </DialogContent>
-        </Dialog>
-    )
+                    <button
+                      type="button"
+                      title="删除这条对话（连同它派生的子对话）"
+                      aria-label="删除这条对话"
+                      disabled={deletingId === session.session_id}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void handleDelete(session)
+                      }}
+                      className="mt-2 mr-2 p-1.5 rounded-md text-ink-tertiary hover:text-danger hover:bg-surface-3 transition-colors shrink-0 disabled:opacity-40"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
 }
