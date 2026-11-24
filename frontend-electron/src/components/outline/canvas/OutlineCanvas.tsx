@@ -142,6 +142,13 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     store.setReadOnly(readOnly)
   }, [store, readOnly])
 
+  // 抽屉 / 分组栏被**卸载**关闭时，里面的可编辑格不会派发 blur（React 卸载内容可编辑元素
+  // 不保证触发）。不在这里复位，`editingRef` 会一直停在 true：鼠标拖拽已改成按落点判定、
+  // 不受它影响，但键盘会把它当成"正在打字"，单键快捷键整块失灵。
+  useEffect(() => {
+    if (!editingId && !lanesOpen) editingRef.current = false
+  }, [editingId, lanesOpen])
+
   const lastDataRef = useRef(data)
   useEffect(() => {
     if (lastDataRef.current === data) return

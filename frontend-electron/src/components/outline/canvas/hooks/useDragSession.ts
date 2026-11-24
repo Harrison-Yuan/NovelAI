@@ -7,7 +7,8 @@
  * · **落点算坐标、不算归属**：v3 里归属（分组 / 线）不再靠"拖进哪一道"来改 ——
  *   那是"标签"操作，走右键菜单 / 单独入口。拖节点只改坐标，一件事一个手势。
  *
- * ⚠️ 正在打字时这一笔**不给画布**。
+ * ⚠️ **落点在可编辑元素上**时这一笔不给画布，而不是按"全局编辑态"一刀切：
+ *   抽屉 / 侧栏被卸载关闭时 `blur` 不保证触发，那种旗子会永久停在 `true`，整块画布都拖不动。
  * ⚠️ 指针事件比一帧密得多：移动先记进 `pendingRef`，一帧只落一次（`requestAnimationFrame`），
  *   松手那一下再把最后一笔补上。
  */
@@ -117,9 +118,12 @@ export function useDragSession(args: DragSessionArgs) {
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
-      if (editingRef.current) return
+      // 闸门看的是**这一下落在哪**，不是全局的 `editingRef`：抽屉 / 侧栏被卸载关闭时
+      // `blur` 不保证触发，`editingRef` 可能永久停在 `true`，那样整块画布都拖不动（界面却看不出异样）。
+      // 只有落在可编辑元素上才让路；落回画布顺手把这面旗子复位，兜住那次漏掉的 `blur`。
       const target = event.target as HTMLElement
       if (target.closest('button, input, textarea') || target.isContentEditable) return
+      if (editingRef.current) editingRef.current = false
       window.getSelection()?.removeAllRanges()
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current)
