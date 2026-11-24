@@ -133,9 +133,12 @@ goal/change      notice              nonchapter/write
 > 判据（"什么算一条对话"）只在 `_chat_events()` 一处，两侧共用。
 > 见 `data-sources.md` §六「同一份流的两个读者」。
 
-此外 `fork(new_session_id, boundary_seq)`（L619）实现会话分叉，
-`seed_info()`（L690）区分父历史与子工作，`repair_interrupted_events()`（L710）修复进程崩溃留下的
+`seed_info()`（L690）区分父历史与子工作（存量分叉文件仍按血缘头读），
+`repair_interrupted_events()`（L710）修复进程崩溃留下的
 半截事件（`open_session_event_log` 对**还有活写入方**的会话跳过修复）。
+> 会话分叉入口（`POST /sessions/{id}/fork` 与 `SessionEventLog.fork()`）已于 2026-11 下线：
+> 写作场景里没有"从某一轮另开一条继续写"的用法，留着只是维护成本。血缘读取、
+> 委派子运行、删除时的血缘连带都保留。
 
 ### 消费方
 
@@ -143,7 +146,7 @@ goal/change      notice              nonchapter/write
 |--------|------|
 | `ws_agent_sessions.py:51`（`GET /sessions/{id}/history`） | 经 `project_context.get_chat_history()` 由事件流派生对话 |
 | `ws_agent_sessions.py:127`（`DELETE /sessions/{id}`） | 整文件下线事件流（执行中 409、锁内 unlink） |
-| `ws_agent_sessions.py:262`（`GET /sessions/{id}/events`）、`:308`（`POST /sessions/{id}/fork`） | 事件回放与分叉的 HTTP 出口 |
+| `ws_agent_sessions.py:262`（`GET /sessions/{id}/events`） | 事件回放的 HTTP 出口 |
 | `project_context.py` 的 `session_meta()` 三处调用（L316 / L344 / L371） | 组装会话列表 |
 | `run_context.py:113` 的 `event_log` 属性 | 一次运行绑定一条会话事件流（按需打开会话文件） |
 | `runtime.py` 的「跨轮上下文恢复」段（`_pc.get_chat_history` → `state.core.conversation_history`） | 每轮开跑前从事件流重建消息链 |

@@ -426,7 +426,7 @@ class ProjectContext:
 
         Args:
             include_delegated: True = 连子运行一起返回
-            parent_session:    只返回这条会话派出来的子（委派的与分叉的都要）
+            parent_session:    只返回这条会话派出来的子（委派的与存量分叉的都要）
 
         Returns:
             会话列表（session_id, title, created_at, updated_at, message_count,

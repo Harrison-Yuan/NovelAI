@@ -180,11 +180,6 @@ export function SessionHistoryDialog({
                               active ? 'text-brand' : 'text-ink-primary'
                             )}
                           >
-                            {/* ↳ = 它是从别处另开的一条（沿用原名）。
-                                不写"分叉"：那是要人先懂一个实现概念。 */}
-                            {session.parent_session && (
-                              <span className="text-ink-tertiary mr-1">↳</span>
-                            )}
                             {session.title || '新对话'}
                           </h3>
                           {active && (

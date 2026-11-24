@@ -2104,7 +2104,7 @@ async def post_rollback_task(request: TaskRollbackRequest):
 
     ⚠️ "作废对话"不是"删除聊天记录"：事件流仍然 append-only，只多出一条 `turn/voided`；
     作者那一侧照旧看得见那一轮（画成已作废），模型那一侧忘掉内容但通过 notice 知道
-    "这几轮被撤过"。要真的另开一条接着写，走既有的 `POST /sessions/{id}/fork`。
+    "这几轮被撤过"。要真的另开一条接着写，新建一条会话即可。
 
     Returns:
         {"success", ...RollbackResult.to_dict()}。`note` 非空就是"没退干净"的清单，

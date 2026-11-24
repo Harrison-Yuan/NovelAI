@@ -70,6 +70,27 @@ def _delegated_child(project: Path, parent: SessionEventLog, tail: str) -> Sessi
     return child
 
 
+def _legacy_seeded_child(
+    project: Path, parent: SessionEventLog, name: str
+) -> SessionEventLog:
+    """**存量**分叉会话的形状（2026-11 之前 `fork()` 写出来的那种）。
+
+    分叉入口已下线，但盘上已有的那种文件仍要按"用户自己开的会话"留在清单里 ——
+    判据是血缘头里的具体 `boundary_seq`（带父历史 ≠ 委派子）。
+    """
+    child = SessionEventLog(
+        StorageConfig.get_project_storage_dir(project) / "agent" / "events" / f"{name}.jsonl",
+        name,
+    )
+    child.path.parent.mkdir(parents=True, exist_ok=True)
+    child.record_session_created(
+        parent_session=parent.session_id, boundary_seq=1, seed_length=1, delegation_depth=1
+    )
+    child.record_turn_start("分叉之后的第一句")
+    child.record_turn_end(status="completed", final_output="分支答复")
+    return child
+
+
 def _ids(sessions) -> set:
     return {s["session_id"] for s in sessions}
 
@@ -79,7 +100,7 @@ def _ids(sessions) -> set:
 def test_delegated_children_are_not_plain_entries_in_the_list(work):
     parent = _user_session(work, "session_1_A")
     kid = _delegated_child(work, parent, "94d963d8")
-    son = parent.fork("session_1_A_fork")          # 用户主动分叉：不是子运行
+    son = _legacy_seeded_child(work, parent, "session_1_A_fork")  # 存量分叉：不是子运行
 
     listed = _ids(project_context.list_chat_sessions())
     assert parent.session_id in listed

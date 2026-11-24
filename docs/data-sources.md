@@ -287,7 +287,7 @@ append-only JSONL，实现见 `app/langgraph_agent/event_log.py::SessionEventLog
 
 | 事件类型（`event_log.EventType`） | 写入方 |
 |---------|--------|
-| `session/created`、`session/end-seed`、`session/title` | ws_agent、会话 fork |
+| `session/created`、`session/end-seed`、`session/title` | ws_agent（`session/title`）、委派子运行 `open_delegated_child_log`（`session/created`）；`session/end-seed` 只剩 2026-11 之前的存量分叉文件在写 |
 | `turn/start`、`turn/end` | agent_node |
 | `turn/voided` | `change_task.void_turns`（作者点「整体撤回」时连带作废那几轮的对话）。**只追加，不删除**：事实源一字不改，改的是"哪些内容还该进入模型的上下文"。详见 §六末「同一份流的两个读者」 |
 | `user/message` | ws_agent（"这句话到达过"只有传输层知道）。**可选 `metadata.land_pending_approval`**：作者发消息时勾了那枚「同时保留本章 N 处待审改动」，传输层在**会话锁内**快照当时那一章悬着的 proposal_id 清单写进来（`{chapter_id, chapter_no, proposal_ids, hunks}`）。这是"作者批准了"这个事实在系统里的**唯一产地**（`docs/harness-alignment.md` §E5 不变量 1）——写侧只有传输层（模型没有任何写事件流的工具），读侧只有 `services/chapter/pending_approval.py`。勾了却没章可锚 ⇒ **不写这个键**并 warning 说清楚 |
@@ -358,7 +358,7 @@ project_context.save_chat_message(session_id, message)
 
 HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-agent`）：
 `GET /sessions/{id}/history`（派生对话）、`GET /sessions/{id}/events`（原始事件流）、
-`POST /sessions/{id}/fork`（分叉）、`POST /sessions/{id}/cancel`、
+`POST /sessions/{id}/cancel`、
 `DELETE /sessions/{id}`（真删 `.jsonl`，会话执行中返回 409）。
 **会话不可预先创建**：`.jsonl` 由首条事件产生，空会话不会出现在会话列表里。
 因此**会话 id 也只由后端发**（`event_log.new_session_id`，`/chat` 收到不带号的请求时调用）：
@@ -539,7 +539,8 @@ backend/app/data/writing_rules/*.json                       #  3 份写作规则
   读过任何料 **6 = 27.3%**、从未被读的料 ~~10/16 份~~ → **9/15 份**（2026-10-28 实测；
   分母与分子同时减一，因为被删掉的那份 `refs/show-dont-tell.md` 本来就在零读名单里 ——
   见下面那条"料的去留开工"）。
-  ⚠️ **分叉（fork）会把父本历史逐字复制一份**（保留原 `seq`），所以任何"扫全部 jsonl 数一遍"
+  ⚠️ **分叉（fork）会把父本历史逐字复制一份**（保留原 `seq`）。分叉入口已于 2026-11 下线，
+  但盘上已有的那种文件仍在，所以任何"扫全部 jsonl 数一遍"
   的读数都必须按血缘头 `boundary_seq` 剔掉复制前缀 —— 这条口径是 §E6 第二刀那晚三格虚高
   （`read_file` 348 → 真值 274、`rules/` 13 → 9、`refs/` 5 → 3）的唯一原因，登记在
   `ARCHITECTURE.md` N28。跨会话读事件流的唯一入口是 `services/analytics/decisions.py::session_events`

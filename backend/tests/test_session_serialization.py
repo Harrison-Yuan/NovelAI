@@ -3,7 +3,7 @@
 事件流 append-only，只存在一个"先后"。两个并发请求各自往里追加，交错出来的
 顺序就是错的，且事后无法修正（修正 = 改写已落盘的事件，违反 R1）。
 
-锁本身早就有（`api/locks.SessionLockManager`），但只挂在 DELETE 与 fork 上；
+锁本身早就有（`api/locks.SessionLockManager`），但当时只挂在 DELETE 上；
 最该串行化的写入路径 —— POST /chat —— 反而裸奔。这组测试钉住三件事：
 锁确实覆盖了整轮、异常与提前断开都不能漏锁、用户消息的写入点在锁之内。
 """

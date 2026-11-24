@@ -27,8 +27,7 @@ import { planUnsentRestore, streamBreakNotice } from '@/lib/unsentInput'
 import { useToast } from '@/hooks/use-toast'
 import './chat-panel.css'
 
-/** 一轮是否真的结束了（措辞与后端的 `turn/end` 同一份）。
- *  没结束的那轮不给「从这里继续」：它还没有"之后"。 */
+/** 一轮是否真的结束了（措辞与后端的 `turn/end` 同一份）。 */
 const SETTLED = new Set(['completed', 'failed', 'truncated', 'interrupted'])
 
 export function ChatPanel() {
@@ -50,7 +49,6 @@ export function ChatPanel() {
 
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
-  const [continuingTurn, setContinuingTurn] = useState<number | null>(null)
   // 这一次失败已经以**作者读得懂的那句话**喊过了（"没送出去 + 原文已退回"，或"这一轮断了"）。
   // onUnsent / onStreamBreak 都先于 onError 触发，用它把随后那条原始 error.message 压掉，
   // 一次失败只说一次——而 `Failed to fetch` 那句英文正是 onError 里剩下的唯一内容。
@@ -294,32 +292,6 @@ export function ChatPanel() {
     }
   }
 
-  // 「从这里继续」：把到这一轮为止的进展复制成一条新会话，从这里换个方向走。
-  // 界面上不问"分叉"、不挑边界、不起标题：这三件事作者都没意见。
-  // 边界由后端按轮号算（`SessionEventLog.turn_boundary`），标题沿用现在的名字。
-  const handleContinueFromTurn = async (turn: number) => {
-    if (!currentSessionId || continuingTurn !== null) return
-    setContinuingTurn(turn)
-    try {
-      const data = await chatApi.continueFromTurn(currentSessionId, turn)
-      await handleSessionChange(data.session_id)
-      toast({
-        title: '已从这里继续',
-        description:
-          '新会话带上了到这一轮为止的全部进展，原来那条没动（「历史对话」里可以切回去）。',
-      })
-    } catch (error) {
-      console.error('从这里继续失败:', error)
-      toast({
-        title: '这一轮还开不出去',
-        description: '等它跑完（或取消它）之后再试一次。',
-        variant: 'destructive',
-      })
-    } finally {
-      setContinuingTurn(null)
-    }
-  }
-
   // 🔥 取消当前请求
   /**
    * 「放回输入框」：把那句当时没人接住的话交还给作者，让他改一改再发。
@@ -465,22 +437,6 @@ export function ChatPanel() {
                 )}
                 {turn.user_text && (
                   <div className="flex items-center justify-end gap-2 px-4">
-                    {/* 只有真正结束的一轮才给这个动作：还在跑的那一轮没有"之后" */}
-                    {currentSessionId && !isStreaming && SETTLED.has(turn.status ?? '') && (
-                      <button
-                        onClick={() => handleContinueFromTurn(turn.turn)}
-                        disabled={continuingTurn !== null}
-                        className="shrink-0 flex items-center gap-1 text-[11px] text-ink-tertiary hover:text-brand transition-colors disabled:opacity-50"
-                        title="把到这一轮为止的进展复制成一条新会话，从这里换个方向继续；这条会话不动"
-                      >
-                        {continuingTurn === turn.turn ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <CornerDownLeft className="h-3 w-3" />
-                        )}
-                        从这里继续
-                      </button>
-                    )}
                     <div
                       className={cn(
                         'max-w-[85%] bg-brand text-on-brand rounded-2xl px-4 py-2.5 shadow-sm message-animate-user',

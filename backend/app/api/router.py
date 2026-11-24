@@ -23,7 +23,7 @@ api_router = APIRouter()
 
 # ✨ 注册 WebSocket Agent 路由（LangGraph 实时交互）
 api_router.include_router(ws_agent.router, prefix="/ws-agent", tags=["ws-agent"])
-# 📂 会话管理 / 分叉（2026 重构拆分，保持 /ws-agent 前缀与前端路径不变）
+# 📂 会话管理（2026 重构拆分，保持 /ws-agent 前缀与前端路径不变）
 api_router.include_router(ws_agent_sessions.router, prefix="/ws-agent", tags=["ws-agent"])
 
 # 🔐 自建认证（登录/注册/刷新/登出）——替代 Casdoor / auth-service

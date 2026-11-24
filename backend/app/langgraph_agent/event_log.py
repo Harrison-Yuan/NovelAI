@@ -2,7 +2,7 @@
 
 对齐 DeepSeek Harness 的会话事件理念：
 - 「模型可见即已记录」：所有到达模型的内容都能从事件流重建
-- append-only JSONL：追加式写入，天然支持回放 / fork / 遥测
+- append-only JSONL：追加式写入，天然支持回放 / 遥测
 - 派生视图：conversation / trajectory / session_meta
   全部从事件流计算——不维护任何平行的中间产物
 
@@ -15,8 +15,8 @@
 - 工具注册表 → record_tool_call / record_tool_result
 
 事件域（对齐 dsh session/event）：
-- session/created            会话创建（血缘头：fork/resume 的父会话信息）
-- session/end-seed          种子结束标记（fork/resume 区分父历史与子工作）
+- session/created            会话创建（血缘头：父会话信息，委派子运行时写入）
+- session/end-seed          种子结束标记（区分父历史与子工作）
 - session/title              会话标题
 - turn/start, turn/end       轮次生命周期
 - user/message, assistant/message   对话消息（跨轮上下文事实源）
@@ -105,7 +105,7 @@ class EventType:
 # 血缘（lineage）：一个会话是谁生的、生在第几层
 # ═══════════════════════════════════════════════════════════
 
-# 委派深度上限。分叉与委派都可以嵌套，但"子派孙、孙派重孙"没有闸就会长成
+# 委派深度上限。委派可以嵌套，但"子派孙、孙派重孙"没有闸就会长成
 # 一次无人负责的 runaway（每一层都在花真钱、每一层都不再是那个人发起的意图）。
 # 3 = 用户直接发起的会话（0）→ 子（1）→ 孙（2）→ 曾孙（3）。
 MAX_DELEGATION_DEPTH = 3
@@ -120,10 +120,10 @@ def session_created_header(
 ) -> Dict[str, Any]:
     """血缘头（`session/created` 的 data）的**唯一产地**。
 
-    为什么要收成一个函数：`record_session_created` 走 `append()`，`fork()` 却在
-    新建文件的裸 `f.write` 里**又写了一份同样的 dict**。两份字段清单意味着
-    "给血缘加一个字段，只有一处会漏"——而血缘这种东西漏了不会报错，
-    只会让恢复时把子工作当成父历史（`seed_info()` 读到 None 一样能跑）。
+    为什么要收成一个函数：历史上的 `fork()` 在新建文件的裸 `f.write` 里**又写了
+    一份同样的 dict**（该方法已于 2026-11 下线）。两份字段清单意味着"给血缘加
+    一个字段，只有一处会漏"——而血缘这种东西漏了不会报错，只会让恢复时把子工作
+    当成父历史（`seed_info()` 读到 None 一样能跑）。
     """
     return {
         "session_id": session_id,
@@ -148,9 +148,10 @@ def read_lineage(session_id: str, first_event: Optional[Dict[str, Any]]) -> Dict
             if key != "session_id" and key in data:
                 lineage[key] = data[key]
     lineage["forked"] = bool(lineage["parent_session"])
-    # `delegated` 区分两条派子路径，用的正是那条路径自己的定义而非取名约定：
-    # 分叉带走种子（血缘头里 `boundary_seq` 落成具体 seq），委派什么也不带（那格是 None）。
-    # 会话清单据此收掉子运行 —— 判据若写成"id 里含 _sub_"，就把规矩押在了 ID 生成器上。
+    # `delegated` 的判据是"带不带种子"：血缘头里 `boundary_seq` 是具体 seq = 带父历史
+    # （2026-11 之前的分叉会话），是 None = 委派子运行。
+    # 分叉入口已下线，但**存量文件仍要按这一格读对**：会话清单靠它把委派子收起来。
+    # 判据若写成"id 里含 _sub_"，就把规矩押在了 ID 生成器上。
     lineage["delegated"] = bool(lineage["parent_session"]) and lineage["boundary_seq"] is None
     return lineage
 
@@ -158,17 +159,16 @@ def read_lineage(session_id: str, first_event: Optional[Dict[str, Any]]) -> Dict
 def child_delegation_depth(
     parent_depth: int, parent_session: str, child_session: str
 ) -> int:
-    """下一层的深度，以及"不许往下派"的判据（分叉与委派**共用这一处闸**）。
+    """下一层的深度，以及"不许往下派"的判据。
 
-    两条派子路径（`fork()` 与 one-shot 子运行）各自写一遍深度判据，
-    就一定会长出不一致的阈值 —— 而"哪条路径能派到第几层"这件事，
-    是 runaway 唯一的防线。
+    派子入口只剩 one-shot 子运行这一条（会话分叉已下线），但闸留在这里 ——
+    `MAX_DELEGATION_DEPTH` 是 runaway 唯一的防线，判据只能有一处。
 
     Raises:
         ValueError: 成环（父子同一个会话）/ 超出 `MAX_DELEGATION_DEPTH`
     """
     if parent_session == child_session:
-        raise ValueError("不能从会话自身分叉（血缘会成环）")
+        raise ValueError("不能从会话自身派子（血缘会成环）")
     depth = parent_depth + 1
     if depth > MAX_DELEGATION_DEPTH:
         raise ValueError(
@@ -373,11 +373,11 @@ class SessionEventLog:
         seed_length: int = 0,
         delegation_depth: int = 0,
     ) -> int:
-        """记录会话创建事件（血缘头，fork / 委派子运行时携带父会话信息）
+        """记录会话创建事件（血缘头，委派子运行时携带父会话信息）
 
         字段清单不在这里写，走 `session_created_header()`（唯一产地）。
         这条写入方今天只有"委派一个全新上下文的子运行"会用到（父会话不需要
-        回答"我是谁生的"），但它与 `fork()` 共用一处的意义正是：**加一个字段只有一处会漏**。
+        回答"我是谁生的"）。
         """
         return self.append(EventType.SESSION_CREATED, session_created_header(
             self._session_id, parent_session=parent_session, boundary_seq=boundary_seq,
@@ -787,75 +787,11 @@ class SessionEventLog:
             "delegation_depth": delegation_depth,
         })
 
-    # ── 分叉 / 修复 / 血缘（对齐 harness SessionStore.fork + interruptedTurnClosers） ──
-
-    def fork(self, new_session_id: str, boundary_seq: Optional[int] = None) -> "SessionEventLog":
-        """从本会话分叉出新会话（对齐 harness SessionStore.fork）
-
-        - 复制本会话到 boundary_seq（含）为止的事件作为种子（父历史）
-        - 目标文件 = session/created（血缘头）→ 父事件 → session/end-seed（种子结束标记）
-        - 血缘信息供恢复/回放区分「父历史」与「子工作」（seed_info()）
-
-        Args:
-            new_session_id: 新会话 ID（必须未存在）
-            boundary_seq:   分叉边界（复制到该 seq；None = 全部，落盘时解析成末条 seq）
-
-        Returns:
-            新会话的 SessionEventLog
-
-        Raises:
-            ValueError: 目标已存在 / 分叉给自己 / 超出委派深度上限
-
-        ⚠️ 父自己的血缘头**不复制**：一个文件里只能有一条 `session/created`，
-        否则 `seed_info()`（读首事件）看到的会是祖父的谱系，而"这段历史是父的已完成轮次"
-        这个判据也就断了。继承的是**深度**（`delegation_depth + 1`），不是那张头。
-        """
-        depth = child_delegation_depth(
-            self.delegation_depth, self._session_id, new_session_id)
-
-        target_path = self._path.parent / f"{new_session_id}.jsonl"
-        if target_path.exists():
-            raise ValueError(f"目标会话已存在: {new_session_id}")
-
-        seed_events = [
-            e for e in self.iter_events() if e.get("type") != EventType.SESSION_CREATED
-        ]
-        if boundary_seq is not None:
-            seed_events = [e for e in seed_events if e.get("seq", 0) <= boundary_seq]
-        else:
-            # "全部分叉"也要落成**具体** seq：把 None 原样写上盘，"带没带种子"
-            # 就没法从血缘头读出来了 —— 而 `read_lineage()` 区分分叉与委派、
-            # 会话清单据此收掉子运行，判的就是这一格。
-            boundary_seq = max((e.get("seq", 0) for e in seed_events), default=0)
-
-        with open(target_path, "w", encoding="utf-8") as f:
-            # 血缘种子头（seq=0，不参与正常事件序列）
-            f.write(json.dumps({
-                "seq": 0,
-                "ts": datetime.now().isoformat(),
-                "type": EventType.SESSION_CREATED,
-                "data": session_created_header(
-                    new_session_id, parent_session=self._session_id,
-                    boundary_seq=boundary_seq, seed_length=len(seed_events),
-                    delegation_depth=depth,
-                ),
-            }, ensure_ascii=False) + "\n")
-            # 复制父事件（原样保留 seq 与内容）
-            for e in seed_events:
-                f.write(json.dumps(e, ensure_ascii=False) + "\n")
-            # 种子结束标记（seq 续接父事件末尾）
-            f.write(json.dumps({
-                "seq": (seed_events[-1].get("seq", 0) + 1) if seed_events else 1,
-                "ts": datetime.now().isoformat(),
-                "type": EventType.SESSION_END_SEED,
-                "data": {"seed_length": len(seed_events)},
-            }, ensure_ascii=False) + "\n")
-
-        return SessionEventLog(target_path, new_session_id)
+    # ── 修复 / 血缘 ──
 
     @property
     def delegation_depth(self) -> int:
-        """本会话在委派/分叉链上的深度：用户直接发起的会话是 0。
+        """本会话在委派链上的深度：用户直接发起的会话是 0。
 
         旧文件没有这个字段（血缘头曾只有三格），读不到就是 0 —— 这不是兜底，
         是它本来的语义：那批会话都是用户直接发起的。
@@ -866,7 +802,7 @@ class SessionEventLog:
             return 0
 
     def seed_info(self) -> Dict[str, Any]:
-        """血缘信息（fork/委派 元数据，派生自首事件 session/created）
+        """血缘信息（委派元数据，派生自首事件 session/created）
 
         键清单见 `read_lineage()`（它由 `session_created_header()` 派生）——
         这里不再抄一遍，抄了就有了第二处会说"有哪几个字段"的地方。
@@ -878,12 +814,11 @@ class SessionEventLog:
         return read_lineage(self._session_id, first)
 
     def turn_boundary(self, turn: int) -> Optional[int]:
-        """第 N 轮**收尾时**的 seq —— 「从这里继续」要的边界由轮号翻译出来。
+        """第 N 轮**收尾时**的 seq —— 撤回一轮时用来划出它的区间。
 
-        为什么翻译住在这一层：分叉边界是事件流的属性（这一轮的 `turn/end` 在哪一条），
-        而轮号才是作者看得见的东西。让调用方直接传 seq，等于要求前端知道事件流的内部编号，
-        它只能靠猜 —— 猜错就是少复制一轮或多复制半轮，而这件事不会有任何一处报错。
-        作者点的是"这句话之后"，所以接口按轮说话。
+        为什么翻译住在这一层：轮号是作者看得见的，seq 是实现内部的。
+        「撤回第 N 轮」要剔除的消息区间是 `boundary(N-1) < seq <= boundary(N)`，
+        让调用方自己传 seq 等于要求界面知道内部编号，它只能靠猜。
 
         Returns:
             那一轮 `turn/end` 的 seq；**那一轮还没收尾、或这一轮不存在** → None。
@@ -1359,7 +1294,7 @@ def is_valid_session_id(session_id: Any) -> bool:
     """这个字符串能不能当会话文件名用。
 
     为什么判据住在**这里**：`session_id` 直接拼成 `events/{session_id}.jsonl`，
-    而这条路径由好几个入口拿到（`/chat`、`/history`、`/transcript`、fork、
+    而这条路径由好几个入口拿到（`/chat`、`/history`、`/transcript`、
     子运行）。校验住在某个端点里，就等于"哪些入口会记得调用它"是个问题 ——
     此前 `/chat` 就没调用，而它的 `session_id` 是**客户端随便给的**。
     谁把 id 变成路径，谁就必须把关：判据与路径在同一模块，漏不掉。
@@ -1521,9 +1456,9 @@ def open_delegated_child_log(
 ) -> SessionEventLog:
     """开一个**委派**出来的子会话（one-shot：全新上下文，不复制父历史）。
 
-    与 `fork()` 的区别就是"带不带种子"：分叉带走"父已经做完的轮次"，服务于
-    "从中间继续"；委派什么也不带，子从任务描述起笔，服务于"并行产出多个角色"。
-    两者共用的只有血缘判据 `child_delegation_depth` —— 一处闸，两个入口。
+    会话分叉入口已下线；这里只剩委派这一条派子路径。血缘头里 `boundary_seq=None`、
+    `seed_length=0` 是"不带种子"的判据（`read_lineage` 据此把委派子从会话清单收起来）。
+    深度闸 `child_delegation_depth` 仍是 runaway 唯一的防线。
 
     不复制父历史不是省 IO，是这次委派的语义：子带自己的 persona，父的消息链前缀
     对它既不必要也不该复用（`harness-alignment.md` 理由 4 讲的就是这件事）。

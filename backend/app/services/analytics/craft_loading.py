@@ -23,8 +23,9 @@
   （含 `refs/`，当初那个 27.3% 的口径）、**首次动笔之前**就读过（严格档）。
   只报一个数就会有人替另一个数做决定；当初这两个数在这批数据上同值，那也只是巧合。
 · **分叉（fork）的复制前缀必须剔掉**。一份会话分叉出去时是把父本事件**逐字复制**过去的
-  （保留原 `seq`，见 `event_log.fork`），不去重就是把同一段历史数两三遍。剔法不靠内容
-  签名猜，用血缘头里那格 `boundary_seq`：`seq <= boundary_seq` 的事件不是这一条会话自己
+  （保留原 `seq`），不去重就是把同一段历史数两三遍。分叉入口已于 2026-11 下线，
+  但**盘上已有的那种文件仍要按血缘头去重**，否则读数会把存量会话的历史数重。
+  剔法不靠内容签名猜，用血缘头里那格 `boundary_seq`：`seq <= boundary_seq` 的事件不是这一条会话自己
   发生的。这条纪律的价值当场兑现了一次 —— 去重后 `rules/` 被读 **9** 次、`refs/` **3** 次，
   而第二刀那晚登记的是 **13 / 5**（那是没去重的数，已订正）。
 · **动笔之后的下落也报**（落盘 / 失败 / 未收尾）。旧语义里这里还有一档"停在待审"，判据是
@@ -161,7 +162,7 @@ class CraftLoading:
     #: 读盘时注册表里的分析类工具名单（镜子的分母另一半）。空 = **名单没拉到，读数作废**，
     #: 文案层必须说出来，不许让它和"一个镜子都没被调过"长得一样（同 `catalog` 那条纪律）。
     mirror_roster: Tuple[str, ...] = ()
-    #: 被血缘头剔掉的复制事件条数（分叉越多这个数越大，它是"为什么不数全文件"的凭据）
+    #: 被血缘头剔掉的复制事件条数（存量分叉越多这个数越大，它是"为什么不数全文件"的凭据）
     seed_events_skipped: int = 0
     #: 读盘时坏掉/读不到的会话名（非空时上面那份数只算到能读到的部分）
     unreadable: Tuple[str, ...] = ()
@@ -510,8 +511,9 @@ def craft_catalog() -> Tuple[str, ...]:
 def own_events(session_id: str, events: Sequence[Dict]) -> Tuple[List[Dict], int]:
     """剔掉这一条会话从父本**逐字复制**来的那段前缀。
 
-    判据是血缘头里的 `boundary_seq`（`event_log.fork` 把复制边界落成**具体 seq**，正是为了
-    这一刻能被读出来），不是内容签名 —— 按签名去重那份探针跑过一次，代价是"看着像去重了"
+    判据是血缘头里的 `boundary_seq`（历史上 `fork()` 把复制边界落成**具体 seq**，
+    正是为了这一刻能被读出来；分叉入口虽已下线，存量文件仍按这格读），
+    不是内容签名 —— 按签名去重那份探针跑过一次，代价是"看着像去重了"
     而实际去掉了什么没人能复核。
 
     Returns: (这一条会话自己发生的事件, 剔掉的条数)
@@ -525,7 +527,7 @@ def own_events(session_id: str, events: Sequence[Dict]) -> Tuple[List[Dict], int
     if not lineage.get("forked") or not isinstance(boundary, int):
         return list(events), 0
     # 血缘头（`session/created`，seq=0）**不是复制来的**：它说的是"我是一次分叉"，
-    # 属于这一条会话自己。把它一起剔掉，`seed_events_skipped` 就会每条分叉虚高一格。
+    # 属于这一条会话自己。把它一起剔掉，`seed_events_skipped` 就会每条存量分叉虚高一格。
     own = [e for e in events
            if e.get("type") == "session/created" or e.get("seq", 0) > boundary]
     return own, len(events) - len(own)
@@ -708,7 +710,7 @@ def craft_loading_to_text(stats: CraftLoading) -> str:
     lines: List[str] = ["工艺料装载读数（现算，不落盘）"]
     lines.append(
         f"原料：{stats.sessions_scanned} 条会话事件流 / {t['turns']} 个轮次"
-        + (f"（剔掉分叉复制来的 {stats.seed_events_skipped} 条事件）"
+        + (f"（剔掉存量分叉复制来的 {stats.seed_events_skipped} 条事件）"
            if stats.seed_events_skipped else "")
     )
     lines.append(_line("全部", turns))

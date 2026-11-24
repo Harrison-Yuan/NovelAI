@@ -102,33 +102,5 @@ export const chatApi = {
     const response = await apiClient.delete(`/api/ws-agent/sessions/${sessionId}`)
     return response.data
   },
-
-  /**
-   * 从某一轮之后另开一条会话（界面上那枚「从这里继续」）
-   *
-   * 参数是**轮号**，不是事件编号：作者点的是"我说的那句话之后"，
-   * 而"那一轮在哪条事件收的尾"只有事件流自己知道（`SessionEventLog.turn_boundary`）。
-   * 这里曾有过一对 `getSessionEvents` + `forkSession(boundary_seq)`：那等于把
-   * 内部编号摊给界面去挑边界，挑在轮次中间是个合法请求，而新会话会带着半轮过程开局。
-   *
-   * 那一轮还在跑时后端会拒绝（400），因为"从它继续"在这时候没有定义。
-   */
-  async continueFromTurn(
-    sessionId: string,
-    turn: number
-  ): Promise<{
-    session_id: string
-    parent_session: string
-    from_turn: number
-    seed_length: number
-    title: string
-    forked: boolean
-  }> {
-    const response = await apiClient.post(
-      `/api/ws-agent/sessions/${sessionId}/fork`,
-      { from_turn: turn }
-    )
-    return response.data
-  }
 }
 

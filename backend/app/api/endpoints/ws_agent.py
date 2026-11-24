@@ -21,7 +21,7 @@ from app.core.logging_config import get_logger
 logger = get_logger(__name__)
 
 
-# 🔥 会话锁已迁移到 app.api.locks（ws_agent_sessions fork 端点共用）
+# 🔥 会话锁已迁移到 app.api.locks（ws_agent_sessions 共用）
 
 router = APIRouter()
 
@@ -197,7 +197,7 @@ async def sse_event_generator(
     # 一整段，必须是一个临界区。事件流是 append-only 的，只存在一个"先后"；
     # 两个并发请求各自往里追加，交错出来的顺序就是错的，而且没人能事后修正
     # （要修正得改写已落盘的事件，那违反 R1）。
-    # 此前这把锁只管着 DELETE 与 fork，最该串行化的写入路径反而裸奔。
+    # 此前这把锁只管着 DELETE，最该串行化的写入路径反而裸奔。
     # 注意"写 assistant 消息"如今发生在 agent_node 内部（它是产生答案的人），
     # 但仍在本锁的临界区内：锁是按 session_id 取的，谁拿到谁独占这条事件流。
     session_lock = await session_lock_manager.get_lock(session_id)
@@ -406,9 +406,9 @@ async def chat_with_agent(
         raise HTTPException(status_code=500, detail=str(e) or type(e).__name__)
 
 
-# ==================== 会话管理 / 事件时间线 / 分叉端点已迁移 ====================
+# ==================== 会话管理 / 事件时间线端点已迁移 ====================
 # 2026 重构：这些端点拆分到 app/api/endpoints/ws_agent_sessions.py
-# （会话 CRUD + 事件时间线 + fork），保持 /ws-agent 前缀与前端路径不变；
+# （会话 CRUD + 事件时间线），保持 /ws-agent 前缀与前端路径不变；
 # 挂载见 app/api/router.py。
 # （注释里曾还列着一个 `ws_agent_skills.py`「能力包配置」—— 那个模块从来没有存在过。）
 
