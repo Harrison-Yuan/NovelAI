@@ -1597,7 +1597,7 @@ async def agent_node(state: AgentState, runtime,
                 "只保留：用户问了什么 + Agent 做了什么 + 关键结果。"
                 "不超过 150 字。"
             )
-            llm = get_llm_provider("deepseek-v4-flash")
+            llm = get_llm_provider(llm_config.get_utility_model())
             msgs = [
                 LLMMessage(role="system", content=prompt),
                 LLMMessage(role="user", content=conversation_text),

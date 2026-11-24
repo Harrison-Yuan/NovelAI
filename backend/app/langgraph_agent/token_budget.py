@@ -13,8 +13,12 @@ from app.core.llm_config import llm_config
 
 
 def get_worker_model() -> str:
-    """Agent 模型：V4 Flash。完整对话历史让 LLM 自主判断任务，不做意图路由"""
-    return llm_config.WORKER_MODEL
+    """Agent 模型：跟用户选定的默认模型走（没选过时是内置的 V4 Flash）。
+
+    完整对话历史让 LLM 自主判断任务，不做意图路由——这条立场没变；
+    变的是"用哪个模型"，它现在由设置页那一次选择决定。
+    """
+    return llm_config.get_worker_model()
 
 
 def get_model_max_output() -> int:

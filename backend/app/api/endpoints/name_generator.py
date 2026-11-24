@@ -228,10 +228,11 @@ async def generate_names(
         prompt = "\n".join(prompt_parts)
         
         # 🔥 使用 LLM 工厂（DeepSeekProvider 自动处理 reasoning_content）
+        from app.core.llm_config import llm_config
         from app.llm.factory import get_llm_provider
         from app.llm.base import Message
 
-        llm = get_llm_provider("deepseek-v4-flash")
+        llm = get_llm_provider(llm_config.get_utility_model())
         response = await llm.chat(
             messages=[Message(role="user", content=prompt)],
             temperature=0.8,

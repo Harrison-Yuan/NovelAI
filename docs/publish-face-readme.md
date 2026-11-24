@@ -33,10 +33,11 @@
 
 ## 你需要准备什么
 
-- **一个 DeepSeek API key。** 这个工具走 BYOK（bring your key）：AI 调用由你本机的服务**直连厂商**，
-  不经过我们的服务器。申请地址 https://platform.deepseek.com/api_keys
-  ⚠️ 当前形态**只支持 DeepSeek**。代码里挂着 OpenAI 那条通路，但它的定价与实际验证没补齐，
-  设置页里**故意没有**给它输入框——那不是一个"藏起来的功能"，是一个会让你失败的入口。
+- **一个模型 API key。** 这个工具走 BYOK（bring your key）：AI 调用由你本机的服务**直连厂商**，
+  不经过我们的服务器。最省事的是 DeepSeek（申请地址 https://platform.deepseek.com/api_keys）。
+  也可以接任何 **OpenAI 兼容**的服务：Kimi、GLM、Qwen、OpenRouter、硅基流动，以及本机的
+  Ollama / vLLM / LM Studio——在设置里填接口地址、key 与模型 id 即可。
+  ⚠️ 本地模型能接，但工具调用质量不保证；写作链依赖稳定的 function calling。
 - **不登录也能写。** 配置 key、开作品、写稿这些本机后端都不拦你；账号（邮箱或微信登录）是给圈子
   与作品绑定那部分用的。key 只存在你本机的一个文件里，换一台电脑要重新粘贴一次。
 

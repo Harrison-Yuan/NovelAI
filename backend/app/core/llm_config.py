@@ -50,7 +50,46 @@ def resolve_wire_config(
 
     # 桌面侧唯一的 key 产地。`config` 里那条 `api_key` 是给网关用的上游配置，
     # 在这里读它 = 把刚断掉的回落腿从后门装回来，所以整张表只覆盖那一个字段。
-    return {**config, "api_key": model_config.resolve_key(config["provider"], keys or {})}
+    #
+    # `key_provider` 只在自定义 provider 上出现：它的 `provider` 是驱动名（openai），
+    # 而 key 存在用户起的那个 id 下（`my-gateway`）。两者分开，判据仍只有这一处。
+    key_provider = config.get("key_provider") or config["provider"]
+    return {**config, "api_key": model_config.resolve_key(key_provider, keys or {})}
+
+
+def _custom_static(alias: str) -> dict:
+    """用户自建 provider 的模型 → 与内置表同形的静态事实。
+
+    别名的形状是 `{provider}/{model}`。`provider` 一律换成驱动名 `openai`（那是
+    `llm/factory.py` 查注册表用的名字），用户起的 id 放进 `key_provider`（key 查找用）。
+    两个字段分开是刻意的：合成一个，`provider` 就得同时当"驱动"和"key 的家"，
+    而这两件事在自定义端点上是不同的两个字符串。
+    """
+    provider, separator, model_id = alias.partition("/")
+    if not separator or not provider or not model_id:
+        raise ValueError(f"不支持的模型: {alias}")
+    entry = model_config.custom_providers().get(provider)
+    if entry is None:
+        raise ValueError(f"不支持的模型: {alias}（本机没有名为 {provider} 的模型服务）")
+    model = next((item for item in entry.models if item.id == model_id), None)
+    if model is None:
+        raise ValueError(f"不支持的模型: {alias}（{provider} 下没有这个模型）")
+    return {
+        "provider": "openai",
+        "key_provider": provider,
+        "model": model.id,
+        "base_url": entry.base_url,
+        "context_length": model.context_length,
+        "max_output_tokens": model.max_output_tokens,
+        # 能力与兼容开关随静态事实一起走：factory 建实例时只有这一个来源，
+        # 不允许它再去读一次配置文件（那就是第二个产地）
+        "capabilities": {
+            "supports_tools": model.supports_tools,
+            "supports_reasoning": model.supports_reasoning,
+        },
+        "compat": dict(model.compat),
+        "custom": True,
+    }
 
 
 class LLMConfig:
@@ -143,7 +182,56 @@ class LLMConfig:
 
     @classmethod
     def get_default_model(cls) -> str:
+        """默认模型：用户选过就用它，没选过用内置那一格。
+
+        选过的别名认不出来（手改坏 / provider 被删）时**静默退回内置默认**，不抛异常：
+        这个函数被"打开应用"的路径调用，为一个坏字段让整个界面起不来，代价远大于
+        悄悄用回默认（作者在设置页里仍看得见自己选的那一项已经不在了）。
+        """
+        chosen = model_config.default_model()
+        if chosen:
+            try:
+                cls.get_model_static(chosen)
+                return chosen
+            except ValueError:
+                pass
         return cls.DEFAULT_MODEL
+
+    @classmethod
+    def get_worker_model(cls) -> str:
+        """Agent 主循环用的模型：跟用户选的默认模型走。
+
+        `WORKER_MODEL` 保留为"没选过"时的兜底常量。写作链的每一步都走这个模型，
+        所以"接入高级模型"能不能真的生效，判据就在这一格。
+        """
+        chosen = model_config.default_model()
+        if chosen:
+            try:
+                cls.get_model_static(chosen)
+                return chosen
+            except ValueError:
+                pass
+        return cls.WORKER_MODEL
+
+    @classmethod
+    def get_utility_model(cls) -> str:
+        """内务模型（上下文压缩、摘要、起名）：优先内置的便宜那一档。
+
+        为什么需要它：这些调用发生在主任务内部，用主模型会按主模型的价反复计费；
+        但**不能**因此写死 `deepseek-v4-flash`——只配了自定义端点的作者没有那把 key，
+        压缩一跑就抛 `MissingModelKey`，表现是"聊到一半突然报错"。所以：
+        内置那档真能用就用它，否则退回用户选的主模型（贵一点，但不会失败）。
+        """
+        try:
+            resolve_wire_config(
+                "deepseek-v4-flash",
+                cls.MODEL_MAPPING["deepseek-v4-flash"],
+                ROLE,
+                model_config.api_keys(),
+            )
+            return "deepseek-v4-flash"
+        except (ValueError, KeyError):
+            return cls.get_worker_model()
 
     @classmethod
     def get_default_model_config(cls) -> dict:
@@ -174,10 +262,24 @@ class LLMConfig:
         于是崩溃点从"发请求"漂进 `message_compactor` 的预算算术里——
         该抛的是同一句 `ValueError`，但读代码的人得先懂预算才知道根因在配置。
         """
-        model = model or cls.DEFAULT_MODEL
-        if model not in cls.MODEL_MAPPING:
-            raise ValueError(f"不支持的模型: {model}，支持的模型: {list(cls.MODEL_MAPPING.keys())}")
-        return cls.MODEL_MAPPING[model]
+        model = model or cls.get_default_model()
+        if model in cls.MODEL_MAPPING:
+            return cls.MODEL_MAPPING[model]
+        if "/" in model:
+            return _custom_static(model)
+        raise ValueError(f"不支持的模型: {model}，支持的模型: {cls.known_aliases()}")
+
+    @classmethod
+    def known_aliases(cls) -> list[str]:
+        """"这个版本认识的模型别名"的唯一清单：内置表 + 用户自建。
+
+        清单端点、`desktop_aliases` 与报错文案都从这里取，别的地方不许再拼一遍
+        `MODEL_MAPPING.keys() + 自定义`——那正是"列表说能用、调用说不能用"的产地。
+        """
+        aliases = list(cls.MODEL_MAPPING.keys())
+        for provider, entry in model_config.custom_providers().items():
+            aliases.extend(f"{provider}/{item.id}" for item in entry.models)
+        return aliases
 
     @classmethod
     def get_context_length(cls, model: str | None = None) -> int:
@@ -266,9 +368,9 @@ class LLMConfig:
         `keys` 由调用方传进来（清单端点自己现读一次），所以这里也不藏第二个产地。
         """
         usable = []
-        for alias, config in cls.MODEL_MAPPING.items():
+        for alias in cls.known_aliases():
             try:
-                resolve_wire_config(alias, config, "desktop", keys)
+                resolve_wire_config(alias, cls.get_model_static(alias), "desktop", keys)
             except ValueError:
                 continue
             usable.append(alias)

@@ -118,7 +118,12 @@ def test_finalize_response_writes_event_log():
 # ═══════════════════════ 3. 能力声明 ═══════════════════════
 
 def test_provider_capability_declarations():
-    """能力声明：DeepSeek 支持工具/思考链/前缀缓存，OpenAI 不支持思考链"""
+    """能力声明：DeepSeek 全都有；OpenAI 兼容端点支持工具，但默认不声明思考/前缀缓存。
+
+    ⚠️ 2026-11 改判：OpenAI 那一格从 `supports_tools is False` 翻成 True。旧值是
+    "这个类没实现工具调用"的事实陈述，不是设计——而写作链全靠工具，那个 False 等于
+    "接进来也不能写稿"。现在它与自定义端点共用同一份完整实现（`openai_compatible.py`）。
+    """
     from app.llm.deepseek import DeepSeekProvider
     from app.llm.openai import OpenAIProvider
 
@@ -128,8 +133,18 @@ def test_provider_capability_declarations():
     assert ds.supports_prefix_cache is True
 
     oa = OpenAIProvider(api_key="k", model="gpt-4o")
-    assert oa.supports_tools is False
+    assert oa.supports_tools is True
     assert oa.supports_reasoning is False
+    assert oa.supports_prefix_cache is False
+
+    # 用户显式声明的能力覆盖类级默认（同一份配置里两个模型可以一个有工具、一个没有）
+    declared = OpenAIProvider(
+        api_key="k",
+        model="some-model",
+        capabilities={"supports_tools": False, "supports_reasoning": True},
+    )
+    assert declared.supports_tools is False
+    assert declared.supports_reasoning is True
 
 
 def test_get_llm_provider_uses_registry(monkeypatch):

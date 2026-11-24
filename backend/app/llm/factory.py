@@ -45,11 +45,11 @@ def get_provider_class(provider_name: str) -> Type[LLMProvider]:
 
 # 全局 LLM 提供商实例缓存
 #
-# 键是 `(模型别名, 这一把 api_key)`：**缓存必须覆盖实例真正依赖的东西**。
-# key 属于"这台机器现在的配置"（作者随时能在界面里换一把），而实例按模型名缓存——
-# 只按模型名做键，换完 key 仍旧拿到拿着旧 key 的旧实例，症状是"改了配置没反应，得重启"。
-# 这与上一格"刷新后的 token 仍被旧实例使用"是同一个错法，只是产地从请求换成了配置文件。
-_llm_providers: dict[tuple[str, str], LLMProvider] = {}
+# 键是 `(模型别名, 这一把 api_key, base_url)`：**缓存必须覆盖实例真正依赖的东西**。
+# key 属于"这台机器现在的配置"（作者随时能在界面里换一把），base_url 同理——
+# 自定义端点改地址而不换 key 是常见动作。只按模型名做键，改完仍旧拿到旧实例，
+# 症状是"改了配置没反应，得重启"。
+_llm_providers: dict[tuple[str, str, str], LLMProvider] = {}
 
 
 def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
@@ -88,7 +88,7 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
     api_key = config["api_key"]
     base_url = config.get("base_url")
 
-    key = (model, api_key)
+    key = (model, api_key, base_url or "")
     if key in _llm_providers:
         return _llm_providers[key]
 
@@ -99,6 +99,10 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
             api_key=api_key,
             model=model_name,
             base_url=base_url,
+            # 自定义端点带上 per-model 的能力与兼容开关；内置模型没有这两格，
+            # 走各 Provider 自己的类级默认（与加这层之前完全一致）
+            capabilities=config.get("capabilities"),
+            compat=config.get("compat"),
         )
         logger.info(f"✅ 初始化 LLM Provider: {provider_name} ({model_name})")
     except ValueError as e:

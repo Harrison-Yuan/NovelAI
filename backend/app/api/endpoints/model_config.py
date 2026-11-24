@@ -43,10 +43,33 @@ class ProviderView(BaseModel):
     aliases: List[str]
     pricing: dict
     cost_preview: dict
+    #: 用户自建的 provider。内置的 `False`，界面上也就没有"编辑 / 删除"两颗按钮。
+    custom: bool = False
+    #: 自定义 provider 的端点地址。它**不是凭据**，可以出参；内置 provider 给空串。
+    base_url: str = ""
+    #: 自定义 provider 的模型清单（含能力与兼容开关），界面据此画模型行。
+    models: List[dict] = []
+    #: 这条 provider 的 key 是否可由界面撤掉（内置的也 true，自定义的删整条另有入口）
+    removable: bool = True
+
+
+def _unknown_cost_preview() -> dict:
+    """自定义端点没有定价数据时的成本预告。
+
+    与内置 provider 的"没定价"是同一句话（见 `_cost_preview`）：不猜价格，
+    更不许落到 0——那在界面上读起来像"这家免费"。
+    """
+    return {
+        "known": False,
+        "output_chars": PREVIEW_OUTPUT_CHARS,
+        "approx_output_tokens": None,
+        "approx_cost_rmb": None,
+        "scope": "自定义端点没有定价数据，这里不猜价格（不代表免费）",
+    }
 
 
 def _provider_views(stored: model_config.StoredConfig) -> List[ProviderView]:
-    """把内置表按 provider 收成界面要的那串卡片。
+    """把内置表与用户自建的 provider 收成界面要的那串卡片。
 
     `configured` / `masked_key` 都来自**这一次读盘的结果**（`stored`），不在这里再读一遍文件：
     读了就有第二个"当前配置"，而它与端点另一处给的 `problem` 迟早会各说一套。
@@ -73,6 +96,35 @@ def _provider_views(stored: model_config.StoredConfig) -> List[ProviderView]:
                 aliases=aliases,
                 pricing=LLMConfig.get_pricing(default_alias),
                 cost_preview=_cost_preview(default_alias),
+            )
+        )
+
+    for provider, entry in stored.custom.items():
+        key = entry.api_key or stored.keys.get(provider, "")
+        views.append(
+            ProviderView(
+                provider=provider,
+                display_name=entry.label or provider,
+                key_page_url="",
+                configured=bool(key),
+                masked_key=model_config.mask(key),
+                aliases=[f"{provider}/{model.id}" for model in entry.models],
+                pricing={},
+                cost_preview=_unknown_cost_preview(),
+                custom=True,
+                base_url=entry.base_url,
+                models=[
+                    {
+                        "id": model.id,
+                        "label": model.label,
+                        "context_length": model.context_length,
+                        "max_output_tokens": model.max_output_tokens,
+                        "supports_tools": model.supports_tools,
+                        "supports_reasoning": model.supports_reasoning,
+                        "compat": dict(model.compat),
+                    }
+                    for model in entry.models
+                ],
             )
         )
     return views
@@ -150,6 +202,9 @@ def read_model_config(current_user=Depends(get_current_user)) -> dict[str, Any]:
         # 与清单端点同一句分野：没配 ≠ 配过但读不出来。合成一句会让人重做已经做过的那一步。
         "problem": stored.problem,
         "config_path": str(model_config.config_path()),
+        # 界面顶部那个"默认模型"下拉要显示当前选中项；空串 = 用内置默认
+        "default": LLMConfig.get_default_model(),
+        "selected": stored.default_model,
     }
 
 
@@ -222,4 +277,118 @@ def remove_model_key(provider: str, current_user=Depends(get_current_user)) -> d
         "cleared": True,
         "provider": name,
         "providers": [view.model_dump() for view in views],
+    }
+
+
+# ═══════════════════════════════════════════════════════════
+# 自定义模型服务（OpenAI 兼容端点）
+# ═══════════════════════════════════════════════════════════
+
+
+class CustomModelSpec(BaseModel):
+    """一家自定义端点下的一个模型。字段与盘上 JSON 同形，校验只有 `save_provider` 一处。"""
+
+    id: str = Field(min_length=1, max_length=120)
+    label: str = ""
+    # 默认取内置 DeepSeek V4 的同一档（"默认最高"）：窗口按小算会让压缩比实际更早触发
+    context_length: int = 1_000_000
+    max_output_tokens: int = 384_000
+    supports_tools: bool = True
+    # 与内置 DeepSeek 一致：思考默认开着
+    supports_reasoning: bool = True
+    #: 兼容开关（`max_tokens_field` / `system_role` / `thinking_format`），闭集见 model_config
+    compat: dict = Field(default_factory=dict)
+
+
+class ProviderSubmit(BaseModel):
+    """新建或整份替换一家自定义模型服务。
+
+    `api_key` 允许为空：先建好端点与模型、之后再填 key 是合理的一步
+    （此时这家卡片是"未配置"，第一次生成会报 `MissingModelKey`，那正是它该说的话）。
+    """
+
+    provider: str = Field(min_length=1, max_length=40)
+    label: str = Field(default="", max_length=80)
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: str = Field(default="", max_length=400)
+    models: List[CustomModelSpec] = Field(min_length=1, max_length=50)
+
+
+@router.put("/model-config/provider")
+async def submit_custom_provider(
+    body: ProviderSubmit, current_user=Depends(get_current_user)
+) -> dict[str, Any]:
+    """保存一家自定义端点，并在有 key 的情况下**当场验一次**（与内置 provider 同一规矩）。
+
+    没有 key 就不验：那会得到"本机还没有这一家的 key"，而作者此刻明明刚被告知
+    "可以不填"——把两句互相打架的话连着弹出来，比不弹更糟。
+    """
+    name = (body.provider or "").strip().lower()
+    try:
+        model_config.save_provider(
+            name,
+            api_key=body.api_key,
+            base_url=body.base_url,
+            label=body.label,
+            models=[model.model_dump() for model in body.models],
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+    stored = model_config.load()
+    verdict = None
+    if stored.keys.get(name):
+        verdict = await verify.verify_provider(name)
+    views = _provider_views(stored)
+    return {
+        "saved": True,
+        "provider": name,
+        "masked_key": model_config.mask(stored.keys.get(name, "")),
+        "verification": _verdict_payload(verdict) if verdict else None,
+        "providers": [view.model_dump() for view in views],
+    }
+
+
+@router.delete("/model-config/provider/{provider}")
+def delete_custom_provider(
+    provider: str, current_user=Depends(get_current_user)
+) -> dict[str, Any]:
+    """整条删掉一家自定义端点（定义 + key）。没建过也当成功（幂等）。"""
+    name = (provider or "").strip().lower()
+    model_config.remove_provider(name)
+    stored = model_config.load()
+    views = _provider_views(stored)
+    return {
+        "removed": True,
+        "provider": name,
+        "providers": [view.model_dump() for view in views],
+    }
+
+
+class DefaultModelSelect(BaseModel):
+    """设默认模型。空串 = 恢复内置默认。"""
+
+    alias: str = Field(default="", max_length=160)
+
+
+@router.put("/model-config/default")
+def choose_default_model(
+    body: DefaultModelSelect, current_user=Depends(get_current_user)
+) -> dict[str, Any]:
+    """选定默认模型（agent 的每一步都走它）。
+
+    这里校验别名认不认识——用的是 `get_model_static` 这个既有判据，不另写一套：
+    设进去一个不认识的别名，症状是"设置页说保存成功、第一次生成说模型不支持"。
+    空串是合法输入（恢复内置默认），不校验。
+    """
+    alias = (body.alias or "").strip()
+    if alias:
+        try:
+            LLMConfig.get_model_static(alias)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+    model_config.set_default_model(alias)
+    return {
+        "default": LLMConfig.get_default_model(),
+        "selected": alias,
     }

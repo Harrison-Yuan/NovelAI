@@ -27,6 +27,7 @@ import uuid
 from pathlib import Path
 from typing import List, Optional, Tuple
 from app.core.logging_config import get_logger
+from app.core.llm_config import llm_config
 
 logger = get_logger(__name__)
 
@@ -261,7 +262,8 @@ async def _l2_compress(evicted_rounds: List[Tuple[str, str]]) -> str:
 
         evicted_text = "\n---\n".join(evicted_parts)
 
-        llm = get_llm_provider("deepseek-v4-flash")  # Flash 模型，成本最低
+        # 内务模型：优先最便宜的内置档；作者只配了自定义端点时退回他选的主模型
+        llm = get_llm_provider(llm_config.get_utility_model())
         msgs = [
             LLMMessage(role="system", content=_L2_SUMMARY_PROMPT),
             LLMMessage(role="user", content=evicted_text[:2500]),  # 给工具结果留更多空间
@@ -332,7 +334,7 @@ async def _generate_handoff(
 
         context = f"用户任务: {user_input[:200]}\n\nL2压缩状态: {compressed_state}\n\n最近交互:\n{recent_text}"
 
-        llm = get_llm_provider("deepseek-v4-flash")
+        llm = get_llm_provider(llm_config.get_utility_model())
         msgs = [
             LLMMessage(role="system", content=_HANDOFF_PROMPT),
             LLMMessage(role="user", content=context),

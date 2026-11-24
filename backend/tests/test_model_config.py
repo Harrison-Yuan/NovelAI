@@ -5,8 +5,10 @@
 
 ① **按 provider 存 key，不按别名存**：deepseek 的两个别名共用一把 key，让用户粘两次就有两个
    产地，而第二次失败会被读成"我刚才那一下没生效"。
-② **文件里只有 key**：`base_url` / 厂商模型 id / 静态事实一律内置在 `MODEL_MAPPING`，
-   写进这份配置就是给作者一份他看不懂的表让他改（清单 v3.0 换尺子的第 1 条）。
+② **内置 provider 的文件里只有 key**：`base_url` / 厂商模型 id / 静态事实一律内置在
+   `MODEL_MAPPING`，写进这份配置就是给作者一份他看不懂的表让他改（清单 v3.0 换尺子的第 1 条）。
+   v2 起**用户自建端点**是唯一的例外：那一家没有内置表可依，定义只能住在这一份文件里
+   （`base_url` + 模型列表 + 能力声明），而内置 provider 的条目形状一个字没变。
 ③ **调用时读，不在 import 期固化**：作者粘完 key 不该需要重启进程。代价是一次 `stat`，
    用 (路径, mtime, 大小) 做缓存——**mtime 变了还用旧值**就是要在这里杀掉的形状。
 ④ **坏损不当成功**：读不出来就按"没配"处理，但原因必须留给调用方（界面要说的是
@@ -142,30 +144,37 @@ def test_the_owner_only_claim_says_which_machine_it_is_on(monkeypatch) -> None:
 
 
 def test_the_stored_shape_is_per_provider_not_per_alias() -> None:
-    """盘上就是 `{"version": 1, "providers": {"deepseek": {"api_key": …}}}`，别的都没有。
+    """内置那一家的条目就是 `{"api_key": …}`，别的都没有。
 
     两个 deepseek 别名共用这一条；而 `base_url`、厂商模型 id、窗口大小出现在这里
-    就是第二个产地——它们属于 `MODEL_MAPPING`，不属于用户的配置文件。
+    就是第二个产地——它们属于 `MODEL_MAPPING`，不属于内置 provider 的配置条目。
     """
     model_config.set_api_key("deepseek", DEEPSEEK_KEY)
 
     payload = json.loads(model_config.config_path().read_text(encoding="utf-8"))
-    assert payload == {"version": 1, "providers": {"deepseek": {"api_key": DEEPSEEK_KEY}}}
+    assert payload == {"version": 2, "providers": {"deepseek": {"api_key": DEEPSEEK_KEY}}}
     assert CONFIG_FILE_NAME not in ("", None)
 
 
-def test_a_hand_written_endpoint_does_not_survive_the_next_write() -> None:
-    """有人手工往这份配置里塞了 `base_url`：下一次写入把它抹掉，而不是留着当事实源。
+def test_a_half_written_custom_entry_is_refused_not_half_read() -> None:
+    """手写一个只有 `base_url`、没有模型列表的条目 ⇒ 整条按"读不懂"处理。
 
-    留着不会被读、却会被误解的字段，正是本仓反复清理的"零消费者旋钮"家族。
+    v2 允许自定义端点之后，`base_url` 不再是陌生字段；但它只与 `models` 一起才构成一家
+    可用的 provider。半截条目被"尽力读进来"的后果是：界面上出现一张没有模型的卡片，
+    点进去既不能生成也删不干净。
     """
     _write_raw(
-        json.dumps({"version": 1, "providers": {"deepseek": {"api_key": DEEPSEEK_KEY, "base_url": "x"}}})
+        json.dumps(
+            {
+                "version": 2,
+                "providers": {"deepseek": {"api_key": DEEPSEEK_KEY, "base_url": "x"}},
+            }
+        )
     )
-    model_config.set_api_key("openai", OTHER_KEY)
 
-    payload = json.loads(model_config.config_path().read_text(encoding="utf-8"))
-    assert payload["providers"]["deepseek"] == {"api_key": DEEPSEEK_KEY}
+    stored = model_config.load()
+    assert stored.custom == {}
+    assert stored.problem, "半截自定义条目必须被说成读不懂，而不是被猜成一家 provider"
 
 
 def test_the_write_path_only_ever_asks_for_the_owner_only_mode() -> None:

@@ -28,6 +28,7 @@ DPAPI、凭据管理器），本模块**还没有做**；先做的是"不许把�
 
 import json
 import os
+import re
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,7 +43,30 @@ logger = get_logger(__name__)
 CONFIG_FILE_NAME = "model_config.json"
 
 #: 现在只认这一份形状。将来要换形状必须能认出旧版本号来迁移，所以版本号**写进文件**而不是靠猜。
-CONFIG_VERSION = 1
+#:
+#: v2 = 除了"内置 provider 的一把 key"，还允许用户自己加 provider（`base_url` + 模型列表 +
+#: 能力声明 + 兼容开关）。v1 文件照旧读得动：只有 `api_key` 的条目就是内置 provider 的 key，
+#: 不需要迁移步骤——"有没有 `base_url`"本身就是两代形状的判据，比版本号更不容易漂。
+CONFIG_VERSION = 2
+
+#: 自定义 provider 的 id 判据：小写字母数字与 `-` `_`，且**不含 `/`**。
+#: 因为模型别名是 `{provider}/{model}` 拼出来的，id 里再出一个 `/`，拆回来就有两种读法。
+_PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+
+#: 自定义模型 id 的判据：与 provider id 同理，额外允许 `.`（厂商 id 里常见 `gpt-4.1`）。
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$")
+
+#: 能力与兼容开关的**闭集**。写进文件的每一个键都必须在这里有名字：
+#: 用户手改出来的拼写错误不该静默变成一个"看起来配了、其实没生效"的字段。
+MAX_TOKENS_FIELDS = ("max_tokens", "max_completion_tokens")
+SYSTEM_ROLES = ("system", "developer")
+THINKING_FORMATS = ("", "deepseek")
+
+#: 没填能力声明时的默认。取**内置 DeepSeek V4 的同一档**（1M 窗口 / 384K 输出），
+#: 也就是"默认最高"：作者接进来的多数是长上下文模型，默认按小窗口算会让压缩比实际更早触发，
+#: 白白丢掉还能用的前文。声明错了的代价是厂商回 400，改小即可——比"悄悄少给上下文"更容易发现。
+DEFAULT_CONTEXT_LENGTH = 1_000_000
+DEFAULT_MAX_OUTPUT_TOKENS = 384_000
 
 
 class MissingModelKey(ValueError):
@@ -56,15 +80,55 @@ class MissingModelKey(ValueError):
 
 
 @dataclass(frozen=True)
+class ModelEntry:
+    """用户自建 provider 里的一个模型，以及它对**这条端点**的能力声明。
+
+    这些格子刻意都是"用户声明"，不是我们探测来的：`context_length` 只喂压缩阈值，
+    `supports_tools` 只决定要不要把工具 schema 发出去。声明错了的表现是"请求被厂商拒"，
+    而不是"我们这边崩了"——所以校验只保证类型与闭集，不保证厂商真支持。
+    """
+
+    id: str
+    label: str = ""
+    context_length: int = DEFAULT_CONTEXT_LENGTH
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    supports_tools: bool = True
+    #: 默认与内置 DeepSeek 一致：思考型模型是当下的常态，默认开着才有 `#reasoning` 那条流。
+    #: 不发思考的端点会在正文里照常回内容，这一格声明错了不会让请求失败。
+    supports_reasoning: bool = True
+    #: 只放闭集里的键（见 `MAX_TOKENS_FIELDS` / `SYSTEM_ROLES` / `THINKING_FORMATS`）
+    compat: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ProviderEntry:
+    """用户自己加的一家模型服务（OpenAI 兼容协议）。
+
+    `provider` 是用户起的 id，也是别名前缀（`{provider}/{model}`）。
+    它**不是** Provider 类名——驱动永远是 OpenAI 兼容那一个，见 `llm/factory.py`。
+    """
+
+    provider: str
+    api_key: str
+    base_url: str
+    label: str = ""
+    models: tuple = ()
+
+
+@dataclass(frozen=True)
 class StoredConfig:
     """盘上那份配置的读取结果。
 
     `keys` 是 provider → api_key（值一律非空：空的条目在解析时就丢掉）。
+    `custom` 是用户自建 provider 的完整定义（含 key）；内置 provider 不在这里。
     `problem` 非空 = "这份配置为什么按没配处理"——坏损、权限不对、形状不认识都走这里。
     **不许静默吞**：调用方（清单端点）要把它翻成给用户看的另一句话。
     """
 
     keys: Dict[str, str] = field(default_factory=dict)
+    custom: Dict[str, ProviderEntry] = field(default_factory=dict)
+    #: 用户选定的默认模型别名（内置别名或 `{provider}/{model}`）；空 = 用内置默认
+    default_model: str = ""
     problem: str = ""
 
 
@@ -89,32 +153,147 @@ def _stat_key(path: Path) -> Optional[Tuple[str, int, int]]:
     return (str(path), stat_result.st_mtime_ns, stat_result.st_size)
 
 
-def _parse(payload: object) -> Tuple[Dict[str, str], str]:
-    """把盘上那份 JSON 收成 provider → key。形状不认识就返回空 + 一句原因。"""
+def _as_int(value: object, default: int, *, low: int, high: int) -> int:
+    """用户填的数字：不是 int（含 bool）或越界就退回默认。
+
+    越界不报错是为了让一份手改过的配置仍能用起来；但**不许**把字符串 "128000" 静默转成
+    数字——那会让"填了但没生效"看起来像成功，而它只会表现为压缩比预期更早触发。
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(low, min(high, value))
+
+
+def _parse_compat(raw: object) -> Dict[str, str]:
+    """兼容开关：只收闭集里的键与值，其余一律丢掉。
+
+    "丢掉"而不是"报错"：这几个开关是给网关怪癖用的，少一个最常见的后果是照默认发、
+    厂商拒了作者再回来调；而报错会让一份能用九成的配置整个失效。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    compat: Dict[str, str] = {}
+    field = raw.get("max_tokens_field")
+    if field in MAX_TOKENS_FIELDS:
+        compat["max_tokens_field"] = str(field)
+    role = raw.get("system_role")
+    if role in SYSTEM_ROLES:
+        compat["system_role"] = str(role)
+    thinking = raw.get("thinking_format")
+    if thinking in THINKING_FORMATS and thinking:
+        compat["thinking_format"] = str(thinking)
+    return compat
+
+
+def _parse_custom(
+    provider: str, entry: dict, api_key: str, problems: list[str]
+) -> Optional[ProviderEntry]:
+    """v2 条目 → `ProviderEntry`；结构不对就记一条问题并跳过这一家。
+
+    判据是"有没有 `base_url`"而不是版本号：v1 文件里不会有它，v2 里没它就不是一家
+    自定义 provider。这样两代形状可以混在同一份文件里，迁移不需要一次写盘动作。
+    """
+    raw_base = entry.get("base_url")
+    if not isinstance(raw_base, str) or not raw_base.strip():
+        problems.append(f"{provider} 有模型列表却没有 base_url")
+        return None
+    base_url = raw_base.strip().rstrip("/")
+    if not base_url.startswith(("http://", "https://")):
+        problems.append(f"{provider} 的 base_url 必须是 http:// 或 https:// 地址")
+        return None
+
+    raw_models = entry.get("models")
+    if not isinstance(raw_models, list) or not raw_models:
+        problems.append(f"{provider} 至少要有一个模型")
+        return None
+
+    models: list[ModelEntry] = []
+    for raw in raw_models:
+        if not isinstance(raw, dict):
+            problems.append(f"{provider} 的模型列表里有一条不是对象")
+            continue
+        raw_id = raw.get("id")
+        model_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        if not _MODEL_ID_RE.match(model_id):
+            problems.append(f"{provider} 里有一个模型 id 不合法（{model_id or '空'}）")
+            continue
+        raw_label = raw.get("label")
+        models.append(
+            ModelEntry(
+                id=model_id,
+                label=raw_label.strip() if isinstance(raw_label, str) else "",
+                context_length=_as_int(
+                    raw.get("context_length"), DEFAULT_CONTEXT_LENGTH, low=1_000, high=10_000_000
+                ),
+                max_output_tokens=_as_int(
+                    raw.get("max_output_tokens"), DEFAULT_MAX_OUTPUT_TOKENS, low=256, high=1_000_000
+                ),
+                # 默认支持工具：agent 的整条写作链都靠工具调用，默认关掉等于"接进来也不能用"
+                supports_tools=bool(raw.get("supports_tools", True)),
+                # 默认与内置 DeepSeek 一致（思考开着）；不发思考的端点照常回正文，不会因此失败
+                supports_reasoning=bool(raw.get("supports_reasoning", True)),
+                compat=_parse_compat(raw.get("compat")),
+            )
+        )
+
+    if not models:
+        problems.append(f"{provider} 的模型列表里没有一个合法条目")
+        return None
+
+    raw_label = entry.get("label")
+    return ProviderEntry(
+        provider=provider,
+        api_key=api_key,
+        base_url=base_url,
+        label=raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else provider,
+        models=tuple(models),
+    )
+
+
+def _parse(payload: object) -> Tuple[Dict[str, str], Dict[str, ProviderEntry], str, str]:
+    """把盘上那份 JSON 收成（provider → key, 自定义 provider 定义, 默认模型, 一句问题）。
+
+    v1 条目（只有 `api_key`）与 v2 条目（带 `base_url` + `models`）在同一份文件里共存：
+    前者是内置 provider 的 key，后者是用户自建的一家。见 `_parse_custom` 的判据说明。
+    """
     if not isinstance(payload, dict):
-        return {}, "顶层不是 JSON 对象"
+        return {}, {}, "", "顶层不是 JSON 对象"
 
     raw_providers = payload.get("providers")
     if not isinstance(raw_providers, dict):
-        return {}, "缺少 providers 对象（或它不是对象）"
+        return {}, {}, "", "缺少 providers 对象（或它不是对象）"
+
+    raw_default = payload.get("default_model")
+    default_model = raw_default.strip() if isinstance(raw_default, str) else ""
 
     keys: Dict[str, str] = {}
+    custom: Dict[str, ProviderEntry] = {}
     problems: list[str] = []
     for provider, entry in raw_providers.items():
         if not isinstance(provider, str) or not isinstance(entry, dict):
             problems.append(f"{provider} 那一条不是对象")
             continue
+        name = provider.strip().lower()
         api_key = entry.get("api_key")
+        key = api_key.strip() if isinstance(api_key, str) else ""
+
+        if "base_url" in entry or "models" in entry:
+            parsed = _parse_custom(name, entry, key, problems)
+            if parsed is not None:
+                custom[name] = parsed
+                if key:
+                    keys[name] = key
+            continue
+
         if not isinstance(api_key, str):
             problems.append(f"{provider} 那一条没有字符串 api_key")
             continue
-        value = api_key.strip()
-        if value:
-            keys[provider.strip().lower()] = value
+        if key:
+            keys[name] = key
 
-    if not keys and problems:
-        return {}, "；".join(problems)
-    return keys, ""
+    if not keys and not custom and problems:
+        return {}, {}, "", "；".join(problems)
+    return keys, custom, default_model, ""
 
 
 def _unreadable(reason: str) -> StoredConfig:
@@ -147,10 +326,10 @@ def _load_uncached(path: Path) -> StoredConfig:
         # 只说异常类型：`e` 的正文里可能带上被截到的那段原文，而那里面就是 key
         return _unreadable(f"不是合法的 JSON（{type(e).__name__}）")
 
-    keys, problem = _parse(payload)
+    keys, custom, default_model, problem = _parse(payload)
     if problem:
         return _unreadable(problem)
-    return StoredConfig(keys=keys)
+    return StoredConfig(keys=keys, custom=custom, default_model=default_model)
 
 
 def load() -> StoredConfig:
@@ -173,6 +352,27 @@ def load() -> StoredConfig:
 def api_keys() -> Dict[str, str]:
     """provider → api_key。读不出来就按"没配"给出空表（原因在 `load().problem` 里）。"""
     return load().keys
+
+
+def custom_providers() -> Dict[str, ProviderEntry]:
+    """用户自建的那几家（含定义与 key）。内置 provider 不在这里。"""
+    return load().custom
+
+
+def default_model() -> str:
+    """用户选定的默认模型；空串 = 没选过，调用方用内置默认。"""
+    return load().default_model
+
+
+def set_default_model(alias: str) -> None:
+    """选定默认模型。空串 = 恢复内置默认（不是"清掉一个错误值"）。
+
+    这里**不校验**别名是否存在：判据在 `LLMConfig.get_model_static`（那是唯一回答
+    "这个别名认不认识"的地方）。在此复述一遍就有了两个产地，而它们迟早会一个认、
+    一个不认——症状是设置页说保存成功、第一次生成说模型不支持。
+    """
+    stored = load()
+    _write_config(dict(stored.keys), dict(stored.custom), (alias or "").strip())
 
 
 # ═══════════════════════════════════════════════════════════
@@ -221,19 +421,51 @@ def owner_only_verdict(path: Path) -> str:
             "这把作者的个人 key 在本机不止作者一人读得到")
 
 
-def _write_keys(keys: Dict[str, str]) -> None:
-    """整份重写（只写 key 与该管的字段）。
+def _provider_payload(entry: ProviderEntry) -> dict:
+    """把一家自定义 provider 写成盘上的形状。字段名与 `_parse_custom` 一一对应。"""
+    models = []
+    for model in entry.models:
+        item: Dict[str, object] = {
+            "id": model.id,
+            "context_length": model.context_length,
+            "max_output_tokens": model.max_output_tokens,
+            "supports_tools": model.supports_tools,
+            "supports_reasoning": model.supports_reasoning,
+        }
+        if model.label:
+            item["label"] = model.label
+        if model.compat:
+            item["compat"] = dict(model.compat)
+        models.append(item)
+    return {
+        "api_key": entry.api_key,
+        "base_url": entry.base_url,
+        "label": entry.label,
+        "models": models,
+    }
 
-    刻意**不保留**盘上的陌生字段：手改出来的 `base_url`、厂商 id 之类不属于这份配置，
-    留着它们既不会被读，又给了"配置文件里那行到底是什么"一个没人答得了的问题。
+
+def _write_config(
+    keys: Dict[str, str], custom: Dict[str, ProviderEntry], default_model: str = ""
+) -> None:
+    """整份重写。
+
+    自定义 provider 写完整定义，内置 provider 只写那一把 key——两家共用同一个 `providers`
+    映射是刻意的：v1 文件里没有 `base_url` 的那些条目正是内置 provider，两代形状不必分家。
     """
     global _cache
 
     path = config_path()
-    payload = {
-        "version": CONFIG_VERSION,
-        "providers": {provider: {"api_key": key} for provider, key in sorted(keys.items())},
-    }
+    providers: Dict[str, dict] = {}
+    for name, entry in sorted(custom.items()):
+        providers[name] = _provider_payload(entry)
+    for name, key in sorted(keys.items()):
+        if name not in providers:
+            providers[name] = {"api_key": key}
+
+    payload: Dict[str, object] = {"version": CONFIG_VERSION, "providers": providers}
+    if default_model:
+        payload["default_model"] = default_model
     path.parent.mkdir(parents=True, exist_ok=True)
 
     # 先写临时文件再 rename：崩在中途留下的是坏损的 `.tmp`，而不是把作者已有的 key 抹掉半截
@@ -259,7 +491,79 @@ def _write_keys(keys: Dict[str, str]) -> None:
 
     # 写完立刻把缓存换成这一份：省掉"自己刚写的还要靠 mtime 追上"，
     # 而同一次写入把 mtime 推得跟旧值相同（文件系统时间戳有分辨率）时也不会读到旧的
-    _cache = (_stat_key(path), StoredConfig(keys=dict(keys)))
+    _cache = (
+        _stat_key(path),
+        StoredConfig(keys=dict(keys), custom=dict(custom), default_model=default_model),
+    )
+
+
+def _normalize_provider_id(provider: str) -> str:
+    """自定义 provider 的 id：小写、不含 `/`。错误信息是给作者看的那一句。"""
+    name = (provider or "").strip().lower()
+    if not _PROVIDER_ID_RE.match(name):
+        raise ValueError(
+            "模型服务的标识只能用小写字母、数字、`-` 和 `_`（例如 my-gateway），"
+            "而且不能带 `/`——它会被拼进模型名的前缀里。"
+        )
+    return name
+
+
+def save_provider(
+    provider: str,
+    *,
+    api_key: str,
+    base_url: str,
+    label: str = "",
+    models: list,
+) -> ProviderEntry:
+    """新建或整份替换一家自定义模型服务。
+
+    `models` 收的是**原始形状**（与盘上 JSON 同形），校验走 `_parse_custom`——
+    端点不做第二遍校验：一份判据两处写，迟早一处认 `base_url` 而另一处不认。
+
+    `api_key` 为空且这家本来就有 key 时**保留旧的那把**：界面编辑时只显示掩码，
+    拿不到原文；把"没重填"当成"要清掉"，作者改一次 base_url 就会顺手丢一次凭据。
+    真要清空走 `clear_api_key`。
+    """
+    name = _normalize_provider_id(provider)
+    stored = load()
+    previous = stored.custom.get(name)
+    key = (api_key or "").strip() or (previous.api_key if previous else "")
+    raw = {
+        "api_key": key,
+        "base_url": base_url,
+        "label": label,
+        "models": models,
+    }
+    problems: list[str] = []
+    parsed = _parse_custom(name, raw, key, problems)
+    if parsed is None:
+        raise ValueError(problems[0] if problems else "这家模型服务的信息还不完整。")
+
+    keys = dict(stored.keys)
+    custom = dict(stored.custom)
+    custom[name] = parsed
+    if parsed.api_key:
+        keys[name] = parsed.api_key
+    else:
+        keys.pop(name, None)
+    _write_config(keys, custom, stored.default_model)
+    return parsed
+
+
+def remove_provider(provider: str) -> None:
+    """整条删掉一家自定义模型服务（定义 + key）。没建过也当成功（幂等）。"""
+    name = (provider or "").strip().lower()
+    stored = load()
+    if name not in stored.custom:
+        # 不是自定义的：调用方可能拿它当"删 key"，交给 clear_api_key 的语义
+        clear_api_key(name)
+        return
+    keys = dict(stored.keys)
+    custom = dict(stored.custom)
+    keys.pop(name, None)
+    custom.pop(name, None)
+    _write_config(keys, custom, stored.default_model)
 
 
 def set_api_key(provider: str, key: str) -> None:
@@ -279,21 +583,50 @@ def set_api_key(provider: str, key: str) -> None:
             "要撤掉已经配好的 key，请点「清除」，不用留一个空的在这里。"
         )
 
-    keys = dict(api_keys())
+    stored = load()
+    keys = dict(stored.keys)
+    custom = dict(stored.custom)
     keys[name] = value
-    _write_keys(keys)
+    if name in custom:
+        # 自定义 provider 的定义里也存着 key：两处不一致会让"界面上显示配了、实际没发出去"
+        custom[name] = ProviderEntry(
+            provider=custom[name].provider,
+            api_key=value,
+            base_url=custom[name].base_url,
+            label=custom[name].label,
+            models=custom[name].models,
+        )
+    _write_config(keys, custom, stored.default_model)
 
 
 def clear_api_key(provider: str) -> None:
-    """撤掉一把 key。没配过也当成功（幂等：界面上的"清除"不该因为本来就没有而报错）。"""
+    """撤掉一把 key。没配过也当成功（幂等：界面上的"清除"不该因为本来就没有而报错）。
+
+    对自定义 provider 只清 key，**保留那家的定义**（`base_url` 与模型列表还在）：
+    换一把 key 是比重新填一遍整张表常见得多的动作。要整条删掉走 `remove_provider`。
+    """
     name = (provider or "").strip().lower()
     if not name:
         raise ValueError("provider 不能为空")
 
-    keys = dict(api_keys())
-    if keys.pop(name, None) is None:
+    stored = load()
+    keys = dict(stored.keys)
+    custom = dict(stored.custom)
+    had_key = keys.pop(name, None) is not None
+    if name in custom:
+        entry = custom[name]
+        if entry.api_key:
+            had_key = True
+        custom[name] = ProviderEntry(
+            provider=entry.provider,
+            api_key="",
+            base_url=entry.base_url,
+            label=entry.label,
+            models=entry.models,
+        )
+    if not had_key and name not in custom:
         return
-    _write_keys(keys)
+    _write_config(keys, custom, stored.default_model)
 
 
 # ═══════════════════════════════════════════════════════════

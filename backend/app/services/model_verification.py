@@ -93,6 +93,7 @@ def classify_failure(
     network_error: bool = False,
     timed_out: bool = False,
     local_missing_key: bool = False,
+    vendor_name: str = "DeepSeek",
 ) -> Verdict:
     """把"厂商回了什么"翻成档名 + 一句人话。纯函数，无副作用。
 
@@ -104,8 +105,12 @@ def classify_failure(
     · `timed_out` —— 连上了但厂商没在 `VERIFY_TIMEOUT_SECONDS` 秒内回话（稍后再验一次）；
     · `network_error` —— 连都没连上（去查这台机器的网络或代理）。
     合并其中任何一句，作者就会去做三件事里的错那一件。
+
+    `vendor_name` 只影响**称呼**：接进第三方端点之后还说"被 DeepSeek 拒了"，
+    会让人去查错的那一家。判据（哪一档）与称呼无关。
     """
     text = vendor_text or ""
+    vendor = vendor_name or "厂商"
 
     if local_missing_key:
         return Verdict(
@@ -123,7 +128,7 @@ def classify_failure(
             reason=REASON_TIMEOUT,
             ok=False,
             message=(
-                f"DeepSeek 在 {int(VERIFY_TIMEOUT_SECONDS)} 秒内没回话（key 已经存下来了，不用重粘）。"
+                f"{vendor} 在 {int(VERIFY_TIMEOUT_SECONDS)} 秒内没回话（key 已经存下来了，不用重粘）。"
                 "这多半是厂商那边慢——稍等一会儿点「再验一次」就行，这里的配置不用动。"
             ),
             detail=text,
@@ -133,7 +138,7 @@ def classify_failure(
         return Verdict(
             reason=REASON_NETWORK,
             ok=False,
-            message="连不上 DeepSeek（不是配置被拒）。检查这台机器的网络或代理，再试一次。",
+            message=f"连不上 {vendor}（不是配置被拒）。检查这台机器的网络或代理，再试一次。",
             detail=text,
         )
 
@@ -150,14 +155,14 @@ def classify_failure(
         return Verdict(
             reason=REASON_INSUFFICIENT_BALANCE,
             ok=False,
-            message="DeepSeek 说这个账户余额不足。去充一笔就能继续写，这里的配置一个字都没错。",
+            message=f"{vendor} 说这个账户余额不足。去充一笔就能继续写，这里的配置一个字都没错。",
             detail=text,
         )
     if status_code == 402:
         return Verdict(
             reason=REASON_INSUFFICIENT_BALANCE,
             ok=False,
-            message="DeepSeek 说这个账户余额不足（402）。去充一笔就能继续写，这里的配置一个字都没错。",
+            message=f"{vendor} 说这个账户余额不足（402）。去充一笔就能继续写，这里的配置一个字都没错。",
             detail=text,
         )
     if _is_model_unknown(text):
@@ -171,7 +176,7 @@ def classify_failure(
         return Verdict(
             reason=REASON_RATE_LIMITED,
             ok=False,
-            message="DeepSeek 暂时限流（429）。等几十秒再试一次——这不是配错了，别去改配置。",
+            message=f"{vendor} 暂时限流（429）。等几十秒再试一次——这不是配错了，别去改配置。",
             detail=text,
         )
     if status_code in (401, 403) or _mark_hit(text, _AUTH_MARKS):
@@ -179,8 +184,8 @@ def classify_failure(
             reason=REASON_KEY_REJECTED,
             ok=False,
             message=(
-                "这把 key 被 DeepSeek 拒了。最常见的两个原因：粘贴时漏了字符（key 开头是 sk-，"
-                "整串没有空格），或者这把 key 已经被删掉/停用。重新粘一次试试。"
+                f"这把 key 被 {vendor} 拒了。最常见的两个原因：粘贴时漏了字符（整串没有空格），"
+                "或者这把 key 已经被删掉/停用。重新粘一次试试。"
             ),
             detail=text,
         )
@@ -188,13 +193,13 @@ def classify_failure(
         return Verdict(
             reason=REASON_UNEXPECTED,
             ok=False,
-            message=f"DeepSeek 自己没应答上（HTTP {status_code}）。稍后再试，配置这边不用动。",
+            message=f"{vendor} 自己没应答上（HTTP {status_code}）。稍后再试，配置这边不用动。",
             detail=text,
         )
     return Verdict(
         reason=REASON_UNEXPECTED,
         ok=False,
-        message=f"DeepSeek 回了一个这里不认识的答案（HTTP {status_code}）。",
+        message=f"{vendor} 回了一个这里不认识的答案（HTTP {status_code}）。",
         detail=text,
     )
 
@@ -219,17 +224,35 @@ def vendor_error_text(payload: Any) -> str:
 
 
 def _candidate_alias(provider: str) -> Optional[str]:
-    """这个 provider 下用哪个别名去验——取内置表里它的**第一个**别名，顺序跟着表走。
+    """这个 provider 下用哪个别名去验——内置取表里第一个，自定义取第一家模型。
 
-    刻意不选"默认模型"：默认别名属于另一个 provider 时，验 deepseek 的 key 会去碰一个
+    刻意不选"默认模型"：默认别名属于另一个 provider 时，验这一家的 key 会去碰一个
     压根没配的 provider，报回来的错与作者刚粘的那把 key 无关——那是把两件事说成一件事。
     """
+    from app.core import model_config
     from app.core.llm_config import LLMConfig
 
     for alias, config in LLMConfig.MODEL_MAPPING.items():
         if config["provider"] == provider:
             return alias
+    entry = model_config.custom_providers().get(provider)
+    if entry is not None and entry.models:
+        return f"{provider}/{entry.models[0].id}"
     return None
+
+
+def _vendor_label(provider: str) -> str:
+    """界面与文案里怎么称呼这一家：内置用展示名，自定义用用户起的名字。"""
+    from app.core import model_config
+    from app.core.llm_config import LLMConfig
+
+    presentation = LLMConfig.PROVIDER_PRESENTATION.get(provider) or {}
+    if presentation.get("display_name"):
+        return str(presentation["display_name"])
+    entry = model_config.custom_providers().get(provider)
+    if entry is not None:
+        return entry.label or entry.provider
+    return provider or "厂商"
 
 
 async def verify_provider(provider: str) -> Verdict:
@@ -255,13 +278,16 @@ async def verify_provider(provider: str) -> Verdict:
             ok=False,
             message=f"这里没有名为「{name or '（空）'}」的模型 provider，无法验真。",
         )
+    vendor = _vendor_label(name)
 
     try:
         model_config.resolve_key(name, model_config.api_keys())
     except model_config.MissingModelKey:
         # 与"厂商拒了这把 key"分开：这一句说的是本机还没有那把 key，去做保存，不是去查网络，
         # 也不是"厂商不认识这个模型"（第一版误借了那一档，读起来像要他去换别名）
-        return classify_failure(None, f"provider={name}", local_missing_key=True)
+        return classify_failure(
+            None, f"provider={name}", local_missing_key=True, vendor_name=vendor
+        )
 
     try:
         provider_obj = get_llm_provider(alias)
@@ -273,12 +299,16 @@ async def verify_provider(provider: str) -> Verdict:
             timeout=VERIFY_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        return classify_failure(None, f"别名={alias}", timed_out=True)
+        return classify_failure(None, f"别名={alias}", timed_out=True, vendor_name=vendor)
     except httpx.HTTPStatusError as e:
         body = e.response.text
-        return classify_failure(e.response.status_code, vendor_error_text(_try_json(body)))
+        return classify_failure(
+            e.response.status_code, vendor_error_text(_try_json(body)), vendor_name=vendor
+        )
     except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
-        return classify_failure(None, type(e).__name__, network_error=True)
+        return classify_failure(
+            None, type(e).__name__, network_error=True, vendor_name=vendor
+        )
     except ValueError as e:
         # 别名不认识、Provider 未注册这类是本机的错，不许伪装成厂商的拒绝
         return Verdict(

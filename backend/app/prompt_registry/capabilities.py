@@ -145,7 +145,7 @@ def _asset_to_capability(asset: PromptAsset) -> Capability:
 def _catalog_token_cap() -> int:
     from app.core.llm_config import llm_config
 
-    window = int(llm_config.get_context_length(llm_config.WORKER_MODEL))
+    window = int(llm_config.get_context_length(llm_config.get_worker_model()))
     return int(window * CATALOG_WINDOW_RATIO / _CHARS_PER_TOKEN)
 
 

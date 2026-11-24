@@ -34,14 +34,16 @@ def _entry(alias: str) -> dict[str, Any]:
     """清单里的一项：**别名 + provider + 两个静态事实**，多一个字都不给。
 
     · 不给 `api_key`：它是用户的钱，界面从来不需要它（外泄面封条见 tests/test_model_key_leak.py）。
-    · 不给厂商模型 id / `base_url`：翻译与出口的唯一产地是 `MODEL_MAPPING`，
+    · 不给厂商模型 id / `base_url`：翻译与出口的唯一产地是模型表与用户配置，
       搬到界面上就是第二个产地，改天换 id 时两边各改一半。
     · 不给定价：b2 的成本预告另有出处（`get_pricing`），清单只管"能选哪个"。
+    · `provider` 对自定义端点给**用户起的那个 id**（不是驱动名 `openai`）：
+      界面要靠它把模型归到那张卡上，而两张自定义卡本质上是同一个驱动。
     """
     static = LLMConfig.get_model_static(alias)
     return {
         "alias": alias,
-        "provider": static["provider"],
+        "provider": static.get("key_provider") or static["provider"],
         "context_length": static["context_length"],
         "max_output_tokens": static["max_output_tokens"],
     }
@@ -51,13 +53,11 @@ def build_catalog(stored: model_config.StoredConfig) -> dict[str, Any]:
     """把"本机现在的配置"翻成界面要的那份答案。分级（在这里就是"能不能用"）只写这一处。"""
     usable = LLMConfig.desktop_aliases(stored.keys)
     models = [_entry(alias) for alias in usable]
-    configured = sorted(
-        {
-            config["provider"]
-            for config in LLMConfig.MODEL_MAPPING.values()
-            if config["provider"] in stored.keys
-        }
-    )
+    # "配了 key 的 provider"只报**认识的**那些：内置表里有名字的 + 用户建过定义的。
+    # 盘上可能还躺着历史遗留或手写进来的 key（例如一行 `qwen`），把它报成"已配置"
+    # 会让界面出现"配过了却一个模型都没有"这种没人能解释的中间态。
+    known = {config["provider"] for config in LLMConfig.MODEL_MAPPING.values()} | set(stored.custom)
+    configured = sorted(name for name in stored.keys if name in known)
 
     if models:
         availability, reason, detail = AVAILABILITY_READY, "ok", ""
