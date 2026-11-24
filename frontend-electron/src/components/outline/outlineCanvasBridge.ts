@@ -52,6 +52,7 @@ export const EMPTY_OUTLINE_VIEW: OutlineView = {
   pending_count: 0,
   proposal_count: 0,
   cell_labels: { events: [], groups: [], threads: [] },
+  chapter_labels: {},
 }
 
 /**
@@ -103,9 +104,14 @@ export function outlineCanvasSchema(cellLabels: OutlineView['cell_labels']): Can
  * ⚠️ `source` 不在投影里（后端 `_row_to_dict` 没交这一格）。这里**不猜**它是 `user` 还是 `agent`：
  * 把"我们没交"读成"它是某某"是契约 30 禁的那类冒充。
  */
-function toNode(row: OutlineRowView): CanvasNodeData {
+function toNode(
+  row: OutlineRowView,
+  chapterLabels: Record<string, string>,
+  kind: 'event' | 'group' | 'thread'
+): CanvasNodeData {
   const cells: Record<string, string> = {}
   for (const cell of row.cells) cells[cell.key] = cell.text
+  const chapters = row.chapters ?? []
   return {
     id: row.id,
     cells,
@@ -115,18 +121,24 @@ function toNode(row: OutlineRowView): CanvasNodeData {
       adoption: 'adoption' in row ? row.adoption : undefined,
       proposed_edit: 'proposed_edit' in row ? row.proposed_edit : undefined,
       source: null,
+      kind,
+      // 章绑定：ids 用于写回（`chapter_00042`），texts 用于上屏（`第3章「清场夜」`）。
+      // ⚠️ 显示名不在前端拼 —— 顺序号与身份号不是一回事（删过章的书里两者不相等）。
+      chapters,
+      chapter_texts: chapters.map((id) => chapterLabels[id] ?? `${id}（已不在书里）`),
     },
   }
 }
 
 /** 整份读数 → 组件要的那一份（**唯一一处**转换）。 */
 export function toCanvasData(view: OutlineView): CanvasData {
+  const chapterLabels = view.chapter_labels ?? {}
   return {
     schema: outlineCanvasSchema(view.cell_labels ?? EMPTY_OUTLINE_VIEW.cell_labels),
-    events: (view.events ?? []).map(toNode),
+    events: (view.events ?? []).map((row) => toNode(row, chapterLabels, 'event')),
     edges: (view.edges ?? []).map((e) => ({ id: e.id, from: e.from_id, to: e.to_id, main: e.main })),
-    groups: (view.groups ?? []).map(toNode),
-    threads: (view.threads ?? []).map(toNode),
+    groups: (view.groups ?? []).map((row) => toNode(row, chapterLabels, 'group')),
+    threads: (view.threads ?? []).map((row) => toNode(row, chapterLabels, 'thread')),
   }
 }
 

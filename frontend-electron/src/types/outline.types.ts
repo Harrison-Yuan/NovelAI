@@ -30,9 +30,9 @@ export interface OutlineCell {
 
 /** 队列里的一行（事件），或分组/线表里的一行。 */
 export interface OutlineRowView {
-  /** 事件的身份（`ev_003` 这种短名）；分组/线也是 id。 */
+  /** 事件的身份（`ev_003` 这种短名）；分组/线也是 id。只在代码里用，不上屏。 */
   id: string
-  /** 事件用 id 当显示名，分组/线用 `name`。 */
+  /** 作者起的显示名；空着界面画「未命名」，**不拿 id 顶替**。 */
   label: string
   cells: OutlineCell[]
   /** `pending` = agent 建的建议、作者还没打标；`null` = 没记过（视作已采纳）。 */
@@ -46,6 +46,8 @@ export interface OutlineRowView {
   groups: string[]
   /** 只有事件带：落在哪几条线上（标签式，不设上限）。 */
   threads: string[]
+  /** 只有事件带：写进哪几章（规范章身份 `chapter_00042`，标签式 0/1/N）。 */
+  chapters: string[]
 }
 
 /** 一条因果边（后端 `Edge` 的投影）。 */
@@ -90,6 +92,8 @@ export interface OutlineView {
     groups: { key: string; label: string }[]
     threads: { key: string; label: string }[]
   }
+  /** 章身份 → 显示名（`第3章「清场夜」`）。显示名只有一个产地，界面不自己拼「第N章」。 */
+  chapter_labels: Record<string, string>
 }
 
 /**

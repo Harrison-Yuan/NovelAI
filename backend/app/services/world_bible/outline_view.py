@@ -130,6 +130,7 @@ class OutlineRow:
     label: str                                     # 作者起的显示名；空着就是空着（**不拿 id 顶替**）
     cells: Tuple[Tuple[str, str, str], ...]
     adoption: Optional[AdoptionState] = None       # None=没记过（视作已采纳）
+    chapters: Tuple[str, ...] = ()                 # 只有事件带：写进哪几章（规范章身份，标签式）
     groups: Tuple[str, ...] = ()                   # 只有事件带：属于哪几个分组（标签式）
     threads: Tuple[str, ...] = ()                  # 只有事件带：落在哪几条线上（标签式）
     #: 这一行上挂着的**待采纳改法**（v1.28）。名字与条目里那一格**同名**，
@@ -162,6 +163,9 @@ class OutlineView:
     threads: List[OutlineRow] = field(default_factory=list)  # 线（name + color）
     #: 盘上有、模型里没有的键 ⇒ **必须被消费者念出来**，不许静默。
     unknown_keys: List[Tuple[str, str]] = field(default_factory=list)
+    #: 章身份 → 显示名（`第3章「清场夜」`）。由 `read_outline_view` 现算交进来；
+    #: 投影本体（`project_outline`）不碰章节存储，所以纯投影里这一格是空的。
+    chapter_labels: Dict[str, str] = field(default_factory=dict)
 
     @property
     def event_count(self) -> int:
@@ -190,6 +194,85 @@ class OutlineView:
                 if pending_edit_on(r) is not None]
 
     @property
+    def visible_events(self) -> List[OutlineRow]:
+        return [r for r in self.events if r.visible_to_agent]
+
+    def main_chains(self, visible_only: bool = True) -> List[List[str]]:
+        """`main` 边连出来的**主线链**（派生的视图，不落盘）。
+
+        为什么是"链列表"而不是一条链：写侧有校验（`graph_rules`），但盘上的文件可能被手改。
+        读到多条起点时，如实交出每一条，比替作者挑一条再假装其余不存在要好。
+        坏的环也在这里被截断成一条 —— 渲染那一层不必自己再判一次。
+        """
+        rows = self.visible_events if visible_only else self.events
+        ids = [r.id for r in rows]
+        known = set(ids)
+        nxt: Dict[str, str] = {}
+        prev: Dict[str, str] = {}
+        for edge in self.edges:
+            if not edge.main or edge.from_id not in known or edge.to_id not in known:
+                continue
+            nxt.setdefault(edge.from_id, edge.to_id)
+            prev.setdefault(edge.to_id, edge.from_id)
+
+        chains: List[List[str]] = []
+        seen: set = set()
+        for start in ids:
+            # 起点的判据：**有主线后继、没有主线前驱**。既无前驱也无后继的孤立场
+            # 不属于主线（它归「主线之外」），不许在这里被当成一条只有自己的链。
+            if start in prev or start in seen or start not in nxt:
+                continue
+            chain: List[str] = []
+            cur = start
+            while cur in known and cur not in seen:
+                chain.append(cur)
+                seen.add(cur)
+                cur = nxt.get(cur)
+            chains.append(chain)
+        # 没走到的只剩"指向坏环"的那几条（有主线前驱、却从任何起点都走不到）：
+        # 各起一条，别把它们藏起来。既无主线前驱也无主线后继的孤立场**不属于主线**。
+        for start in ids:
+            if start in seen or start not in prev:
+                continue
+            chain = []
+            cur = start
+            while cur in known and cur not in seen:
+                chain.append(cur)
+                seen.add(cur)
+                cur = nxt.get(cur)
+            if chain:
+                chains.append(chain)
+        return chains
+
+    def by_chapter(self, chapter_id: str, visible_only: bool = True) -> List[OutlineRow]:
+        """哪几场戏写进了这一章（按主线先后，主线外的按盘上顺序）。"""
+        rows = [
+            r for r in self.events
+            if chapter_id in r.chapters and (r.visible_to_agent or not visible_only)
+        ]
+        if not rows:
+            return []
+        position: Dict[str, int] = {}
+        for chain in self.main_chains(visible_only):
+            for index, event_id in enumerate(chain):
+                position.setdefault(event_id, index)
+        file_order = {r.id: i for i, r in enumerate(self.events)}
+        return sorted(
+            rows,
+            key=lambda r: (
+                r.id not in position,
+                position.get(r.id, 0),
+                file_order.get(r.id, 0),
+            ),
+        )
+
+    def chapter_display(self, chapter_id: str) -> str:
+        """章身份的显示话。**有映射却查不到 = 这一章已经不在书里**，不是"没标章"。"""
+        if not self.chapter_labels:
+            return chapter_id
+        return self.chapter_labels.get(chapter_id) or f"{chapter_id}（已不在书里）"
+
+    @property
     def has_content(self) -> bool:
         """读得出**任何一条大纲内容**才算有。外壳（version 那几格）不算。"""
         return bool(self.events or self.edges or self.groups or self.threads)
@@ -212,6 +295,7 @@ class OutlineView:
             "groups": [_row_to_dict(r) for r in self.groups],
             "threads": [_row_to_dict(r) for r in self.threads],
             "unknown_keys": [{"key": k, "shape": s} for k, s in self.unknown_keys],
+            "chapter_labels": dict(self.chapter_labels),
             "event_count": self.event_count,
             "group_count": self.group_count,
             "thread_count": self.thread_count,
@@ -231,6 +315,7 @@ def _row_to_dict(r: OutlineRow) -> Dict[str, Any]:
         "label": r.label,
         "cells": [{"key": k, "label": n, "text": t, "blank": not t} for k, n, t in r.cells],
         "adoption": r.adoption.value if r.adoption else None,
+        "chapters": list(r.chapters),
         "groups": list(r.groups),
         "threads": list(r.threads),
         PROPOSED_EDIT_FIELD: proposal_to_api(r, {k: n for k, n, _t in r.cells}),
@@ -261,7 +346,7 @@ def _cells_of(entry: Any, spec: Tuple[Tuple[str, str], ...]) -> Tuple[Tuple[str,
     return tuple((key, name, _text(getattr(entry, key, ""))) for key, name in spec)
 
 
-def project_outline(raw: Any) -> OutlineView:
+def project_outline(raw: Any, chapter_labels: Optional[Dict[str, str]] = None) -> OutlineView:
     """盘上那一份（合法 JSON 的对象）→ 读数。
 
     两条下落，都不许演空：
@@ -303,6 +388,7 @@ def project_outline(raw: Any) -> OutlineView:
             label=_text(ev.label),
             cells=_cells_of(ev, EVENT_ROW_CELLS),
             adoption=ev.adoption,
+            chapters=tuple(_text(v) for v in ev.chapters if _text(v)),
             groups=tuple(_text(v) for v in ev.groups if _text(v)),
             threads=tuple(_text(v) for v in ev.threads if _text(v)),
             proposed_edit=ev.proposed_edit,
@@ -338,7 +424,7 @@ def project_outline(raw: Any) -> OutlineView:
 
     return OutlineView(exists=True, parsable=True, events=events,
                        edges=list(outline.edges), groups=groups, threads=threads,
-                       unknown_keys=unknown)
+                       unknown_keys=unknown, chapter_labels=dict(chapter_labels or {}))
 
 
 def _error_head(error: ValidationError) -> str:
@@ -379,8 +465,17 @@ def _error_where(error: ValidationError) -> List[Tuple[str, str]]:
 # ═══════════════════════════════════════════════════════════
 
 
-def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
-    """大纲 → 一段话。**没有 / 读不懂 / 有但没格子放**三种"看不见"各说一句。"""
+def render_for_prompt(
+    view: OutlineView,
+    budget: int = 2000,
+    current_chapter: Optional[str] = None,
+) -> str:
+    """大纲 → 一段话。**没有 / 读不懂 / 有但没格子放**三种"看不见"各说一句。
+
+    `current_chapter` 给的是规范章身份（`chapter_00012`）。给了就把**这一章对应的那几场**
+    九格全念、并标出主线上的前后继；其余场只念一行索引 —— 写这一章真正需要的就这些，
+    而索引让"整张图有多少场、怎么排"在预算内始终看得见。
+    """
     if not view.exists:
         return ""
     if not view.parsable:
@@ -400,23 +495,71 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
     if not view.has_content and not view.unknown_keys and not view.pending_rows:
         return ""
 
-    def event_block(row: OutlineRow) -> List[str]:
-        # 卡片名已经念在 `《》` 里了 —— 同一句话在一段里念两遍是纯噪音（与分组名同一条规矩）
-        parts = [f"{name}：{text}" for key, name, text in row.cells
-                 if text and key != EVENT_NAME_CELL[0]]
+    readable_events = view.visible_events
+    by_id = {r.id: r for r in readable_events}
+    _HOOK_IN = next(key for key, name in EVENT_CELLS if name == "进钩")
+    _HOOK_OUT = next(key for key, name in EVENT_CELLS if name == "出钩")
+
+    def name_of(row: OutlineRow) -> str:
+        return f"《{row.label}》" if row.label else "（未命名）"
+
+    def chapter_marks(row: OutlineRow) -> str:
+        return "、".join(view.chapter_display(c) for c in row.chapters)
+
+    def cells_of(row: OutlineRow) -> Dict[str, str]:
+        return {key: text for key, _name, text in row.cells}
+
+    def compact(row: OutlineRow) -> str:
+        """索引那一行：**只念这一场是什么**。九格细节留给当前章与 read_file。"""
+        head = f"· {row.id}{name_of(row)}"
+        marks = chapter_marks(row)
+        if marks:
+            head += f"（{marks}）"
+        if current_chapter and current_chapter in row.chapters:
+            head += " ← 当前章"
+        happen = cells_of(row).get(EVENT_CELLS[0][0], "")
+        return head + (f" 写：{happen}" if happen else "（「写」这一格还空着）")
+
+    def full_block(row: OutlineRow) -> List[str]:
+        """当前章那一场：九格全念，外加主线前后与因果边（改起来要知道接哪儿）。"""
+        head = f"· {row.id}{name_of(row)}"
+        marks = chapter_marks(row)
+        if marks:
+            head += f"（{marks}）"
+        out = [head]
+        for key, name, text in row.cells:
+            if key == EVENT_NAME_CELL[0]:
+                continue
+            if text:
+                out.append(f"  {name}：{text}")
         blanks = [name for key, name, text in row.cells
                   if not text and key != EVENT_NAME_CELL[0]]
-        head = f"· [{row.id}]"
-        if row.label and row.label != row.id:
-            head += f"《{row.label}》"
-        line = head + " " + (" ／ ".join(parts) if parts else "（这些格子都还空着）")
-        if row.groups:
-            line += f"（分组：{'、'.join(row.groups)}）"
-        if row.threads:
-            line += f"（线：{'、'.join(row.threads)}）"
         if blanks:
-            line += f"（还缺：{'、'.join(blanks)}）"
-        return [line]
+            out.append(f"  还缺：{'、'.join(blanks)}")
+
+        prev_id = next((e.from_id for e in view.edges
+                        if e.main and e.to_id == row.id and e.from_id in by_id), None)
+        next_id = next((e.to_id for e in view.edges
+                        if e.main and e.from_id == row.id and e.to_id in by_id), None)
+        if prev_id:
+            prev = by_id[prev_id]
+            hook = cells_of(prev).get(_HOOK_OUT, "")
+            out.append(f"  上一场：{prev_id}{name_of(prev)}" + (f" 出钩：{hook}" if hook else ""))
+        if next_id:
+            nxt = by_id[next_id]
+            hook = cells_of(nxt).get(_HOOK_IN, "")
+            out.append(f"  下一场：{next_id}{name_of(nxt)}" + (f" 进钩：{hook}" if hook else ""))
+        around = [e for e in view.edges
+                  if (e.from_id == row.id or e.to_id == row.id)
+                  and e.from_id in by_id and e.to_id in by_id]
+        if around:
+            out.append("  因果：" + "；".join(
+                f"{e.from_id} → {e.to_id}（{'主线' if e.main else '支线'}）" for e in around))
+        if row.groups:
+            out.append("  分组：" + "、".join(group_names.get(g, g) for g in row.groups))
+        if row.threads:
+            out.append("  线：" + "、".join(thread_names.get(t, t) for t in row.threads))
+        return out
 
     def group_block(row: OutlineRow, first: bool) -> List[str]:
         out = ["【分组】", f"· 《{row.label}》｜{row.id}"] if first \
@@ -428,11 +571,29 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
             out.append(f"  {name}：{text or '（还没填）'}")
         return out
 
-    lines: List[str] = ["## 创作大纲"]
-    used = len(lines[0])
+    readable_groups = [r for r in view.groups if r.visible_to_agent]
+    readable_threads = [r for r in view.threads if r.visible_to_agent]
+    group_names = {r.id: f"《{r.label}》" if r.label else r.id for r in readable_groups}
+    thread_names = {r.id: f"《{r.label}》" if r.label else r.id for r in readable_threads}
+
+    chains = view.main_chains(visible_only=True)
+    main_ids = [event_id for chain in chains for event_id in chain]
+    main_set = set(main_ids)
+    current_rows = [r for r in readable_events if current_chapter and current_chapter in r.chapters]
+    hidden_current = [
+        r for r in view.events
+        if current_chapter and current_chapter in r.chapters and not r.visible_to_agent
+    ]
+
+    total = len(readable_events) + len(readable_groups) + len(readable_threads)
+    listed: set = set()
     stopped = False
 
-    def emit(block: List[str]) -> bool:
+    header = f"## 创作大纲（已采纳 {len(readable_events)} 场；主线 {len(main_set)} 场）"
+    lines: List[str] = [header]
+    used = len(header)
+
+    def emit(block: List[str], key: Optional[tuple] = None) -> bool:
         """整块要么全念、要么整块不念。**截断只许发生在块边界**。"""
         nonlocal used
         cost = sum(len(line) + 1 for line in block)
@@ -440,55 +601,99 @@ def render_for_prompt(view: OutlineView, budget: int = 1200) -> str:
             return False
         lines.extend(block)
         used += cost
+        if key:
+            listed.add(key)
         return True
 
-    # 分组先念（它说"这一趟要兑现什么"），线次之，事件图最后说"怎么走"。
-    listed = 0
-    readable = [r for r in view.events if r.visible_to_agent]
-    readable_groups = [r for r in view.groups if r.visible_to_agent]
-    readable_threads = [r for r in view.threads if r.visible_to_agent]
-    total = len(readable_groups) + len(readable_threads) + len(readable)
-    skipped = 0
+    if current_chapter:
+        where = view.chapter_display(current_chapter)
+        label = where if where == current_chapter else f"{where}（{current_chapter}）"
+        lines.append(f"当前章：{label}")
+        if current_rows:
+            if not emit(["【当前章这一场】"]):
+                stopped = True
+            for row in current_rows:
+                if stopped or not emit(full_block(row), ("e", row.id)):
+                    stopped = True
+                    break
+        else:
+            lines.append(
+                "  （这一章还没有哪一场标了它；空 = 没有记录，不等于还没写）"
+                if not hidden_current
+                else f"  （这一章标着 {len(hidden_current)} 场，但它们还没被作者采纳，你现在读不到）"
+            )
 
-    for index, row in enumerate(readable_groups):
-        block = group_block(row, first=index == 0)
-        if not emit(block):
-            skipped = total - listed
+    if not stopped and readable_events:
+        if chains:
+            if len(chains) > 1:
+                lines.append(f"⚠️ 主线不唯一（读到 {len(chains)} 条起点）；下面按各条链依次列出。")
+            title = "【主线】" if len(chains) == 1 else "【主线（分条）】"
+        else:
+            title = "【事件（盘上顺序；还没有主线边）】"
+        if not emit([title]):
             stopped = True
-            break
-        listed += 1
+        order = main_ids if chains else [r.id for r in readable_events]
+        for event_id in order:
+            if stopped:
+                break
+            row = by_id.get(event_id)
+            if row is None:
+                continue
+            key = ("e", row.id)
+            if key in listed:
+                # 当前章那一场已经在上面念全了；这里只留一个占位，保住主线顺序可读
+                if not emit([f"· {row.id}{name_of(row)}（当前章，详见上）"]):
+                    stopped = True
+                continue
+            if not emit([compact(row)], key):
+                stopped = True
+
+    if not stopped and chains:
+        outside = [r for r in readable_events if r.id not in main_set]
+        if outside:
+            if not emit(["【主线之外】"]):
+                stopped = True
+            for row in outside:
+                if stopped:
+                    break
+                key = ("e", row.id)
+                if key in listed:
+                    if not emit([f"· {row.id}{name_of(row)}（当前章，详见上）"]):
+                        stopped = True
+                    continue
+                if not emit([compact(row)], key):
+                    stopped = True
+                    break
+
+    if not stopped:
+        for index, row in enumerate(readable_groups):
+            if not emit(group_block(row, first=index == 0), ("g", row.id)):
+                stopped = True
+                break
 
     if not stopped and readable_threads:
-        if emit(["【线】"]):
-            for row in readable_threads:
-                block = [f"· 《{row.label}》｜{row.id}"]
-                if not emit(block):
-                    skipped = total - listed
-                    stopped = True
-                    break
-                listed += 1
-        else:
-            skipped = total - listed
+        if not emit(["【线】"]):
             stopped = True
+        for row in readable_threads:
+            if stopped or not emit([f"· 《{row.label}》｜{row.id}"], ("t", row.id)):
+                stopped = True
+                break
 
-    if not stopped and readable:
-        if emit(["【事件（主线顺序）】"]):
-            for row in readable:
-                block = event_block(row)
-                if not emit(block):
-                    skipped = total - listed
-                    stopped = True
-                    break
-                listed += 1
-        else:
-            skipped = total - listed
-            stopped = True
+    branches = [e for e in view.edges
+                if not e.main and e.from_id in by_id and e.to_id in by_id]
+    if not stopped and branches:
+        lines.append("【支线因果】" + "；".join(
+            f"{e.from_id} → {e.to_id}" for e in branches))
 
     if stopped:
         lines.append(
-            f"  …（预算到这里；这份大纲此刻能念的有 {total} 条，上面**整条念全**的有 {listed} 条，"
-            f"还差 {skipped} 条。别把念到的条数当成全部——要其余就 read_file 这份大纲）"
+            f"  …（预算到这里；这份大纲此刻能念的有 {total} 条，上面**整条念全**的有 {len(listed)} 条，"
+            f"还差 {total - len(listed)} 条。别把念到的条数当成全部——要其余就 read_file 这份大纲）"
         )
+    unbound = [r for r in readable_events if not r.chapters]
+    if unbound:
+        lines.append(
+            f"【未标章】{len(unbound)} 场（空 = 没有记录，**不等于还没写**）")
     pending = len(view.pending_rows)
     if pending:
         lines.append(
@@ -540,4 +745,24 @@ def read_outline_view(project_path: Path) -> OutlineView:
             exists=True, parsable=False,
             parse_error=f"读不出来（{e.strerror or e.__class__.__name__}）",
         )
-    return project_outline(raw)
+    return project_outline(raw, _chapter_labels(Path(project_path)))
+
+
+def _chapter_labels(project_path: Path) -> Dict[str, str]:
+    """章身份 → `第N章「标题」`。读不出来就交空映射，**不许因此让大纲读失败**。
+
+    "第N章"的 N 是 `chapters.json` 的顺序（`order`），不是身份号；两者的区别
+    由 `chapter_identity.chapter_ref` 那段注释与 `test_chapter_numbering` 钉着。
+    """
+    try:
+        from app.novel_services import chapter_utils
+
+        return {
+            entry.chapter_id: f"第{entry.order}章「{entry.title}」"
+            for entry in chapter_utils.list_chapters(project_path)
+        }
+    except Exception as e:  # noqa: BLE001 —— 章节索引读不出来只影响显示名，不影响大纲本身
+        from app.core.logging_config import get_logger
+
+        get_logger(__name__).debug(f"章节显示名读不出来，大纲里退成身份号: {e}")
+        return {}

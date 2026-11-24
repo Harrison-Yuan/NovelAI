@@ -69,6 +69,7 @@ const EMPTY: OutlineView = {
   pending_count: 0,
   proposal_count: 0,
   cell_labels: { events: [], groups: [], threads: [] },
+  chapter_labels: {},
 }
 
 export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
@@ -230,6 +231,9 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
                 heading={row.label || UNNAMED}
                 groupNames={groupNames}
                 threadNames={threadNames}
+                chapters={(row.chapters ?? []).map(
+                  (id) => view.chapter_labels[id] ?? `${id}（已不在书里）`
+                )}
               />
             ))}
           </Section>
@@ -286,8 +290,10 @@ function Event(props: {
   /** 归属那一串写名字，不写 `g_001` / `t_001` 这种号。 */
   groupNames: Map<string, string>
   threadNames: Map<string, string>
+  /** 写进哪几章（显示名，后端随读数交；空 = 老书没标过，不是"还没写"）。 */
+  chapters?: string[]
 }) {
-  const { row, heading, groupNames, threadNames } = props
+  const { row, heading, groupNames, threadNames, chapters } = props
   const badge = adoptionBadge(row.adoption)
   return (
     // 面板里的子块：比面板亮一档（raised），同档就没有"浮着"这层意思
@@ -297,6 +303,11 @@ function Event(props: {
         {badge && (
           <span className="text-[10px] shrink-0 rounded bg-warning/10 text-warning px-1">
             {badge}
+          </span>
+        )}
+        {chapters && chapters.length > 0 && (
+          <span className="text-[10px] shrink-0 rounded bg-brand-500/10 text-brand-600 px-1">
+            {chapters.join('、')}
           </span>
         )}
         {isPendingAdoption(row.adoption) && (

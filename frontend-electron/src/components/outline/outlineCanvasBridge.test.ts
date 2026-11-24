@@ -41,6 +41,7 @@ const VIEW: OutlineView = {
   events: [
     {
       id: 'ev_001', label: '采季站的冬天', adoption: null, groups: ['g_001'], threads: ['th_001'],
+      chapters: ['chapter_00003'],
       // 这一条挂着一条待采纳的改法（作者面那一格：`cells` + 理由 + 轮次坐标）
       proposed_edit: PROPOSAL,
       cells: [
@@ -74,6 +75,7 @@ const VIEW: OutlineView = {
     } as unknown as OutlineView['events'][number],
     {
       id: 'ev_003', label: 'ev_003', adoption: 'pending', groups: ['g_001'], threads: [],
+      chapters: [],
       // `null` = 后端把这一格交出来了、而这一条上没人提过改法（与 ev_002 的"没交"是两件事）
       proposed_edit: null,
       cells: [{ key: 'happen', label: '写', text: '他跑了', blank: false }],
@@ -82,7 +84,7 @@ const VIEW: OutlineView = {
   edges: [{ id: 'e_001', from_id: 'ev_001', to_id: 'ev_002', main: true }],
   groups: [
     {
-      id: 'g_001', label: '卷一 签字台', adoption: null, groups: [], threads: [],
+      id: 'g_001', label: '卷一 签字台', adoption: null, groups: [], threads: [], chapters: [],
       cells: [
         { key: 'name', label: '分组名', text: '卷一 签字台', blank: false },
         { key: 'goal', label: '目标', text: '', blank: true },
@@ -91,7 +93,7 @@ const VIEW: OutlineView = {
   ],
   threads: [
     {
-      id: 'th_001', label: '主线', adoption: null, groups: [], threads: [],
+      id: 'th_001', label: '主线', adoption: null, groups: [], threads: [], chapters: [],
       cells: [{ key: 'name', label: '线名', text: '主线', blank: false }],
     },
   ],
@@ -115,6 +117,7 @@ const VIEW: OutlineView = {
     ],
     threads: [{ key: 'name', label: '线名' }],
   },
+  chapter_labels: { chapter_00003: '第3章「清场夜」' },
 }
 
 describe('读数转形状：那四种"看不见"一种都不许折叠', () => {
@@ -127,6 +130,15 @@ describe('读数转形状：那四种"看不见"一种都不许折叠', () => {
     assert.equal(first.cells.happen, '他签了「待核」')
     assert.deepEqual(first.groupIds, ['g_001'], '归属没从 `groups` 转过来')
     assert.deepEqual(first.threadIds, ['th_001'], '线没从 `threads` 转过来')
+  })
+
+  test('章绑定：ids 给写回、显示名来自后端、`kind` 说得清是哪一类节点', () => {
+    const data = toCanvasData(VIEW)
+    assert.equal(data.events[0]!.payload!.kind, 'event')
+    assert.deepEqual(data.events[0]!.payload!.chapters, ['chapter_00003'])
+    assert.deepEqual(data.events[0]!.payload!.chapter_texts, ['第3章「清场夜」'])
+    assert.equal(data.groups[0]!.payload!.kind, 'group')
+    assert.deepEqual(data.groups[0]!.payload!.chapters, [])
   })
 
   test('`adoption`：`null` 是"没记过"、`undefined` 是"这条读路没交出这一格"，两个都不许折', () => {

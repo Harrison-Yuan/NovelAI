@@ -446,7 +446,7 @@ def test_the_four_tables_are_what_the_author_settled():
     )
     thread_fields = set(Thread.model_fields) - {"id", "name", "color"} - METADATA_CELLS
     assert thread_fields == set(), "线不该有内容格：名字在身份格里，颜色是展示属性"
-    event_fields = set(OutlineEvent.model_fields) - {"id", "groups", "threads"} - METADATA_CELLS
+    event_fields = set(OutlineEvent.model_fields) - {"id", "groups", "threads", "chapters"} - METADATA_CELLS
     assert event_fields == {k for k, _ in EVENT_ROW_CELLS}, (
         f"事件那一格的字段是 {sorted(event_fields)}，名单里却是 {sorted(dict(EVENT_ROW_CELLS))}"
     )
@@ -454,8 +454,11 @@ def test_the_four_tables_are_what_the_author_settled():
     assert EVENT_ROW_CELLS[0] == EVENT_NAME_CELL == ("label", "卡片名")
     assert EVENT_ROW_CELLS[1:] == EVENT_CELLS, "身份格把「九格内容」挤掉了"
 
+    # 九格的中文名只念在**当前章那一场**的详情里；索引行只念「写」。
+    # 所以"九个名字都在产区里"量的是 `cell_labels`，不是默认渲染那一段。
+    labels = project_outline(MODEL_SHAPED).to_api()["cell_labels"]["events"]
     for _key, label in EVENT_CELLS:
-        assert label in render_for_prompt(project_outline(MODEL_SHAPED))
+        assert label in {c["label"] for c in labels}
 
 
 def test_the_event_card_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
@@ -516,12 +519,16 @@ def test_the_three_things_we_deliberately_do_not_store():
     · 事件的 `title`：条目身份顺位是 name→title→id，多一个 `title` 就等于把身份改成标题，
       而作者书里「清场夜」「坠舰」真被用过两次 ⇒ fill 会串条。
     · 章号/章节区间：章号是**显示顺序的投影**，绑在大纲条目上就是第二个家。
+      2026-11-24 作者开了绑章那一案，但只绑**身份**（`chapters` 存 `chapter_00042`），
+      仍不许出现 `chapter`（单值显示号）或任何区间字段；显示名一律现算。
     分组/线也不装着事件（不存切点 ⇒ 归属是事件身上的 groups/threads 标签，现算）。
     """
-    banned_common = {"order", "chapter", "chapters", "chapter_range",
+    banned_common = {"order", "chapter", "chapter_range",
                      "start_chapter", "end_chapter", "title"}
     assert not banned_common & set(OutlineEvent.model_fields), \
         f"事件行加回了不该有的格子：{sorted(banned_common & set(OutlineEvent.model_fields))}"
+    assert "chapters" in set(OutlineEvent.model_fields), \
+        "绑章那一案已落地：事件卡片上要有一格 `chapters`（规范章身份列表）"
     for cls in (Group, Thread):
         assert "title" not in set(cls.model_fields) - {"name"}, \
             "分组/线的身份认的是 name；再开一格 title 就有两个名字"
@@ -923,3 +930,116 @@ def test_the_other_four_partitions_are_untouched():
         if isinstance(node, ast.Import):
             imported.extend(a.name for a in node.names if "outline_view" in a.name)
     assert not imported, f"manager 把投影拖进来了（降级那一支被换掉）：{imported}"
+
+
+# ═════════════════ ⑩ 绑章：事件卡片上的一格，与"读得懂整张图" ═════════════════
+
+
+def test_chapters_take_canonical_identity_only():
+    """`chapters` 只收规范章身份：显示号、缩写、文件路径一律拒。
+
+    为什么不"顺手归一"：删过章的书里，作者嘴里的「第3章」与 `chapter_00003` 不相等
+    （`chapter_identity` 的注释里那本实测是 `chapter_00014`）。猜一次就把这一场挂到一个
+    这本里不存在的章上，而且读起来完全正常。
+    """
+    from pydantic import ValidationError
+
+    event = OutlineEvent(
+        id="ev_1", happen="x",
+        chapters=["chapter_00003", "chapter_00003", " chapter_00004 "],
+    )
+    assert event.chapters == ["chapter_00003", "chapter_00004"], "重复与首尾空白没被归一"
+
+    for bad in (["第3章"], ["chapter_3"], [3], ["chapter_00000"],
+                ["chapters/chapter_00003.md"]):
+        with pytest.raises(ValidationError):
+            OutlineEvent(id="ev_1", happen="x", chapters=bad)
+
+
+def test_the_agent_face_lists_events_in_real_main_order_not_file_order():
+    """主线顺序由 `main` 边决定，**不是列表顺序**；支线场与支线边也要念到。
+
+    旧渲染的标题写着「主线顺序」，实际按数组顺序念 —— 这一条量的是那个谎不再出现。
+    """
+    raw = {
+        "events": [
+            {"id": "ev_b", "happen": "B"},
+            {"id": "ev_a", "happen": "A"},
+            {"id": "ev_c", "happen": "C"},
+            {"id": "ev_d", "happen": "支线那一场"},
+        ],
+        "edges": [
+            {"id": "e1", "from_id": "ev_a", "to_id": "ev_b", "main": True},
+            {"id": "e2", "from_id": "ev_b", "to_id": "ev_c", "main": True},
+            {"id": "e3", "from_id": "ev_a", "to_id": "ev_d", "main": False},
+        ],
+    }
+    view = project_outline(raw)
+    assert view.main_chains() == [["ev_a", "ev_b", "ev_c"]]
+
+    text = render_for_prompt(view)
+    assert text.index("ev_a") < text.index("ev_b") < text.index("ev_c"), (
+        "念出来的顺序不是主线顺序：" + text)
+    assert "【主线之外】" in text and "ev_d" in text, f"支线场被漏掉：{text}"
+    assert "【支线因果】ev_a → ev_d" in text, f"支线边没念：{text}"
+    assert "主线顺序" not in text, "标题又在说那句按数组顺序念的假话"
+
+
+def test_by_chapter_finds_main_and_branch_events():
+    """按章反查：主线上的排在前面，主线外的也找得到（它们是"这一章写了什么"的一部分）。"""
+    raw = {
+        "events": [
+            {"id": "ev_a", "happen": "A", "chapters": ["chapter_00003"]},
+            {"id": "ev_b", "happen": "B", "chapters": ["chapter_00003"]},
+            {"id": "ev_c", "happen": "C"},
+        ],
+        "edges": [
+            {"id": "e1", "from_id": "ev_a", "to_id": "ev_b", "main": True},
+            {"id": "e2", "from_id": "ev_a", "to_id": "ev_c", "main": False},
+        ],
+    }
+    view = project_outline(raw)
+    assert [r.id for r in view.by_chapter("chapter_00003")] == ["ev_a", "ev_b"]
+    assert [r.id for r in view.by_chapter("chapter_00099")] == []
+
+
+def test_the_current_chapter_gets_the_full_card_and_its_neighbours():
+    """当前章那一场：九格全念 + 主线前后继；其余场只有一行索引。"""
+    raw = {
+        "events": [
+            {"id": "ev_a", "label": "开场", "chapters": ["chapter_00003"],
+             "happen": "开场发生的事", "hook_out": "留下的钩子"},
+            {"id": "ev_b", "label": "下一场", "happen": "下一场发生的事",
+             "hook_in": "接住的钩子"},
+        ],
+        "edges": [{"id": "e1", "from_id": "ev_a", "to_id": "ev_b", "main": True}],
+    }
+    view = project_outline(raw, {"chapter_00003": "第3章「清场夜」"})
+    text = render_for_prompt(view, current_chapter="chapter_00003")
+
+    assert "当前章：第3章「清场夜」（chapter_00003）" in text, text
+    assert "【当前章这一场】" in text
+    assert "还缺：" in text, "当前章那张卡没有把空着的格子说出来"
+    assert "下一场：ev_b《下一场》 进钩：接住的钩子" in text, text
+
+
+def test_a_deleted_chapter_is_named_as_such_not_hidden():
+    """章被删了：引用**不自动摘**（资产的只标不改），读侧如实说"已不在书里"。"""
+    raw = {"events": [{"id": "ev_a", "happen": "A", "chapters": ["chapter_00009"]}]}
+    view = project_outline(raw, {"chapter_00003": "第3章「清场夜」"})
+    text = render_for_prompt(view)
+    assert "chapter_00009（已不在书里）" in text, text
+
+
+def test_unbound_is_not_unwritten():
+    """老书没有绑定：空 = 没有记录，**不许被念成"还没写"**。"""
+    text = render_for_prompt(project_outline(MODEL_SHAPED))
+    assert "【未标章】" in text and "不等于还没写" in text, text
+
+
+def test_the_api_carries_chapters_and_display_names():
+    """作者面：事件带 `chapters`（身份），顶层带章名映射（显示名只有一个产地）。"""
+    raw = {"events": [{"id": "ev_a", "happen": "A", "chapters": ["chapter_00003"]}]}
+    api = project_outline(raw, {"chapter_00003": "第3章「清场夜」"}).to_api()
+    assert api["events"][0]["chapters"] == ["chapter_00003"]
+    assert api["chapter_labels"] == {"chapter_00003": "第3章「清场夜」"}

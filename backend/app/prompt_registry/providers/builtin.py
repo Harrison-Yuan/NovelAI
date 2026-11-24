@@ -582,7 +582,13 @@ def outline_context_section(state: dict) -> str:
         project_path = _run_project_path()
         if not project_path:
             return ""
-        text = render_for_prompt(read_outline_view(project_path)).strip()
+        view = read_outline_view(project_path)
+        # 当前章只在**解析得出来**时才标（与 `current_context_section` 同一口径：
+        # 注入一个指不到东西的 id，比不标更坏）。解析依据就是投影交回的章名映射。
+        current = ((state.get("core") or {}).get("novel_context") or {}).get("current_chapter")
+        if current not in view.chapter_labels:
+            current = None
+        text = render_for_prompt(view, current_chapter=current).strip()
         return f"{text}\n" if text else ""
     except Exception as e:
         logger.debug(f"大纲上下文获取失败: {e}")

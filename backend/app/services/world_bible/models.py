@@ -5,7 +5,7 @@
 提取链路永远不直接写它（见 app/services/world_bible/candidates.py）。
 """
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Any, Dict, List, Mapping, Optional
 from datetime import datetime
 from enum import Enum
@@ -398,16 +398,21 @@ class OutlineEvent(AssetModel):
       `label` 只是一个**显示名**，空着由界面给一句"未命名"占位 —— **不回落成 `id`**：
       `ev_003` 这种号只有代码用，作者拿它做不了任何事，还会把"这一场讲什么"挤掉。
       它改得动、也不动身份。
-    · **不存章号，也不存章节区间**：上一刀撤掉 `◀ 当前位置 / ✓ 已完成` 那对标记，理由是
-      章号是**显示顺序的投影**（台账第 10 格 ⬛：无 validator、无消费者核对）。这一刀**没有**
-      把它接回来 —— 事件要绑的是章**身份**（`chapter_00042`），而"作者写「第3章」时系统怎么
-      认到这个身份"是另一件还没定的事。绑章身份留作另案，不塞进这一刀。
+    · **不存章号，也不存章节区间**：章号是**显示顺序的投影**（台账第 10 格 ⬛：无 validator、
+      无消费者核对）。绑章那一案 2026-11-24 落地时也只绑**身份**：`chapters` 存
+      `chapter_00042` 这种规范标识（0 / 1 / N 个），"第几章"永远由 `chapters.json` 的
+      顺序现算，不在这里落一格。
     """
 
     id: str = Field(..., description="这一步的身份，稳定短名（如 ev_003）；agent 建的要作者打标")
     label: str = Field(
         default="",
-        description="卡片名：作者自己起的短标题（空 = 画布上用 id 当显示名）",
+        description="卡片名：作者自己起的短标题（空着界面上画「未命名」占位，不拿 id 顶替）",
+    )
+    chapters: List[str] = Field(
+        default_factory=list,
+        description="写进哪几章：标签式 0/1/N 个，元素必须是规范章身份（chapter_00042）。"
+                    "空 = 没有记录（老书没标过），**不等于还没写**；不存「第3章」这种显示号",
     )
     groups: List[str] = Field(
         default_factory=list,
@@ -426,6 +431,34 @@ class OutlineEvent(AssetModel):
     emotion_beat: str = Field(default="", description="情绪落点：这一场结束读者停在什么情绪")
     setting_check: str = Field(default="", description="设定校验：这一场有没有违背设定、有没有把设定用上")
     foreshadow: str = Field(default="", description="伏笔标记：这一场埋了/收了哪条伏笔")
+
+    @field_validator("chapters")
+    @classmethod
+    def _canonical_chapters(cls, values: List[str]) -> List[str]:
+        """章节引用只收**规范身份**。写「第3章」或 `chapter_3` 一律拒。
+
+        为什么不在这里"顺手归一"：顺序号（第3章）与身份号（chapter_00042）在删过章的书里
+        不相等（实测《第九条》：作者嘴里的"第3章"是 `chapter_00014`）。猜一次的代价是
+        把这一场挂到一个**这本里不存在**的章上，而且读起来完全正常。
+        显示名由消费方拿 `chapters.json` 现算，存储里不出现。
+        """
+        from app.services.chapter.chapter_identity import format_id, parse_id
+
+        out: List[str] = []
+        for raw in values:
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            no = parse_id(text)
+            if no is None or format_id(no) != text:
+                raise ValueError(
+                    f"章节引用要用规范身份（如 chapter_00042），收到 {text!r}；"
+                    "不要写「第3章」这种显示号，也不要写 chapter_3"
+                )
+            if text not in out:
+                out.append(text)
+        return out
+
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)

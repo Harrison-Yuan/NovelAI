@@ -16,12 +16,25 @@
  * 只在本地把 `proposed_edit` 清掉就等于让屏幕上继续挂着作者早先那一版 —— 所以这里的
  * `onProposalResolved` 一路指回画布那扇窗口自己那条重读路（`outlineApi.getOutline`）。
  */
+import { useEffect, useState } from 'react'
+import { BookMarked } from 'lucide-react'
+
 import {
   AdoptionFlipButton,
   AdoptionStateLine,
   ProposalDecision,
   ProposalRowBadge,
 } from '@/components/bible/AdoptionMark'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
 import {
   adoptionBadge,
   isPendingAdoption,
@@ -47,6 +60,25 @@ function proposalOf(node: CanvasNodeData): ProposalSlot {
   return node.payload?.proposed_edit as ProposalSlot
 }
 
+/** 一章的选项：显示名来自后端（`第3章「清场夜」`），前端不自己拼。 */
+export interface ChapterOption {
+  id: string
+  label: string
+}
+
+function chapterRefsOf(node: CanvasNodeData): string[] {
+  return (node.payload?.chapters as string[] | undefined) ?? []
+}
+
+function chapterTextsOf(node: CanvasNodeData): string[] {
+  return (node.payload?.chapter_texts as string[] | undefined) ?? []
+}
+
+/** 只有事件卡片带章绑定；分组/线在 payload 里是同一个键，但 `kind` 说得清。 */
+function isEventNode(node: CanvasNodeData): boolean {
+  return node.payload?.kind === 'event'
+}
+
 /**
  * 头部那两枚徽标：「待批」只给待批画，「待采纳改法」只给真挂着改法的那条画。
  *
@@ -55,6 +87,7 @@ function proposalOf(node: CanvasNodeData): ProposalSlot {
  */
 export function CanvasNodeBadge({ node }: { node: CanvasNodeData }) {
   const badge = adoptionBadge(adoptionOf(node))
+  const chapterTexts = chapterTextsOf(node)
   return (
     <>
       {badge && (
@@ -62,8 +95,111 @@ export function CanvasNodeBadge({ node }: { node: CanvasNodeData }) {
           {badge}
         </span>
       )}
+      {isEventNode(node) && chapterTexts.length > 0 && (
+        <span
+          className="max-w-[12rem] shrink-0 truncate rounded-md bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-medium text-brand-600"
+          title={chapterTexts.join('、')}
+        >
+          {chapterTexts.join('、')}
+        </span>
+      )}
       <ProposalRowBadge grid="outline" proposal={proposalOf(node)} />
     </>
+  )
+}
+
+/**
+ * 「这一场写进哪几章」。
+ *
+ * 绑定存的是规范章身份；显示名由后端随读数交（顺序号与身份号在删过章的书里不相等，
+ * 前端拼「第N章」会拼出一个这本里不存在的号）。写回走条目级 `update` 那一条通路，
+ * 与其余内容格同门 —— 不另开一条章专用的写盘口。
+ */
+function ChapterBindButton(props: {
+  node: CanvasNodeData
+  chapters: ChapterOption[]
+  onSetChapters: (entryId: string, chapters: string[]) => void
+}) {
+  const { node, chapters, onSetChapters } = props
+  const bound = chapterRefsOf(node)
+  const [open, setOpen] = useState(false)
+  const [picked, setPicked] = useState<string[]>(bound)
+
+  // 每次打开都以盘上那一份为准；关着的时候不跟着画布重画改，免得把作者正在勾的勾掉。
+  useEffect(() => {
+    if (open) setPicked(bound)
+  }, [open])
+
+  const toggle = (id: string) => {
+    setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          className="oc-btn oc-btn-icon"
+          onPointerDown={(event) => event.stopPropagation()}
+          title={
+            bound.length
+              ? `这一场写进了 ${chapterTextsOf(node).join('、')}，点开改`
+              : '标上这一场写进哪几章（作者与 agent 都靠它定位）'
+          }
+        >
+          <BookMarked className="oc-ic" />
+        </button>
+      </DialogTrigger>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>这一场写进哪几章</DialogTitle>
+          <DialogDescription>
+            一个事件可以对应多章，一章也可以覆盖多场。章号由章节顺序现算，不在这里手填；
+            还没写的章不要选。
+          </DialogDescription>
+        </DialogHeader>
+        {chapters.length === 0 ? (
+          <p className="text-xs text-ink-tertiary">
+            这本书还没有章节。先建一章，再回来把这一场标上它。
+          </p>
+        ) : (
+          <div className="max-h-72 space-y-1 overflow-y-auto">
+            {chapters.map((chapter) => (
+              <label
+                key={chapter.id}
+                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[13px] hover:bg-paper-raised"
+              >
+                <input
+                  type="checkbox"
+                  checked={picked.includes(chapter.id)}
+                  onChange={() => toggle(chapter.id)}
+                />
+                <span className="truncate">{chapter.label}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        {bound.some((id) => !chapters.some((c) => c.id === id)) && (
+          <p className="text-[11px] text-warning">
+            这一场还标着已经不在书里的章（
+            {chapterTextsOf(node).join('、')}）。保存时如果它没被勾回，就等于不再标它。
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setOpen(false)}>
+            取消
+          </Button>
+          <Button
+            onClick={() => {
+              onSetChapters(node.id, picked)
+              setOpen(false)
+            }}
+          >
+            保存
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -78,9 +214,14 @@ export function CanvasNodeBadge({ node }: { node: CanvasNodeData }) {
 export function CanvasNodeActions({
   node,
   ctx,
+  chapters,
+  onSetChapters,
 }: {
   node: CanvasNodeData
   ctx: CanvasNodeSlotContext
+  /** 可选的章列表（只读预览不传 ⇒ 那一枚按钮不出现）。 */
+  chapters?: ChapterOption[]
+  onSetChapters?: (entryId: string, chapters: string[]) => void
 }) {
   const adoption = adoptionOf(node)
   // 只读那一档：连"能不能批"这扇门都不给（`AdoptionFlipButton` 自己不认识只读，
@@ -88,12 +229,17 @@ export function CanvasNodeActions({
   if (ctx.readOnly) return null
   const applyAdoption = (next: EntryAdoption) => ctx.commit({ adoption: next })
   return (
-    <AdoptionFlipButton
-      grid="outline"
-      entryId={node.id}
-      adoption={adoption}
-      onFlipped={(next) => applyAdoption(next)}
-    />
+    <>
+      <AdoptionFlipButton
+        grid="outline"
+        entryId={node.id}
+        adoption={adoption}
+        onFlipped={(next) => applyAdoption(next)}
+      />
+      {isEventNode(node) && chapters && onSetChapters && (
+        <ChapterBindButton node={node} chapters={chapters} onSetChapters={onSetChapters} />
+      )}
+    </>
   )
 }
 

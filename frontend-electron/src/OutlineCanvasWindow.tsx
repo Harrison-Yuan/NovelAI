@@ -66,6 +66,7 @@ import {
   CanvasNodeBadge,
   CanvasNodeStatus,
   CanvasPendingCount,
+  type ChapterOption,
 } from './components/outline/OutlineCanvasAdoption.tsx'
 import { closeCanvasWindow, resolveWorkPath } from './lib/outlineCanvasWindow.ts'
 import type { OutlineView } from './types/outline.types'
@@ -169,6 +170,31 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
     async (patch: CanvasPatch) =>
       toCanvasReceipt(await outlineApi.patchEntry(projectPath, toEntryPatch(patch))),
     [projectPath]
+  )
+
+  // 章选项的显示名与顺序都来自后端那份映射（`chapter_labels` 按 `chapters.json` 的顺序建）；
+  // 前端不自己拼「第N章」—— 删过章的书里顺序号与身份号不相等。
+  const chapterOptions: ChapterOption[] = Object.entries(view.chapter_labels ?? {}).map(
+    ([id, label]) => ({ id, label })
+  )
+
+  /** 作者改「这一场写进哪几章」：走条目级 update（与其余内容格同一扇门），落定后重读。 */
+  const setChapters = useCallback(
+    async (entryId: string, chapters: string[]) => {
+      try {
+        await write({
+          collection: 'events',
+          action: 'update',
+          entry_id: entryId,
+          fields: { chapters },
+        })
+        await load()
+      } catch (error) {
+        console.error('章绑定写入失败:', error)
+        toast.error('这一次没写进去：后端没答上来。画布上看到的还不算数。')
+      }
+    },
+    [write, load]
   )
 
   /**
@@ -507,7 +533,14 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
             newThreadFields={{ name: '新的一条线' }}
             messages={OUTLINE_CANVAS_MESSAGES}
             renderNodeBadge={(node) => <CanvasNodeBadge node={node} />}
-            renderNodeActions={(node, ctx) => <CanvasNodeActions node={node} ctx={ctx} />}
+            renderNodeActions={(node, ctx) => (
+              <CanvasNodeActions
+                node={node}
+                ctx={ctx}
+                chapters={chapterOptions}
+                onSetChapters={(entryId, ids) => void setChapters(entryId, ids)}
+              />
+            )}
             renderNodeStatus={(node) => (
               <CanvasNodeStatus node={node} onProposalResolved={() => void load()} />
             )}

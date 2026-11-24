@@ -265,6 +265,22 @@ def test_the_author_can_rename_an_event_card_without_touching_its_id():
     )
 
 
+def test_chapter_binding_is_writable_but_only_identity_is_accepted():
+    """绑章是事件卡片上的一格（规范章身份列表）；显示号在这里进不来。
+
+    作者与 agent 都能写它（作者覆盖、agent 只补空），与其余内容格同一条路。
+    """
+    wb = _wb()
+    report = apply_outline_edit(wb, "events", "update", entry_id="ev_001",
+                                fields={"chapters": ["chapter_00003", "chapter_00004"]})
+    assert report.applied and report.written == ["chapters"], report.summary()
+    assert wb.outline.events[0].chapters == ["chapter_00003", "chapter_00004"]
+
+    with pytest.raises(OutlineEditError):
+        apply_outline_edit(wb, "events", "update", entry_id="ev_001",
+                           fields={"chapters": ["第3章"]})
+
+
 def test_renaming_a_group_does_not_move_any_label():
     """分组名可以改，而**归属标签引的是 id** ⇒ 一条事件的 `groups` 一个字都不动。
 
