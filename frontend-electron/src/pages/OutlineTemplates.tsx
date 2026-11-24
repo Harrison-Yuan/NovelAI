@@ -181,13 +181,15 @@ export function OutlineTemplatesDialog({ open, onOpenChange }: OutlineTemplatesD
                         <h3 className="font-medium text-sm truncate group-hover:text-brand-500 transition-colors">
                           {template.name}
                         </h3>
-                        {template.hasCanvas ? (
-                          <span className="shrink-0 rounded bg-brand-500/10 px-1.5 py-0.5 text-[10px] text-brand-500">
-                            可套用{template.eventCount ? ` · ${template.eventCount} 场` : ''}
-                          </span>
-                        ) : (
+                        {!template.hasCanvas ? (
                           <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-ink-tertiary">
                             参考
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded bg-brand-500/10 px-1.5 py-0.5 text-[10px] text-brand-500">
+                            {template.eventCount
+                              ? `可套用 · ${template.eventCount} 场`
+                              : '结构模板'}
                           </span>
                         )}
                       </div>

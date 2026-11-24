@@ -276,16 +276,21 @@ def test_the_canvas_has_exactly_one_entry_and_it_is_a_separate_window():
     assert "setCurrentView" not in panel, "面板自己去切主区了：入口的归属又长出第二处"
 
     root = _frontend_code("main.tsx")
-    # 认的是"两支互斥地接在同一处三元里"，不是某一种换行/括号写法 ——
-    # 原先钉 `route\.canvas \? <OutlineCanvasWindow` 这一条，画布窗口要接 `templateId`
-    # 而把那一支换成多行括号后被判红，红的却不是封条要守的那件事。
-    assert re.search(
-        r"route\.canvas\s*\?\s*\(?\s*<OutlineCanvasWindow[^>]*/>\s*\)?\s*:\s*\(?\s*<App\s*/>",
-        root,
-        re.S,
-    ), (
+    # 守的是"画布那一支不挂 `App`"，不是某一种换行/括号写法 ——
+    # 原先钉 `route\.canvas \? <OutlineCanvasWindow … : <App />` 紧邻，画布窗口补上
+    # `ToastContainer`/`FeedbackHost` 后被 fragment 包住，判红红的却不是封条要守的那件事。
+    # 所以只看三元里 `?` 到 `<App />` 之间那一段：
+    branch = re.search(r"route\.canvas\s*\?\s*(.*?)<App\s*/>", root, re.S)
+    assert branch, (
         "`main.tsx` 不再按 hash 分叉 ⇒ 画布窗口会连编辑台外壳一起挂起来"
         "（两套启动副作用、两次『这本书归谁』）"
+    )
+    canvas_branch = branch.group(1)
+    assert "<OutlineCanvasWindow" in canvas_branch, (
+        "`route.canvas` 那一支没挂画布窗口，分叉形同虚设"
+    )
+    assert "<App" not in canvas_branch, (
+        "画布那一支也挂了 `App` ⇒ 这扇窗得到第二个工作台"
     )
 
 

@@ -309,13 +309,23 @@ async def get_outline_template_detail(
 async def apply_outline_template(
     template_id: str,
     project_path: str = Query(..., description="项目路径"),
+    replace_structure: bool = Query(
+        False,
+        description="没有事件、只剩分组/线时是否允许替换这套骨架；有事件时永远拒绝",
+    ),
     current_user: TokenUser = Depends(get_current_user),
     _: None = Depends(require_feature("大纲管理与模板导入")),
 ):
     """把模板的画布数据套进当前作品的大纲。
 
-    边界只有一条，但必须硬：**作品已有任何大纲内容就不写**。
-    大纲是作者自己的东西，一次"顺手套个模板"整份盖掉，是这一格最贵的失败。
+    两道边界：
+
+    · **有事件就永远不写** —— 事件是作者的故事内容，一次"顺手套个模板"整份盖掉，
+      是这一格最贵的失败。
+    · **没有事件、但有分组/线**（例如刚套过一个结构模板又删光了事件）时，
+      必须由调用方显式 `replace_structure=true` 才写；否则 409 并把还剩什么说清楚。
+      模板套用是整份替换，不是合并 —— 不确认就替换，等于替作者删掉他的分组/线。
+
     写入照旧走 `save_module` —— 读不懂 409、陈旧副本 409、覆盖前落基线都在那一步里。
     """
     try:
@@ -339,11 +349,24 @@ async def apply_outline_template(
             # 读不懂就不许写：拿一份模板盖掉一份我们没读懂的文件，等于替作者清空它
             raise unreadable_refusal("outline", e)
 
-        if current.events or current.edges or current.groups or current.threads:
+        if current.events:
             raise HTTPException(
                 status_code=409,
-                detail=f"《{template.get('title', '')}》没有套用：这本书已经有大纲内容。"
-                       "模板只会用在一份空大纲上，已有内容不会被覆盖。",
+                detail=f"《{template.get('title', '')}》没有套用：这本书还有 "
+                       f"{len(current.events)} 场事件。模板只会用在一份还没有事件的大纲上，"
+                       "已有故事内容不会被覆盖。",
+            )
+
+        leftover = (
+            f"{len(current.groups)} 个分组、{len(current.threads)} 条线"
+            f"、{len(current.edges)} 条边"
+        )
+        if (current.groups or current.threads or current.edges) and not replace_structure:
+            raise HTTPException(
+                status_code=409,
+                detail=f"《{template.get('title', '')}》没有套用：这本书已经没有事件，"
+                       f"但还留着 {leftover}。套用模板会把这套骨架整份替换掉；"
+                       "确认要替换就重试（replace_structure=true）。",
             )
 
         wb._outline = Outline(**canvas)

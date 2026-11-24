@@ -14,15 +14,16 @@ export const novelApi = {
     return response.data.data
   },
 
-  // 把模板的画布数据套进当前作品（仅空大纲可写，后端已硬校验）
+  // 把模板的画布数据套进当前作品（有事件时后端硬拒绝；只剩分组/线时需显式确认替换）
   async applyOutlineTemplate(
     templateId: string,
-    projectPath: string
+    projectPath: string,
+    replaceStructure = false
   ): Promise<{ success: boolean; message?: string; data?: { event_count: number } }> {
     const response = await apiClient.post(
       `/api/outline/templates/${templateId}/apply`,
       null,
-      { params: { project_path: projectPath } }
+      { params: { project_path: projectPath, replace_structure: replaceStructure } }
     )
     return response.data
   },

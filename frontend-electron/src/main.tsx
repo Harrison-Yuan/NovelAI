@@ -2,6 +2,8 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.tsx'
 import { OutlineCanvasWindow } from './OutlineCanvasWindow.tsx'
+import { ToastContainer } from './components/ui/toast'
+import { FeedbackHost } from './components/ui/feedback'
 import { parseCanvasWindowRoute } from './lib/outlineCanvasRoute'
 import './index.css'
 
@@ -31,7 +33,13 @@ if (import.meta.env.DEV && !route.canvas) {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {route.canvas ? (
-      <OutlineCanvasWindow workId={route.workId} templateId={route.templateId} />
+      // 画布是独立窗口，不挂 App —— 但 toast 与命令式弹窗都是窗口级的，必须在这边也挂一份：
+      // 少了它们，这扇窗里的成功/失败提示与「确认替换骨架」都没有落点。
+      <>
+        <OutlineCanvasWindow workId={route.workId} templateId={route.templateId} />
+        <ToastContainer />
+        <FeedbackHost />
+      </>
     ) : (
       <App />
     )}

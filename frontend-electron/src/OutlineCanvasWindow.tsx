@@ -41,9 +41,10 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { Loader2, Menu as MenuIcon, Download, RefreshCw, Undo2, X } from 'lucide-react'
+import { Loader2, Menu as MenuIcon, Download, RefreshCw, Undo2, X, HelpCircle } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { confirmDialog } from '@/components/ui/feedback'
 import { outlineApi } from '@/api/world-bible.api'
 import { novelApi } from '@/api/novel.api'
 import { showAppMenuButton, titleBarInsets } from '@/lib/titleBar'
@@ -88,10 +89,14 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
 
   // 模板预览：`previewId` 是"现在该看哪个模板"，`preview` 是它读回来的只读数据
   const [previewId, setPreviewId] = useState<string | null>(templateId ?? null)
-  const [preview, setPreview] = useState<{ id: string; title: string; view: OutlineView } | null>(null)
+  const [preview, setPreview] = useState<{ id: string; title: string; view: OutlineView } | null>(
+    null
+  )
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [applying, setApplying] = useState(false)
+  // 画布说明：折叠时只占标题栏里一枚小按钮，展开后在内容区上方**挤开**画布（不浮层遮挡）
+  const [helpOpen, setHelpOpen] = useState(false)
 
   // 同一本书已有画布窗时，主进程把「看哪个模板」推给这一扇（`null` = 退出预览）
   useEffect(() => {
@@ -220,13 +225,36 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
     }
   }, [previewId])
 
-  /** 把预览中的模板写进这本书；后端只允许写空大纲，拒绝理由原样念出来。 */
+  // 这本书还剩什么：事件是故事内容，永远不覆盖；只剩分组/线时允许确认后替换骨架。
+  // `loading` 期间不下结论（默认那份 view 是空壳，会把"还没读到"演成"这本书是空的"）。
+  const hasEvents = !loading && view.event_count > 0
+  const hasStructure =
+    !loading &&
+    !hasEvents &&
+    (view.group_count > 0 || view.thread_count > 0 || view.edges.length > 0)
+
+  /** 把预览中的模板写进这本书；拒绝理由原样念出来。 */
   const applyPreview = async () => {
     if (!preview?.id) return
+    if (hasEvents) {
+      toast.warning(`这本书还有 ${view.event_count} 场事件，模板不会覆盖已有故事内容`)
+      return
+    }
+    if (hasStructure) {
+      const ok = await confirmDialog({
+        title: '替换现有分组与线？',
+        message:
+          `这本书已经没有事件，但还留着 ${view.group_count} 个分组、` +
+          `${view.thread_count} 条线。套用模板会把这套骨架整份替换掉，不能撤销。`,
+        confirmText: '替换并套用',
+        danger: true,
+      })
+      if (!ok) return
+    }
     setApplying(true)
     setPreviewError('')
     try {
-      const result = await novelApi.applyOutlineTemplate(preview.id, projectPath)
+      const result = await novelApi.applyOutlineTemplate(preview.id, projectPath, hasStructure)
       toast.success(result?.message || '已套用模板')
       // 退出预览 → 屏幕切回这本书自己的大纲（后端刚写进去的那一份）
       setPreviewId(null)
@@ -277,81 +305,137 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
               '关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。'
         }
         actions={
-          previewId ? (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0"
-                onClick={() => void applyPreview()}
-                disabled={applying || !preview}
-                title="把这份结构写进这本书（只对空大纲生效）"
-              >
-                {applying ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Download className="h-3.5 w-3.5" />
-                )}
-                <span className="ml-1 text-[11px]">套用此模板</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0"
-                onClick={() => setPreviewId(null)}
-                title="退出模板预览，回到这本书自己的大纲"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-                <span className="ml-1 text-[11px]">退出预览</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0"
-                onClick={() => {
-                  closeCanvasWindow()
-                  toast.info('已收起大纲画布')
-                }}
-                title="收起画布（Esc）"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span className="ml-1 text-[11px]">收起</span>
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0"
-                onClick={() => void load()}
-                disabled={loading}
-                title="重新读取（后端说「先刷新」之后就按这枚）"
-              >
-                {loading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                <span className="ml-1 text-[11px]">重新读取</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="shrink-0"
-                onClick={() => {
-                  closeCanvasWindow()
-                  toast.info('已收起大纲画布')
-                }}
-                title="收起画布（Esc）"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span className="ml-1 text-[11px]">收起</span>
-              </Button>
-            </>
-          )
+          <>
+            {previewId ? (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => void applyPreview()}
+                  disabled={applying || !preview || loading || hasEvents}
+                  title={
+                    hasEvents
+                      ? `这本书还有 ${view.event_count} 场事件；模板不会覆盖已有故事内容`
+                      : hasStructure
+                        ? '这本书没有事件，但套用会替换现有的分组与线（点击后会再确认）'
+                        : '把这份结构写进这本书'
+                  }
+                >
+                  {applying ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  <span className="ml-1 text-[11px]">套用此模板</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => setPreviewId(null)}
+                  title="退出模板预览，回到这本书自己的大纲"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  <span className="ml-1 text-[11px]">退出预览</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => {
+                    closeCanvasWindow()
+                    toast.info('已收起大纲画布')
+                  }}
+                  title="收起画布（Esc）"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span className="ml-1 text-[11px]">收起</span>
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => void load()}
+                  disabled={loading}
+                  title="重新读取（后端说「先刷新」之后就按这枚）"
+                >
+                  {loading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span className="ml-1 text-[11px]">重新读取</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => {
+                    closeCanvasWindow()
+                    toast.info('已收起大纲画布')
+                  }}
+                  title="收起画布（Esc）"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span className="ml-1 text-[11px]">收起</span>
+                </Button>
+              </>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              onClick={() => setHelpOpen((open) => !open)}
+              title="画布说明（四层模型与三种基本操作）"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              <span className="ml-1 text-[11px]">{helpOpen ? '收起说明' : '说明'}</span>
+            </Button>
+          </>
         }
       />
+
+      {/* 画布说明：展开时**在流内挤开画布**（不浮层、不遮挡可视区域）；折叠时只留标题栏那枚按钮 */}
+      {helpOpen && (
+        <section className="max-h-64 shrink-0 overflow-y-auto border-b border-line-1 bg-paper-card px-4 py-3 text-[12px] leading-relaxed text-ink-secondary">
+          <p className="font-medium text-ink-primary">四层各管什么</p>
+          <ul className="mt-1 space-y-1">
+            <li>
+              <b>事件</b>：一次状态变化——谁做了什么，局面因此变成什么。设定、阵容、目的不是事件。
+            </li>
+            <li>
+              <b>边</b>：因果。主线边连读者顺序；并列、支线、设定挂靠走虚线分支。
+            </li>
+            <li>
+              <b>分组</b>：阶段/卷，带一个 goal；它只是标签，不改变排布。
+            </li>
+            <li>
+              <b>线</b>：跨事件的变化轨迹（人物弧/矛盾/伏笔），把事件勾进线里。
+            </li>
+          </ul>
+          <p className="mt-2 font-medium text-ink-primary">三种基本操作</p>
+          <ul className="mt-1 space-y-1">
+            <li>
+              ① 摆事件：先写「这一场发生什么」；② 连因果：从一张卡拖到另一张；③
+              打标签：在「分组与线」里建标签并勾成员。
+            </li>
+            <li>
+              建议顺序：列事件 → 串唯一主线 → 补分支 → 建分组/线 →
+              填九格。空格就留空，不要复述「写」。
+            </li>
+          </ul>
+          <button
+            onClick={() => setHelpOpen(false)}
+            className="mt-2 text-[11px] text-brand-500 hover:text-brand-600"
+          >
+            收起说明
+          </button>
+        </section>
+      )}
 
       {!previewId && failed && (
         <div className="border-b border-line-1 bg-warning/10 px-4 py-2 text-[11px] leading-relaxed text-warning">
@@ -379,8 +463,30 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
               <div className="border-b border-line-1 bg-brand-500/5 px-3 py-1.5 text-[11px] leading-relaxed text-ink-secondary">
                 只读预览：套用只对空大纲生效；这本书已有大纲内容时，后端会拒绝，盘上一个字都不会改。
               </div>
+              {preview && preview.view.event_count === 0 && (
+                <div className="border-b border-line-1 bg-brand-500/5 px-3 py-1.5 text-[11px] leading-relaxed text-ink-secondary">
+                  这是<b>结构模板</b>：套用后只有分组与线（骨架），不会自动生成事件 ——
+                  事件需要你自己摆。
+                </div>
+              )}
+              {hasEvents && (
+                <div className="border-b border-line-1 bg-warning/10 px-3 py-1.5 text-[11px] leading-relaxed text-warning">
+                  这本书还有 {view.event_count} 场事件，「套用此模板」已停用 ——
+                  模板不会覆盖已有故事内容。先在画布上删空事件，或换一本空作品。
+                </div>
+              )}
+              {hasStructure && (
+                <div className="border-b border-line-1 bg-brand-500/5 px-3 py-1.5 text-[11px] leading-relaxed text-ink-secondary">
+                  这本书已经没有事件，但还留着 {view.group_count} 个分组、{view.thread_count} 条线。
+                  套用会把这套骨架整份替换掉，点击「套用此模板」后会再确认。
+                </div>
+              )}
               <div className="min-h-0 flex-1">
-                <OutlineCanvas data={toCanvasData(preview.view)} readOnly messages={OUTLINE_CANVAS_MESSAGES} />
+                <OutlineCanvas
+                  data={toCanvasData(preview.view)}
+                  readOnly
+                  messages={OUTLINE_CANVAS_MESSAGES}
+                />
               </div>
             </div>
           ) : (
