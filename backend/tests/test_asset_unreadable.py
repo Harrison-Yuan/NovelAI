@@ -396,7 +396,14 @@ def test_the_fact_and_the_sentence_have_one_producer_each():
             if "unreadable_refusal" in names:
                 sentence_sites.add(rel)
     assert fact_sites == {"services/world_bible/storage.py"}, fact_sites
-    assert sentence_sites == {"services/world_bible/manager.py"}, sentence_sites
+    # 那句话的**产地**仍只有一处（工厂 `unreadable_refusal`）。`apply_outline_template`
+    # 是第二个**调用点**：拿模板盖掉一份我们没读懂的大纲 = 替作者清空它，所以它也在
+    # 读到大纲文件读不懂时拒绝，但走的是同一个工厂，不另拼一句
+    # （见 `test_asset_baseline.py::test_the_refusal_has_exactly_one_producer_and_one_class`）。
+    assert sentence_sites == {
+        "services/world_bible/manager.py",
+        "api/endpoints/outline.py",
+    }, sentence_sites
 
 
 # ═══════════════════════ P：无损投影（launch-checklist ④ 那一格） ═══════════════════════
