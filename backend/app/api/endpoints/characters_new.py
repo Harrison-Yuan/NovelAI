@@ -54,9 +54,28 @@ def _get_wb():
     if not project_path:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="未打开项目"
+            detail="未打开项目",
         )
     return WorldBibleManager.get_instance(project_path)
+
+
+#: 角色身份的可选值。一本书至多一个「主角」—— 写口负责把旧的降级，见 `update_character_field`。
+CHARACTER_ROLES = ("主角", "主要", "配角", "龙套")
+
+#: 状态词汇的旧写法 → 盘上统一的那三个。早期 agent 写 active/inactive/dead，
+#: 而面板曾按 Alive/Deceased/Missing 下拉；两套并存时同一个角色在不同入口显示不同答案。
+_STATUS_CANON = {
+    "Alive": "active",
+    "alive": "active",
+    "Deceased": "dead",
+    "deceased": "dead",
+    "Missing": "missing",
+    "missing": "missing",
+}
+
+
+def _status_text(value: str) -> str:
+    return _STATUS_CANON.get(value or "", value or "")
 
 
 def _char_to_list_item(char: Character) -> dict:
@@ -70,8 +89,8 @@ def _char_to_list_item(char: Character) -> dict:
         "background": char.background.summary,
         "appearance": char.appearance,
         "other": char.other,
-        "character_relationship": char.relationship,
-        "character_status": char.current_state.status,
+        "role": char.role,
+        "character_status": _status_text(char.current_state.status),
         "created_at": char.created_at.isoformat() if char.created_at else None,
         "updated_at": char.updated_at.isoformat() if char.updated_at else None,
         # 采纳态。矛盾/伏笔/设定三格直接把模型 `.dict()` 交出去，这一格是手写的投影 ——
@@ -94,8 +113,8 @@ def _char_to_detail(char: Character) -> dict:
         "background": char.background.summary,
         "appearance": char.appearance,
         "other": char.other,
-        "relationship": char.relationship,
-        "status": char.current_state.status,
+        "role": char.role,
+        "status": _status_text(char.current_state.status),
         "relationships": [
             {"target": r.target, "type": r.type, "description": r.description}
             for r in char.relationships
@@ -371,10 +390,22 @@ async def update_character_field(
             char.appearance = value
         elif field == "other":
             char.other = value
-        elif field in ("relationship", "character_relationship"):
-            char.relationship = value
+        elif field == "role":
+            # 一本书至多一个主角：标了新的，旧的那个降成「主要」。
+            # 不拒绝而是降级，是因为作者的意图就是"换成 ta"；拒绝还得再来一次手改。
+            if value and value not in CHARACTER_ROLES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"角色身份只能是：{' / '.join(CHARACTER_ROLES)}（收到「{value}」）",
+                )
+            if value == "主角":
+                for other in wb.characters.characters:
+                    if other.id != char.id and other.role == "主角":
+                        other.role = "主要"
+                        other.updated_at = datetime.now()
+            char.role = value
         elif field in ("status", "character_status"):
-            char.current_state.status = value
+            char.current_state.status = _STATUS_CANON.get(value, value)
         else:
             logger.warning(f"未知字段: {field}")
 

@@ -298,8 +298,10 @@ def read_foundations(project_path: Path) -> Foundations:
 # ① **作者界面上没有写入口的栏，不算作者的设计**。`Character.description` 实测 5/5 与状态账本的
 #    `current_status` **字面完全相同**，连章号都一样（`current_state.last_appearance=1443` vs
 #    账本 `last_seen_chapter=1443`）—— 因为采纳圣经候选那条路（`candidates.py::_to_character`）
-#    把 `story_state` 的状态原句搬进了资产；而 `CharacterEditPanel.tsx` 里**没有任何控件写它**
-#    （面板给作者的格子是 背景 / 性格 / 外貌 / 其他 / 与主角的关系 / 当前状态）。
+#    把 `story_state` 的状态原句搬进了资产；面板当时**没有任何控件写它**
+#    （格子是 背景 / 性格 / 外貌 / 其他 / 与主角的关系 / 当前状态）。
+#    2026-11 面板补了一格「一句话定位」写它，但**旧文件里那 5/5 镜像还在** ——
+#    这一栏在这里继续闭嘴，等镜像数据清掉再谈要不要进地基段。
 #    这句话在上下文里**已经有一个家**（`character_state_section`，那一份还按最近出场章筛过、每章刷新）
 #    ⇒ 两个家不许抢同一件事，所以这一栏在这里闭嘴。`current_state.*` 整组同理：它的语义就是"状态"。
 # ② **默认值不是作者的事实**。`importance` 实测 27/27 **全是 5**（`_to_concept` 里那句 `or 5`），
@@ -366,7 +368,7 @@ DESIGN_SPECS: Dict[str, Dict[str, DesignSpec]] = {
                 ("personality.traits", "性格特征"),
                 ("appearance", "外貌"),
                 ("other", "其他"),
-                ("relationship", "与主角关系"),
+                ("role", "身份"),
                 ("relationships", "关系"),
             ),
         ),

@@ -37,8 +37,9 @@ export interface Character {
   personality?: string
   appearance?: string
   other?: string
-  relationship?: string // 与主角的关系
-  status?: string // 当前状态
+  /** 角色身份：主角 / 主要 / 配角 / 龙套；空 = 未标注 */
+  role?: string
+  status?: string // 当前状态（盘上统一存 active / dead / missing / inactive）
   // 采纳态：判据与措辞在 `lib/entryAdoption`（后端那条是 `models.is_adopted`）
   adoption?: EntryAdoption
   // 待采纳的改法（v1.28）：判据与措辞同样只住 `lib/entryAdoption`；键名逐字跟后端那一格
@@ -58,7 +59,7 @@ function detailCells(details: CharacterDetail): Partial<Character> {
     background: details.background,
     appearance: details.appearance,
     other: details.other,
-    relationship: details.relationship,
+    role: details.role,
     status: details.status,
     adoption: details.adoption,
     proposed_edit: details.proposed_edit,
@@ -137,7 +138,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
           personality: char.personality,
           appearance: char.appearance,
           other: char.other,
-          relationship: char.character_relationship,
+          role: char.role,
           status: char.character_status,
           adoption: char.adoption,
           // 手写投影：这一格不一起搬过去，行上那枚「待采纳改法」就永远画不出来
@@ -410,7 +411,6 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
     try {
       // 字段名映射：前端 -> 后端
       const fieldMapping: Record<string, string> = {
-        relationship: 'character_relationship',
         status: 'character_status',
       }
 
@@ -424,6 +424,10 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       setCharacters(
         characters.map((char) => (char.id === characterId ? { ...char, [field]: value } : char))
       )
+
+      // 标主角会把原来那个主角降成「主要」（后端保证唯一）：那一行也得跟着换，
+      // 否则列表上会同时亮两个「主角」徽标。
+      if (field === 'role') await reloadRef.current()
 
       console.log(`✅ 字段 ${field} 已自动保存`)
     } catch (error) {
@@ -554,10 +558,17 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                             })
                           }}
                         >
-                          {/* 角色名称 */}
-                          <span className="text-[13px] font-medium text-ink-primary truncate">
-                            {character.name}
-                          </span>
+                          {/* 角色名称（主角带一枚徽标：一本书只该有一个） */}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[13px] font-medium text-ink-primary truncate">
+                              {character.name}
+                            </span>
+                            {character.role === '主角' && (
+                              <span className="text-[10px] leading-none px-1.5 py-0.5 rounded-sm bg-brand-300/40 text-brand-500 shrink-0">
+                                主角
+                              </span>
+                            )}
+                          </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             {/* 行上只画徽标：这一行放不下"改哪一格、改成什么"，
                                 定夺的动作住在详情里那一块（`ProposalDecision`） */}

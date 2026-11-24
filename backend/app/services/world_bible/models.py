@@ -606,7 +606,16 @@ class Character(AssetModel):
     description: Optional[str] = Field(default=None, description="简介")
     appearance: Optional[str] = Field(default=None, description="外貌")
     other: Optional[str] = Field(default=None, description="其他")
-    relationship: Optional[str] = Field(default=None, description="与主角的关系")
+    relationship: Optional[str] = Field(
+        default=None,
+        description="历史遗留的单选关系（导师/敌人/…）。2026-11 起界面不再读写这一格，"
+        "关系统一记在 relationships 列表里；留着是为了不抹掉旧文件里已经填过的字",
+    )
+    role: str = Field(
+        default="",
+        description="角色身份：主角 / 主要 / 配角 / 龙套。空 = 未标注。"
+        "一本书至多一个「主角」，由作者面写口保证",
+    )
 
     basic_info: BasicInfo = Field(default_factory=BasicInfo, description="基本信息")
     personality: Personality = Field(default_factory=Personality, description="性格")

@@ -28,15 +28,30 @@ interface Props {
   characterId: string
   /** 本作品已建档的角色名（只用来给输入框做提示，不限制输入：关系目标可以还没建档） */
   knownNames: string[]
+  /** 这本书的主角名（没标过主角就是 undefined）：给下面那条"与主角的关系"快捷行用 */
+  protagonistName?: string
+  /** 正在编辑的这一位本身就是主角 ⇒ 快捷行不画（自己不能当自己的关系对象） */
+  selfIsProtagonist?: boolean
 }
 
-export function CharacterRelationshipsSection({ characterId, knownNames }: Props) {
+export function CharacterRelationshipsSection({
+  characterId,
+  knownNames,
+  protagonistName,
+  selfIsProtagonist,
+}: Props) {
   const [items, setItems] = useState<CharacterRelationshipItem[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
-  const [draft, setDraft] = useState<CharacterRelationshipItem>({ target: '', type: '', description: '' })
+  const [draft, setDraft] = useState<CharacterRelationshipItem>({
+    target: '',
+    type: '',
+    description: '',
+  })
+  /** 「与主角的关系」快捷行的那一个词（师父 / 生父 / 宿敌…） */
+  const [protagonistType, setProtagonistType] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -99,12 +114,59 @@ export function CharacterRelationshipsSection({ characterId, knownNames }: Props
     return <div className="text-xs text-ink-tertiary text-center py-8">加载中...</div>
   }
 
+  /**
+   * 「与主角」那条快捷行：只替作者省掉"对方是谁"这一格。
+   * 主角没标过就没有这一行 —— 与其猜一个人当主角，不如让作者先去标。
+   */
+  const addProtagonistRelation = () => {
+    const type = protagonistType.trim()
+    if (!protagonistName || !type) return
+    if (items.some((item) => item.target === protagonistName && item.type === type)) {
+      setError(`已经记过「${protagonistName} · ${type}」这一条了`)
+      return
+    }
+    setProtagonistType('')
+    void persist([...items, { target: protagonistName, type, description: '' }])
+  }
+
   return (
     <div className="space-y-3">
       <p className="text-xs text-ink-secondary">
         这里填的是<b>「这一个人怎么看待别人」</b>。对方可以还没建档——先写名字，之后建档会接上。
         反向的关系（别人怎么看待他/她）由对方的条目负责，这里不重复填。
       </p>
+
+      {/* 与主角的关系：以前这是表单里那个六选一，现在只省掉"对方是谁"这一格 */}
+      {protagonistName && !selfIsProtagonist && (
+        <div className="rounded-lg border border-line-1 p-2.5 space-y-1.5">
+          <div className="text-xs font-medium text-ink-primary">
+            与主角 <span className="text-brand-500">{protagonistName}</span> 的关系
+          </div>
+          <div className="flex gap-2">
+            <Input
+              className="h-8 text-xs"
+              placeholder="师父 / 生父 / 宿敌 / 未婚妻…"
+              value={protagonistType}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                setProtagonistType(e.target.value)
+                setError('')
+              }}
+              onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) addProtagonistRelation()
+              }}
+            />
+            <Button
+              size="sm"
+              className="h-8 px-2 text-xs shrink-0"
+              disabled={saving || !protagonistType.trim()}
+              onClick={addProtagonistRelation}
+            >
+              <Plus className="w-3.5 h-3.5 mr-1" />
+              记下
+            </Button>
+          </div>
+        </div>
+      )}
 
       {items.length === 0 ? (
         <div className="text-xs text-ink-tertiary text-center py-6 rounded-lg bg-surface-2">

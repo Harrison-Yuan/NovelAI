@@ -198,3 +198,60 @@ def test_saved_relationship_shows_up_in_the_projection(project):
     assert [(e.source, e.target, e.relation_type) for e in user_edges] == [
         ("陆沉", "白砚", "姐姐"),
     ]
+
+
+# ==================== 角色身份：一本书只有一个主角 ====================
+
+
+def test_marking_a_new_protagonist_demotes_the_old_one(project):
+    """标主角是「换成 ta」，不是「再加一个」：旧的那个降成「主要」。"""
+    add_character(project, "c_luchen", "陆沉")
+    add_character(project, "c_baiyan", "白砚")
+    call(api.update_character_field("c_luchen", "role", "主角"))
+
+    call(api.update_character_field("c_baiyan", "role", "主角"))
+
+    WorldBibleManager.clear_cache()
+    roles = {c.name: c.role for c in WorldBibleManager.get_instance(project).characters.characters}
+    assert roles == {"陆沉": "主要", "白砚": "主角"}
+
+
+def test_role_is_in_both_list_and_detail(project):
+    """面板的行徽标读列表、详情页读详情 —— 两个投影都得带身份，否则一处亮一处不亮。"""
+    add_character(project, "c_luchen", "陆沉")
+    call(api.update_character_field("c_luchen", "role", "主角"))
+
+    item = call(api.list_characters()).data["items"][0]
+    detail = call(api.get_character("c_luchen")).data
+    assert item["role"] == "主角"
+    assert detail["role"] == "主角"
+
+
+def test_unknown_role_is_rejected(project):
+    add_character(project, "c_luchen", "陆沉")
+
+    with pytest.raises(api.HTTPException) as exc:
+        call(api.update_character_field("c_luchen", "role", "路人甲"))
+
+    assert exc.value.status_code == 400
+
+
+# ==================== 状态词汇：旧写法读回来要认得 ====================
+
+
+def test_legacy_status_words_are_canonicalised_on_read_and_write(project):
+    """Alive / Deceased / Missing 与 active / dead / missing 不是两套事实。
+
+    旧面板写下过 Alive，agent 那条路写的是 active；两套并存时同一个角色
+    在不同入口会显示成不同答案，下拉还会显示"未选"。
+    """
+    add_character(project, "c_luchen", "陆沉")
+    wb = WorldBibleManager.get_instance(project)
+    wb.characters.characters[0].current_state.status = "Alive"
+    wb.save_module("characters")
+
+    assert call(api.get_character("c_luchen")).data["status"] == "active"
+
+    call(api.update_character_field("c_luchen", "status", "Deceased"))
+    WorldBibleManager.clear_cache()
+    assert WorldBibleManager.get_instance(project).characters.characters[0].current_state.status == "dead"

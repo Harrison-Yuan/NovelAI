@@ -132,7 +132,8 @@ export interface CharacterDetail {
   background?: string
   appearance?: string
   other?: string
-  relationship?: string
+  /** 角色身份：主角 / 主要 / 配角 / 龙套；空 = 未标注。主角全书至多一个（后端降级保证） */
+  role?: string
   status?: string
   relationships?: CharacterRelationshipItem[]
   // 采纳态；判据见 lib/entryAdoption（后端 `characters_new._char_to_detail` 手写交出这一格）
@@ -160,7 +161,7 @@ export interface CharacterListItem {
   background?: string
   appearance?: string
   other?: string
-  character_relationship?: string
+  role?: string
   character_status?: string
   // 采纳态；列表这一格也要——面板的待批徽标画在行上，判据见 lib/entryAdoption
   adoption?: EntryAdoption

@@ -582,7 +582,7 @@ def test_a_normal_save_is_never_flagged_as_stale(work):
 # 写盘没成 ⇒ 指纹没变 ⇒ 它不重读 ⇒ 界面对着一份盘上没有的现实演下去，一路演到重启。
 #
 # 这一族钉的是**产地**（`WorldBible._pristine` 影子 + `_rollback`）。为什么不许各端点自己
-# `try/except` 恢复（2026-11-12 我第一版就是这么写的）：29 个调用点各包一层就是 29 份
+# `try/except` 恢复（2026-11-12 我第一版就是这么写的）：30 个调用点各包一层就是 30 份
 # "记得恢复"的纪律，而下面 `test_a_field_edit_that_never_landed_never_happened`
 # 那一类（`conflict.name = ...`）**连原值都没留下来**，端点层根本做不到 ——
 # "做不到"的端点不会报错，只会安静地留着那颗雷。
@@ -886,7 +886,7 @@ def test_the_rollback_covers_every_refusal_in_the_commit():
 
 
 def test_the_number_of_write_call_sites_in_the_prose_is_not_a_ghost():
-    """注释里那句「29 个调用点」必须还是 29 —— 现数，不是抄。
+    """注释里那句「30 个调用点」必须还是 30 —— 现数，不是抄。
 
     这句话在四份代码里重复出现（`manager.py` 的类注释、`delete_conflict` 的注释、
     上面 G 组那段说明、`test_conflict_delete.py` 的文件头）。**写在注释里的数字没有人核对，
@@ -904,14 +904,14 @@ def test_the_number_of_write_call_sites_in_the_prose_is_not_a_ghost():
                 key = py.relative_to(APP).as_posix()
                 per_file[key] = per_file.get(key, 0) + 1
     total = sum(per_file.values())
-    assert total == 29, f"写作者资产的调用点从 29 变成 {total}：{sorted(per_file.items())}"
+    assert total == 30, f"写作者资产的调用点从 30 变成 {total}：{sorted(per_file.items())}"
     # 分布也钉住：总数对得上而分布漂了 = 有人把一处的六条合并成一条（那是要重新说话的变化）
     assert per_file == {
         "api/endpoints/bible_adoption.py": 2,
         "api/endpoints/characters_new.py": 9,
         "api/endpoints/conflicts_new.py": 3,
         "api/endpoints/foreshadowing.py": 4,
-        "api/endpoints/outline.py": 2,
+        "api/endpoints/outline.py": 3,
         "api/endpoints/settings.py": 4,
         "api/endpoints/worldbuilding.py": 3,
         "services/world_bible/candidates.py": 1,
@@ -1185,12 +1185,16 @@ def test_every_endpoint_that_can_hit_the_refusal_passes_it_through():
     # 记下原样、多包了一层 try 做回滚，这一计数因此被推到 25。那一层已经删掉 ——
     # 「写盘没成不许在内存里留下改过的样子」这条现在住在 `WorldBible.save_module` 一处
     # （判据就是下面那一族 **G 组**：append / remove / 改字段三种形状 + 两道闸门各验一次）。
-    # 这张表要的恰恰是"**端点里不许自己处理这次拒绝**"：各包一层 try 等于 29 份
+    # 这张表要的恰恰是"**端点里不许自己处理这次拒绝**"：各包一层 try 等于 30 份
     # "记得恢复"的纪律，而 `update_conflict` 那种直接改字段的形状连原值都没留下来，
     # 靠端点自己回滚根本做不到。数字回到 24 不是防线松了，是防线挪到了唯一对
     # append / remove / 改字段三种形状都成立的那一层。
-    assert len(rows) == 24, (
-        f"能走到 save_module 的端点 try 容器从 24 变成 {len(rows)} —— "
+    # ⚠️ 24 → 25（2026-11-24，模板套用）：`apply_outline_template` 是**第二条**能整份
+    # 替换大纲的路（它写 `wb._outline = Outline(**canvas)` 再 `save_module`），
+    # 并且带了 `except HTTPException: raise` —— 下面那条"掩蔽"判据要的正是这个形状。
+    # 它不是模板列表/详情那两条只读路：那两条不写盘，不该出现在这张表里。
+    assert len(rows) == 25, (
+        f"能走到 save_module 的端点 try 容器从 25 变成 {len(rows)} —— "
         f"有人新开或关掉了一条能整份盖写作者资产的路，这条判据要重新确认："
         f"{[(f, n, ln) for f, n, ln, _ in rows]}"
     )
@@ -1225,7 +1229,13 @@ def test_the_refusal_has_exactly_one_producer_and_one_class():
             ):
                 raises.add(py.relative_to(APP).as_posix())
     assert defs == {"services/world_bible/manager.py"}, defs
-    assert raises == {"services/world_bible/manager.py"}, raises
+    # 拒绝的**产地**仍然只有一处；多出来的是**调用点**：`apply_outline_template`
+    # 在读到大纲文件读不懂时也要拒绝（拿模板盖掉一份我们没读懂的文件 = 替作者清空它），
+    # 所以它调同一个工厂 `unreadable_refusal`，不另造一种拒绝。
+    assert raises == {
+        "services/world_bible/manager.py",
+        "api/endpoints/outline.py",
+    }, raises
 
 
 # ═══════════════════════ M：手稿（那一层的 .md）进射程 ═══════════════════════

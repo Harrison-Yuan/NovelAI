@@ -377,8 +377,8 @@ async def delete_conflict(
             )
         
         # 删除矛盾 —— 「写盘没成要退回依据那一版」这一条**不在这里实现**。
-        # 它住在产地 `WorldBible.save_module`（类注释第三条规矩）：29 个调用点各包一层
-        # try 就是 29 份"记得恢复"的纪律，而改字段那一类连原值都没留下来，根本恢复不了。
+        # 它住在产地 `WorldBible.save_module`（类注释第三条规矩）：30 个调用点各包一层
+        # try 就是 30 份"记得恢复"的纪律，而改字段那一类连原值都没留下来，根本恢复不了。
         # 判据：`tests/test_asset_baseline.py` 的 G 组（三种形状 + 两道闸门各验一次），
         # 这一族在这里只留一条真链证据：`tests/test_conflict_delete.py`。
         holder.conflicts.remove(conflict)

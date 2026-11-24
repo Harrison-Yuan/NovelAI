@@ -11,12 +11,31 @@ import type { Character } from './CharacterPanel'
 import { getCharacterChapters, type MentionedChapter } from '@/api/character.api'
 import { CharacterRelationshipsSection } from './CharacterRelationshipsSection'
 import { QuickNameDialog } from '@/components/dialogs/QuickNameDialog'
+import { confirmDialog } from '@/components/ui/feedback'
 import {
   AdoptionFlipButton,
   AdoptionStateLine,
   ProposalDecision,
 } from '@/components/bible/AdoptionMark'
 import type { EntryAdoption } from '@/lib/entryAdoption'
+
+/**
+ * 旧文件里存过的 Alive / Deceased / Missing 与现在盘上的 active / dead / missing 对齐。
+ * 两套词汇并存时，同一个角色会在下拉里显示成"未选"—— 作者会以为状态丢了。
+ */
+const STATUS_ALIASES: Record<string, string> = {
+  Alive: 'active',
+  alive: 'active',
+  Deceased: 'dead',
+  deceased: 'dead',
+  Missing: 'missing',
+  missing: 'missing',
+}
+
+function canonicalStatus(value?: string): string {
+  if (!value) return ''
+  return STATUS_ALIASES[value] ?? value
+}
 
 interface CharacterEditPanelProps {
   character: Character
@@ -157,6 +176,32 @@ export function CharacterEditPanel({
     [saveField]
   )
 
+  /**
+   * 角色身份：点一枚就立刻落盘（它不是边打字边改的文本）。
+   *
+   * 标「主角」会把原来那位降成「主要」（后端保证一本书只有一个），
+   * 所以换人之前先问一句 —— 否则作者会在列表里发现另一个人的主角徽标自己没了。
+   */
+  const chooseRole = useCallback(
+    async (next: string) => {
+      if ((editedCharacter.role ?? '') === next) return
+      if (next === '主角') {
+        const current = characters.find((item) => item.id !== character.id && item.role === '主角')
+        if (current) {
+          const ok = await confirmDialog({
+            title: '换一个主角？',
+            message: `《${current.name}》现在是主角。把《${editedCharacter.name}》标成主角之后，ta 会降为「主要」。`,
+            confirmText: '换成 ta',
+          })
+          if (!ok) return
+        }
+      }
+      setEditedCharacter((prev) => ({ ...prev, role: next }))
+      void saveField('role', next)
+    },
+    [characters, character.id, editedCharacter.name, editedCharacter.role, saveField]
+  )
+
   return (
     <div className="flex-1 min-w-0 bg-paper-card border-r border-line-1 flex flex-col h-full">
       {/* 头部 */}
@@ -283,84 +328,112 @@ export function CharacterEditPanel({
               </div>
             </div>
 
-            {/* 与主角的关系 */}
+            {/* 一句话定位：界面上的主输入，落 description 那一格 */}
             <div>
               <label className="block text-xs font-medium text-ink-primary mb-1.5">
-                与主角的关系
+                一句话定位
               </label>
-              <select
-                value={editedCharacter.relationship || ''}
-                onChange={(e) => handleFieldChange('relationship', e.target.value)}
-                className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
-              >
-                <option value="">请选择</option>
-                <option value="Mentor">导师</option>
-                <option value="Enemy">敌人</option>
-                <option value="Family">家人</option>
-                <option value="Lover">恋人</option>
-                <option value="Friend">朋友</option>
-                <option value="Rival">对手</option>
-              </select>
+              <textarea
+                value={editedCharacter.description || ''}
+                onChange={(e) => handleFieldChange('description', e.target.value)}
+                onBlur={(e) => handleFieldBlur('description', e.target.value)}
+                placeholder="ta 是谁、想要什么、和谁绑在一起（一句话就够）"
+                className="w-full min-h-[64px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+              />
             </div>
 
-            {/* 当前状态 */}
+            {/* 角色身份：一本书只能有一个主角，后端会把原来那个降成「主要」 */}
+            <div>
+              <label className="block text-xs font-medium text-ink-primary mb-1.5">角色身份</label>
+              <div className="flex flex-wrap gap-1.5">
+                {['主角', '主要', '配角', '龙套'].map((role) => {
+                  const on = (editedCharacter.role ?? '') === role
+                  return (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => void chooseRole(on ? '' : role)}
+                      className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
+                        on
+                          ? 'border-brand-500 bg-brand-300/30 text-brand-500'
+                          : 'border-line-1 bg-surface-1 text-ink-secondary hover:text-ink-primary'
+                      }`}
+                      title={on ? '再点一次取消标注' : `标成「${role}」`}
+                    >
+                      {role}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* 当前状态：盘上统一 active / dead / missing / inactive，这里只换显示的词 */}
             <div>
               <label className="block text-xs font-medium text-ink-primary mb-1.5">当前状态</label>
               <select
-                value={editedCharacter.status || ''}
-                onChange={(e) => handleFieldChange('status', e.target.value)}
+                value={canonicalStatus(editedCharacter.status)}
+                onChange={(e) => {
+                  setEditedCharacter((prev) => ({ ...prev, status: e.target.value }))
+                  void saveField('status', e.target.value)
+                }}
                 className="w-full rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40"
               >
-                <option value="">请选择</option>
-                <option value="Alive">存活</option>
-                <option value="Deceased">已故</option>
-                <option value="Missing">失踪</option>
+                <option value="">未选</option>
+                <option value="active">在世</option>
+                <option value="dead">已故</option>
+                <option value="missing">失踪</option>
+                <option value="inactive">未定</option>
               </select>
             </div>
 
-            {/* 背景 */}
-            <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">背景</label>
-              <textarea
-                value={editedCharacter.background || ''}
-                onChange={(e) => handleFieldChange('background', e.target.value)}
-                placeholder="角色的背景故事、经历等"
-                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-              />
-            </div>
-
-            {/* 性格 */}
-            <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">性格</label>
-              <textarea
-                value={editedCharacter.personality || ''}
-                onChange={(e) => handleFieldChange('personality', e.target.value)}
-                placeholder="角色的性格特点、行为习惯等"
-                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-              />
-            </div>
-
-            {/* 外貌 */}
-            <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">外貌</label>
-              <textarea
-                value={editedCharacter.appearance || ''}
-                onChange={(e) => handleFieldChange('appearance', e.target.value)}
-                placeholder="角色的外貌特征、穿着打扮等"
-                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-              />
-            </div>
-
-            {/* 其他 */}
-            <div>
-              <label className="block text-xs font-medium text-ink-primary mb-1.5">其他</label>
-              <textarea
-                value={editedCharacter.other || ''}
-                onChange={(e) => handleFieldChange('other', e.target.value)}
-                placeholder="其他补充信息"
-                className="w-full min-h-[80px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
-              />
-            </div>
+            {/* 细节默认收起：首屏只留"这人是谁"，写小角色时不必先看见四口空井 */}
+            <details className="rounded-lg border border-line-1 bg-surface-1">
+              <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium text-ink-secondary hover:text-ink-primary">
+                外貌、性格、背景（可以留空）
+              </summary>
+              <div className="space-y-3 px-3 pb-3">
+                <div>
+                  <label className="block text-xs font-medium text-ink-primary mb-1.5">外貌</label>
+                  <textarea
+                    value={editedCharacter.appearance || ''}
+                    onChange={(e) => handleFieldChange('appearance', e.target.value)}
+                    onBlur={(e) => handleFieldBlur('appearance', e.target.value)}
+                    placeholder="长相、穿着、说话方式、标志性动作"
+                    className="w-full min-h-[72px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-ink-primary mb-1.5">性格</label>
+                  <textarea
+                    value={editedCharacter.personality || ''}
+                    onChange={(e) => handleFieldChange('personality', e.target.value)}
+                    onBlur={(e) => handleFieldBlur('personality', e.target.value)}
+                    placeholder="性格特点、行为习惯、遇事怎么选"
+                    className="w-full min-h-[72px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-ink-primary mb-1.5">背景</label>
+                  <textarea
+                    value={editedCharacter.background || ''}
+                    onChange={(e) => handleFieldChange('background', e.target.value)}
+                    onBlur={(e) => handleFieldBlur('background', e.target.value)}
+                    placeholder="来历、经历、动机、藏着什么秘密"
+                    className="w-full min-h-[72px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-ink-primary mb-1.5">其他</label>
+                  <textarea
+                    value={editedCharacter.other || ''}
+                    onChange={(e) => handleFieldChange('other', e.target.value)}
+                    onBlur={(e) => handleFieldBlur('other', e.target.value)}
+                    placeholder="其他补充信息"
+                    className="w-full min-h-[72px] rounded-lg border border-line-1 bg-surface-1 px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:ring-2 focus:ring-brand/40 resize-none"
+                  />
+                </div>
+              </div>
+            </details>
           </>
         ) : activeTab === 'chapters' ? (
           <div className="space-y-2">
@@ -388,6 +461,8 @@ export function CharacterEditPanel({
           <CharacterRelationshipsSection
             characterId={character.id}
             knownNames={characters.map((c) => c.name)}
+            protagonistName={characters.find((c) => c.role === '主角')?.name}
+            selfIsProtagonist={(editedCharacter.role ?? '') === '主角'}
           />
         )}
       </div>

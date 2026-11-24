@@ -67,8 +67,8 @@ class WorldBible:
     · `append` / `remove` 还能靠"记下原样"复原，**改字段那一类连原值都没留下来**
       （`update_conflict` 直接 `conflict.name = ...`）—— 回滚对三种形状里的一种根本做不到，
       而"做不到"的端点不会报错，只会安静地留着雷；
-    · 29 个调用点各包一层 try，就是 29 份"记得恢复"的纪律。这一族病从来不是某个人写错，
-      是**同一条规矩被复制了 29 遍**。判据也认不住：`test_asset_baseline.py` 那条
+    · 30 个调用点各包一层 try，就是 30 份"记得恢复"的纪律。这一族病从来不是某个人写错，
+      是**同一条规矩被复制了 30 遍**。判据也认不住：`test_asset_baseline.py` 那条
       "包着 `save_module` 的 try 容器"计数会被这种补丁一路推高，越改越像在加防线。
     """
 
@@ -284,7 +284,7 @@ class WorldBible:
                 save(data)
         except Exception:
             # 这次覆盖没换成，手里那份却不该留着改过的样子 —— 类注释里第三条规矩的落点，
-            # 也是"29 个调用点不需要各自记得回滚"那句话兑现的地方。
+            # 也是"30 个调用点不需要各自记得回滚"那句话兑现的地方。
             self._rollback(module)
             raise
         self._loaded_from[module] = self.storage.fingerprint(module)
