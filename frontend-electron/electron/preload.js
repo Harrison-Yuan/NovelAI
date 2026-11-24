@@ -61,5 +61,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // 打开系统浏览器（设备授权登录）
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+
+  // 标题栏那个更新入口。状态由主进程的 updater.js 产出（`action` 决定点下去做什么），
+  // 界面只渲染，不解析文案、不自己判断"有没有新版"。
+  updater: {
+    getState: () => ipcRenderer.invoke('updater:state'),
+    check: () => ipcRenderer.invoke('updater:check'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    onState: (callback) => {
+      const handler = (_event, payload) => callback(payload)
+      ipcRenderer.on('updater:state', handler)
+      return () => ipcRenderer.removeListener('updater:state', handler)
+    },
+  },
 })
 

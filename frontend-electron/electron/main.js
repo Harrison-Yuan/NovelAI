@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, session, shell, net } = require('electron')
 const path = require('path')
 const BackendManager = require('./backend-manager')
-const { startAutoUpdate } = require('./updater')
+const updater = require('./updater')
 const { isDev } = require('./runtime')
 const locale = require('./locale')
 
@@ -389,7 +389,7 @@ app.whenReady().then(async () => {
   // 自动更新（打包态才生效；开发态直接不挂监听，见 electron/updater.js 文件头①）。
   // 放在后端启动那段 try/catch **之外**：后端起不来时更新这条路仍然要走
   // ——它坏不许把写作这条路一起带崩，反过来也不许。
-  startAutoUpdate({
+  updater.startAutoUpdate({
     stopBackend: () => backendManager.stopAndWait(5000),
     getParentWindow: () => mainWindow,
   })
@@ -425,6 +425,12 @@ app.on('window-all-closed', () => {
 })
 
 // ==================== IPC 通信 ====================
+
+// 标题栏那个更新入口（案头左侧）的三条口子。
+// 状态的产地在 `updater.js`，这里只做搬运：界面拿到 `action` 再决定点下去该做什么。
+ipcMain.handle('updater:state', () => updater.getUpdaterState())
+ipcMain.handle('updater:check', () => updater.checkForUpdates())
+ipcMain.handle('updater:install', () => updater.installUpdate())
 
 // 基础通信
 ipcMain.handle('ping', () => {

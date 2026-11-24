@@ -11,6 +11,8 @@
  * 消费方一律 `window.electronAPI?.xxx`（非 Electron 环境下整个对象不存在），不再 `(window as any)`。
  */
 
+import type { UpdaterState } from '@/lib/updater'
+
 export interface ElectronBridge {
   ping: () => Promise<string>
   getAppPath: () => Promise<string>
@@ -40,6 +42,14 @@ export interface ElectronBridge {
   }>
   /** 打开系统浏览器（设备授权登录） */
   openExternal: (url: string) => Promise<unknown>
+  /** 标题栏更新入口：状态由主进程产出，界面只渲染（见 `hooks/useUpdater.ts`） */
+  updater: {
+    getState: () => Promise<UpdaterState>
+    check: () => Promise<UpdaterState>
+    install: () => Promise<UpdaterState>
+    /** 返回取消订阅的函数 */
+    onState: (callback: (state: UpdaterState) => void) => () => void
+  }
   /**
    * 弹出应用菜单（自绘标题栏的「菜单」按钮用；Windows/Linux 才有这个按钮）。
    * macOS 的菜单是屏幕顶端那条全局菜单栏，不需要它。
