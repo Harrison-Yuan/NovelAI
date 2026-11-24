@@ -70,7 +70,7 @@ EVENT_CELLS: Tuple[Tuple[str, str], ...] = (
     ("foreshadow", "伏笔标记"),
 )
 
-#: 一条事件的**身份格**：卡片名。作者可以改，空着就回落到 `id`。
+#: 一条事件的**身份格**：卡片名。作者可以改；空着就是空着（界面给"未命名"占位，不拿 id 顶替）。
 #: ⚠️ 它**不进** `EVENT_CELLS` —— 那份名单是「九格内容」，名字是身份，不是内容。
 #: 与分组的 `GROUP_NAME_CELL` 同一个道理（名字要能显示、也能改，所以也得占一格）。
 EVENT_NAME_CELL: Tuple[str, str] = ("label", "卡片名")
@@ -127,7 +127,7 @@ class OutlineRow:
     """
 
     id: str
-    label: str                                     # 事件用 id 当显示名；分组/线用 name
+    label: str                                     # 作者起的显示名；空着就是空着（**不拿 id 顶替**）
     cells: Tuple[Tuple[str, str, str], ...]
     adoption: Optional[AdoptionState] = None       # None=没记过（视作已采纳）
     groups: Tuple[str, ...] = ()                   # 只有事件带：属于哪几个分组（标签式）
@@ -298,8 +298,9 @@ def project_outline(raw: Any) -> OutlineView:
     events = [
         OutlineRow(
             id=_text(ev.id),
-            # 卡片名空着就回落到 id：「没有名字」不等于「这一条没有身份」。
-            label=_text(ev.label) or _text(ev.id),
+            # 卡片名空着就是空着：**不回落成 id**（`ev_003` 只有代码用，作者拿它做不了任何事）。
+            # 界面上空名字由前端给一句"未命名"占位。
+            label=_text(ev.label),
             cells=_cells_of(ev, EVENT_ROW_CELLS),
             adoption=ev.adoption,
             groups=tuple(_text(v) for v in ev.groups if _text(v)),

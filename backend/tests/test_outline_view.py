@@ -461,7 +461,7 @@ def test_the_four_tables_are_what_the_author_settled():
 def test_the_event_card_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
     """事件卡片名**能显示、也能改** —— 它进 `cells`，但**不进**「九格内容」。
 
-    作者 2026-11-06 要的是「事件卡片名称要提供更改能力」：卡头画 `label`（空着回落成 id），
+    作者 2026-11-06 要的是「事件卡片名称要提供更改能力」：卡头画 `label`（空着由界面给"未命名"占位），
     抽屉里第一格就是它，改它走条目级写通路（`label` 是普通模型字段，不是身份）。
     """
     view = project_outline(MODEL_SHAPED)
@@ -470,9 +470,10 @@ def test_the_event_card_name_is_a_cell_on_the_screen_but_not_on_the_content_list
     assert [key for key, _n, _t in by_id["ev_001"].cells][0] == "label", "投影第一格不是卡片名"
     assert by_id["ev_001"].cells[0][2] == by_id["ev_001"].label, "身份格与 label 说的不是同一个字"
 
-    # 没起名字的那一条回落到 id（"没有名字" ≠ "这一条不存在"）
+    # 没起名字的那一条：`label` 就是空的 —— **不拿 id 顶替**（作者界面上显示"未命名"）
     unnamed = project_outline({"events": [{"id": "ev_9", "happen": "还没起名的一场戏"}]})
-    assert unnamed.events[0].label == "ev_9", unnamed.events[0]
+    assert unnamed.events[0].label == "", unnamed.events[0]
+    assert unnamed.events[0].id == "ev_9"
 
     labels = view.to_api()["cell_labels"]["events"]
     assert [c["key"] for c in labels][0] == "label"

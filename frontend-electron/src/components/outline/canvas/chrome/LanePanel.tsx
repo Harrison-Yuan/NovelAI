@@ -150,7 +150,6 @@ export function LanePanel(props: LanePanelProps) {
                     (!list.length ? ' oc-lane-row-empty' : '')
                   }
                   style={laneToneVars(row.id) as React.CSSProperties}
-                  title={row.id}
                   onPointerEnter={() => onHover(row.id)}
                   onPointerLeave={() => onHover(null)}
                 >
@@ -254,7 +253,7 @@ export function LanePanel(props: LanePanelProps) {
                       <ul className="oc-lane-cards">
                         {cards.map((card) => (
                           <li key={card.id}>
-                            <label className="oc-lane-card" title={card.id}>
+                            <label className="oc-lane-card">
                               <input
                                 type="checkbox"
                                 disabled={readOnly || !settled}

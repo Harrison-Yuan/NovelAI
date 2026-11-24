@@ -200,7 +200,6 @@ export function NodeCard(props: NodeCardProps) {
     >
       {stripe && <i className="oc-node-strip" aria-hidden="true" />}
       <NodeHeader
-        id={node.id}
         title={title || undefined}
         collapsed={collapsed}
         provisional={provisional}

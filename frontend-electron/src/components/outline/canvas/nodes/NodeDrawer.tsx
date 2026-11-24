@@ -83,12 +83,10 @@ export function NodeDrawer(props: NodeDrawerProps) {
       // 滚轮读长文是作者的事，不许它顺手缩放整张画布。
       onWheel={(event) => event.stopPropagation()}
     >
-      {/* 头部两行，各说一件事：上面那行是"这是哪一条"（id / 徽标 / 动作 / 收起），
-          下面那整行才是作者自己起的名字。原先四样挤在一行里，名字被夹在中间 ——
-          进抽屉第一眼要确认的是"我在改哪一场"，那一行不许跟别的抢。 */}
+      {/* 头部两行，各说一件事：上面那行只放徽标 / 动作 / 收起；下面那整行才是名字。
+          内部 id **不上屏**（`ev_003` 只有代码用）；"我在改哪一场"由下面那行名字回答。 */}
       <header className="oc-drawer-head">
         <div className="oc-drawer-eyebrow">
-          <span className="oc-drawer-id">{node.id}</span>
           {badge}
           {provisional && (
             <span className="oc-node-provisional-note">

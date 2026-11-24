@@ -68,7 +68,8 @@ export function outlineCanvasSchema(cellLabels: OutlineView['cell_labels']): Can
       noun: '一场戏',
       unit: '场',
       headline: 'happen',
-      // 卡片名：作者起的短标题，画在卡头；空着画 id。
+      // 卡片名：作者起的短标题，画在卡头。空着由组件给一句"未命名"占位——
+      // **不回落成 id**：`ev_003` 只有代码用，作者拿它做不了任何事。
       nameKey: 'label',
       cells: cellLabels.events as CanvasCellSpec[],
     },

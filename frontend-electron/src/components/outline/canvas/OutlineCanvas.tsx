@@ -272,11 +272,12 @@ export function OutlineCanvas(props: OutlineCanvasProps) {
     [actions, openLaneDraft]
   )
 
-  /** 那一行对作者叫什么：调用方点名的那一格；空着回落到 id（"没起名" ≠ "没这一条"）。 */
+  /** 那一行对作者叫什么：调用方点名的那一格；空着给"未命名"占位，**不回落成 id**（id 只有代码用）。 */
   const nameOf = useCallback(
     (row: CanvasNodeData, spec: CanvasColumnSpec): string =>
-      (row.cells[spec.nameKey ?? spec.headline] ?? '').trim() || row.id,
-    []
+      (row.cells[spec.nameKey ?? spec.headline] ?? '').trim() ||
+      t('node.untitled', undefined, messages),
+    [messages]
   )
 
   /** 每条标签现在挂着哪些卡片（左栏的勾与包络 / 弧线的成员都从这一份算）。 */

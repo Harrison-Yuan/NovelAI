@@ -830,13 +830,13 @@
   color: var(--oc-ink-1);
 }
 
-.oc-node-id {
+/* 没有名字的那一条：一句占位，**不画内部 id**（`ev_003` 只有代码用，作者拿它做不了任何事）。
+   用第三档墨与斜体：它是一句"还缺东西"的提示，不该和真有名字的卡片一样重。 */
+.oc-node-untitled {
   flex: 0 0 auto;
   font-size: var(--oc-fs-aux);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  /* id 是"这一场是谁"的硬信息，不许低到第三档墨：13px + ink-3 在米色底上基本读不出笔画 */
-  color: var(--oc-ink-2);
+  font-style: italic;
+  color: var(--oc-ink-3);
 }
 
 /* 卡片名（作者自己起的那一格）：17px 半粗，是这张卡最该先看见的一行。
@@ -1100,14 +1100,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.oc-drawer-id {
-  flex: 0 0 auto;
-  font-size: var(--oc-fs-aux);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--oc-ink-2);
 }
 
 /* 卡片名改在头部那一行上（正文里不再摆一格同名格）。空着时把格名当占位画出来 ——

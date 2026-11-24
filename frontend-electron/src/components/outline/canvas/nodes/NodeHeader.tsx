@@ -1,11 +1,12 @@
 /**
- * 视图层 · 节点卡的头部：折叠开关 + 身份 + 徽标位 + 动作位
+ * 视图层 · 节点卡的头部：折叠开关 + 名称 + 徽标位 + 动作位
  *
  * 这里**不认识**徽标与动作是什么：那两个位置由调用方填（本项目填「待批」那枚标记与
  * 「采纳 / 退回待批」那枚按钮）。组件只负责把它们摆在右边、不参与它们的判断。
  *
- * ⚠️ 身份这一格画的是 `id`。组件**不许**再找一个"标题"来代替它 ——
- * 有没有标题、标题取哪一格，全是调用方的事（`NodeCard` 头部记着这条理由）。
+ * ⚠️ 身份这一格画的是 `title`（调用方点名的 `nameKey` 那一格）。
+ * **内部 id 绝不上屏**：`ev_003` 这种号只有代码用，作者拿它做不了任何事，
+ * 还会把"这一场讲什么"挤掉。名称为空时给一句占位，并说明去哪儿起名。
  */
 import type { ReactNode } from 'react'
 
@@ -15,8 +16,7 @@ import { t } from '../messages.ts'
 import type { CanvasMessages } from '../messages.ts'
 
 interface NodeHeaderProps {
-  id: string
-  /** 卡片名（调用方点名的 `nameKey` 那一格；空 = 头部显示 id）。 */
+  /** 卡片名（调用方点名的 `nameKey` 那一格；空 = 显示"未命名"占位，不回落到 id）。 */
   title?: string
   collapsed: boolean
   provisional: boolean
@@ -29,7 +29,7 @@ interface NodeHeaderProps {
 }
 
 export function NodeHeader(props: NodeHeaderProps) {
-  const { id, title, collapsed, provisional, messages, badge, actions, onToggleCollapse } = props
+  const { title, collapsed, provisional, messages, badge, actions, onToggleCollapse } = props
   return (
     <div className="oc-node-head">
       <button
@@ -41,9 +41,13 @@ export function NodeHeader(props: NodeHeaderProps) {
         {collapsed ? <ChevronRight className="oc-ic" /> : <ChevronDown className="oc-ic" />}
       </button>
       {title ? (
-        <span className="oc-node-title" title={id}>{title}</span>
+        <span className="oc-node-title" title={title}>
+          {title}
+        </span>
       ) : (
-        <span className="oc-node-id">{id}</span>
+        <span className="oc-node-untitled" title={t('node.untitledTitle', undefined, messages)}>
+          {t('node.untitled', undefined, messages)}
+        </span>
       )}
       {badge}
       {provisional && (

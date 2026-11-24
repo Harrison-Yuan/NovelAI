@@ -94,6 +94,8 @@ export type CanvasMessageKey =
   | 'node.expandTitle'
   | 'node.provisional'
   | 'node.laneTag'
+  | 'node.untitled'
+  | 'node.untitledTitle'
   | 'node.restCells'
   | 'node.blankCell'
   /** 卡上那一行读数：填了几格 / 还空几格 / 都填满了。它是"点开改"那个按钮的字面。 */
@@ -251,6 +253,8 @@ export const zhCN: Record<CanvasMessageKey, string> = {
   'node.collapseTitle': '收起这一条',
   'node.expandTitle': '展开这一条',
   'node.provisional': '还没落到盘上',
+  'node.untitled': '未命名',
+  'node.untitledTitle': '这一条还没有名字：点开右侧面板，在「卡片名」那一格起一个，卡头就会显示它',
   'node.laneTag': '落在 {lanes}',
   'node.restCells': '还有 {n} 格（点开看）',
   'node.blankCell': '这一格还空着',

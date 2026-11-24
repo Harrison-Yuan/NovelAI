@@ -49,6 +49,9 @@ interface OutlinePanelProps {
   onOpenCanvas: () => void
 }
 
+/** 没起名字的那一条：一句占位，**不拿 id 顶替**（`ev_003` / `g_001` 只有代码用）。 */
+const UNNAMED = '未命名'
+
 /** 空的投影：只在"还没读到"之前占位，让下面每一处都不用写 `?.`。 */
 const EMPTY: OutlineView = {
   exists: false,
@@ -104,6 +107,11 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
     view.group_count === 0 &&
     view.thread_count === 0 &&
     view.edges.length === 0
+
+  // 分组 / 线的**名字**：事件行上那一串归属写名字，不写 `g_001` 这种号
+  // （号只有代码用，作者拿它做不了任何事）。
+  const groupNames = new Map(view.groups.map((g) => [g.id, g.label || UNNAMED]))
+  const threadNames = new Map(view.threads.map((t) => [t.id, t.label || UNNAMED]))
 
   return (
     <>
@@ -187,7 +195,13 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
         {!loading && view.parsable && view.groups.length > 0 && (
           <Section title={`分组（${view.group_count} 组）`}>
             {view.groups.map((row) => (
-              <Event key={`g-${row.id}`} row={row} heading={row.label} />
+              <Event
+                key={`g-${row.id}`}
+                row={row}
+                heading={row.label || UNNAMED}
+                groupNames={groupNames}
+                threadNames={threadNames}
+              />
             ))}
           </Section>
         )}
@@ -195,7 +209,13 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
         {!loading && view.parsable && view.threads.length > 0 && (
           <Section title={`线（${view.thread_count} 条）`}>
             {view.threads.map((row) => (
-              <Event key={`t-${row.id}`} row={row} heading={row.label} />
+              <Event
+                key={`t-${row.id}`}
+                row={row}
+                heading={row.label || UNNAMED}
+                groupNames={groupNames}
+                threadNames={threadNames}
+              />
             ))}
           </Section>
         )}
@@ -203,8 +223,14 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
         {!loading && view.parsable && view.events.length > 0 && (
           <Section title={`事件（${view.event_count} 场）`}>
             {view.events.map((row) => (
-              // 标题用投影交的 `label`（作者起的卡片名；空着时后端已回落成 id）
-              <Event key={`e-${row.id}`} row={row} heading={row.label} />
+              // 标题用投影交的 `label`（作者起的卡片名；空着画"未命名"，**不拿 id 顶替**）
+              <Event
+                key={`e-${row.id}`}
+                row={row}
+                heading={row.label || UNNAMED}
+                groupNames={groupNames}
+                threadNames={threadNames}
+              />
             ))}
           </Section>
         )}
@@ -254,7 +280,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  * 空着的格子**照原样画出来**并写"还没填" —— 滤掉它们，作者就看不出
  * "这一行有五个格子、只填了两个"，而他要的正是知道还缺哪一格。
  */
-function Event({ row, heading }: { row: OutlineRowView; heading: string }) {
+function Event(props: {
+  row: OutlineRowView
+  heading: string
+  /** 归属那一串写名字，不写 `g_001` / `t_001` 这种号。 */
+  groupNames: Map<string, string>
+  threadNames: Map<string, string>
+}) {
+  const { row, heading, groupNames, threadNames } = props
   const badge = adoptionBadge(row.adoption)
   return (
     // 面板里的子块：比面板亮一档（raised），同档就没有"浮着"这层意思
@@ -271,12 +304,12 @@ function Event({ row, heading }: { row: OutlineRowView; heading: string }) {
         )}
         {row.groups.length > 0 && (
           <span className="text-[11px] text-ink-tertiary shrink-0">
-            分组 {row.groups.join('、')}
+            分组 {row.groups.map((id) => groupNames.get(id) ?? UNNAMED).join('、')}
           </span>
         )}
         {row.threads.length > 0 && (
           <span className="text-[11px] text-ink-tertiary shrink-0">
-            线 {row.threads.join('、')}
+            线 {row.threads.map((id) => threadNames.get(id) ?? UNNAMED).join('、')}
           </span>
         )}
       </p>
@@ -290,7 +323,7 @@ function Event({ row, heading }: { row: OutlineRowView; heading: string }) {
 
 function Cell({ cell }: { cell: OutlineCell }) {
   return (
-    <p className="text-[11px] leading-relaxed pl-3.5 text-ink-secondary" title={cell.key}>
+    <p className="text-[11px] leading-relaxed pl-3.5 text-ink-secondary">
       <span className="text-ink-tertiary">{cell.label}：</span>
       {cell.blank ? <span className="text-ink-tertiary italic">还没填</span> : cell.text}
     </p>
