@@ -14,7 +14,12 @@
  */
 
 import apiClient from './client'
-import type { ModelConfigAnswer, ProviderCard, Verification } from '@/lib/modelKeySetup'
+import type {
+  ModelConfigAnswer,
+  ProviderCard,
+  ProviderModel,
+  Verification,
+} from '@/lib/modelKeySetup'
 
 /** `PUT /api/model-config` 的答复：存下了、验了、现在这几张卡片长这样。 */
 export interface SaveKeyAnswer {
@@ -36,6 +41,32 @@ export interface VerifyKeyAnswer {
 /** `DELETE /api/model-config/{provider}` 的答复 */
 export interface ClearKeyAnswer {
   cleared: boolean
+  provider: string
+  providers: ProviderCard[]
+}
+
+/** 自定义端点的提交体（`PUT /api/model-config/provider`）。 */
+export interface CustomProviderPayload {
+  provider: string
+  label: string
+  base_url: string
+  /** 允许为空：先建端点、后填 key 是合理的一步（后端此时不验真） */
+  api_key: string
+  models: ProviderModel[]
+}
+
+/** `PUT /api/model-config/provider` 的答复：没填 key 时 `verification` 是 null，不是"验失败"。 */
+export interface SaveProviderAnswer {
+  saved: boolean
+  provider: string
+  masked_key: string
+  verification: Verification | null
+  providers: ProviderCard[]
+}
+
+/** `DELETE /api/model-config/provider/{provider}` 的答复 */
+export interface RemoveProviderAnswer {
+  removed: boolean
   provider: string
   providers: ProviderCard[]
 }
@@ -65,6 +96,26 @@ export const modelConfigApi = {
   /** 撤掉一把 key。没配过也当成功（后端幂等，界面上不必为"本来就没有"另画一句道歉）。 */
   async clearKey(provider: string): Promise<ClearKeyAnswer> {
     const response = await apiClient.delete(`/api/model-config/${encodeURIComponent(provider)}`)
+    return response.data
+  },
+
+  /** 新建或整份替换一家自定义端点。有 key 时后端会顺手验一次（与内置 provider 同一规矩）。 */
+  async saveProvider(payload: CustomProviderPayload): Promise<SaveProviderAnswer> {
+    const response = await apiClient.put('/api/model-config/provider', payload)
+    return response.data
+  },
+
+  /** 整条删掉一家自定义端点（定义 + key）。 */
+  async removeProvider(provider: string): Promise<RemoveProviderAnswer> {
+    const response = await apiClient.delete(
+      `/api/model-config/provider/${encodeURIComponent(provider)}`
+    )
+    return response.data
+  },
+
+  /** 选定默认模型（agent 的每一步都走它）。空串 = 恢复内置默认。 */
+  async setDefaultModel(alias: string): Promise<{ default: string; selected: string }> {
+    const response = await apiClient.put('/api/model-config/default', { alias })
     return response.data
   },
 }

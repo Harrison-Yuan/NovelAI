@@ -49,6 +49,17 @@ export interface CostPreview {
   scope: string
 }
 
+/** 自定义端点下的一个模型（能力与兼容开关都是用户声明，见后端 `model_config.ModelEntry`）。 */
+export interface ProviderModel {
+  id: string
+  label: string
+  context_length: number
+  max_output_tokens: number
+  supports_tools: boolean
+  supports_reasoning: boolean
+  compat: Record<string, string>
+}
+
 export interface ProviderCard {
   provider: string
   display_name: string
@@ -61,6 +72,10 @@ export interface ProviderCard {
   /** 定价（后端算成本预告时用的那份）。界面不单独显示：显示的是 `cost_preview` 那一句。 */
   pricing: Record<string, number>
   cost_preview: CostPreview
+  /** 用户自建的一家：界面上才有"编辑 / 删除"，也才显示 `base_url` 与模型清单 */
+  custom: boolean
+  base_url: string
+  models: ProviderModel[]
 }
 
 /** `GET /api/model-config` 的答复 */
@@ -69,6 +84,10 @@ export interface ModelConfigAnswer {
   /** 非空 = 那份文件读不出来（与"还没配"是两件事，后端把它们分开给） */
   problem: string
   config_path: string
+  /** 当前生效的默认模型（空串不会出现：后端总会给一个可用的别名） */
+  default: string
+  /** 用户选过的那个；空串 = 没选过，正在用内置默认 */
+  selected: string
 }
 
 export type CardState = 'configured' | 'unconfigured'

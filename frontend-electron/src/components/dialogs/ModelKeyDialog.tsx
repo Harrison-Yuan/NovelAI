@@ -29,10 +29,20 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { AlertCircle, CheckCircle2, ExternalLink, Loader2, RefreshCw, Trash2 } from 'lucide-react'
-import { modelConfigApi } from '@/api/model-config.api'
+import {
+  AlertCircle,
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
+import { modelConfigApi, type CustomProviderPayload } from '@/api/model-config.api'
 import { useModelKeyDialogStore } from '@/stores/modelKeyDialog.store'
 import { cn } from '@/lib/utils'
+import { confirmDialog } from '@/components/ui/feedback'
+import { CustomProviderForm } from '@/components/dialogs/CustomProviderForm'
 import {
   apiFailureText,
   cardStateOf,
@@ -92,6 +102,9 @@ interface ProviderCardBlockProps {
   onCancelRepaste: (provider: string) => void
   onClear: (provider: string) => void
   onReverify: (provider: string) => void
+  /** 只有自定义 provider 才有：编辑定义与整条删除 */
+  onEdit?: (card: ProviderCard) => void
+  onRemove?: (card: ProviderCard) => void
 }
 
 /** 一张 provider 卡片。放在模块级而不是组件函数里定义：内联定义会每次渲染重挂一次，输入框会失焦。 */
@@ -104,6 +117,8 @@ function ProviderCardBlock({
   onCancelRepaste,
   onClear,
   onReverify,
+  onEdit,
+  onRemove,
 }: ProviderCardBlockProps) {
   const configured = cardStateOf(card) === 'configured'
   // 已配置但被点开重粘时，画的是输入框；其余时候按 configured 决定画哪一副
@@ -245,6 +260,38 @@ function ProviderCardBlock({
           {ui.busy ? '正在再验一次…' : '再验一次'}
         </Button>
       )}
+
+      {card.custom && (
+        <div className="space-y-1.5 border-t border-line-1 pt-2">
+          <div className="text-[11px] text-ink-tertiary font-mono break-all">{card.base_url}</div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-ink-tertiary">
+              {card.models.length} 个模型：
+              {card.models.map((model) => model.label || model.id).join('、')}
+            </span>
+            <span className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[11px]"
+                disabled={ui.busy}
+                onClick={() => onEdit?.(card)}
+              >
+                编辑
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[11px] text-error hover:bg-error/10"
+                disabled={ui.busy}
+                onClick={() => onRemove?.(card)}
+              >
+                删除这家
+              </Button>
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -261,6 +308,15 @@ export function ModelKeyDialog() {
   const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(false)
   const [ui, setUi] = useState<Record<string, CardUI>>({})
+  // 默认模型下拉：`selected` 是用户选过的（空 = 没选过，用内置默认），`default` 是当前生效的那个
+  const [defaultModel, setDefaultModel] = useState('')
+  const [selectedModel, setSelectedModel] = useState('')
+  // 自定义 provider 表单（null = 关闭；editing 非空 = 编辑已存在的那一家）
+  const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<ProviderCard | null>(null)
+  const [formBusy, setFormBusy] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [formNotice, setFormNotice] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -269,6 +325,8 @@ export function ModelKeyDialog() {
       setProviders(answer.providers)
       setProblem(answer.problem)
       setConfigPath(answer.config_path)
+      setDefaultModel(answer.default)
+      setSelectedModel(answer.selected)
       setLoadError('')
     } catch (error) {
       setLoadError(apiFailureText(error))
@@ -282,6 +340,10 @@ export function ModelKeyDialog() {
   useEffect(() => {
     if (!open) return
     setUi({})
+    setFormOpen(false)
+    setEditing(null)
+    setFormError('')
+    setFormNotice('')
     void load()
   }, [open, load])
 
@@ -347,6 +409,77 @@ export function ModelKeyDialog() {
     [patch]
   )
 
+  /** 选定默认模型。下拉里只会出现"已配置"的别名，所以这里不做可用性猜测。 */
+  const onSelectDefault = useCallback(async (alias: string) => {
+    try {
+      const answer = await modelConfigApi.setDefaultModel(alias)
+      setDefaultModel(answer.default)
+      setSelectedModel(answer.selected)
+      setLoadError('')
+    } catch (error) {
+      setLoadError(apiFailureText(error))
+    }
+  }, [])
+
+  /** 保存自定义端点。没填 key 时后端不验真，`verification` 是 null 而不是"验失败"。 */
+  const onSubmitProvider = useCallback(
+    async (payload: CustomProviderPayload) => {
+      setFormBusy(true)
+      setFormError('')
+      setFormNotice('')
+      try {
+        const answer = await modelConfigApi.saveProvider(payload)
+        setProviders(answer.providers)
+        setProblem('')
+        setFormOpen(false)
+        setEditing(null)
+        if (answer.verification && !answer.verification.ok) {
+          // 存下了但厂商不认：与内置 provider 同一句话术，不在前端另起一句
+          setFormNotice(answer.verification.message)
+        }
+        await load()
+      } catch (error) {
+        setFormError(apiFailureText(error))
+      } finally {
+        setFormBusy(false)
+      }
+    },
+    [load]
+  )
+
+  const onRemoveProvider = useCallback(
+    async (card: ProviderCard) => {
+      const go = await confirmDialog({
+        title: `删除「${card.display_name}」`,
+        message:
+          '这家模型服务的地址、模型列表与 key 会一起删掉，不能恢复。' +
+          '如果只是想换一把 key，点卡片上的「清除」就够了。',
+        danger: true,
+        confirmText: '删除这家',
+        cancelText: '保留',
+      })
+      if (!go) return
+      try {
+        const answer = await modelConfigApi.removeProvider(card.provider)
+        setProviders(answer.providers)
+        setFormNotice('')
+        await load()
+      } catch (error) {
+        setLoadError(apiFailureText(error))
+      }
+    },
+    [load]
+  )
+
+  // 下拉里只放"已配置"的别名：未配置的选进去，第一次生成才会撞 MissingModelKey
+  const modelOptions = (providers ?? []).flatMap((card) =>
+    card.configured
+      ? card.aliases.map((alias) => ({ alias, label: `${card.display_name} · ${alias}` }))
+      : []
+  )
+  const currentModel = selectedModel || defaultModel
+  const currentInOptions = modelOptions.some((option) => option.alias === currentModel)
+
   const problemText = problemLine(problem)
 
   return (
@@ -358,9 +491,10 @@ export function ModelKeyDialog() {
     >
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>配置模型 key</DialogTitle>
+          <DialogTitle>配置模型</DialogTitle>
           <DialogDescription>
-            模型能力要用一把你自己的 DeepSeek API key：应用不代付，也不把它传到哪里去。 没配 key
+            用你自己的 API key：应用不代付，也不把它传到哪里去。也可以接入任何 OpenAI
+            兼容的服务（Kimi、GLM、OpenRouter、本机的 Ollama 等）。没配 key
             之前，本地稿子照常能写能看。
           </DialogDescription>
         </DialogHeader>
@@ -370,6 +504,32 @@ export function ModelKeyDialog() {
             <div className="flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 p-2.5 text-[12px] leading-snug text-warning">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{problemText}</span>
+            </div>
+          )}
+
+          {modelOptions.length > 0 && (
+            <label className="flex items-center justify-between gap-2 rounded-md border border-line-1 bg-surface-1 px-2.5 py-2">
+              <span className="text-[12px] text-ink-secondary">AI 写作使用</span>
+              <select
+                className="h-8 max-w-[70%] rounded border border-line-1 bg-surface-1 px-2 text-[12px]"
+                value={currentModel}
+                disabled={loading}
+                onChange={(event) => void onSelectDefault(event.target.value)}
+              >
+                {!currentInOptions && <option value={currentModel}>{currentModel}</option>}
+                {modelOptions.map((option) => (
+                  <option key={option.alias} value={option.alias}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {formNotice && (
+            <div className="flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 p-2.5 text-[12px] leading-snug text-warning">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{formNotice}</span>
             </div>
           )}
 
@@ -405,8 +565,44 @@ export function ModelKeyDialog() {
               onCancelRepaste={onCancelRepaste}
               onClear={(provider) => void onClear(provider)}
               onReverify={(provider) => void onReverify(provider)}
+              onEdit={(target) => {
+                setEditing(target)
+                setFormError('')
+                setFormNotice('')
+                setFormOpen(true)
+              }}
+              onRemove={(target) => void onRemoveProvider(target)}
             />
           ))}
+
+          {formOpen ? (
+            <CustomProviderForm
+              initial={editing}
+              busy={formBusy}
+              error={formError}
+              onSubmit={(payload) => void onSubmitProvider(payload)}
+              onCancel={() => {
+                setFormOpen(false)
+                setEditing(null)
+                setFormError('')
+              }}
+            />
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-full text-[12px]"
+              disabled={loading}
+              onClick={() => {
+                setEditing(null)
+                setFormError('')
+                setFormOpen(true)
+              }}
+            >
+              <Plus className="mr-1.5 h-3.5 w-3.5" />
+              添加模型服务（Kimi / GLM / 本地模型…）
+            </Button>
+          )}
 
           {configPath && (
             <div className="text-[11px] leading-snug text-ink-tertiary">

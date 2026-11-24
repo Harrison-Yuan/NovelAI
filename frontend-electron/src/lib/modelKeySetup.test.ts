@@ -53,6 +53,9 @@ function card(overrides: Partial<ProviderCard> = {}): ProviderCard {
     aliases: ['deepseek', 'deepseek-v4-flash', 'deepseek-v4-pro'],
     pricing: { cache_hit_input: 0.02, input: 1.0, output: 2.0 },
     cost_preview: PREVIEW,
+    custom: false,
+    base_url: '',
+    models: [],
     ...overrides,
   }
 }
