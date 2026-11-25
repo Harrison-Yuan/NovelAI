@@ -293,7 +293,21 @@ def _prune_old_backups(backup_root: Path, prefix: str, keep: Path) -> None:
         logger.warning(f"  · 旧迁移备份扫不动（{backup_root}）: {exc}")
         return
 
-    ordered = sorted(siblings, key=lambda path: path.stat().st_mtime, reverse=True)
+    def mtime_of(path: Path) -> float:
+        """按 0 排到最后，**绝不在这儿抛**。
+
+        备份目录可能在 `iterdir` 与 `stat` 之间被别人清掉（并发的第二次迁移，或作者
+        自己手动删了旧备份）。上面那句 docstring 立的规矩是"清理失败只告警、不许让一次
+        成功的迁移报错"，而排序键以前是裸的 `path.stat()` —— 那正是本函数自己唯一的
+        破口：`FileNotFoundError` 会从 `sorted` 里穿出 `_backup_project`，把已经写好的
+        备份与整次迁移一起判成失败。
+        """
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    ordered = sorted(siblings, key=mtime_of, reverse=True)
     for stale in ordered[MAX_MIGRATION_BACKUPS_PER_PROJECT - 1:]:
         try:
             shutil.rmtree(stale)

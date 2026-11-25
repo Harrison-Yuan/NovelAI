@@ -248,6 +248,41 @@ def test_two_backups_never_overwrite_each_other(tmp_path, monkeypatch):
     assert (b / "chapters" / "chapter_00001.md").is_file()
 
 
+def test_pruning_old_backups_never_fails_a_finished_migration(tmp_path, monkeypatch):
+    """清理旧备份失败只许告警——这是 `_prune_old_backups` 自己 docstring 立的规矩。
+
+    排序键以前是裸的 `path.stat()`：备份目录在 `iterdir` 与 `stat` 之间被别人删掉
+    （并发的第二次迁移，或作者自己手动清了旧备份）时，`FileNotFoundError` 会从
+    `sorted` 里穿出去，把一次**备份已经写好、正文还没动**的迁移整个判成失败——
+    报错的位置与真正的失败毫无关系，正是最难查的那一类。
+    """
+    from app.services.chapter import chapter_migrate as migrate
+
+    backup_root = tmp_path / "migration-backups"
+    prefix = "book.migration-backup-"
+    keep = backup_root / f"{prefix}20260109-000000"
+    flaky = backup_root / f"{prefix}20260101-000000"
+    healthy = backup_root / f"{prefix}20260102-000000"
+    for path in (keep, flaky, healthy):
+        (path / "chapters").mkdir(parents=True)
+
+    original_stat = Path.stat
+    seen = {"n": 0}
+
+    def stat_that_vanishes(self, *args, **kwargs):
+        if self == flaky:
+            seen["n"] += 1
+            if seen["n"] > 1:  # `is_dir()` 那一眼还在，排序这一眼已经被人删了
+                raise FileNotFoundError(str(self))
+        return original_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_that_vanishes)
+
+    migrate._prune_old_backups(backup_root, prefix, keep)  # 不许抛
+
+    assert keep.exists()
+
+
 def test_library_scan_skips_backups_and_hidden_entries(tmp_path):
     """库里已经存在的旧备份（改规则之前留下的）也必须被跳过"""
     from app.services.project.project_manager import ProjectManager
