@@ -108,16 +108,35 @@ export const getCharacterChapters = async (characterId: string): Promise<Charact
 }
 
 /**
+ * 一次写入之后这一条的采纳态。
+ *
+ * `flipped` = 后端刚把这一条从 `pending` 翻成 `approved`（「手改即表态」，
+ * 判据 `models.adopt_on_author_edit`）。面板必须跟着重读那一条：否则盘上已经是
+ * 已采纳、行上还挂着「待批」——界面与盘各说一套。
+ */
+export interface AdoptionWriteResult {
+  adoption?: EntryAdoption
+  flipped: boolean
+  /**
+   * 后端那句"这次写入留下了什么要作者自己动手的事"（现在只有一种：改名之后
+   * 别人关系表里还指着旧名字的那几条）。非空就原样念，不在这里另拼一句 ——
+   * 同一件事实的两份措辞迟早各说一套。
+   */
+  notice?: string
+}
+
+/**
  * 更新角色单个字段（自动保存）
  */
 export const updateCharacterField = async (
   characterId: string,
   field: string,
   value: string
-): Promise<void> => {
-  await apiClient.patch(`/api/characters/${characterId}/field`, null, {
+): Promise<AdoptionWriteResult> => {
+  const response = await apiClient.patch(`/api/characters/${characterId}/field`, null, {
     params: { field, value }
   })
+  return response.data?.data || { flipped: false }
 }
 
 /**
@@ -174,11 +193,18 @@ export interface CharacterListItem {
 export interface CharacterListResponse {
   items: CharacterListItem[]
   total: number
+  /**
+   * 非空 = 那份角色文件我们读不出来（原因写在这里）。
+   *
+   * 这和"这本书还没有角色"是两件事：读不出来时 items 同样是空的，
+   * 少了这一格，界面只能说"还没有创建角色"——那是一句假话。
+   */
+  unreadable: string
 }
 
 export const getCharacters = async (): Promise<CharacterListResponse> => {
   const response = await apiClient.get('/api/characters/list')
-  return response.data?.data || { items: [], total: 0 }
+  return response.data?.data || { items: [], total: 0, unreadable: '' }
 }
 
 // ==================== 手填角色关系 ====================
@@ -197,7 +223,8 @@ export interface CharacterRelationshipItem {
 export const saveCharacterRelationships = async (
   characterId: string,
   items: CharacterRelationshipItem[]
-): Promise<void> => {
-  await apiClient.put(`/api/characters/${characterId}/relationships`, { items })
+): Promise<AdoptionWriteResult> => {
+  const response = await apiClient.put(`/api/characters/${characterId}/relationships`, { items })
+  return response.data?.data || { flipped: false }
 }
 

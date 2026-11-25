@@ -32,6 +32,12 @@ interface Props {
   protagonistName?: string
   /** 正在编辑的这一位本身就是主角 ⇒ 快捷行不画（自己不能当自己的关系对象） */
   selfIsProtagonist?: boolean
+  /**
+   * 这张表刚把一条 `pending` 的角色翻成已采纳（「手改即表态」，后端
+   * `models.adopt_on_author_edit`）⇒ 请重读那一条。
+   * 不接这一格，盘上已经是 approved、详情头部那枚徽标还挂着「待批」。
+   */
+  onAdoptionFlipped?: () => void
 }
 
 export function CharacterRelationshipsSection({
@@ -39,6 +45,7 @@ export function CharacterRelationshipsSection({
   knownNames,
   protagonistName,
   selfIsProtagonist,
+  onAdoptionFlipped,
 }: Props) {
   const [items, setItems] = useState<CharacterRelationshipItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -76,10 +83,11 @@ export function CharacterRelationshipsSection({
     setSaving(true)
     setError('')
     try {
-      await saveCharacterRelationships(characterId, next)
+      const result = await saveCharacterRelationships(characterId, next)
       setItems(next)
       setEditingIndex(null)
       setDraft({ target: '', type: '', description: '' })
+      if (result.flipped) onAdoptionFlipped?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : '保存失败')
     } finally {

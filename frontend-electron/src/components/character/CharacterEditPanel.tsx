@@ -309,9 +309,15 @@ export function CharacterEditPanel({
                   取名
                 </Button>
               </div>
+              {/* 「会自动更新提及关系」是一句吹了没兑现的话（原名如此）：
+                  提及章节读的是条目上的 `origin_chapters`（章号，与名字无关，本来就不用更新），
+                  而别人关系表里的 `target` 存的是**名字字符串** —— 改名既不更新它，
+                  也不该更新（旧名字在别人嘴里指谁，全链没有一处能确定）。
+                  真会发生的是：旧名字当场变成一个没档案的 ghost。那一句由后端在改名回执里
+                  数出来（`characters_new.update_character_field` 的 `notice`），这里不重述。 */}
               <p className="text-xs text-ink-secondary mt-1 flex items-center gap-1">
                 <Lightbulb className="h-3 w-3" />
-                修改名称会自动更新提及关系，但不会修改章节内容
+                改名不动章节正文，也不动别人写给 ta 的关系
               </p>
               {/* 这一条现在 agent 读不读得到：判据与措辞在 lib/entryAdoption，这里只摆出来 */}
               <p className="text-[11px] mt-1">
@@ -463,6 +469,10 @@ export function CharacterEditPanel({
             knownNames={characters.map((c) => c.name)}
             protagonistName={characters.find((c) => c.role === '主角')?.name}
             selfIsProtagonist={(editedCharacter.role ?? '') === '主角'}
+            // 关系表把 pending 翻成 approved 之后要做的，与"处置完一条改法"是同一件事：
+            // 重读这一条（父给的那枚回调就是它，见 CharacterPanel 的 `reloadCharacter`）。
+            // 不在这里本地补那一格：详情草稿的其它格子还是进面板时读的旧值。
+            onAdoptionFlipped={onProposalResolved}
           />
         )}
       </div>

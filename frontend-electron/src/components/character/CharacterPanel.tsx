@@ -90,6 +90,9 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
   // 角色列表
   const [characters, setCharacters] = useState<Character[]>([])
   const [loading, setLoading] = useState(true)
+  // 非空 = 那份角色文件我们**读不出来**。它与"还没有创建角色"是两件事，
+  // 以前只有后者这一句话，于是坏文件在面板上长得和一本新书一模一样。
+  const [unreadable, setUnreadable] = useState('')
 
   // 组件卸载时清除选中的角色
   useEffect(() => {
@@ -146,9 +149,15 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
         }))
 
         setCharacters(loadedCharacters)
+        setUnreadable(result.unreadable)
         console.log('✅ 加载了', loadedCharacters.length, '个角色')
       } catch (error) {
+        // 只 console 的话，作者看到的是一片空白的"还没有创建角色"——
+        // 那正是这一格要避免的第二种假话（加载失败 ≠ 没有角色）。
         console.error('❌ 加载数据失败:', error)
+        const { toast } = await import('@/stores/toast.store')
+        const { getErrorMessage } = await import('@/utils/errorHandler')
+        toast.error(`角色列表没能加载出来：${getErrorMessage(error)}`)
       } finally {
         setLoading(false)
       }
@@ -418,7 +427,7 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
 
       // 调用API更新字段
       const { updateCharacterField } = await import('@/api/character.api')
-      await updateCharacterField(characterId, backendField, value)
+      const result = await updateCharacterField(characterId, backendField, value)
 
       // 更新本地状态
       setCharacters(
@@ -428,6 +437,15 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
       // 标主角会把原来那个主角降成「主要」（后端保证唯一）：那一行也得跟着换，
       // 否则列表上会同时亮两个「主角」徽标。
       if (field === 'role') await reloadRef.current()
+
+      // 手改即表态（`models.adopt_on_author_edit`）：这一条刚从 pending 翻成 approved，
+      // 徽标得跟着磁盘走。这里重读那一条而不是本地改那一格 —— 详情里那份草稿的其它格子
+      // 是进面板时读的旧值，本地只补 adoption 会让 `CharacterEditPanel` 拿旧内容重置草稿。
+      if (result.flipped) await reloadCharacter(characterId)
+
+      // 改名留下的是**别人那一页**的旧名字：这里不替作者改（指代不确定），但必须说出来，
+      // 否则他要等到某次 `read_relationships` 查不到人才发现关系还在、人没了。
+      if (result.notice) toast.warning(result.notice)
 
       console.log(`✅ 字段 ${field} 已自动保存`)
     } catch (error) {
@@ -590,25 +608,41 @@ export function CharacterPanel({ workId }: CharacterPanelProps) {
                 ))
               )}
 
-              {/* 空状态 */}
+              {/* 空状态分三档，前两档过去被合成一句话。
+                  "还没有创建角色"在角色文件坏掉时同样是屏幕上唯一的字，
+                  作者据此得出的是"我的角色没了"，而真相是"我们对不上它的形状"
+                  （`core/exceptions.py::AuthorAssetUnreadable` 记的那次实测的第二层）。 */}
               {filteredCharacters.length === 0 && (
                 <div className="text-center py-8 px-4">
                   <User className="w-10 h-10 text-ink-tertiary opacity-30 mx-auto mb-2" />
-                  <p className="text-xs text-ink-secondary mb-3">
-                    {searchQuery ? '没有找到匹配的角色' : '还没有创建角色'}
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    onClick={() => {
-                      // 后端保证至少两条默认分类（GET 读时自愈），这里直接挂到第一个分类下
-                      if (categories[0]) handleCreateCharacter(categories[0].id)
-                    }}
+                  <p
+                    className={`text-xs mb-3 whitespace-pre-line ${
+                      unreadable ? 'text-amber-500' : 'text-ink-secondary'
+                    }`}
                   >
-                    <UserPlus className="w-3 h-3 mr-1" />
-                    创建角色
-                  </Button>
+                    {unreadable
+                      ? `角色文件读不懂（${unreadable}），所以这里看着是空的。\n` +
+                        '文件一个字没动，角色没有丢 —— 是系统对不上它的形状。'
+                      : searchQuery
+                        ? '没有找到匹配的角色'
+                        : '还没有创建角色'}
+                  </p>
+                  {/* 读不懂时不递这把按钮：新建会走到 save_module，而它正拦着这次写
+                      （manager.py:266）—— 给了就是一句兑现不了的邀请。 */}
+                  {!unreadable && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        // 后端保证至少两条默认分类（GET 读时自愈），这里直接挂到第一个分类下
+                        if (categories[0]) handleCreateCharacter(categories[0].id)
+                      }}
+                    >
+                      <UserPlus className="w-3 h-3 mr-1" />
+                      创建角色
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
