@@ -27,7 +27,10 @@ from app.services.world_bible.models import (
     CharacterCategory,
     CharacterRelationship,
     DataSource,
+    adopt_on_author_edit,
+    author_marks_role,
     proposal_to_api,
+    relationship_defects,
 )
 from app.services.project.project_context import project_context
 from app.core.logging_config import get_logger
@@ -59,8 +62,8 @@ def _get_wb():
     return WorldBibleManager.get_instance(project_path)
 
 
-#: 角色身份的可选值。一本书至多一个「主角」—— 写口负责把旧的降级，见 `update_character_field`。
-CHARACTER_ROLES = ("主角", "主要", "配角", "龙套")
+#: 角色身份的四个档位与"至多一个主角"那条不变量同住 `world_bible/models.py`
+#: （`CHARACTER_ROLES` / `author_marks_role`）——这条路有两个写口，规则不能只住端点。
 
 #: 状态词汇的旧写法 → 盘上统一的那三个。早期 agent 写 active/inactive/dead，
 #: 而面板曾按 Alive/Deceased/Missing 下拉；两套并存时同一个角色在不同入口显示不同答案。
@@ -309,15 +312,24 @@ async def list_characters(
     current_user: TokenUser = Depends(get_current_user),
     _: None = Depends(require_feature("角色与设定管理")),
 ):
-    """获取角色列表"""
+    """获取角色列表
+
+    ⚠️ 分区读不懂时不交一份空列表了事：`WorldBibleManager` 对 `AuthorAssetUnreadable`
+    的处置是"给一个空模型"，于是坏掉的 characters.json 与"这本书还没有角色"在数字上
+    完全一样，面板会理直气壮地念出"还没有创建角色"。数据是安全的（写侧 `save_module`
+    会 409 拦住），但那一句话是假的，而且要等作者自己动手才暴露。
+    判据只有一个产地：`storage.read_error`（与常驻地基段 `readiness.py` 同一个）。
+    """
     try:
         wb = _get_wb()
         chars = wb.characters.characters
+        unreadable = wb.storage.read_error("characters")
         return ApiResponse(
             success=True,
             data={
                 "items": [_char_to_list_item(c) for c in chars],
                 "total": len(chars),
+                "unreadable": unreadable.reason if unreadable else "",
             }
         )
     except HTTPException:
@@ -362,6 +374,45 @@ async def create_character(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+#: 状态那一格的两个别名（前端叫 `status`，盘上与旧接口叫 `character_status`）。
+#: 名单只在这里写一次：`_character_cell` 与"要不要过 `_STATUS_CANON`"都读它。
+_STATUS_FIELDS = ("status", "character_status")
+
+
+def _adoption_text(char: Character) -> Optional[str]:
+    """这一条的采纳态（与 `_char_to_list_item` 交出去的那一格同一个形状）。"""
+    return char.adoption.value if char.adoption else None
+
+
+def _character_cell(char: Character, siblings: list, field: str):
+    """作者面这一格**现在是什么**、**新的往哪儿写**：`(现在, 写入)`；不认得的字段 → None。
+
+    读与写必须来自同一张表：这个端点要先问一句"这次真的改了字吗"（空保存不许落盘、
+    也不许翻采纳态），若"读哪一格"另写一支 if/elif，两支迟早有一支漏掉某个字段名 ——
+    漏的方向是"没改也当成改了"，也就是凭空替作者表态。
+
+    `role` 的写入是 `author_marks_role`：四档名单与"至多一个主角"那条不变量都不住在
+    这里（见 `models.py`）。这条路有两个写口（作者面 / agent 面），规则只写在一支等于没守。
+    """
+    if field == "name":
+        return char.name, lambda v: setattr(char, "name", v)
+    if field == "description":
+        return char.description, lambda v: setattr(char, "description", v)
+    if field == "personality":
+        return char.personality.description, lambda v: setattr(char.personality, "description", v)
+    if field == "background":
+        return char.background.summary, lambda v: setattr(char.background, "summary", v)
+    if field == "appearance":
+        return char.appearance, lambda v: setattr(char, "appearance", v)
+    if field == "other":
+        return char.other, lambda v: setattr(char, "other", v)
+    if field == "role":
+        return char.role, lambda v: author_marks_role(siblings, char, v)
+    if field in _STATUS_FIELDS:
+        return char.current_state.status, lambda v: setattr(char.current_state, "status", v)
+    return None
+
+
 @router.patch("/{character_id}/field")
 async def update_character_field(
     character_id: str,
@@ -377,42 +428,64 @@ async def update_character_field(
         if not char:
             raise HTTPException(status_code=404, detail="角色不存在")
 
-        # 字段映射：支持前端字段名和后端字段名
-        if field == "name":
-            char.name = value
-        elif field == "description":
-            char.description = value
-        elif field == "personality":
-            char.personality.description = value
-        elif field == "background":
-            char.background.summary = value
-        elif field == "appearance":
-            char.appearance = value
-        elif field == "other":
-            char.other = value
-        elif field == "role":
-            # 一本书至多一个主角：标了新的，旧的那个降成「主要」。
-            # 不拒绝而是降级，是因为作者的意图就是"换成 ta"；拒绝还得再来一次手改。
-            if value and value not in CHARACTER_ROLES:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"角色身份只能是：{' / '.join(CHARACTER_ROLES)}（收到「{value}」）",
-                )
-            if value == "主角":
-                for other in wb.characters.characters:
-                    if other.id != char.id and other.role == "主角":
-                        other.role = "主要"
-                        other.updated_at = datetime.now()
-            char.role = value
-        elif field in ("status", "character_status"):
-            char.current_state.status = _STATUS_CANON.get(value, value)
-        else:
+        cell = _character_cell(char, wb.characters.characters, field)
+        if cell is None:
             logger.warning(f"未知字段: {field}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"角色没有「{field}」这一格，面板能改的是：名称 / 简介 / 性格 / "
+                       "背景 / 外貌 / 其他 / 身份 / 状态")
 
+        now, write = cell
+        want = _STATUS_CANON.get(value, value) if field in _STATUS_FIELDS else value
+        if want == now:
+            # 一个字没变 ⇒ 不落盘、也不表态。详情里那几格是**失焦即存**，
+            # 作者点一下输入框再走开就会发一次空保存：放行等于凭空多落一份基线、
+            # 多一个版本，并替他翻一次采纳态（`conflicts_new` 同一格理由）。
+            return ApiResponse(
+                success=True,
+                message="没有需要保存的改动",
+                data={"adoption": _adoption_text(char), "flipped": False, "notice": ""},
+            )
+
+        try:
+            write(want)
+        except ValueError as e:
+            # 名单越界（`models.normalize_character_role` 抛的那句，里面已列着四档）
+            raise HTTPException(status_code=400, detail=str(e))
+
+        # 手改即表态（判据本体 `models.adopt_on_author_edit`）：这一条如果正躺在
+        # `pending`（agent 读不到），作者刚亲手写的这些字就是他的表态。
+        flipped = adopt_on_author_edit(char)
         char.updated_at = datetime.now()
+
+        # 改名**不会**把别人写给 ta 的关系一起换掉：那一格里存的是一个名字字符串，
+        # 旧名字当场变成一个没档案的 ghost（对方那一页还挂着这条关系，
+        # `read_relationships` 却查不到这个人）。这里刻意不自动改：全链没有一处能确定
+        # 旧名字在别人嘴里指的是谁（同名、别名、正文里的称呼都会跟着错），替他改
+        # 就是替他编设定 —— 但这件事必须说出来，面板上那句"会自动更新提及关系"是假话。
+        notice = ""
+        if field == "name":
+            orphaned = sum(1 for other in wb.characters.characters if other is not char
+                           for r in other.relationships if (r.target or "").strip() == now)
+            if orphaned:
+                notice = (f"另有 {orphaned} 条别人写的关系还指着「{now}」，"
+                          "那些不会跟着改名，要去对方那一页的关系表里自己改。")
+
         wb.save_module("characters")
 
-        return ApiResponse(success=True, message="保存成功")
+        message = "保存成功"
+        if flipped:
+            # 不说这一句，作者改完看见行上还挂着「待批」，而盘上已经是已采纳 ——
+            # 界面与盘各说一套（同 `conflicts_new` 里那一处）。
+            message = "保存成功：这一条你亲手改过，已按你的改动采纳，agent 读得到它"
+        if notice:
+            message = f"{message}。{notice}"
+        return ApiResponse(
+            success=True,
+            message=message,
+            data={"adoption": _adoption_text(char), "flipped": flipped, "notice": notice},
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -444,11 +517,17 @@ async def list_relationships(
     current_user: TokenUser = Depends(get_current_user),
     _: None = Depends(require_feature("角色与设定管理")),
 ):
-    """全书手填的角色关系（图谱上 origin=user 的那批边就是这里的数据）。
+    """全书手填的角色关系（一张平表：谁 → 谁 · 关系词）。
 
     边挂在"拥有这条关系的角色"上，所以 source 给 id + 名字；
     target 只是一个名字（与写入时的字段同名）—— 对方可以还没建档
     （"陆沉的姐姐是白砚"），那种关系照样是设定事实。
+
+    ⚠️ 登记一句实话：**全仓今天零读者**。关系图谱界面已随 `a527207d0` 下线
+    （"graph 上 origin=user 的那批边"这个读者随之消失），投影现在直接读角色条目
+    （`relationship_tools._user_edges`），角色面板读的是单条 `GET /characters/{id}`。
+    留着它是因为这是这张表**唯一的整表读口**（与那个整表写口成对），删掉等于
+    让下一个要列表的人自己去拼 N 次单条读。要真删，先删配对的测试。
     """
     try:
         wb = _get_wb()
@@ -478,39 +557,61 @@ async def save_character_relationships(
     current_user: TokenUser = Depends(get_current_user),
     _: None = Depends(require_feature("角色与设定管理")),
 ):
-    """整份覆盖一个角色的手填关系（自动保存）"""
+    """整份覆盖一个角色的手填关系（自动保存）
+
+    四条判据（没写对方 / 自己当自己的关系对象 / 没写关系词 / 重复）不住在这里，
+    住在 `models.relationship_defects` —— 这张表还有一个写口是 agent 的
+    `edit_world_bible`（`fill.py` 里那道闸），规则只写在端点这一支等于没守。
+    """
     try:
         wb = _get_wb()
         char = next((c for c in wb.characters.characters if c.id == character_id), None)
         if not char:
             raise HTTPException(status_code=404, detail="角色不存在")
 
-        seen = set()
-        items = []
-        for idx, rel in enumerate(request.items, start=1):
-            target = rel.target.strip()
-            kind = rel.type.strip()
-            if not target:
-                raise HTTPException(status_code=400, detail=f"第{idx}条关系没有目标角色")
-            if target == char.name:
-                raise HTTPException(
-                    status_code=400, detail=f"第{idx}条：{char.name} 不能是自己的关系对象")
-            if (target, kind) in seen:
-                raise HTTPException(
-                    status_code=400, detail=f"第{idx}条：{target} 重复了")
-            seen.add((target, kind))
-            items.append(CharacterRelationship(
-                target=target,
-                type=kind or "关系",
+        items = [
+            CharacterRelationship(
+                target=rel.target.strip(),
+                # 这里**不**再补一个 `or "关系"`：那个词不是作者写的，
+                # 补上去就成了盘上多出一条从没发生过的设定（图上会标成"关系"）。
+                type=rel.type.strip(),
                 description=rel.description.strip(),
-            ))
+            )
+            for rel in request.items
+        ]
+        defects = relationship_defects(char, items)
+        if defects:
+            raise HTTPException(status_code=400, detail="；".join(defects))
+
+        shape = [(r.target, r.type, r.description) for r in items]
+        if [(r.target, r.type, r.description) for r in char.relationships] == shape:
+            # 整份覆盖 = 一次 PUT，内容一字没变时它不是一次改动：
+            # 放行会多落一份基线、多一个版本，并凭空翻一次采纳态（同 `update_character_field`）。
+            return ApiResponse(
+                success=True,
+                message="没有需要保存的改动",
+                data={"total": len(items), "adoption": _adoption_text(char), "flipped": False},
+            )
 
         char.relationships = items
         char.updated_at = datetime.now()
+        # 手改即表态：关系表是作者一格一格敲出来的，这一条如果还躺在 `pending`，
+        # 那些字就是他的表态（判据本体 `models.adopt_on_author_edit`）。
+        flipped = adopt_on_author_edit(char)
         wb.save_module("characters")
 
-        logger.info(f"✅ 角色 {char.name} 的手填关系已保存：{len(items)} 条")
-        return ApiResponse(success=True, message="角色关系已保存", data={"total": len(items)})
+        logger.info(
+            f"✅ 角色 {char.name} 的手填关系已保存：{len(items)} 条"
+            + (" 手改即表态：pending → approved" if flipped else "")
+        )
+        message = "角色关系已保存"
+        if flipped:
+            message = "角色关系已保存：这一条你亲手改过，已按你的改动采纳，agent 读得到它"
+        return ApiResponse(
+            success=True,
+            message=message,
+            data={"total": len(items), "adoption": _adoption_text(char), "flipped": flipped},
+        )
     except HTTPException:
         raise
     except Exception as e:

@@ -31,7 +31,7 @@ from app.services.graph.projection import (
     merge_user_relationships,
 )
 from app.services.world_bible import WorldBibleManager
-from app.services.world_bible.models import is_adopted
+from app.services.world_bible.models import character_names, is_adopted
 from app.tools.atomic.file_tools import _get_project_path
 from app.tools.base import (
     DataGrade,
@@ -62,9 +62,14 @@ def _user_edges(wb) -> Tuple[RelationshipEdge, ...]:
     for char in wb.characters.characters:
         if not is_adopted(char):
             continue
+        own = _names_of(char)
         for rel in char.relationships:
             target = (rel.target or "").strip()
-            if not target or target == char.name:
+            # 自指要按**所有叫法**认（判据 `models.character_names`）：只比正名的话，
+            # 「陆沉 → 沉兄：师兄」这条边会留在图上，读的人以为书里另有一个叫沉兄的。
+            # 写侧已经拦了（`characters_new` 的 PUT 与 `fill` 的两道闸），这里兜住
+            # 那条规矩之前落盘的旧形状 —— 读口不许把脏数据原样念给模型。
+            if not target or target in own:
                 continue
             edges.append(RelationshipEdge(
                 source=char.name,
@@ -78,11 +83,12 @@ def _user_edges(wb) -> Tuple[RelationshipEdge, ...]:
 
 
 def _names_of(char) -> Set[str]:
-    """一个人对外的所有叫法：正名 + 别名。查关系时两边都要认。"""
-    names = {(char.name or "").strip()}
-    names.update(a.strip() for a in (char.aliases or []) if a and a.strip())
-    names.discard("")
-    return names
+    """一个人对外的所有叫法：正名 + 别名。查关系时两边都要认。
+
+    判据本体在 `models.character_names` —— 写侧（拦自己当自己的关系对象）与这里
+    用的是同一把尺子，两支各数一遍别名的话，"写得进去、读得出来"就是两个答案。
+    """
+    return character_names(char)
 
 
 def _edge_line(edge: RelationshipEdge) -> str:
@@ -257,6 +263,20 @@ async def _read_relationships_fn(subject: str = "", limit: int = _DEFAULT_LIMIT)
     try:
         limit = _DEFAULT_LIMIT if not limit or limit <= 0 else int(limit)
         wb = WorldBibleManager.get_instance(project_path)
+        # ⚠️ 先问盘**读不读得懂**，再判"查无此人"。`WorldBibleManager` 对
+        # `AuthorAssetUnreadable` 的处置是交回一份空模型（不 catch、不登记指纹），
+        # 所以盘上那份 `characters.json` 结构坏掉时，在这里长得跟"这本书还没有角色"一模一样，
+        # 而模型会把"作品里没有叫陆沉的人物"当成事实写进结论。
+        # 同一个事实的另一个消费者（`readiness.py` 那一格）问的是 `storage.read_error`，
+        # 判据不许有第二个产地：常驻段说真话、工具说假话同时在场才是最难查的那种。
+        unreadable = wb.storage.read_error("characters") or wb.storage.read_error("worldbuilding")
+        if unreadable is not None:
+            return fail(
+                f"角色或设定这两份文件我们读不懂（{unreadable.reason}），"
+                "所以这里查不到任何关系。这**不等于**这本书没有角色、也没有关系 —— "
+                "别把它当成「没有」写进结论，先让作者知道那份文件坏了。",
+                ErrorCode.INTERNAL,
+            )
         projection = merge_user_relationships(get_projection(project_path), _user_edges(wb))
 
         chars = [c for c in wb.characters.characters
