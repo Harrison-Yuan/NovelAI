@@ -55,6 +55,7 @@ function card(overrides: Partial<ProviderCard> = {}): ProviderCard {
     cost_preview: PREVIEW,
     custom: false,
     base_url: '',
+    transport_note: '',
     models: [],
     ...overrides,
   }

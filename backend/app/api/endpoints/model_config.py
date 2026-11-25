@@ -51,6 +51,9 @@ class ProviderView(BaseModel):
     models: List[dict] = []
     #: 这条 provider 的 key 是否可由界面撤掉（内置的也 true，自定义的删整条另有入口）
     removable: bool = True
+    #: 地址会把 key 明文送出本机时的那句提醒（空串 = 不必提醒）。
+    #: 判据与话都只有一个产地：`model_config.insecure_transport_verdict`。
+    transport_note: str = ""
 
 
 def _unknown_cost_preview() -> dict:
@@ -113,6 +116,7 @@ def _provider_views(stored: model_config.StoredConfig) -> List[ProviderView]:
                 cost_preview=_unknown_cost_preview(),
                 custom=True,
                 base_url=entry.base_url,
+                transport_note=model_config.insecure_transport_verdict(entry.base_url),
                 models=[
                     {
                         "id": model.id,

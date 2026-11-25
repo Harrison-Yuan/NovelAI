@@ -35,6 +35,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
 from app.core.logging_config import get_logger
 from app.core.settings import USER_DATA_DIR
@@ -401,7 +402,7 @@ def owner_only_verdict(path: Path) -> str:
     if os.name == "nt":
         return (
             "这台机器（Windows）的文件系统不认 POSIX 权限位：`os.chmod(0o600)` 在这里只切"
-            "「只读」一位，`stat()` 读回来恒是 0o666 ⇒ 那三刀砍在空处。"
+            "「只读」一位，`stat()` 读回来恒是 0o666 ⇒ 那几刀砍在空处。"
             f"这份 key 实际的保护只有「{path.parent} 住在当前用户的配置目录里」这一层："
             "同机其它账户读不到，但同一个用户登录后跑的任意进程都读得到。"
             "要收到只有本人，出路是 Windows 那一套（`icacls` 显式 ACL / DPAPI / 凭据管理器），"
@@ -422,6 +423,31 @@ def owner_only_verdict(path: Path) -> str:
         widened.append(f"多开了 {oct(extra)}")
     return (f"权限是 {oct(mode)}，比 0o600 多开了：{'、'.join(widened)} ⇒ "
             "这把作者的个人 key 在本机不止作者一人读得到")
+
+
+def insecure_transport_verdict(base_url: str) -> str:
+    """这把 key 会不会以**明文**离开这台机器。空串 = 不必提醒。
+
+    与 `owner_only_verdict` 是同一族做法：不拦、也不假装拦住了，只把照着地址读出来的
+    事实说一句。为什么这里不设"内网/环回地址不许填"那道闸——桌面端是单机单用户
+    （见 `app/api/deps.py`），能提交这个地址的人本来就能改这部作品的任何一篇稿子，
+    拦内网地址拦不到任何攻击者，只会拦住把 Ollama 放在家里 NAS 上的作者。
+    但"http + 地址不在本机"是另一件事：那把 key 会原样躺在中间任何一段网络里，
+    而作者多半没意识到 —— 本机（loopback）不提醒，因为 key 根本没出过这台机器。
+    """
+    try:
+        parsed = urlsplit((base_url or "").strip())
+    except ValueError:
+        return ""
+    if parsed.scheme != "http":
+        return ""
+    host = (parsed.hostname or "").strip().lower().strip("[]")
+    if host in {"localhost", "::1", ""} or host.endswith(".localhost") or host.startswith("127."):
+        return ""
+    return (
+        "这个地址走的是不加密的 http，而它不在本机：你那把 key 会以明文经过中间的网络。"
+        "换成这家服务的 https 地址再保存一次更稳妥（本机的 Ollama 用 http 不算这件事）。"
+    )
 
 
 def _provider_payload(entry: ProviderEntry) -> dict:

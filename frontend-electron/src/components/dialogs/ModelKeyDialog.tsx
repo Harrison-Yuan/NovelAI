@@ -265,6 +265,12 @@ function ProviderCardBlock({
       {card.custom && (
         <div className="space-y-1.5 border-t border-line-1 pt-2">
           <div className="text-[11px] text-ink-tertiary font-mono break-all">{card.base_url}</div>
+          {card.transport_note && (
+            <div className="flex items-start gap-1.5 text-[11px] leading-snug text-warning">
+              <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+              <span>{card.transport_note}</span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-ink-tertiary">
               {card.models.length} 个模型：

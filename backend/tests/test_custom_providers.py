@@ -9,12 +9,15 @@
 3. **默认模型可以被选中**：agent 的每一步都读它，所以"设了但没生效"必须在这里红。
 4. **请求形状跟着兼容开关走**：`max_completion_tokens`、`developer` 角色、`thinking`
    这三格发错一个，多数网关会直接 400——而它在本地测试里最不容易被发现。
+5. **地址不安全要说得出是哪一家**：http 且不在本机 = 那把 key 在明文裸奔，
+   提醒挂在**那一家的卡片**上（本机的 Ollama 不算这件事，内网地址也不该拦）。
 """
 
 import json
 
 import pytest
 
+from app.api.endpoints import model_config as setup_endpoint
 from app.core import model_config
 from app.core.llm_config import LLMConfig, resolve_wire_config
 from app.llm.openai_compatible import OpenAICompatibleProvider
@@ -270,6 +273,53 @@ def test_an_obsolete_capability_flag_on_disk_is_not_fatal():
 
     model_config.set_default_model("my-gw/kimi-k2")  # 触发一次整份重写
     assert "supports_reasoning" not in path.read_text(encoding="utf-8")
+
+
+# ═══════════════════ 明文把 key 送出本机 ═══════════════════
+
+
+@pytest.mark.parametrize(
+    ("url", "warns"),
+    [
+        ("http://192.168.1.20:11434/v1", True),   # 放在家里 NAS 上的 Ollama
+        ("http://gateway.example.com/v1", True),
+        ("http://localhost:11434/v1", False),      # 本机：key 根本没出过这台机器
+        ("http://127.0.0.1:11434/v1", False),
+        ("http://[::1]:11434/v1", False),
+        ("http://ollama.localhost:11434/v1", False),
+        ("https://gateway.example.com/v1", False),
+        ("", False),
+    ],
+)
+def test_only_cleartext_leaving_the_machine_is_worth_a_sentence(url, warns):
+    """提醒只该管"明文 + 不在本机"这两件事同时成立。
+
+    为什么不拦内网地址：桌面端是单机单用户，能填这个地址的人本来就能改这部作品任何
+    一篇稿子，拦它拦不到攻击者，只拦住了把模型放在 NAS 上的作者。
+    """
+    note = model_config.insecure_transport_verdict(url)
+
+    assert bool(note) is warns, f"{url} → {note!r}"
+    if warns:
+        assert "http" in note and "key" in note, "那句提醒得说清哪一段在裸奔"
+
+
+def test_the_card_carries_the_sentence_next_to_the_address_it_warns_about():
+    """提醒挂在那一家的卡片上，不是全局一条横幅：作者改的就是这一行的地址。"""
+    _save(base_url="http://192.168.1.20:11434/v1")
+
+    card = next(
+        view for view in setup_endpoint._provider_views(model_config.load())
+        if view.provider == "my-gw"
+    )
+    assert card.transport_note and "http" in card.transport_note
+
+    _save(base_url="https://gateway.example.com/v1")
+    card = next(
+        view for view in setup_endpoint._provider_views(model_config.load())
+        if view.provider == "my-gw"
+    )
+    assert card.transport_note == "", "https 不该被念一句"
 
 
 # ═══════════════════════ 别名与默认模型 ═══════════════════════

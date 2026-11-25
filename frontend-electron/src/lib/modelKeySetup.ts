@@ -74,6 +74,8 @@ export interface ProviderCard {
   /** 用户自建的一家：界面上才有"编辑 / 删除"，也才显示 `base_url` 与模型清单 */
   custom: boolean
   base_url: string
+  /** 这句非空 = 这个地址会把 key 用明文送出本机。话与判据都在后端一处产（`insecure_transport_verdict`） */
+  transport_note: string
   models: ProviderModel[]
 }
 
