@@ -480,6 +480,10 @@ export function ModelKeyDialog() {
   )
   const currentModel = selectedModel || defaultModel
   const currentInOptions = modelOptions.some((option) => option.alias === currentModel)
+  // 选过的那一项现在发不出去了（那家被删，或 key 被撤）。后端对这一格是**静默退回内置默认**
+  // （`llm_config.get_default_model`），所以下拉里显示的那个别名并不是在用的那个：
+  // 不点破，作者会以为稿子走的是自己那台网关——计费、上下文窗口、回的内容都不是一回事。
+  const chosenGone = !!selectedModel && !currentInOptions
 
   const problemText = problemLine(problem)
 
@@ -517,7 +521,11 @@ export function ModelKeyDialog() {
                 disabled={loading}
                 onChange={(event) => void onSelectDefault(event.target.value)}
               >
-                {!currentInOptions && <option value={currentModel}>{currentModel}</option>}
+                {!currentInOptions && (
+                  <option value={currentModel}>
+                    {chosenGone ? `${currentModel}（现在发不出去）` : currentModel}
+                  </option>
+                )}
                 {modelOptions.map((option) => (
                   <option key={option.alias} value={option.alias}>
                     {option.label}
@@ -525,6 +533,16 @@ export function ModelKeyDialog() {
                 ))}
               </select>
             </label>
+          )}
+
+          {chosenGone && (
+            <div className="flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 p-2.5 text-[12px] leading-snug text-warning">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                你选过的是「{selectedModel}」，那一家现在发不出去（已删掉或 key 被撤）； AI
+                写作实际用的是「{defaultModel}」。换一个还能用的，或把那一家重新配好。
+              </span>
+            </div>
           )}
 
           {formNotice && (
