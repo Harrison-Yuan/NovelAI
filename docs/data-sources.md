@@ -458,9 +458,9 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
   `POST /chapters/proposals/discard-task`（按任务；界面暂无入口，见 `creation-scenarios.md` §附 c4）
 - **退回原文只有 `land_proposal` 一处实现**（`app/services/chapter/proposal_landing.py`，
   `docs/harness-alignment.md` §E5 契约 1），三个**会写盘**的处置入口共享它：
-  · `POST /chapter/proposals/apply` —— 作者点逐处「退回这处改动」，请求体带
+  · `POST /chapter/proposals/apply` —— 作者点逐处「撤销」，请求体带
     `proposal_id` / 可选 `hunk_ids`；端点只做"六态 `Landing.status` → HTTP 码"的翻译。
-  · `POST /chapter/proposals/reject`（一份）· `/reject-all`（整章「全部退回」）。
+  · `POST /chapter/proposals/reject`（一份）· `/reject-all`（整章「全部撤销」）。
   ⚠️ **名字与含义在 2026-11-10 翻过一次面**（`chapter_proposal.py` 模块头）：
   存的 hunk 是**退回方向**，所以 `land_proposal` 里那行 `apply_hunks` 写的就是原文。
   `apply` 读作"退回"、`drop-hunk` 读作"收下"、`Landing.applied` 读作"退回了几处"，
