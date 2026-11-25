@@ -427,6 +427,12 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const open = useCallback(async (sessionId: string) => {
     viewedRef.current = sessionId
     setActive(null)
+    // 桶被搬空的那一刻，"那一格已经读过了"的判断必须跟着清 —— 两条分支都要清。
+    // 只在"没桶"那一支清，接回实时桶那一条就漏了：桶里的内容搬到屏幕上之后
+    // `others[sessionId]` 已经没了，而 `childFetch` 还留着 `ready`，
+    // 于是回到父那一格展开它时读到一个空桶 + ready —— 那是"它没留下过程"的口气，
+    // 而真相是"我没去看"（判据见 `lib/childFetch.ts` 那句注释）。
+    setChildFetch(prev => forgetChild(prev, sessionId))
     const live = othersRef.current[sessionId]
     if (live) {
       // 同一个会话不能既有"屏幕上这份"又有"桶里那份"两份局部真相：搬过来，桶删掉
@@ -436,9 +442,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       setTranscript(live)
       return
     }
-    // 桶没了，"那格已经读过"的判断也就没了：回到父那一格再展开时得重新去读盘，
-    // 否则它会以 ready + 空 turns 的样子出现 —— 那是"它没干活"的口气。
-    setChildFetch(prev => forgetChild(prev, sessionId))
     if (!sessionId) {
       setTranscript(emptyTranscript())
       return
