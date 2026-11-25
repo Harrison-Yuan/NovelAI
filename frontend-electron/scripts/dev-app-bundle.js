@@ -12,8 +12,9 @@
  *
  * 做法：把那只包复制到 `.dev-app/神作.app`，改掉 Info.plist 里那两个键，再从复制品启动。
  * **不碰 node_modules** —— pnpm 的 store 是硬链接共享的，就地改会污染所有用到这份
- * Electron 的项目。代价只在第一次（约 233MB 的复制）：stamp 记着 Electron 版本与显示名，
- * 两者都没变就直接复用，任一变了下一次启动重做。
+ * Electron 的项目。代价只在第一次（本机实测整只 Electron.app 复制出来 714MB）：
+ * stamp 记着 Electron 版本与显示名，两者都没变就直接复用，
+ * 任一变了下一次启动重做，并把改名留下的旧那份一并清掉。
  */
 const fs = require('fs')
 const path = require('path')
@@ -72,9 +73,19 @@ function ensureDevAppBundle() {
   if (reusable) return BUNDLE_EXE
 
   try {
-    console.log(`🎨 准备开发态应用包（首次要复制 ${source}，约 233MB）...`)
+    console.log(`🎨 准备开发态应用包（首次要把整只 Electron.app 复制一份，本机实测 714MB）...`)
     fs.rmSync(BUNDLE_DIR, { recursive: true, force: true })
     fs.mkdirSync(CACHE_DIR, { recursive: true })
+    // 改过一次显示名，旧名字那只包就再没人引用它了：`BUNDLE_DIR` 是按显示名算的，
+    // 下一次的复制落在新名字上，旧的那份永远躺在 `.dev-app` 里，而这一族包
+    // 只有本脚本会读 —— 删掉它们不可能是别人的东西（`.dev-app` 是本脚本私有的目录）。
+    for (const entry of fs.readdirSync(CACHE_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.endsWith('.app')) continue
+      const stale = path.join(CACHE_DIR, entry.name)
+      if (stale === BUNDLE_DIR) continue
+      fs.rmSync(stale, { recursive: true, force: true })
+      console.log(`🧹 清掉改名后留下的旧应用包：${entry.name}`)
+    }
     // 用 /bin/cp -R 而不是 fs.cpSync：Electron.app 的 Frameworks 里全是符号链接，
     // cp -R 的保留方式与 macOS 自己的语义一致（已在 26.x 上实测可启动）
     execFileSync('/bin/cp', ['-R', source, BUNDLE_DIR])
