@@ -97,8 +97,23 @@ case "$probe_code" in
     404)
         # 「没有」与「读不到」是两件事（本仓那条律）：404 是源在答话而内容还没有 ⇒
         # 第一次往这个前缀发就是这一支，放行但要明说，别让它长成"以为验过了"。
-        echo "ℹ️ 下载源答话了（404）但 ${feed}/latest.yml 还不在 ⇒ 这是往该前缀的第一发。"
-        echo "ℹ️  匿名能读到 404 说明域名指到了桶；公开读是否开到位由传完那一次回读定（ci-r2-publish.mjs）。"
+        # ⚠️ 可"答话的是 R2"本身也得有证据，不能拿状态码当身份：一个指错地方的记录
+        #   （`dl` 漏指到官网源站、或域名字段填错）照样回 404，而这里读到的 HTML 与
+        #   R2 那份完全不同。实测（2026-11-25）R2 自己那页的原话是
+        #   `Object not found … does not exist or is not publicly accessible`，
+        #   而同一个 zone 下的野路径回的是 403 —— 两种形状都撞过，所以认那句话而不是认码。
+        if grep -qi 'Object not found' "$probe_body"; then
+            echo "ℹ️ 下载源答话了（404，R2 的「对象不存在」页）而 ${feed}/latest.yml 还不在 ⇒ 这是往该前缀的第一发。"
+            echo "ℹ️  这一句只证明「域名接到了 R2」：R2 那句话自己同时写着「不存在**或**不公开」，"
+            echo "ℹ️  所以 404 **不能**证明公开读已开到位 —— 那一格由传完的回读定（ci-r2-publish.mjs）。"
+        else
+            echo "::error::匿名读 ${feed}/latest.yml 得到 404，可回话的不是 R2 那份「对象不存在」页"
+            echo "::error::  ⇒ ${feed_host} 可能没接到桶上（指到别处的 404 长这样），"
+            echo "::error::  也可能桶换过名 / 域名接的是别的桶。这两种都不是「还没有第一发」。"
+            echo "::error::  手工确认：curl -i ${feed}/latest.yml（看回话的是不是 R2），"
+            echo "::error::  以及 R2 面板里那个桶的 Settings → Domain(s) 是否列着 ${feed_host}。"
+            exit 1
+        fi
         ;;
     403)
         echo "::error::匿名读 ${feed}/latest.yml 得到 HTTP 403 ⇒ 这个桶**没有开公开读**。"

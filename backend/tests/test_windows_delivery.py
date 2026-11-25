@@ -3400,6 +3400,15 @@ FEED = {"provider": "generic", "url": "https://dl.example.test/novel"}
 # 预检 2b 拿 `^version:` 判"读到的是不是更新索引"，所以打桩的 200 默认值必须是一份索引
 FEED_INDEX = "version: 0.9.9\nfiles:\n  - url: NovelAI-0.9.9-win-x64.exe\n    sha512: a\n    size: 1\n"
 
+#: R2 在「对象不存在」时自己回的那一页（2026-11-25 匿名读到 `dl.cosvast.cn/novel/latest.yml`，
+#: 原话抄在这里）。它同时写着「does not exist **or** is not publicly accessible」⇒
+#: 这份 404 能证明域名接到了 R2，却证明不了公开读开没开。
+R2_MISSING_PAGE = (
+    "<!doctype html><title>Not Found</title>Error 404 Object not found "
+    "This object does not exist or is not publicly accessible at this URL. "
+    "Check the URL of the object that you're looking for or contact the owner to enable Public access."
+)
+
 
 def test_the_preflight_refuses_a_feed_that_cannot_host_artifacts(tmp_path: Path) -> None:
     """`build.publish` 那三种"看着像配了、其实交不出去"的形状都要在动手之前红。
@@ -3437,7 +3446,10 @@ def test_the_preflight_reads_the_feed_anonymously(tmp_path: Path) -> None:
       · 200 且读得到 `version:` ⇒ 绿，念出在位的旧版本；
       · 200 但**不是索引** ⇒ 红——那个地址上躺着别的东西，指错了桶/前缀；
       · 403 ⇒ 红并念"公开读"：**包照样传得上去**（写权限是另一回事），而用户读到 403；
-      · 404 ⇒ 放行但明说"这是往该前缀的第一发"：**没有**与**读不到**是两件事；
+      · 404 且回话的是 R2 那份「对象不存在」页 ⇒ 放行但明说"这是往该前缀的第一发"，
+        并明说它**不**证明公开读（那句话自己写着"不存在或不公开"两种可能）；
+      · 404 而回话的不是 R2 ⇒ 红——域名没接到桶上时它长得一模一样，而放行它的代价是
+        第一发传上一个谁也都读不到的地方；
       · 连不上 ⇒ 红并念"不许拿沉默当通过"（它既不等于坏了，也不等于没问题）。
     """
     tree = _fake_delivery_tree(tmp_path / "feed", publish=FEED)
@@ -3455,9 +3467,17 @@ def test_the_preflight_reads_the_feed_anonymously(tmp_path: Path) -> None:
     assert locked.returncode != 0, "桶没开公开读却放行 ⇒ 传上去而用户 403，CI 全绿"
     assert "公开" in locked.stdout, f"红话没念出是公开读这一件事：{locked.stdout}"
 
-    first = _run_script(tree, PREFLIGHT_SCRIPT, {}, http_code="404")
+    first = _run_script(tree, PREFLIGHT_SCRIPT, {}, http_code="404", body=R2_MISSING_PAGE)
     assert first.returncode == 0, f"第一次往这个前缀发就拦路：404 是「还没有」，不是「读不到」\n{first.stdout}"
     assert "第一发" in first.stdout, f"放行却没说清它读到了什么：{first.stdout}"
+    assert "公开" in first.stdout, f"放行时没说不等于验过：公开读那一格会被这句 404 顶替掉\n{first.stdout}"
+
+    # 404 的**身份**要认，不能拿状态码当证据：指错地方的记录（域名没接到桶、接到了别的桶）
+    # 照样回一份 404，而它既不代表「还没有第一发」，也不代表将来传上去的东西读得到。
+    stray = _run_script(tree, PREFLIGHT_SCRIPT, {}, http_code="404",
+                        body="<title>error 1001</title>DNS resolution error")
+    assert stray.returncode != 0, "回话的不是 R2 那份「对象不存在」页，却照样放行 ⇒ 域名接错了地方也看不见"
+    assert "没接到桶" in stray.stdout, f"红话没念出可能的病因：{stray.stdout}"
 
     dark = _run_script(tree, PREFLIGHT_SCRIPT, {}, http_code="000")
     assert dark.returncode != 0, "连不上当通过：那正是「以为验过了」的形状"

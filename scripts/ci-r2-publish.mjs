@@ -315,6 +315,8 @@ for (const local of outgoing) {
 // ── 8. 传完匿名回读 ──────────────────────────────────────────
 // 「传上去了」与「用户下得到」不是一件事：桶没开公开读时，带凭据的请求读起来完全正常。
 // 所以这一眼**不带任何凭据**，与旧预检 2b 那条「不许带 token」同一个道理。
+// ⚠️ 红了不要去改成"重试到 200 为止"：那会把"这一发没交出去"改写成"过一会儿大概会好"。
+// （实测 R2 的自定义域默认不缓存：cf-cache-status 是 DYNAMIC，所以传完立刻读得到就是真读到。）
 for (const probe of ['manifest.json', 'latest.yml']) {
   if (!outgoing.some((local) => basename(local) === probe)) continue
   const url = `${BASE}/${probe}`
