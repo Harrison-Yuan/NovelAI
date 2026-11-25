@@ -41,12 +41,14 @@
 //    决定点下去该检查、该安装、还是该去下载页。状态的产地只在这里，界面不解析文案。
 //
 // ⑦ **下载中断分两层处理，不自己写 HTTP 下载器**：
-//    · **跨次运行续传**靠 electron-builder 的 `*.blockmap` + 差分下载。electron-updater 会把
-//      已经落盘的块留在 updater 的 pending 目录里，下一次检查同一个版本时只补缺的块，
-//      而不是从零再拉一遍（mac 的 zip 没有差分，那一侧只能整包重下——这是格式决定的）。
+//    · **跨次运行的差分**靠 electron-builder 的 `*.blockmap`。mac 与 win 两边都会先试
+//      `differentialDownloadInstaller`，拿不到上一次那份缓存包才整包重下
+//      （MacUpdater.js:101-103，退路写在 :95-96）——别以为 zip 就没有差分。
 //      前提是发布面**真的带上了 blockmap**：release.yml 里那条注释钉着"不许手拼产物"。
 //    · **同一次运行内的网络闪断**：electron-updater 自己不重试，所以下面用
-//      `downloadWithRetry` 做两次退避重试。重试复用的是同一份 pending 块，不是重新开始。
+//      `downloadWithRetry` 做两次退避重试。⚠️ 重试是**整包重来**，不是接着上次那些字节——
+//      库每次下载前都会 `removeFileIfAny()` 把 pending 清掉（AppUpdater.js:617-624 →
+//      `DownloadedUpdateHelper.clear()`）。所以进度必须归零，否则界面念的是上一次的 87%。
 //    · 不做的事：不自己实现 Range 请求与进度持久化。那等于重写一遍差分下载器，
 //      而它要处理的边界（代理、重定向、块校验）这里一个都省不掉。
 
@@ -211,7 +213,11 @@ async function ensureDiskSpace(info) {
     return true
   }
 
-  const required = size * 2
+  // 一份下载 + 一份缓存副本 + 一份解出来的新版。**mac 尤其不止两倍**：库在下完之后
+  // 会把整包再抄一份到缓存根供下次差分（MacUpdater.js:111-112），Squirrel 随后还要把
+  // zip 解成一整只新版 .app。按两倍估会放行一次注定写到一半 ENOSPC 的下载 ——
+  // 而"预检说够、下到一半说不够"比预检严一点代价大得多（流量、半截包、作者的耐心）。
+  const required = size * (process.platform === 'linux' ? 2 : 3)
   if (free >= required) return true
 
   const message =
@@ -329,7 +335,15 @@ async function askAndDownload(info) {
     detail: (notes ? `${notes}\n\n` : '') + '下载完成后会再问一次是否重启安装。',
     noLink: true,
   })
-  if (!answer) return
+  if (!answer) {
+    // 框没弹出来（`showMessage` 抛错时给 null）。状态停在 `available` 是有下文的：
+    // 标题栏那颗按钮在 `available` 档是**置灰**的，而定时检查又不会重问同一个版本
+    // （`BUSY_OR_SETTLED`），于是这一次运行再也没有任何出口，只能重启应用。
+    // 退回可点的 idle 是唯一不自相矛盾的说法：作者随时能自己点一次。
+    console.warn('⚠️ 更新提示框没能弹出，这一轮当作没提示')
+    setState({ status: 'idle', version: '', action: 'check' })
+    return
+  }
 
   if (answer.response === 1) {
     dismissedVersion = info.version
@@ -423,16 +437,31 @@ const BUSY_OR_SETTLED = new Set(['checking', 'downloading', 'downloaded', 'avail
 function check(manual) {
   if (!manual && BUSY_OR_SETTLED.has(state.status)) return
   setState({ status: 'checking', message: '', action: 'none' })
+  // 一轮检查收尾后叫宿主回收一次陈年更新包。**为什么不在启动路上直接扫**：
+  // 那一刻 `getUpdaterState()` 恒是 idle，"正在下/等着装"那层内存保护形同不存在，
+  // 而库要跑完这一轮才会把上一次下好的那包重新认回来 —— 提前扫等于把作者的「稍后」
+  // 变成第八天的整包重下（磁盘上那份 `pending/update-info.json` 还另有一道兜底）。
+  const settled = () => {
+    if (hooks && hooks.onSettled) {
+      try {
+        hooks.onSettled()
+      } catch (error) {
+        console.warn('⚠️ 更新缓存回收失败（不影响更新本身）：', (error && error.message) || error)
+      }
+    }
+  }
   Promise.resolve(autoUpdater.checkForUpdates())
     .then((result) => {
       // 手动检查时 `checkForUpdates` 的返回值里带着"有没有新版"，但事件也会来，
       // 两处都改状态会互相覆盖；这里什么都不做，只兜住 rejection。
+      settled()
       return result
     })
     .catch((error) => {
       console.warn('⚠️ 检查更新抛了：', (error && error.message) || error)
       const verdict = humanizeError(error)
       setState({ status: 'error', message: verdict.message, action: verdict.action })
+      settled()
     })
   // 让事件回调知道"这一次是不是作者点的"，只有手动检查才弹"已是最新"
   manualCheck = !!manual
@@ -560,4 +589,6 @@ module.exports = {
   getUpdaterState,
   checkForUpdates,
   installUpdate,
+  // 字节→人话只有一个产地：主进程里要念数字的地方（回收日志）用它，别再抄一份单位表
+  formatBytes,
 }

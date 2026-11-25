@@ -410,11 +410,13 @@ app.whenReady().then(async () => {
     // "下载前先问磁盘"要问的是**更新包真的会落盘的那块卷**，判据（缓存根）只有下面
     // `updaterCacheRoots` 这一处，所以由这里递给 updater，而不是它自己再拼一遍路径。
     getCacheRoot: () => updaterCacheRoots()[0] || '',
+    // 更新包残留超过 7 天就删：它们是可再生成的，不该在作者盘里常驻。
+    // 挂在"一轮检查收尾"之后而不是启动路上 —— 见 `updater.js` 里那段注释。
+    onSettled: () => {
+      const freed = pruneUpdaterCache()
+      if (freed) console.log(`🧹 已回收陈年更新包残留 ${updater.formatBytes(freed)}`)
+    },
   })
-
-  // 更新包残留超过 7 天就删：它们是可再生成的，不该在作者盘里常驻。
-  // 正在下载/已下好待装时这个函数自己会跳过 pending（见 `pruneUpdaterCache`）。
-  pruneUpdaterCache()
 })
 
 // 应用退出前停止后端（仅当后端是由 Electron 启动的）
@@ -478,7 +480,11 @@ function updaterCacheRoots() {
   try {
     const yml = fileSystem.readFileSync(path.join(process.resourcesPath || '', 'app-update.yml'), 'utf8')
     const match = /^updaterCacheDirName:\s*(\S+)\s*$/m.exec(yml)
-    if (match) candidates.push(match[1])
+    // 只收"一个路径段"。这不是洁癖：这个名字下面要接 `path.join(base, name)` 再删文件，
+    // 而库对同一个字段的判据也正是 `path.basename(name) === name`（DownloadedUpdateHelper.js:108）。
+    if (match && match[1] === path.basename(match[1]) && match[1] !== '.' && match[1] !== '..') {
+      candidates.push(match[1])
+    }
   } catch {
     // 开发态没有那份文件：走下面的推导
   }
@@ -486,7 +492,11 @@ function updaterCacheRoots() {
   try {
     const pkgName = require(path.join(app.getAppPath(), 'package.json')).name
     if (typeof pkgName === 'string' && pkgName) {
-      candidates.push(pkgName.replace(/[^\w.-]/g, '-').toLowerCase() + '-updater')
+      // `sanitize-filename` 默认是把非法字符**删掉**（replacement = ''），不是换成 `-`
+      // （app-builder-lib/out/appInfo.js:127 用的就是它）。当前这个 name 两种写法算出同一个串，
+      // 但照着库写才不会在改名那天漂成"两个候选都不命中"。
+      const sanitized = pkgName.replace(/[<>:"/\\|?*\u0000-\u001F]/g, '').toLowerCase()
+      if (sanitized) candidates.push(`${sanitized}-updater`)
     }
   } catch {
     // 读不到 package.json 就只剩候选 1
@@ -514,22 +524,60 @@ function updaterBaseCachePath() {
 }
 
 /**
- * 一次更新落盘的东西住在 `<root>/pending` 下，而且是**扁平的**：
- * 安装包、`update-info.json`、`current.blockmap`、`temp-*` 全是这一层的直接子项
- * （AppUpdater.js:586-590 —— `mkdir(cacheDirForPendingUpdate)` 之后直接
- * `path.join(cacheDir, updateFileName)`，中间**没有版本号那一层**）。
- * 上一版按 `pending/<version>/<file>` 两层走，对每个文件 `readdirSync` 抛 ENOTDIR
- * 被 catch 吞掉 ⇒ `freed` 恒 0，"7 天回收"与"一键清理"这两件事都没发生过。
+ * 一次更新在缓存根里落的东西。**统计与清理必须共用这一份枚举** —— 分成两份扫法，
+ * 就长成"显示 670 MB、一键清理释放 0 字节"，而那正是这一格该消灭的形状。
+ *
+ * 形状（照 `node_modules/electron-updater/out` 的实现读，不是猜的）：
+ * · `<root>/pending/` 是**扁平的**：安装包、`update-info.json`、`current.blockmap`、
+ *   `temp-*` 全是这一层的直接子项（AppUpdater.js:586-590 在 `mkdir(cacheDirForPendingUpdate)`
+ *   之后直接 `path.join(cacheDir, updateFileName)`，中间**没有版本号那一层**。上一版按
+ *   `pending/<version>/<file>` 两层走，对每个文件 readdirSync 抛 ENOTDIR 被 catch 吞掉
+ *   ⇒ `freed` 恒 0，"7 天回收"与"一键清理"这两件事从没有发生过。
+ * · **根这一层也留一整包**：mac 下完把 zip 再抄一份 `update.zip`（MacUpdater.js:111-112），
+ *   win 留 `installer.exe` 与 `current.blockmap`（AppUpdater.js:686 / :592）—— 都只服务于
+ *   "下次差分下载"，删了最多退化成整包重下（MacUpdater.js:95-96 明写这条退路）。
+ *   上一版只枚举 pending/，于是这部分**永远清不掉**：清理完仍报几百 MB。
  */
-function pendingUpdateFiles(root) {
-  const pending = path.join(root, 'pending')
-  let entries = []
-  try {
-    entries = fileSystem.readdirSync(pending, { withFileTypes: true })
-  } catch {
-    return []
+function updateCacheFiles(root) {
+  const found = []
+  const walk = (dir) => {
+    let entries = []
+    try {
+      entries = fileSystem.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const target = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(target)
+      else if (entry.isFile()) found.push(target)
+      // 符号链接既不跟随也不算普通文件：删别人的目标不是这个函数的职权
+    }
   }
-  return entries.filter((entry) => entry.isFile()).map((entry) => path.join(pending, entry.name))
+  walk(root)
+  return found
+}
+
+/**
+ * 这一家缓存里有没有**下好等着装**的一包。
+ *
+ * 判据照抄库自己那条：`pending/update-info.json` 里的 `fileName` 非空且是一个路径段
+ * （DownloadedUpdateHelper.js:107-113）。为什么不能只看内存态：`pruneUpdaterCache` 有
+ * 一半的调用发生在启动路上，那一刻 `getUpdaterState()` 恒是 `idle` —— 作者上一次选了
+ * 「稍后」的那一包既没在写、也没人在等，第八天就会被"7 天回收"整包删掉，
+ * 而界面上那颗"点此重启安装"还挂着。
+ */
+function pendingUpdateWaits(root) {
+  let info
+  try {
+    info = JSON.parse(
+      fileSystem.readFileSync(path.join(root, 'pending', 'update-info.json'), 'utf8')
+    )
+  } catch {
+    return false
+  }
+  const name = info && info.fileName
+  return typeof name === 'string' && name.length > 0 && path.basename(name) === name
 }
 
 /**
@@ -539,9 +587,10 @@ function pendingUpdateFiles(root) {
  * · `downloading` —— 正在往 pending 里写，删掉等于打断这次下载；
  * · `downloaded` —— 整包已经下好躺在 pending 里等重启安装。作者主动点清理时最可能
  *   撞上的恰恰是这一档：删了它，"点此重启安装"就 ENOENT，只能整包重下一遍流量。
+ * 跨重启那一档由 `pendingUpdateWaits` 兜（内存态在那一刻必然是 idle）。
  * 只有那种"既没在下、也没等着装"的陈年残留才是垃圾。
  */
-function pruneUpdaterCache({ all = false, now = Date.now() } = {}) {
+function pruneUpdaterCache({ all = false } = {}) {
   // ⚠️ 只在打包态动手。缓存根里有一个候选是从 `package.json` 的 `name` 推导的，
   // 而这个 name 在开发态与打包态是**同一个字符串** —— 少了这道闸，开发者跑一次
   // `pnpm dev`（或点一次设置页的"清理"）就会去动那台机器上正式安装版的更新缓存，
@@ -549,9 +598,14 @@ function pruneUpdaterCache({ all = false, now = Date.now() } = {}) {
   if (!app.isPackaged) return 0
   const busy = new Set(['downloading', 'downloaded'])
   if (busy.has(updater.getUpdaterState().status)) return 0
+  const now = Date.now()
+  const pendingDir = (root) => path.join(root, 'pending') + path.sep
   let freed = 0
   for (const root of updaterCacheRoots()) {
-    for (const target of pendingUpdateFiles(root)) {
+    const waiting = pendingUpdateWaits(root)
+    for (const target of updateCacheFiles(root)) {
+      // 等装的那一包（连同它的 `update-info.json` 与 blockmap）一个字节都不许动
+      if (waiting && target.startsWith(pendingDir(root))) continue
       try {
         const stat = fileSystem.statSync(target)
         if (all || now - stat.mtimeMs > UPDATE_CACHE_MAX_AGE_MS) {
@@ -566,26 +620,19 @@ function pruneUpdaterCache({ all = false, now = Date.now() } = {}) {
   return freed
 }
 
-/** 目录占用（字节）。读不到的条目按 0 算——统计不该因为一个坏文件失败。 */
-function walkBytes(target) {
-  let stat
-  try {
-    stat = fileSystem.lstatSync(target)
-  } catch {
-    return 0
-  }
-  if (!stat.isDirectory()) return stat.size
-  let entries = []
-  try {
-    entries = fileSystem.readdirSync(target)
-  } catch {
-    return 0
-  }
-  return entries.reduce((sum, entry) => sum + walkBytes(path.join(target, entry)), 0)
-}
-
+/** 更新缓存占多少字节。清单来自 `updateCacheFiles`——与清理删的是同一份，见那里的注释。 */
 function updateCacheBytes() {
-  return updaterCacheRoots().reduce((sum, root) => sum + walkBytes(root), 0)
+  let total = 0
+  for (const root of updaterCacheRoots()) {
+    for (const target of updateCacheFiles(root)) {
+      try {
+        total += fileSystem.statSync(target).size
+      } catch {
+        // 扫到一半文件没了：那一格按 0 算，不让整次统计失败
+      }
+    }
+  }
+  return total
 }
 
 async function browserCacheBytes() {
@@ -596,10 +643,28 @@ async function browserCacheBytes() {
   }
 }
 
+/**
+ * 这一格能不能被本构建管理。**dev 态恒为 false**（`pruneUpdaterCache` 那里不动手，
+ * 免得 `pnpm dev` 去清那台机器上正式安装版的更新缓存）。
+ *
+ * ⚠️ 少了这个旗子，设置页就会长成"数得出 670 MB、清理释放 0 字节、然后当面说
+ * 没有可清理的缓存"——显示走一条判据、动手走另一条，是这一格反复犯过的病。
+ * 读到与做对必须是同一个答案，所以事实递到界面，由界面说实话。
+ */
+function updaterCacheManaged() {
+  return !!app.isPackaged
+}
+
 ipcMain.handle('storage:stats', async () => {
   const browser = await browserCacheBytes()
-  const update = updateCacheBytes()
-  return { cacheBytes: browser + update, browserBytes: browser, updateBytes: update }
+  const managed = updaterCacheManaged()
+  const update = managed ? updateCacheBytes() : 0
+  return {
+    cacheBytes: browser + update,
+    browserBytes: browser,
+    updateBytes: update,
+    updateManaged: managed,
+  }
 })
 
 ipcMain.handle('storage:clean', async () => {
@@ -609,14 +674,15 @@ ipcMain.handle('storage:clean', async () => {
   } catch {
     // 清不掉不算失败：它会在下次启动按上限重写
   }
-  const freedUpdate = pruneUpdaterCache({ all: true })
+  const freedUpdate = updaterCacheManaged() ? pruneUpdaterCache({ all: true }) : 0
   const after = await browserCacheBytes()
-  const update = updateCacheBytes()
+  const update = updaterCacheManaged() ? updateCacheBytes() : 0
   return {
     freedBytes: Math.max(0, before - after) + freedUpdate,
     cacheBytes: after + update,
     browserBytes: after,
     updateBytes: update,
+    updateManaged: updaterCacheManaged(),
   }
 })
 
