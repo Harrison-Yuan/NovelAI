@@ -6,7 +6,7 @@
 """
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 from datetime import datetime
 from enum import Enum
 
@@ -110,6 +110,116 @@ def adopt_on_author_edit(entry: object) -> bool:
         return False
     setattr(entry, ADOPTION_FIELD, AdoptionState.APPROVED)
     return True
+
+
+#: 角色身份的四个档位。名单只有一个产地：作者面那四枚按钮、写口的校验、
+#: 拒答时念给 agent 的那句选项清单，都从这里取——以前它只住在端点里，
+#: 于是"界面有哪几档"与"盘上收哪几个值"是两个可能各说一套的地方。
+CHARACTER_ROLES = ("主角", "主要", "配角", "龙套")
+PROTAGONIST_ROLE = "主角"
+
+
+def normalize_character_role(role: object) -> str:
+    """把交上来的一个身份值收成四档之一；越界值抛 `ValueError`（空串 = 未标注，合法）。"""
+    value = str(role or "").strip()
+    if value and value not in CHARACTER_ROLES:
+        raise ValueError(
+            f"角色身份只能是：{' / '.join(CHARACTER_ROLES)}（收到「{value}」）"
+        )
+    return value
+
+
+def author_marks_role(characters: list, char: object, role: object) -> None:
+    """作者在面板上换身份：标新的，就把旧的那个降成「主要」。
+
+    只给作者面用。降级而不是拒绝，是因为他的意图就是"换成 ta"——拒绝还得让他
+    再手动清一次旧的那枚。
+    """
+    value = normalize_character_role(role)
+    if value == PROTAGONIST_ROLE:
+        for other in characters:
+            if other is not char and getattr(other, "role", "") == PROTAGONIST_ROLE:
+                other.role = "主要"
+                other.updated_at = datetime.now()
+    char.role = value
+
+
+def protagonist_overload(characters: Iterable[object]) -> str:
+    """这一批条目里有两个以上「主角」？是 → 那句拒绝的话；否 → 空串。
+
+    规则住在世界圣经这一层，不住在端点里：这条路**不止一个写口** —— 作者面
+    `PATCH /characters/{id}/field`、agent 面 `edit_world_bible` 的 create / fill、
+    以及作者采纳一条改法时的 patch。不变量以前只写在端点那一支，实测：
+    agent 连 fill 两条 `role=主角` 就落下两个主角，面板上同时亮两枚徽标，
+    "与主角的关系"那一行随机挑一个 —— 而 `Character.role` 的注释正写着"至多一个，
+    由作者面写口保证"，那句当时是假的。
+
+    agent 这一侧**拒绝而不是替他降级**：换主角是作者的表态，让模型悄悄把已有的
+    主角摘下来，等于让 agent 替作者改了这本书的主角是谁（同一条立场见 `fill.py`
+    里那句"agent 不许替作者合并或覆盖"）。
+    """
+    leads = [
+        str(getattr(item, "name", "") or "?")
+        for item in characters
+        if getattr(item, "role", "") == PROTAGONIST_ROLE
+    ]
+    if len(leads) < 2:
+        return ""
+    return (
+        f"一部书至多一个主角，而这一批改完会有 {len(leads)} 个：{'、'.join(leads[:5])}。"
+        "换主角得由作者本人在角色面板上点，agent 不能替他把已有的那个摘下来。"
+        "请只保留一个「主角」，其余标成「主要」。"
+    )
+
+
+def character_names(entry: object) -> set:
+    """这个人对外的所有叫法：正名 + 别名（空白与空串都不算一个名字）。
+
+    判据住在世界圣经这一层而不是关系工具里，因为**认名字的不止读侧**：写侧要拦
+    "自己当自己的关系对象"，而作者手填的常常是别名 —— 只比正名的闸门会放行
+    「陆沉 → 沉兄：师兄」这种自指边（画在图上是一条指向自己的线，读的人只会以为
+    书里另有一个叫沉兄的人）。
+    """
+    names = {str(getattr(entry, "name", "") or "").strip()}
+    for alias in (getattr(entry, "aliases", None) or []):
+        text = str(alias or "").strip()
+        if text:
+            names.add(text)
+    names.discard("")
+    return names
+
+
+def relationship_defects(owner: object, rows: Iterable[object]) -> List[str]:
+    """这个人这份关系表里不合格的那几条，一条一句人话（空表 = 这份能用）。
+
+    为什么只有一个产地：这张表有两条写通路 —— 作者面 `PUT /characters/{id}/relationships`
+    整份覆盖，agent 面 `edit_world_bible` 的 create / fill 直接写 `relationships` 那一格。
+    规则只写在端点里，agent 那一条就绕过去：实测它能落下 `type=""`（图上标成"关系"
+    这个我们替它编的词）、`target` 写成自己的别名、以及同一 (对方, 关系词) 记两遍。
+
+    这里只**判**，不修也不填默认值：`kind or "关系"` 那种"顺手补一个"正是把不合格
+    的形状藏进盘上的方式（作者看到的"师徒"其实从没被他写过）。
+    """
+    own = character_names(owner)
+    named = str(getattr(owner, "name", "") or "").strip() or "这个人"
+    defects: List[str] = []
+    seen: set = set()
+    for idx, row in enumerate(rows, start=1):
+        target = str(getattr(row, "target", "") or "").strip()
+        kind = str(getattr(row, "type", "") or "").strip()
+        if not target:
+            defects.append(f"第{idx}条：没写「对方是谁」")
+        elif target in own:
+            via = "" if target == named else f"（「{target}」是他自己的别名）"
+            defects.append(f"第{idx}条：{named} 不能是自己的关系对象{via}")
+        if not kind:
+            who = f"对方「{target}」那条" if target else "这一条"
+            defects.append(f"第{idx}条：{who}没写关系词（如 师父 / 姐姐 / 宿敌 / 隶属）")
+        if target and kind:
+            if (target, kind) in seen:
+                defects.append(f"第{idx}条：{target} · {kind} 重复了")
+            seen.add((target, kind))
+    return defects
 
 
 def proposal_with_patch(proposal: object) -> Optional["ProposedEdit"]:
@@ -644,7 +754,8 @@ class Character(AssetModel):
     role: str = Field(
         default="",
         description="角色身份：主角 / 主要 / 配角 / 龙套。空 = 未标注。"
-        "一本书至多一个「主角」，由作者面写口保证",
+        "一本书至多一个「主角」——那条不变量由 `author_marks_role`（作者面）与"
+        "`protagonist_overload`（agent 面）一起守，两个写口都读这一份名单",
     )
 
     basic_info: BasicInfo = Field(default_factory=BasicInfo, description="基本信息")

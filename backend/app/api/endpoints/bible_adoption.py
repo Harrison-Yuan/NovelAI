@@ -46,6 +46,8 @@ from app.services.world_bible.models import (
     ADOPTION_FIELD,
     AdoptionState,
     PROPOSED_EDIT_FIELD,
+    PROTAGONIST_ROLE,
+    author_marks_role,
     find_adoption_entry,
     find_adoption_slot,
 )
@@ -177,6 +179,13 @@ async def resolve_entry_proposal(
     except EntryEditError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     replace(replaced)
+
+    # 作者点「采纳」套进来的这一条带着 `role=主角` ⇒ 这是**作者**在换主角（不是 agent：
+    # agent 那一侧的同一个动作会被 `protagonist_overload` 拒绝）。走与角色面板同一个函数，
+    # 把旧的那个降成「主要」，否则这条写口就是"两个主角"的第三个产地。
+    if body.module == "characters" and body.accept:
+        if getattr(replaced, "role", "") == PROTAGONIST_ROLE:
+            author_marks_role(model.characters, replaced, PROTAGONIST_ROLE)
 
     wb.save_module(body.module)
 

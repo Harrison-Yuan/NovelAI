@@ -43,15 +43,19 @@ from pydantic import BaseModel, ValidationError
 from .models import (
     ADOPTION_FIELD,
     AdoptionState,
+    Character,
     Characters,
     Conflicts,
     DataSource,
     ForeshadowingCollection,
     Outline,
     PROPOSED_EDIT_FIELD,
+    PROTAGONIST_ROLE,
     ProposedEdit,
     Worldbuilding,
     is_adopted,
+    protagonist_overload,
+    relationship_defects,
 )
 from .graph_rules import edge_problem
 
@@ -370,6 +374,23 @@ def _reject_invented_keys(entry_cls: Type[BaseModel], row: Dict[str, Any]) -> No
     )
 
 
+def _relationship_refusal(item: Character) -> str:
+    """这条角色的关系表不合格时要回给 agent 的那句话；合格 → 空串。
+
+    agent 的两条写口（`apply_entry_edit` 的 create/fill 与作者采纳改法时的
+    `apply_proposal`）共用这一句 —— 判据在 `models.relationship_defects`，
+    话在这里只拼一次，两条路各写一遍迟早漂移。
+    """
+    defects = relationship_defects(item, item.relationships)
+    if not defects:
+        return ""
+    return (
+        f"「{item.name}」的关系表不成形：" + "；".join(defects) +
+        "。一条关系要写满两格：对方是谁、一个关系词（师徒 / 姐姐 / 宿敌）；"
+        "对方还没建档也可以只写名字。"
+    )
+
+
 def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str,
                      entries: List[Dict[str, Any]], *,
                      attribution: "Optional[Tuple[Optional[str], Optional[int]]]" = None,
@@ -412,6 +433,10 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
     payload: List[BaseModel] = []
     replaces: Dict[int, BaseModel] = {}
     drops: List[int] = []
+    #: 这一批里**真的重写了关系表**的那些条目下标（fill 只填空格，所以填到
+    #: `relationships` 就意味着这一格是 agent 写的）。下面那道闸只判这些，
+    #: 判全量会把这条规矩立起来之前就写着旧形状的条目一起锁死。
+    rewrote: Dict[int, str] = {}
 
     for raw in entries:
         if not isinstance(raw, dict):
@@ -534,6 +559,8 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
             replaces[index] = entry_cls(**merged)
         except ValidationError as e:
             raise EntryEditError(schema_text(e, entry_cls)) from e
+        if any(p == "relationships" or p.startswith("relationships.") for p in filled):
+            rewrote[index] = named
         report.filled.append((named, filled))
 
     if report.conflicts or report.not_agent:
@@ -546,6 +573,31 @@ def apply_entry_edit(world_bible: Any, module: str, collection: str, action: str
         report.deleted.clear()
         report.proposed.clear()
         return report
+
+    # 「一部书至多一个主角」这条不变量在**这一层**兜住 agent 的两条写口。规则以前只写在
+    # 作者面的端点里（那边是"换成 ta 就把旧的降成主要"），于是 agent 连 fill 两条
+    # `role=主角` 就落下两个主角：面板同时亮两枚徽标，"与主角的关系"那一行随机挑一个。
+    # 整批一次检查而不是逐行 —— "新建一个主角"加"把另一个也标成主角"要**合起来**看
+    # 才是那个坏状态。判据与话的产地在 `models.protagonist_overload`。
+    if issubclass(entry_cls, Character):
+        dropped = set(drops)
+        prospective = [replaces.get(i, items[i]) for i in range(len(items)) if i not in dropped]
+        overload = protagonist_overload([*prospective, *payload])
+        # 书里**本来**就摆着两个主角（这条规矩立起来之前落下的）时不拦：那不是这一批的错，
+        # 拦下来只会让 agent 永远改不动角色，而作者并不会因此知道该清一次。
+        already = sum(1 for item in items if getattr(item, "role", "") == PROTAGONIST_ROLE)
+        if overload and already < 2:
+            raise EntryEditError(overload)
+
+        # 关系表那四条判据同样要有这一道（判据本体 `models.relationship_defects`）：
+        # 作者面那一支一直有，agent 这一支没有，于是 `edit_world_bible` 能落下
+        # `type=""`（读的时候会补成"关系"那个我们替它编的词）、`target` 写成这个人
+        # 自己的别名（图上是一条指向自己的线），而作者永远不会知道是谁写的。
+        # 只判这一批**真的重写了关系表**的那些 —— 旧书里躺着的旧形状不该锁死这个角色。
+        for item in [*payload, *(replaces[i] for i in rewrote)]:
+            reason = _relationship_refusal(item)
+            if reason:
+                raise EntryEditError(reason)
 
     if replaces:
         for index, item in replaces.items():
@@ -591,6 +643,13 @@ def apply_proposal(entry_cls: Type[BaseModel], current: BaseModel, *, accept: bo
         replaced = entry_cls(**merged)
     except ValidationError as e:
         raise EntryEditError(schema_text(e, entry_cls)) from e
+    if accept and issubclass(entry_cls, Character) and "relationships" in applied:
+        # 采纳 = 把 agent 写的那份关系表落进条目，所以它是这张表的**第三条**写通路
+        # （另外两条：`apply_entry_edit` 的 create/fill、作者面的 PUT）。
+        # 只在前两条设闸，作者点一下"采纳"就把不合格的形状换成了自己的设定。
+        reason = _relationship_refusal(replaced)
+        if reason:
+            raise EntryEditError(reason + " 这一条改法因此没有采纳，盘上那一份一个字没动。")
     return replaced, sorted(applied), sorted(dropped)
 
 
