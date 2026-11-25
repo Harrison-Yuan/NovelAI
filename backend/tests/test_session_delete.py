@@ -108,6 +108,30 @@ def test_unknown_session_is_404(project):
     assert caught.value.status_code == 404
 
 
+def test_the_count_the_list_promises_is_the_count_delete_takes(project):
+    """界面上那句"连同它派生的 N 条子对话"必须与真删掉的条数一字不差。
+
+    数的产地是 `list_chat_sessions` 的 `descendant_count`，删的产地是
+    `_session_and_descendants`。两边都从同一份血缘头算，但只要有一处漏了孙、
+    或漏了没收进清单的委派子，作者看到的就是"说 1 条、带走 4 条" ——
+    不可恢复的操作最怕这种落差，所以把它钉成一条等式。
+    """
+    _make_session(project, "sess_parent")
+    _make_session(project, "sess_forked", parent="sess_parent", boundary_seq=3)
+    _make_session(project, "sess_sub", parent="sess_parent", delegated=True)
+    _make_session(project, "sess_grand", parent="sess_forked", boundary_seq=1)
+    _make_session(project, "sess_other")
+
+    promised = next(
+        s["descendant_count"]
+        for s in project_context.list_chat_sessions()
+        if s["session_id"] == "sess_parent"
+    )
+    taken = len(delete("sess_parent")["deleted_ids"]) - 1
+
+    assert promised == taken == 3, f"确认框说 {promised} 条，实际带走 {taken} 条"
+
+
 def test_deleted_files_are_gone_from_the_session_list(project):
     _make_session(project, "sess_parent")
     _make_session(project, "sess_child", parent="sess_parent", boundary_seq=2)

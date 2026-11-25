@@ -78,13 +78,20 @@ export function SessionHistoryDialog({
   /**
    * 删一条会话（连带它派生出来的子会话）。
    *
-   * 删除的是**事实源**（事件流文件），不可恢复；所以先问一句，并且把"连带"写进那一句里。
+   * 删除的是**事实源**（事件流文件），不可恢复；所以先问一句，并把"连带几条"报成
+   * 具体数字（`descendant_count` 与删侧同一份血缘），删完再回一句真带走了几条。
    * 正在看的那条被删掉时，自动切到剩下的最近一条；一条都不剩就回"新对话"。
    */
   const handleDelete = async (session: ChatSession) => {
+    // 连带几条要说得出数：清单默认不收委派子（那是父某一格的下属），所以作者
+    // 眼前只有这一条平级会话，看不见它底下挂了多少。删的是事实源、不可恢复，
+    // 只写一句"子对话也一起删"等于让他赌个数目。
+    const kids = session.descendant_count
     const ok = await confirmDialog({
       title: '删除这条对话？',
-      message: `「${session.title || '新对话'}」会被删掉，它派生出来的子对话也一起删，不能恢复。`,
+      message: kids
+        ? `「${session.title || '新对话'}」连同它派生的 ${kids} 条子对话会被删掉，不能恢复。`
+        : `「${session.title || '新对话'}」会被删掉，不能恢复。`,
       confirmText: '删除',
       danger: true,
     })
@@ -97,6 +104,9 @@ export function SessionHistoryDialog({
       const remaining = sessions.filter((item) => !gone.includes(item.session_id))
       setSessions(remaining)
       onSessionDeleted(gone)
+      // 报实际带走了几条：清单上只少了一行，连带删掉的那几条原本就没露面，
+      // 不吭声就等于让作者以为"只删了一条"。
+      toast.success(gone.length > 1 ? `已删除 ${gone.length} 条对话记录` : '已删除该对话')
       if (currentSessionId && gone.includes(currentSessionId)) {
         const next = remaining.find((item) => !item.parent_session) ?? remaining[0]
         onSessionChange(next ? next.session_id : null)
@@ -142,6 +152,7 @@ export function SessionHistoryDialog({
             ) : (
               sessions.map((session) => {
                 const active = session.session_id === currentSessionId
+                const kids = session.descendant_count
                 return (
                   <div
                     key={session.session_id}
@@ -197,7 +208,9 @@ export function SessionHistoryDialog({
 
                     <button
                       type="button"
-                      title="删除这条对话（连同它派生的子对话）"
+                      title={
+                        kids ? `删除这条对话（连同它派生的 ${kids} 条子对话）` : '删除这条对话'
+                      }
                       aria-label="删除这条对话"
                       disabled={deletingId === session.session_id}
                       onClick={(e) => {

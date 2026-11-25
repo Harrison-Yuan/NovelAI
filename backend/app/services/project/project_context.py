@@ -430,7 +430,7 @@ class ProjectContext:
 
         Returns:
             会话列表（session_id, title, created_at, updated_at, message_count,
-            以及血缘的 parent_session / delegation_depth / delegated）
+            以及血缘的 parent_session / delegation_depth / delegated / descendant_count）
         """
         if not self.is_project_open():
             return []
@@ -438,7 +438,7 @@ class ProjectContext:
         from app.langgraph_agent.event_log import SessionEventLog
         events_dir = StorageConfig.get_project_storage_dir(self._current_project_path) / "agent" / "events"
 
-        sessions = []
+        scanned = []
         if events_dir.exists():
             for session_file in events_dir.glob("*.jsonl"):
                 try:
@@ -446,12 +446,7 @@ class ProjectContext:
                     meta = event_log.session_meta()
                     if not meta.get("created_at"):
                         continue
-                    if parent_session is not None:
-                        if meta.get("parent_session") != parent_session:
-                            continue
-                    elif meta.get("delegated") and not include_delegated:
-                        continue
-                    sessions.append({
+                    scanned.append({
                         "session_id": meta["session_id"],
                         "title": meta["title"] or "新对话",
                         "created_at": meta["created_at"],
@@ -460,9 +455,42 @@ class ProjectContext:
                         "parent_session": meta.get("parent_session"),
                         "delegation_depth": meta.get("delegation_depth", 0),
                         "delegated": bool(meta.get("delegated")),
+                        "descendant_count": 0,
                     })
                 except Exception as e:
                     logger.error(f"❌ 读取事件流会话失败: {session_file}, {e}")
+
+        # 连带数：删掉这条会话会一起带走**几条没出现在清单里的**下属。
+        # 先按全部扫到的血缘建映射，再筛可见性 —— 顺序反了就数不到那些被收起来的
+        # 委派子，而它们恰恰是"连带"这个词指的东西。血缘的唯一读口仍是
+        # `read_lineage`（经 `session_meta`），这里只是拿它已经给出的父子关系数个数，
+        # 不另立第二套判据（删侧 `_session_and_descendants` 数的是同一棵树）。
+        children: dict = {}
+        for row in scanned:
+            if row["parent_session"]:
+                children.setdefault(row["parent_session"], []).append(row["session_id"])
+
+        def descendants_of(session_id: str) -> int:
+            # 起点算进 visited：坏血缘里自指的一环不该被数成一条下属
+            seen = {session_id}
+            frontier = [session_id]
+            while frontier:
+                for child in children.get(frontier.pop(), ()):
+                    if child in seen:
+                        continue
+                    seen.add(child)
+                    frontier.append(child)
+            return len(seen) - 1
+
+        sessions = []
+        for row in scanned:
+            if parent_session is not None:
+                if row["parent_session"] != parent_session:
+                    continue
+            elif row["delegated"] and not include_delegated:
+                continue
+            row["descendant_count"] = descendants_of(row["session_id"])
+            sessions.append(row)
 
         # 按更新时间倒序排列
         sessions.sort(key=lambda x: x["updated_at"], reverse=True)

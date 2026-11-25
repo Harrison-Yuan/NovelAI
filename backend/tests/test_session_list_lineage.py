@@ -5,11 +5,12 @@
 点进去只有一个工具在跑、没有他说过的一句话。子运行是父那一格的下属，
 不是另一个会话。
 
-钉住四件事：
+钉住五件事：
 1. 默认清单只含用户自己发起的会话（含用户主动分叉的，那不算子运行）；
 2. `parent_session=` 能把子捞回来 —— "这条会话派了哪几个子"的唯一入口；
 3. 清单读血缘走 `session_meta()` 那一份，不额外再读一次文件；
-4. 端点把这两个查询参数如实传下去。
+4. 端点把这两个查询参数如实传下去；
+5. 每条都带着"删它会把几条没露面的下属一起带走"的数目 —— 确认框要说得出具体条数。
 """
 import asyncio
 import sys
@@ -199,6 +200,41 @@ def test_meta_carries_lineage_without_reading_the_file_again(work, monkeypatch):
     assert meta["delegated"] is True
     # 与那条"唯一读血缘的路"逐字一致（清单不许自己再算一遍）
     assert meta["delegated"] == kid.seed_info()["delegated"]
+
+
+# ═════════════════════ 4. 连带删除的条数 ═════════════════════
+
+def _entry(session_id: str) -> dict:
+    return next(
+        s for s in project_context.list_chat_sessions() if s["session_id"] == session_id
+    )
+
+
+def test_the_list_counts_the_children_it_hides(work):
+    """`descendant_count` 数的是**没进这份清单**的那些下属（含孙）。
+
+    删除会把它们一起带走，而清单默认只列用户自己发起的会话 —— 少了这一格，
+    确认框只能笼统地说"子对话也一起删"，作者无从知道自己按下确认要消失几个文件。
+    删的是事实源，不可恢复。
+    """
+    parent = _user_session(work, "session_1_G")
+    _delegated_child(work, parent, "g1")
+    second = _delegated_child(work, parent, "g2")
+    _delegated_child(work, second, "g3")  # 孙也算进来：删除是递归的
+    _delegated_child(work, _user_session(work, "session_2_G"), "g4")
+
+    assert _entry(parent.session_id)["descendant_count"] == 3
+    assert _entry("session_2_G")["descendant_count"] == 1, "别人的子不许算到这条头上"
+
+
+def test_a_forked_child_is_both_visible_and_counted(work):
+    """存量分叉仍在清单里，同时计入连带数 —— 删父真的会把它带走。"""
+    parent = _user_session(work, "session_1_H")
+    fork = _legacy_seeded_child(work, parent, "session_1_H_fork")
+
+    assert fork.session_id in {s["session_id"] for s in project_context.list_chat_sessions()}
+    assert _entry(parent.session_id)["descendant_count"] == 1
+    assert _entry(fork.session_id)["descendant_count"] == 0, "数方向别搞反：删子不带走父"
 
 
 if __name__ == "__main__":

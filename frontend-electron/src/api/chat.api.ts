@@ -19,10 +19,16 @@ export interface ChatSession {
   created_at: string
   updated_at: string
   message_count: number
-  /** 血缘三格由后端 session_meta 一并给出（清单据此已经过滤掉了子运行） */
+  /** 血缘四格由后端 session_meta 一并给出（清单据此已经过滤掉了子运行） */
   parent_session: string | null
   delegation_depth: number
   delegated: boolean
+  /**
+   * 删掉这条会连带带走几条下属 —— 数的是**没进这份清单**的委派子与更深的孙。
+   * 删除确认框靠它把"也一起删"落成具体条数：删的是事实源，不可恢复，
+   * 而作者在看板上根本数不出自己按下确认会消失几个文件。
+   */
+  descendant_count: number
 }
 
 export interface ChatSessionsResponse {
