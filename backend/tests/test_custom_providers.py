@@ -14,6 +14,9 @@
 """
 
 import json
+import os
+import threading
+import time
 
 import pytest
 
@@ -285,8 +288,12 @@ def test_an_obsolete_capability_flag_on_disk_is_not_fatal():
         ("http://gateway.example.com/v1", True),
         ("http://localhost:11434/v1", False),      # 本机：key 根本没出过这台机器
         ("http://127.0.0.1:11434/v1", False),
-        ("http://[::1]:11434/v1", False),
+        ("http://[::1]:8080/v1", False),
+        ("http://localhost.:11434/v1", False),     # 带尾点是同一个主机的 FQDN 写法
+        ("http://0.0.0.0:1234/v1", False),         # 当目的地讲就是本机（LM Studio 的默认）
         ("http://ollama.localhost:11434/v1", False),
+        ("http://127.evil.com/v1", True),          # 域名恰好以 127. 开头：它不是环回
+        ("http://127.0.0.1.nip.io:11434/v1", True),
         ("https://gateway.example.com/v1", False),
         ("", False),
     ],
@@ -320,6 +327,55 @@ def test_the_card_carries_the_sentence_next_to_the_address_it_warns_about():
         if view.provider == "my-gw"
     )
     assert card.transport_note == "", "https 不该被念一句"
+
+
+def test_concurrent_saves_do_not_resurrect_each_other():
+    """两个线程各写各的一家，谁都不许把谁的改动盖掉。
+
+    每一次保存都是"读整份 → 改一格 → 写整份"，而调用它的端点有一半是同步 `def`
+    （FastAPI 丢进线程池）—— 没有罩住整段的那把锁，作者在设置页连着点两下就会
+    按各自手里那份旧读数互相覆盖，而两次请求都回"成功"。
+    """
+    def make(index: int) -> None:
+        model_config.save_provider(
+            f"gw{index}",
+            api_key=f"sk-{index}-0000",
+            base_url=f"https://g{index}.example/v1",
+            models=[{"id": f"m{index}"}],
+        )
+
+    threads = [threading.Thread(target=make, args=(i,)) for i in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    saved = model_config.custom_providers()
+    assert len(saved) == 16, f"16 次并发保存只剩 {len(saved)} 家：读-改-写没被一把锁罩住"
+    assert {f"gw{i}" for i in range(16)} == set(saved)
+
+
+def test_a_killed_write_leaves_no_plaintext_copy_behind():
+    """被硬杀留下的那份临时副本里是**全部 key 的明文**，攒着不删就是漏。
+
+    正常失败路径自己会清（`_write_config` 的 except），SIGKILL / 断电 / 后端被
+    Electron 停掉那些情况没人来清 —— 而 `mkstemp` 的名字是随机的，没人再引用它。
+    "满一天才动"这一半也要钉住：另一个线程**正在写**的那一份不是垃圾。
+    """
+    _save()
+    path = model_config.config_path()
+    stale = path.with_name(f"{path.name}.OLDdead.tmp")
+    stale.write_text('{"providers": {"deepseek": {"api_key": "sk-LEAK"}}}', encoding="utf-8")
+    long_ago = time.time() - 3 * 86400
+    os.utime(stale, (long_ago, long_ago))
+    fresh = path.with_name(f"{path.name}.NEWcafe.tmp")
+    fresh.write_text("{}", encoding="utf-8")
+
+    model_config.set_default_model("my-gw/kimi-k2")  # 一次普通保存，顺手回收
+
+    assert not stale.exists(), "三天前崩出来的 key 副本还躺在配置目录里"
+    assert fresh.exists(), "正在写的那一份不该被当成垃圾扫掉"
+    fresh.unlink()
 
 
 # ═══════════════════════ 别名与默认模型 ═══════════════════════

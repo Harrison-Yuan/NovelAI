@@ -27,11 +27,15 @@ DPAPI、凭据管理器），本模块**还没有做**；先做的是"不许把�
 代价是一次 `stat`——用 (路径, mtime, 大小) 做单槽缓存，文件没动就复用解析结果。
 """
 
+import functools
+import ipaddress
 import json
 import os
 import re
 import stat
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -141,6 +145,35 @@ class StoredConfig:
 def config_path() -> Path:
     """配置文件的位置（每次调用现取 `USER_DATA_DIR`，不在 import 期绑死）。"""
     return Path(USER_DATA_DIR) / CONFIG_FILE_NAME
+
+
+# ═══════════════════════════════════════════════════════════
+# 并发：一份文件、一把锁
+# ═══════════════════════════════════════════════════════════
+
+#: 罩住"读盘 → 改 → 写盘"整段的那一把锁。**可重入是必须的**：`remove_provider` 在
+#: "这家不是自定义的"那一支会转调 `clear_api_key`，两边都上了这道锁，换成 `Lock`
+#: 就是自己把自己锁死。
+_write_lock = threading.RLock()
+
+
+def _serialized(fn):
+    """把一个"读盘 → 改 → 写盘"的函数串到 `_write_lock` 上（一把锁、一个家）。
+
+    这不是预防性设计：往这份文件写东西的端点有一半是同步 `def`
+    （`remove_model_key` / `delete_custom_provider` / `choose_default_model`），
+    FastAPI 把同步端点丢进线程池跑 —— 作者在设置页连着点两下就是两个线程。
+    `mkstemp` 那个每次唯一的名字只保证"不会写出半截 JSON"，**管不了丢更新**：
+    A 线程删一家、B 线程同时改默认模型，而 B 手里那份 `stored` 是删之前读的，
+    B 写回去就把那一家原地复活了 —— 两次操作还都回了"成功"。
+    """
+
+    @functools.wraps(fn)
+    def locked(*args, **kwargs):
+        with _write_lock:
+            return fn(*args, **kwargs)
+
+    return locked
 
 
 # ═══════════════════════════════════════════════════════════
@@ -368,6 +401,7 @@ def default_model() -> str:
     return load().default_model
 
 
+@_serialized
 def set_default_model(alias: str) -> None:
     """选定默认模型。空串 = 恢复内置默认（不是"清掉一个错误值"）。
 
@@ -441,9 +475,17 @@ def insecure_transport_verdict(base_url: str) -> str:
         return ""
     if parsed.scheme != "http":
         return ""
-    host = (parsed.hostname or "").strip().lower().strip("[]")
-    if host in {"localhost", "::1", ""} or host.endswith(".localhost") or host.startswith("127."):
+    # 环回**按 IP 语义**认，不按字符串前缀认：`host.startswith("127.")` 会把
+    # `127.evil.com` 放成"本机"（key 其实出了机器），而 `127.0.0.1.nip.io` 同理。
+    host = (parsed.hostname or "").strip().lower().rstrip(".")  # 尾点是 FQDN 写法，同一个主机
+    if not host or host == "localhost" or host.endswith(".localhost") or host in {"0.0.0.0", "::"}:
+        # `0.0.0.0` / `::` 当**目的地**时就是本机（LM Studio 一类工具的默认写法），不该报
         return ""
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return ""
+    except ValueError:
+        pass  # 是个域名：能不能解析、解析到哪都不属于这一格的判断范围，按"会出机器"提醒
     return (
         "这个地址走的是不加密的 http，而它不在本机：你那把 key 会以明文经过中间的网络。"
         "换成这家服务的 https 地址再保存一次更稳妥（本机的 Ollama 用 http 不算这件事）。"
@@ -471,6 +513,28 @@ def _provider_payload(entry: ProviderEntry) -> dict:
         "label": entry.label,
         "models": models,
     }
+
+
+def _sweep_write_leftovers(path: Path, older_than_s: float = 86400.0) -> None:
+    """删掉"没写完就被硬杀"留下的那份临时副本。
+
+    正常的失败路径自己会清（见 `_write_config`），但 SIGKILL、断电、后端被 Electron
+    停掉这些情况下不会再有人引用它 —— 而里面是作者**全部 key 的明文**。临时名刻意带上
+    `{配置文件名}.` 这个前缀，就是为了让这里认得出来。
+    "满一天才动"不是给自己留余地，是绝不去碰另一个线程**正在写**的那一份。
+    """
+    cutoff = time.time() - older_than_s
+    try:
+        leftovers = list(path.parent.glob(f"{path.name}.*.tmp"))
+    except OSError:
+        return
+    for stale in leftovers:
+        try:
+            if stale.stat().st_mtime < cutoff:
+                stale.unlink()
+                logger.warning("清掉了一份没写完的 key 临时副本：%s", stale.name)
+        except OSError:
+            continue  # 已经被别人删掉了
 
 
 def _write_config(
@@ -502,17 +566,26 @@ def _write_config(
     # FastAPI 把同步端点丢进线程池跑 —— 两个线程共用一个固定名 `{path}.tmp` 时，
     # 后到的那次 `O_TRUNC` 会把前一个还没 replace 的临时文件截空，
     # 于是 replace 出去的是半截 JSON：作者所有 key 一起没，且界面上看不出发生过什么。
-    fd, temp_name = tempfile.mkstemp(dir=path.parent)  # mkstemp 恒 0600，不受 umask 削
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f"{path.name}.", suffix=".tmp", dir=path.parent
+    )  # mkstemp 恒 0600，不受 umask 削
     temp_path = Path(temp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+    except OSError:  # `fdopen` 失败时**不会**替我们关掉这个 fd
+        os.close(fd)
+        temp_path.unlink(missing_ok=True)
+        raise
+    try:
+        with handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
         os.replace(temp_path, path)
         os.chmod(path, 0o600)  # replace 带过来的是临时文件的 0600，这一刀是给"本来就该如此"上保险
-    except OSError:
+    except Exception:  # noqa: BLE001  任何一步失败都不该把一份装着全部 key 的副本留在盘上
         temp_path.unlink(missing_ok=True)
         raise
+    _sweep_write_leftovers(path)
 
     # ⚠️ 上面把文件收到"只有本人可读"这件事在 Windows 上是空操作（NTFS 没有 POSIX mode 那套语义，
     # 见 `owner_only_verdict`）。这里不静默：写完就照这台机器的读数念一句，
@@ -592,6 +665,7 @@ def _reject_duplicate_model_ids(models: list) -> None:
         seen.add(name)
 
 
+@_serialized
 def save_provider(
     provider: str,
     *,
@@ -636,6 +710,7 @@ def save_provider(
     return parsed
 
 
+@_serialized
 def remove_provider(provider: str) -> None:
     """整条删掉一家自定义模型服务（定义 + key）。没建过也当成功（幂等）。"""
     name = (provider or "").strip().lower()
@@ -651,6 +726,7 @@ def remove_provider(provider: str) -> None:
     _write_config(keys, custom, stored.default_model)
 
 
+@_serialized
 def set_api_key(provider: str, key: str) -> None:
     """配一把 key。空 key 不是配置——否则"保存了一个空的"会伪装成"配好了"。
 
@@ -684,6 +760,7 @@ def set_api_key(provider: str, key: str) -> None:
     _write_config(keys, custom, stored.default_model)
 
 
+@_serialized
 def clear_api_key(provider: str) -> None:
     """撤掉一把 key。没配过也当成功（幂等：界面上的"清除"不该因为本来就没有而报错）。
 
