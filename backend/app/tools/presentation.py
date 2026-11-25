@@ -159,7 +159,10 @@ def _read_file(args, result):
 
 
 def _read_story_state(args, result):
-    return Presentation(KIND_READ, "读了故事状态与人物关系")
+    # 这只工具读的是**状态账本**（角色/地点/物品/势力现状、时间线、未回收伏笔），
+    # 里面没有人物关系 —— 关系是隔壁 `read_relationships`（下面那枚卡片），
+    # 两件事合上一句就成了"过程"里冒充读过一次关系：作者据此以为 agent 查过。
+    return Presentation(KIND_READ, "读了故事状态")
 
 
 def _read_relationships(args, result):
