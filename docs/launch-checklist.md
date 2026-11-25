@@ -5383,6 +5383,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   | 目录形状 | **一个扁平通道目录**，不按 tag 分：`latest.yml` 每发覆盖一次，而安装包名里恒带 `${version}`。按 tag 分目录 = 老用户身上的更新源永远指向自己那一发的目录，从此收不到新版 |
   | 绝对不许出现 | 源码、`docs/`、任何 `.env`／`*.toml` 凭据；也不许在 CI 的可执行部分里硬写域名或桶名（`vars.R2_BUCKET` 与 `build.publish.url` 是它们唯一的家） |
   | 需要配的 secrets（配在**源码镜像仓**） | `R2_ACCESS_KEY_ID`／`R2_SECRET_ACCESS_KEY`／`R2_ENDPOINT`（形如 `https://<账号>.r2.cloudflarestorage.com`）；vars：`R2_BUCKET`。旧的 `RELEASE_PAT` 已无用——这条通路一个字节都不往 GitHub 上写 |
+  | 作者给的读数（2026-11-25，**不是产地**） | 桶名 `novel-release`；账号 `7c63b8baff1c5fc187d8ce3124c73eb5`；S3 endpoint `https://7c63b8baff1c5fc187d8ce3124c73eb5.r2.cloudflarestorage.com`。运行时值住在 vars/secrets 里，这一格只登记"该填哪一个"（面板：R2 → default → `novel-release`） |
   | 将来签名用（缺了就出内测包，不红） | Win：`WIN_CSC_LINK`／`WIN_CSC_KEY_PASSWORD`；mac：`MAC_CSC_LINK`／`MAC_CSC_KEY_PASSWORD`／`MAC_CSC_NAME`／`MAC_APPLE_ID`／`MAC_APPLE_APP_SPECIFIC_PASSWORD`／`MAC_APPLE_TEAM_ID` |
   | 公开读 | 必须在桶与自定义域上设（R2 不支持对象级 ACL，所以 `aws s3 cp` 那里刻意**不带** `--acl`）。两处匿名读数兜着：动手前预检问一次 `${feed}/latest.yml`，传完之后再问一次清单与索引 |
 
@@ -6194,14 +6195,31 @@ v1.0.9 那笔"mac 的索引格因为一条与它无关的 linux 边被挡掉"的
   （桶名与密钥不是彼此的 fallback，只配一样时另一样仍是空串）；
   扫描面同时扩到 `*.mjs`（`process.env.X` 这种读法原先一个都看不见）。
   ⚠️ 这两处不改的后果不是红，是**静默空转**：判据还在，射程里已经没有任何东西。
-- 门禁全跑：`工作区不干净` 之外全部通过；lint 台账仍是 132。
+- 门禁全跑（提交之后）：**全绿**；两条 ⚠️ 是既有读数（本机产不出 linux/windows 的可用包、
+  下载页已无站点相对链接可核），lint 台账仍是 132。
 - `bash -n` / `node --check`：三个 `ci-*.sh` 与三个 `ci-*.mjs` 全过。
+- 2026-11-25 作者给了桶与账号之后，预检**在本机对真地址跑了一次**（`bash scripts/ci-preflight.sh`）：
+  读到 `https://dl.cosvast.cn/novel/latest.yml` → **HTTP 404**，回话正文是 R2 自己那页
+  「Object not found … does not exist **or is not publicly accessible**」
+  ⇒ 这一眼同时改掉了一条判据：原先 404 分支只念"域名指到了桶"，可**指错地方的 404 长得一样**
+  （隔壁 `cosvast.cn/<野路径>` 回的是 403，同一个 zone 下两种形状都撞见过），
+  所以现在认的是那句话而不是状态码（`test_the_preflight_reads_the_feed_anonymously` 加了这一格，
+  去掉判据后它会红）。
 
 ### 还欠的外部前提（都不是代码能解决的）
 
-- [ ] 在 Cloudflare 上建桶、绑自定义域 `dl.cosvast.cn` 并**开公开读**（`/novel` 前缀匿名 200 才算成）；
-- [ ] 在本仓配 secrets `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT` 与 vars `R2_BUCKET`；
-      桶名必须与 `build.publish.url` 指的那个桶是同一个，而这条对账只有 runner 上那次匿名回读兜得住；
+- [x] ~~在 Cloudflare 上建桶~~ ⇒ 作者已建 **`novel-release`**（账号 `7c63b8ba…3eb5`）；
+- [x] ~~绑自定义域~~ ⇒ `dl.cosvast.cn` 已接到 R2：**2026-11-25 匿名读到的是 R2 自己的 404 页**，
+      而不是 Cloudflare 的边缘错误页（这是"域名接对了地方"的证据）；
+- [ ] **公开读是否开到位**：今天这一眼**证不了** —— R2 那句 404 原话同时涵盖"对象不存在"与
+      "不公开"两种可能，桶名到底是不是 `novel-release` 匿名也读不出来。它由传完那一次回读定；
+      在此之前可以在面板上核两件事：桶的 Settings → Public R2 自定义域列着 `dl.cosvast.cn`，
+      且"公开访问"是 Allowed；
+- [ ] 在本仓配 secrets `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT`（值见上面的登记表）
+      与 vars `R2_BUCKET=novel-release`；桶名必须与 `build.publish.url` 指的那个桶是同一个，
+      而这条对账只有 runner 上那次匿名回读兜得住。⚠️ API token 请**直接填进仓的 secrets**，
+      不要贴在对话里（access key secret 一旦进过聊天记录就当它已泄）；权限给 **Object Read & Write**
+      限定到 `novel-release` 就够，不要给桶级管理权；
 - [ ] 删旧的 Release 资产（作者决定：**腾上限，不留兼容**）。⚠️ 一条要说清：已经装机的 1.0.x 包里
       `app-update.yml` 写的还是那个 GitHub 地址，删掉之后它们检查更新会读不到东西 ⇒
       这批用户要靠官网手动重装。这不是代码能补的，是一次对外沟通；
@@ -6212,8 +6230,11 @@ v1.0.9 那笔"mac 的索引格因为一条与它无关的 linux 边被挡掉"的
 
 - 验到的：`ci-r2-publish.mjs` 对一棵造出来的四平台产物树跑通（13 个文件、sha256 与真文件逐一对得上、
   三种索引都在清单里、签名读数按两维分开）；合并脚本换用共享解析器后行为不变（原判据全绿）；
-  预检的五种匿名读数各撞一次（R 组）。
-- **没验到的**：真 R2 桶的公开读行为、`aws s3 cp` 对 R2 endpoint 的实际表现、
+  预检的匿名读数六种出口各撞一次（R 组：200 是索引／200 不是索引／403／404 且是 R2 的话／
+   404 但不是 R2 的话／连不上）。
+- **没验到的**：真 R2 桶的公开读行为（`dl.cosvast.cn` 已接到 R2 这一点今天有了读数，
+  可"接到的是不是 `novel-release` 这个桶"与"公开读开没开"匿名都读不出来 —— 那句 404 自己就把
+  两种可能写在一句话里）、`aws s3 cp` 对 R2 endpoint 的实际表现、
   以及 `--publish never` 之下 electron-builder 到底写不写 `latest*.yml`
   —— 那一条我读的是 25.1.8 的源码（`artifactCreatedWithoutExplicitPublishConfig` 里
   生成索引只看产物自己的 `isWriteUpdateInfo`，不看 publish 模式），**是读码不是实测**。
