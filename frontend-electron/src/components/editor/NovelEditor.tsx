@@ -182,7 +182,7 @@ export function NovelEditor() {
   }, [editor, currentChapter?.content, currentChapter?.id])
 
   // 🔥 换章即换处理对象：留着上一章的未处置改动渲染在新章里，
-  // 用户会对着毫不相干的段落点"退回"（那可是会写盘的）。
+  // 用户会对着毫不相干的段落点"撤销"（那可是会写盘的）。
   useEffect(() => {
     void useProposalStore.getState().focusChapter(currentChapter?.id ?? null)
   }, [currentChapter?.id])
@@ -199,19 +199,19 @@ export function NovelEditor() {
         onSettle: (h) => {
           // 按 h.id 寻址，不按"这是第几处"：另一处被摘掉之后序号会前移，
           // 按序号点就会处理到作者没点的那一处上去
-          // 收下这一处：正文一个字都不动，只销账（后端那条 `/drop-hunk`）
+          // 采纳这一处：正文一个字都不动，只销账（后端那条 `/drop-hunk`）
           useProposalStore
             .getState()
             .settleHunks(h.proposalId, [h.id])
-            .catch((e) => toast.error(`收下失败：${e?.message || e}`))
+            .catch((e) => toast.error(`采纳失败：${e?.message || e}`))
         },
         onRevert: (h) => {
-          // 退回这一处：把那几个字换回原文，**会写盘**（后端那条 `/apply`），
+          // 撤销这一处：把那几个字换回原文，**会写盘**（后端那条 `/apply`），
           // store 里随后会从磁盘重读这一章 —— 屏幕不追平就是下一次整章覆盖
           useProposalStore
             .getState()
             .revertHunks(h.proposalId, [h.id])
-            .catch((e) => toast.error(`退回失败：${e?.message || e}`))
+            .catch((e) => toast.error(`撤销失败：${e?.message || e}`))
         },
       })
     )
@@ -470,7 +470,7 @@ export function NovelEditor() {
       {!isPreviewMode && <ExternalChangeBanner />}
 
       {/* 🔥 AI 改稿审阅的控制端：常驻编辑器顶部，不跟着正文滚走。
-          改动是一路往下读的，处理到第 20 处时"全部收下/全部退回"不该已经滚出屏幕。
+          改动是一路往下读的，处理到第 20 处时"全部撤销/全部采纳"不该已经滚出屏幕。
           账上是空的时组件自己返回 null，正常写稿看不到这一条。
           预览历史版本时不出现：那时内联渲染已挂起，只留一排"3 处未处置"
           却看不到对应改动，等于摆了个对不上号的计数器。 */}

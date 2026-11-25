@@ -382,10 +382,10 @@ body.is-resizing {
 /* 🔥 AI 改动的编辑器内联审阅（proposalDecorations 基于 ProseMirror Decoration 渲染）
    - proposal-landed：AI 改成的那几个字 —— **此刻正文里就是它**。它是"留在这儿的这一版"，
      所以吃新增档底色，而且**不许划线**：划掉等于告诉作者"这段马上要没了"，
-     而那只有他点「退回」之后才会发生。它就是正文本尊，不能假装是被删的旧稿。
+     而那只有他点「撤销」之后才会发生。它就是正文本尊，不能假装是被删的旧稿。
    - proposal-original：改前的原文。它已经不在文档里了，是 widget —— 因此字数统计、
      复制、自动保存看到的都是正文那份（这是对的：旧文确实已经被 AI 换掉了）。
-     它是"已经不在了、点退回才回得来"的那一版，所以吃删除档底色 + 划线。
+     它是"已经不在了、点撤销才回得来"的那一版，所以吃删除档底色 + 划线。
      排版必须和正文一模一样（见下面那条"不许出现会挪动文字的声明"）。
    - proposal-diff-add：landed 里真正变了的那几个字。字色沿用正文，只加底色与下划线，
      所以一整段读下来是"文章本身"，眼睛先落在改动上，而不是先看到一块色。
@@ -423,7 +423,7 @@ body.is-resizing {
 }
 .proposal-original-para {
   /* 划掉说的是"这一版已经不在了"，不是"别读它"：线要细、要半透明，
-     否则作者想看清退回之后会得到什么的时候，被线打断的正是他要读的那句话。 */
+     否则作者想看清撤销之后会得到什么的时候，被线打断的正是他要读的那句话。 */
   text-decoration: line-through;
   text-decoration-color: rgb(var(--mark-del-rgb) / 0.45);
   text-decoration-thickness: 1px;
@@ -435,7 +435,7 @@ body.is-resizing {
      空格会被折叠、换行会被吃掉。取值必须和正文那条一致。 */
   white-space: break-spaces;
 }
-/* widget 顶上那行说明：这块不在正文里的字是什么、点退回会怎样。
+/* widget 顶上那行说明：这块不在正文里的字是什么、点撤销会怎样。
    摆在旧文**上面**，因为它是那块旧文的标题。AI 新增的那一处没有旧文可看，
    不写清楚作者读到的就是"该出现的原文不见了"，第一反应是渲染丢了东西。
    默认吃新增档（那一处是作者多出来的几段字）；delete / replace 两种带
@@ -471,6 +471,68 @@ body.is-resizing {
   background-color: rgb(var(--mark-add-rgb) / 0.26);
 }
 
+/* ── 横向收起的按钮：平时只露图标，鼠标移入才把文案推出来 ──────────────
+   正文里逐处的「撤销 / 采纳」与顶栏的「全部撤销 / 全部采纳」共用这一套动效。
+   两处过去各写各的（一处只给图标 + title，一处把字焊死在按钮上），改一档时长
+   或换一条缓动要动两个地方 —— 而"手停在正文里时那一排按钮会不会把版面挤跳"
+   是同一个问题，只该有一个答案。
+
+   展开靠 max-width 而不是 display/width：
+   · 图标自己占一个 `--fold-collapsed` 宽的槽，所以收起态里它是**居中**的，
+     不会因为 overflow 裁切而露出半个勾；
+   · 两组按钮都长在右对齐的容器里（顶栏那道 spacer / `.proposal-bar-spacer`），
+     展开时向左生长，相邻那颗不动 —— 否则鼠标正停在旁边那颗上会被推走，
+     推走即失去 hover 即收起，就变成一抖一抖的回弹。
+
+   宽度与淡入用**同一个**时长（`--fold-speed`）：先前是 0.18s 配 0.12s，
+   于是字先淡完、框还在长，看着像两件事。慢到 0.26s 是作者点名的手感。 */
+.proposal-fold {
+  --fold-speed: 0.26s;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  overflow: hidden;
+  max-width: var(--fold-collapsed, 26px);
+  transition: max-width var(--fold-speed) ease, opacity var(--fold-speed) ease,
+    background-color var(--fold-speed) ease, filter var(--fold-speed) ease,
+    color var(--fold-speed) ease;
+}
+.proposal-fold-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--fold-collapsed, 26px);
+}
+.proposal-fold-label {
+  flex: none;
+  padding-right: 8px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--fold-speed, 0.26s) ease;
+}
+/* 键盘也要看得见那句话：Tab 停在一个只有图标的按钮上，读屏之外的人无从知道它是什么 */
+.proposal-fold:hover,
+.proposal-fold:focus-visible {
+  max-width: var(--fold-expanded, 132px);
+}
+.proposal-fold:hover .proposal-fold-label,
+.proposal-fold:focus-visible .proposal-fold-label {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .proposal-fold,
+  .proposal-fold-label {
+    transition: none;
+  }
+}
+/* 顶栏那两个批量按钮：收起时是一枚与按钮等高的方块，展开要放得下
+   「全部撤销（12）」这一串（数字也在这句话里，收起态只剩图标时它不占地方）。 */
+.proposal-fold-batch {
+  --fold-collapsed: 26px;
+  --fold-expanded: 112px;
+}
+
 .proposal-bar {
   display: flex;
   align-items: center;
@@ -486,13 +548,15 @@ body.is-resizing {
 .proposal-bar-spacer {
   flex: 1 1 auto;
 }
-/* 图标按钮：默认不出现，鼠标移入这一处改动才浮出（移入按钮再靠 title 出文案）。
-   一排高亮上到处摆着"收下/退回"四个字，比两个图标更难读，而且每处都在重复同一句话。 */
+/* 图标按钮：默认不出现，鼠标移入这一处改动才浮出。
+   一排高亮上到处摆着"撤销/采纳"四个字，比两个图标更难读，而且每处都在重复同一句话
+   —— 所以那句话收在按钮自己身上，移入时才横向推开（见上面 .proposal-fold）。
+   宽度、过渡都归 `.proposal-fold` 管，这里只留"这一族的皮肤"（圆角、底色、显形）。 */
 .proposal-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
+  --fold-collapsed: 22px;
+  /* 展开要贴着文案的实际宽度（两个字 + 图标槽 + 那 8px）：留太宽，
+     宽度会在动画走完之前就顶到内容上限，看着又像两件事 */
+  --fold-expanded: 58px;
   height: 22px;
   padding: 0;
   border-radius: 5px;
@@ -500,7 +564,6 @@ body.is-resizing {
   border: 1px solid transparent;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease, filter 0.15s ease, background-color 0.15s ease;
 }
 .proposal-btn svg {
   width: 13px;
@@ -521,7 +584,7 @@ body.is-resizing {
   outline: 2px solid rgb(var(--mark-add-rgb) / 0.6);
   outline-offset: 1px;
 }
-/* 收下 = 认可，正文一个字不动（实心语义绿：这一处留下来了） */
+/* 采纳 = 认可，正文一个字不动（实心语义绿、摆右手：这一处留下来了，是默认出口） */
 .proposal-btn-settle {
   background-color: var(--success);
   color: var(--on-brand);
@@ -529,7 +592,7 @@ body.is-resizing {
 .proposal-btn-settle:hover {
   filter: brightness(0.94);
 }
-/* 退回 = 把那几处换回原文（会写盘，但不危险：退回去的是作者自己写的那一版） */
+/* 撤销 = 把那几处换回原文（会写盘，摆在左手、用中性底色，但不危险：换回去的是作者自己写的那一版） */
 .proposal-btn-revert {
   background-color: var(--surface-2);
   border-color: var(--line-2);

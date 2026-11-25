@@ -7,14 +7,14 @@
  * · AI 对已有章节的每一笔改动**当场落盘**。所以此刻正文里躺着的那些字是 `landed`
  *   （AI 改成的），而不是"等着被写进去的新文"。它不再是 guest，它是正文本尊 ——
  *   把它划成"将被删掉的旧稿"是撒谎，把它挂在 widget 里更是无中生有。
- * · `original`（改前的原文）**已经不在文档里了**，作者点「退回」才会把它换回来。
+ * · `original`（改前的原文）**已经不在文档里了**，作者点「撤销」才会把它换回来。
  *   它只能出现在 widget 里，作为"这处原本长这样"的凭据。
  * · 于是两个角色与旧实现正好对调：就地高亮打在 `landed` 上（它就是被 AI 改过的那些字），
  *   widget 里给作者看 `original`。字级增量的 `+` 也必然落在 `landed` 上 ——
- *   作者是先在稿子里认出"改在这几个字"，才谈得上决定收下还是退回。
- * · 两个动作的落点也不同：「收下」只销账（正文一个字不动），「退回」要写盘。
- *   名字与方向最危险的那一层在存储侧 —— 后端那份 hunk 是**退回方向**的
- *   （它的 old 是现文、new 是退回目标），视图层已按作者视角改名成 landed/original
+ *   作者是先在稿子里认出"改在这几个字"，才谈得上决定采纳还是撤销。
+ * · 两个动作的落点也不同：「采纳」只销账（正文一个字不动），「撤销」要写盘。
+ *   名字与方向最危险的那一层在存储侧 —— 后端那份 hunk 是**撤销方向**的
+ *   （它的 old 是现文、new 是撤销目标），视图层已按作者视角改名成 landed/original
  *   才外送。前端读到的这一层，landed 才是此刻正文里的字。
  *
  * 为什么不做成弹窗：弹窗把"改了什么"搬到另一个地方，作者要在"文章"和"改动"之间
@@ -24,7 +24,7 @@
  *
  * 1. **widget 里的原文不是文档内容。** `original` 不在 ProseMirror 的 doc 里。
  *    所以字数统计、复制、自动保存看到的都是正文那份 —— 这是对的：那些字确实已经在稿子里。
- *    反过来，绝不允许把 `original` 写进 doc：那会在作者还没点退回时就把正文改回去。
+ *    反过来，绝不允许把 `original` 写进 doc：那会在作者还没点撤销时就把正文改回去。
  *
  * 2. **位置按内容解析，不按段落序号。** 拿 `landed` 的段落文本去和文档中各块的
  *    textContent 对，因为：编号会漂（用户在段首敲一个字就把整章的 markdown 结构挪位），
@@ -137,7 +137,7 @@ function locateInBlock(
  */
 function resolveHunk(hunk: InlineHunk, blocks: Block[]): HunkSpan | null {
     if (!hunk.landed.length) {
-        // AI 把那段删掉了：正文里没有可标的字，挂在锚点段之后（退回就是插回这里）
+        // AI 把那段删掉了：正文里没有可标的字，挂在锚点段之后（撤销就是插回这里）
         if (!hunk.anchor) {
             return blocks.length ? { from: blocks[0].from, to: blocks[0].from, paired: [] } : null
         }
@@ -193,7 +193,7 @@ function truncate(text: string) {
  * `landed`（此刻正文里的字），于是返回的 `changed` 是 **landed 的一个连续切片**，
  * `+` 只能落在 landed 身上。反着传就会把没变的字标成"改过的"，而那是作者自己写的句子。
  *
- * 它只决定下划线落在哪几个字上，不决定写盘内容 —— 退回时换回去的永远是整段
+ * 它只决定下划线落在哪几个字上，不决定写盘内容 —— 撤销时换回去的永远是整段
  * `original`。所以这不算"第二套 diff"：段落级那一套（哪一段被换、算错就意味着
  * 作者点的可能不是他看到的那一处）的权威留在后端，这里连一份数据都不新增，也不进接口。
  *
@@ -245,24 +245,29 @@ function addMarkFor(paired: { block: Block; landed: string; original: string }):
 }
 
 /**
- * 图标按钮（对勾 = 收下 / 叉 = 退回）。
+ * 图标按钮（叉 = 撤销 / 对勾 = 采纳，摆序固定为「撤销在左、采纳在右」）。
  *
  * 手写 SVG 而不是引 lucide-react：这是一段原生 DOM（widget 会被 ProseMirror 反复
  * 重建），挂 React 组件会和视图生命周期打架。path 数据取自 lucide 的同名图标。
+ *
+ * 文案（「采纳」/「撤销」）不是靠 title 浮出来，而是长在按钮里、平时被 `.proposal-fold`
+ * 横向裁掉，移入才推开（动效与顶栏「全部撤销 / 全部采纳」同一份产地）。
+ * 因此**不再设 title**：那句话已经在按钮上了，再挂一层原生 tooltip 就是同两句话的
+ * 两个产地，而且 tooltip 要停一下才出现、推开只要 0.26s。
  */
 function iconButton(d: string, label: string, cls: string, handler: () => void): HTMLElement {
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.className = `proposal-btn ${cls}`
-    // title = 鼠标移入按钮才浮出的文案。按钮本身只有图标：一排高亮上到处摆着
-    // "收下/退回"四个字，比两个图标更难读，而且每一处都在重复同一句话。
-    btn.title = label
+    btn.className = `proposal-btn proposal-fold ${cls}`
+    // 折叠态里屏幕上没有这句话，可访问名得照样在（读屏与 `aria-label` 不吃 CSS）
     btn.setAttribute('aria-label', label)
     // mousedown 上 preventDefault：否则点击会把焦点抢走并改变选区，
     // 编辑器随即触发一次 selectionUpdate，看起来像"点了一下光标乱跳"。
     btn.addEventListener('mousedown', (e) => e.preventDefault())
     btn.addEventListener('click', handler)
 
+    const slot = document.createElement('span')
+    slot.className = 'proposal-fold-icon'
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('viewBox', '0 0 24 24')
     svg.setAttribute('fill', 'none')
@@ -274,7 +279,13 @@ function iconButton(d: string, label: string, cls: string, handler: () => void):
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
     path.setAttribute('d', d)
     svg.appendChild(path)
-    btn.appendChild(svg)
+    slot.appendChild(svg)
+    btn.appendChild(slot)
+
+    const text = document.createElement('span')
+    text.className = 'proposal-fold-label'
+    text.textContent = label
+    btn.appendChild(text)
     return btn
 }
 
@@ -284,12 +295,12 @@ const ICON_X = 'M18 6 6 18M6 6l12 12'
 /** 三种 kind 各自那句"这里发生了什么"。措辞不许暗示改动还没生效。 */
 function noteFor(hunk: InlineHunk): string {
     if (hunk.kind === 'insert') return '新增一段 · 这里原本没有文字'
-    if (hunk.kind === 'delete') return '这里原本有下面这段 · 退回可恢复'
-    return '改前的原文 · 退回就变回它'
+    if (hunk.kind === 'delete') return '这里原本有下面这段 · 撤销可恢复'
+    return '改前的原文 · 撤销就变回它'
 }
 
 /**
- * widget：改前的原文 + 一对「收下 / 退回」。
+ * widget：改前的原文 + 一对「撤销 / 采纳」。
  *
  * 用原生 DOM 而不是 React 挂载：widget 会被 ProseMirror 反复重建，
  * 每建一次就起一个 React 根的话，事件与渲染时机都会和编辑器视图打架。
@@ -306,7 +317,7 @@ function buildWidget(
     wrap.dataset.proposalKey = hunk.key
     // 必须关掉 contenteditable：widget 的 DOM 挂在编辑器的 contenteditable 区域里，
     // 不关的话用户点中原文直接打字，浏览器会把它写进这块 DOM，
-    // ProseMirror 的 observer 再把它当正文吸收 —— 于是一段"作者从没退回过的旧稿"
+    // ProseMirror 的 observer 再把它当正文吸收 —— 于是一段"作者从没撤销过的旧稿"
     // 悄悄进了文档，而且字数、复制、保存全都算它。
     wrap.setAttribute('contenteditable', 'false')
 
@@ -350,11 +361,16 @@ function buildWidget(
     spacer.className = 'proposal-bar-spacer'
     bar.appendChild(spacer)
 
+    // 摆序定死为「撤销在左、采纳在右」，与顶栏那一对同一朝向：
+    // 采纳是这一族的默认出口（正文一个字都不写），所以它占右手那颗；
+    // 撤销要写盘，摆在左手、用中性底色，鼠标一路往右划过去不会先撞上它。
+    // 标签只写两个字：这一对长在**那一处**的 widget 里，上面那行说明已经写着
+    // "改前的原文 · 撤销就变回它"，再补"这处改动"四个字是把同一句话数一遍。
     bar.appendChild(
-        iconButton(ICON_CHECK, '收下这处改动', 'proposal-btn-settle', () => onSettle(hunk))
+        iconButton(ICON_X, '撤销', 'proposal-btn-revert', () => onRevert(hunk))
     )
     bar.appendChild(
-        iconButton(ICON_X, '退回这处改动', 'proposal-btn-revert', () => onRevert(hunk))
+        iconButton(ICON_CHECK, '采纳', 'proposal-btn-settle', () => onSettle(hunk))
     )
     wrap.appendChild(bar)
 
@@ -384,7 +400,7 @@ function buildDecorations(
 
         // 就地高亮打在 landed 上。**不能**画成"划掉的旧稿"：这些字就是正文本尊，
         // 作者此刻读到的、复制走的、字数统计算进去的都是它们；划掉等于告诉他
-        // "这一段马上要没了"，而那正是他点「退回」之后才会发生的事。
+        // "这一段马上要没了"，而那正是他点「撤销」之后才会发生的事。
         // 逐块加：inline decoration 跨块时表现不如分块稳定，而分块的视觉效果本来就是一致的。
         if (hunk.landed.length && span.to > span.from) {
             for (const b of blocks) {
@@ -430,9 +446,9 @@ function buildDecorations(
  * 因此不需要随 React 生命周期重建插件）。
  */
 export function createProposalPlugin(handlers: {
-    /** 收下这一处：不写盘，只销账 */
+    /** 采纳这一处：不写盘，只销账 */
     onSettle: (h: InlineHunk) => void
-    /** 退回这一处：把那几个字换回原文，会写盘 */
+    /** 撤销这一处：把那几个字换回原文，会写盘 */
     onRevert: (h: InlineHunk) => void
 }) {
     return new Plugin<ProposalPluginState>({

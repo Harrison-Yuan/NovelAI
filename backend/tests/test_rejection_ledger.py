@@ -367,7 +367,7 @@ def test_the_note_is_loud_the_moment_the_author_reverts(book):
     revert_whole(book, p.id)
 
     note = rejected_review_note(book, 1, ORIGINAL)
-    assert "已被作者退回原文" in note, "措辞说的是正文已被换回去，不是旧那句「已被作者拒绝」"
+    assert "已被作者撤销原文" in note, "措辞说的是正文已被换回去，不是旧那句「已被作者拒绝」"
     assert "1 处" in note and "不要再把它们改回去" in note
     assert hunk_is_applicable(p.hunks[0], BODY) is False, "旧判据在这里恰好判成过期"
     assert reverted_change_is_live(p.hunks[0], BODY) is True
@@ -439,7 +439,7 @@ def test_read_file_carries_the_rejection_note(book):
 
     res = asyncio.run(file_tools._read_file_fn(file_path=CHAPTER_REL))
 
-    assert "已被作者退回原文" in res.message
+    assert "已被作者撤销原文" in res.message
     assert res.data["content"], "注入只碰 message，正文仍是磁盘上那份"
     assert A2 not in res.data["content"], "退回之后盘上就是原文，AI 那一版不该还留着"
 
@@ -448,7 +448,7 @@ def test_read_file_carries_the_rejection_note(book):
 
 
 def test_reject_all_sends_one_notice_for_the_whole_chapter(book):
-    """正文里那块「全撤回」：三份账五个动作，但回告只有**一条**。
+    """正文顶栏那块「全部撤销」：三份账五个动作，但回告只有**一条**。
 
     逐份循环调 reject 会把一句话说成三条几乎一样的通知，正好灌满模型下一轮的
     注入额度（MAX_INJECT）—— 这个入口存在的意义就是把收尾收在一处。

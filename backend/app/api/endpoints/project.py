@@ -1615,7 +1615,7 @@ def _pick_hunks(proposal, hunk_ids: Optional[List[str]]):
             detail={
                 "reason": "gone",
                 "hunk_ids": missing,
-                "message": "这几处改动已经不在这份账上了（可能已被作者退回、收下，或被摘走）。"
+                "message": "这几处改动已经不在这份账上了（可能已被作者撤销、采纳，或被摘走）。"
                            "请重新审阅。",
             },
         )

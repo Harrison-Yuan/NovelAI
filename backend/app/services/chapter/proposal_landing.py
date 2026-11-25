@@ -149,7 +149,7 @@ def land_proposal(
             chapter_no=chapter_no,
             proposal_id=proposal_id,
             remaining=len(store.list_pending(chapter_no)),
-            message="这一份账已经不在未处置清单里了（作者已退回或收下，"
+            message="这一份账已经不在未处置清单里了（作者已撤销或采纳，"
                     "或那些改动已被作者改掉原话后被摘走）。",
         )
 
@@ -161,7 +161,7 @@ def land_proposal(
             proposal_id=proposal.id,
             missing_hunk_ids=tuple(missing),
             remaining=len(store.list_pending(chapter_no)),
-            message="这几处改动已经不在这份账上了（可能已被作者退回、收下，或被摘走）。",
+            message="这几处改动已经不在这份账上了（可能已被作者撤销、采纳，或被摘走）。",
         )
 
     current_body = _current_body(project_path, chapter_no)

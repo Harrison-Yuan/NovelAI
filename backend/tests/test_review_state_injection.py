@@ -106,7 +106,7 @@ class TestPerChapterNote:
 
         assert "1 份" in note and "尚未处置" in note
         assert "已经写进正文" in note, "注解必须说改动**已在正文里**，不是旧那句'尚未生效'"
-        assert "退回原文" in note, "还得说清作者随时能把它退回原文，别把这版当定稿往下盖"
+        assert "撤销回原文" in note, "还得说清作者随时能把它撤销回原文，别把这版当定稿往下盖"
         # 旧语义那两句在新语义下是谎话：读到它模型会原样再写一遍，账上因此多挂一份互斥的改动
         assert "尚未生效" not in note and "磁盘原文" not in note
 

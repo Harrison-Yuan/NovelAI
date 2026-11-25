@@ -6,7 +6,7 @@
 再把系统自己造成的矛盾当发现汇报回去。
 
 翻面之后那套形态整块没了：AI 写正文**不等任何人点头就当场生效**，作者的否决改由
-「未处置改动」这本账承载 —— 逐处「收下」销账，逐处「退回」把那几个字换回原文。
+「未处置改动」这本账承载 —— 逐处「采纳」销账，逐处「撤销」把那几个字换回原文。
 于是这里原来的主命题必须重述，否则会去钉一件已经不成立的事：
 
 · 旧命题：「不存在一条作者没看过逐处 diff 就把改动写进正文的通道」——**已不成立**，
@@ -51,7 +51,7 @@ LANDED_BODY = "他推开门，走进雨里。\n\n风很大，他攥紧了伞柄�
 #: 前半"改动当场生效"（模型据此别再去核盘、别再为"让它生效"重写一遍），
 #: 后半"生效 ≠ 作者认账"（模型据此别说"已保存 / 作者已确认"）。
 LANDING_MARKERS = ("当场生效", "未处置改动", "生效不等于作者认账")
-DISPOSAL_MARKERS = ("逐处", "退回", "收下")
+DISPOSAL_MARKERS = ("逐处", "撤销", "采纳")
 
 
 @pytest.fixture
@@ -131,7 +131,7 @@ def test_the_body_says_the_landed_change_is_revertible_without_naming_a_dead_too
 
     assert "land_pending_proposals" not in text, "那条对话通道已经整块删除，提它就是教模型撞墙"
     assert "approve_land_pending" not in text
-    assert "当场生效" in text and "退回" in text, (
+    assert "当场生效" in text and "撤销" in text, (
         "只说生效不说否决 = 模型以为落盘就是定稿；只说否决不说生效 = 它又会去核盘"
     )
 
@@ -152,12 +152,13 @@ def test_the_handoff_names_only_controls_that_exist_on_screen():
     """指路里念的把手名必须是**盘上真有的**控件，不是我们顺手编出来的词。
 
     这条是本轮自己咬出来的：正文第一版写"逐处点「保留这一处」"，而界面上
-    逐处根本没有文字标签 —— `proposalDecorations.ts` 里是两个图标按钮，
-    而且文件里写明了为什么不摆字（一排高亮块上到处摆着动词，比两个图标更难读）。
-    让作者去找一个界面上不存在的按钮，和告诉他"同意后才会写入"却不说出地点
+    那两颗按钮当时**只有图标**（一排高亮块上到处摆着动词，比两个图标更难读），
+    作者照文案去找一个界面上不存在的按钮，和告诉他"同意后才会写入"却不说出地点
     是**同一种失效**：话是真的，指是错的。
+    2026-11-25 起逐处那一对把那句话收在按钮自己身上（`.proposal-fold` 横向推开），
+    比对的对象于是从"title/aria-label"换成"按钮里的文案"—— 判的还是同一件事。
 
-    翻面之后这条判据第一次真正咬得住：常驻能力正文改口说「退回」「收下」，
+    翻面之后这条判据第一次真正咬得住：常驻能力正文说「撤销」「采纳」，
     于是判据可以拿这两个词去比对编辑器源码里的按钮标签 ——
     以前只能断"别编一个不存在的长句"，因为文案与控件两头都是旧词，对不对得上没人查。
     ⚠️ 两头改名必须同批：只改文案不改按钮，作者就会照着提示去找一个不存在的把手；
@@ -168,17 +169,36 @@ def test_the_handoff_names_only_controls_that_exist_on_screen():
     per_hunk = (ui / "proposalDecorations.ts").read_text(encoding="utf-8")
     copy = _system(delegated=False)
 
-    # 逐处那对图标：title/aria-label 是作者唯一读得到的字
-    assert "ICON_CHECK" in per_hunk, "逐处「收下」图标被换掉了"
-    for verb in ("收下", "退回"):
+    # 逐处那对图标：按钮上的字（`.proposal-fold` 展开出来的那一格）与 aria-label
+    # 是作者唯一读得到的字
+    assert "ICON_CHECK" in per_hunk, "逐处「采纳」图标被换掉了"
+    for verb in ("采纳", "撤销"):
         assert verb in per_hunk, f"逐处按钮里找不到「{verb}」：文案还在教作者点一个不存在的把手"
         assert verb in copy, f"控件上有「{verb}」，正文却不提它 —— 作者不知道该点哪一颗"
         assert verb in batch, f"顶栏批量把手上没有「{verb}」，文案指的逐处与顶栏是两套词"
+
+    # 摆向：两处都是「撤销在左、采纳在右」。判的是**挂载顺序**而不是文字先后 ——
+    # 散文里哪个词先出现取决于句子怎么写，而作者要的是同一朝向的肌肉记忆
+    # （采纳是默认出口，占右手那颗；撤销写盘，摆在左手）。
+    assert per_hunk.index("iconButton(ICON_X") < per_hunk.index("iconButton(ICON_CHECK"), (
+        "逐处那对按钮换了摆向：顶栏与正文不再同向"
+    )
+    assert batch.index("onClick={handleRevertAll}") < batch.index("runBatch('全部采纳'"), (
+        "顶栏那两个按钮换了摆向：与正文里那一对不再同向"
+    )
 
     # 旧口径的动词不许从任何一侧溜回来：它们在翻转后指向相反的动作
     for stale in ("保留这一处", "全保留", "同时保留本章"):
         assert stale not in copy, f"正文又出现旧语义那句「{stale}」"
         assert stale not in batch, f"顶栏又出现旧语义那句「{stale}」"
+
+    # 2026-11-25 那次统一把屏幕与文案一起换成「采纳 / 撤销」。旧词在这一族里
+    # 只许作为历史出现在注释外的地方（后端存储层仍说"撤销方向"），
+    # 一旦回到把手上，作者照文案找的就是一个不存在的按钮。
+    for old in ("收下", "退回"):
+        assert old not in per_hunk, f"逐处把手又出现旧词「{old}」"
+        assert old not in batch, f"顶栏把手又出现旧词「{old}」"
+        assert f"「{old}」" not in copy, f"正文又用「{old}」称呼那枚已经不叫这个名字的把手"
 
 
 def test_no_copy_promises_a_chat_side_authorization_the_backend_dropped(book):

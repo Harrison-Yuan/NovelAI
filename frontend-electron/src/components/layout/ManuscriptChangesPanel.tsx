@@ -3,7 +3,7 @@
  *
  * 为什么作者需要它：AI 改已有章节是**当场落盘**的，落盘的同时登记一条未处置改动。
  * 这本账不是"还悬在门外等写入"的清单，而是**每一笔**改动的必经出口 —— 作者不打开
- * 那一章，就不知道自己读到的那几段已经是 AI 的版本了；收下还是退回，也只有对着
+ * 那一章，就不知道自己读到的那几段已经是 AI 的版本了；采纳还是撤销，也只有对着
  * 正文里那一处才能判断。这一格给的是"哪几章有这样的账、各几处"的入口。
  *
  * 计数一律以后端为准：pending_hunks 与读侧注解、正文里那套内联审阅同出一个函数，
@@ -72,7 +72,7 @@ export function ManuscriptChangesPanel() {
     void load()
   }, [lastOpenedProjectPath, currentNovel?.chapters.length, currentChapter?.id, load])
 
-  // 本章未处置处数一变（作者在正文里点了收下/退回），全书这本账就旧了 → 重取。
+  // 本章未处置处数一变（作者在正文里点了采纳/撤销），全书这本账就旧了 → 重取。
   // 不这么接就得为它发明一套事件：store 里已经有这份真相，直接看它。
   const pendingHere = useProposalStore((s) => s.proposals.reduce((n, p) => n + p.hunks.length, 0))
   const prevPendingRef = useRef<number | null>(null)
@@ -101,7 +101,7 @@ export function ManuscriptChangesPanel() {
         }}
         title={
           total
-            ? `${chapters.length} 章共有 ${total} 处未处置改动 —— 打开那一章，逐处「收下」或「退回」`
+            ? `${chapters.length} 章共有 ${total} 处未处置改动 —— 打开那一章，逐处「撤销」或「采纳」`
             : '稿件改动：没有未处置的改动'
         }
         className="w-full flex items-center gap-2 px-3 py-2 text-[13px] transition-colors hover:bg-accent"
@@ -170,8 +170,8 @@ export function ManuscriptChangesPanel() {
               提示已被证明会变成没人看的噪声，窗口用"最近 N 天"代替游标）、不整体撤回
               （退一条设定会牵出"要不要连带退掉基于它写的正文"那个未定形的问题）。
               于是这一栏买到的只有一件事：**跨轮回看**。
-              折叠标题那个琥珀角标仍只数 `pending_hunks_total`：那一格是"等你逐处收下或
-              退回的处数"，把不需要处置的条数加进去，那个数字就变成谎话。
+              折叠标题那个琥珀角标仍只数 `pending_hunks_total`：那一格是"等你逐处撤销或
+              采纳的处数"，把不需要处置的条数加进去，那个数字就变成谎话。
               取数只走上面那个 `load()`（展开、换作品、换章、本章处置数变化），没有轮询 ——
               它读的是跨会话的事件流，成本上界写在后端函数头上（按文件 mtime 整条筛掉旧会话）。 */}
           {assets !== undefined && (
