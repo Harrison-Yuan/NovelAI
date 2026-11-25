@@ -38,7 +38,7 @@ from app.services.world_bible.models import Outline, find_adoption_entry
 from app.services.world_bible.outline_edit import (
     ENTRY_ACTIONS, OutlineEditError, apply_outline_edit, collections,
 )
-from app.services.world_bible.outline_view import project_outline
+from app.services.world_bible.outline_view import project_outline, read_outline_view
 from app.core.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -349,6 +349,17 @@ async def apply_outline_template(
             # 读不懂就不许写：拿一份模板盖掉一份我们没读懂的文件，等于替作者清空它
             raise unreadable_refusal("outline", e)
 
+        # 判据取**读侧那一份投影**，不取 `current` 那四张列表：`Outline` 是 `extra='allow'`，
+        # 盘上只有"模型没格子放"的内容（旧那本的 `volumes`/`logline`/`theme`、agent 自创的形状）
+        # 时四张列表全空 —— 按列表判"空"会把那份内容整份盖掉，而画布头部此刻正对作者念
+        # "它们确实写在盘上、一个字都没被改"。`has_anything` 就是为了不许演空而立的。
+        #
+        # ⚠️ 这里**不另立一道"读不懂就不许写"**：那一档的事实只有一个产地
+        # （`world_bible/storage.py` 记下 read_error），拒绝的话也只有一个产地
+        # （`manager.save_module` 走 `unreadable_refusal`）。这一格读到投影只为判"空不空"，
+        # 读到读不懂时由下面那次 `save_module` 当场拦下（与本函数 docstring 那句一致）。
+        view = read_outline_view(Path(project_path))
+
         if current.events:
             raise HTTPException(
                 status_code=409,
@@ -361,7 +372,10 @@ async def apply_outline_template(
             f"{len(current.groups)} 个分组、{len(current.threads)} 条线"
             f"、{len(current.edges)} 条边"
         )
-        if (current.groups or current.threads or current.edges) and not replace_structure:
+        if view.unknown_keys:
+            names = "、".join(key for key, _ in view.unknown_keys[:6])
+            leftover += f"，另有 {len(view.unknown_keys)} 处系统里没有格子放的内容（{names}）"
+        if view.has_anything and not replace_structure:
             raise HTTPException(
                 status_code=409,
                 detail=f"《{template.get('title', '')}》没有套用：这本书已经没有事件，"

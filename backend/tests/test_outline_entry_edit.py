@@ -20,11 +20,13 @@
 判据本体住 `services/world_bible/outline_edit.py`；端点只许调它。
 """
 import ast
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from app.core.exceptions import AuthorAssetOutOfDate
 from app.services.world_bible.fill import (
@@ -371,6 +373,11 @@ def _project(tmp_path: Path, outline: dict) -> Path:
     return root
 
 
+def call(coro):
+    """端点函数直接调（这一组不需要 HTTP 那一层，也不该需要）。"""
+    return asyncio.run(coro)
+
+
 def test_an_entry_edit_lands_on_disk_and_reads_back_one_cell_changed(tmp_path):
     """改一格 ⇒ 落盘 ⇒ 用**产品那条读路**读回来：这一格是新值，其余一字未动。
 
@@ -418,6 +425,79 @@ def test_a_stale_copy_still_refuses_this_write_path(tmp_path):
         wb.save_module("outline")
     after = json.loads(disk.read_text(encoding="utf-8"))
     assert after["events"][0]["conflict_shape"] == "别人先写了", "陈旧那份还是盖上去了一次"
+
+
+#: 一份"有字但系统没格子放"的大纲：四张列表全空，顶层躺着旧那本的内容。
+#: `Outline` 是 `extra='allow'` ⇒ 这一份**解析得动**（不是读不懂那一档），
+#: 面板与注入段都能逐格指名它（`unknown_keys`），头部也正对着作者念"一个字都没被改"。
+V2_LEFTOVER_OUTLINE = {
+    "version": "2.0.0",
+    "logline": "一个清道夫在最后一夜发现雇主是未来的自己",
+    "theme": "成长",
+    "volumes": [{"id": "v1", "title": "第一卷", "arcs": []}],
+    "events": [], "edges": [], "groups": [], "threads": [],
+}
+
+#: 一个结构模板的画布数据（`apply` 端点收的就是这个形状）
+TEMPLATE_CANVAS = {
+    "events": [],
+    "edges": [],
+    "groups": [{"id": "g_001", "name": "开局"}],
+    "threads": [],
+}
+
+
+def _template_canvas(monkeypatch):
+    """把那个模板挂上 `LocalTemplateService`，不去动 43 条目的那份静态文件。"""
+    from app.services import local_template_service as lts
+
+    monkeypatch.setattr(
+        lts.LocalTemplateService, "get_template_by_id",
+        lambda self, template_id: {
+            "id": template_id, "title": "三幕骨架", "canvas": dict(TEMPLATE_CANVAS),
+        },
+    )
+
+
+def test_applying_a_template_refuses_to_erase_content_there_is_no_cell_for(
+    tmp_path, monkeypatch
+):
+    """**只有"没格子放"的内容**时套用模板必须先确认，否则 409 —— 不许静默整份覆盖。
+
+    这条判据的位置很隐蔽：闸问的是 `current.events / groups / threads / edges`
+    那四张列表，而这一份大纲那四张**全是空的**，于是两道闸都不触发，
+    `wb._outline = Outline(**canvas)` 直接落下去，`logline`/`theme`/`volumes` 三格没了。
+    同一时刻画布头部还在对作者念"它们确实写在盘上、一个字都没被改"
+    （`has_anything` 那一族读侧判据），而那句话在这一版里是**假话**。
+
+    ⚠️ 这里刻意用 `read_outline_view` 的判据而不是模型的四张列表：读侧早就为了
+    "不许演空"立了 `has_anything`，写侧不接它，那条判据就只剩测试在读（实测生产零消费者）。
+    """
+    from app.api.endpoints.outline import apply_outline_template
+
+    root = _project(tmp_path, dict(V2_LEFTOVER_OUTLINE))
+    _template_canvas(monkeypatch)
+    WorldBibleManager.clear_cache()
+    try:
+        view = read_outline_view(root)
+        assert view.parsable, "这份夹具必须是读得懂的，否则测的是另一档"
+        assert not (view.events or view.edges or view.groups or view.threads)
+        assert view.unknown_keys, "夹具里没有模型外的键，这条判据就会空转"
+
+        with pytest.raises(HTTPException) as refused:
+            call(apply_outline_template("t_x", str(root), False))
+        assert refused.value.status_code == 409
+        left = json.loads((root / WB / "outline.json").read_text(encoding="utf-8"))
+        assert left["logline"] == V2_LEFTOVER_OUTLINE["logline"], "409 之前就已经盖下去了"
+        assert left["volumes"], "409 之后那些没格子放的内容不该少一条"
+
+        # 显式确认之后仍然可以替换（这一档不是"永远不许套模板"）
+        ok = call(apply_outline_template("t_x", str(root), True))
+        assert ok.success
+        after = json.loads((root / WB / "outline.json").read_text(encoding="utf-8"))
+        assert [g["name"] for g in after["groups"]] == ["开局"]
+    finally:
+        WorldBibleManager.clear_cache()
 
 
 def test_the_endpoint_route_saves_through_save_module_and_writes_no_disk_itself():

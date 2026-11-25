@@ -254,10 +254,16 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
   // 这本书还剩什么：事件是故事内容，永远不覆盖；只剩分组/线时允许确认后替换骨架。
   // `loading` 期间不下结论（默认那份 view 是空壳，会把"还没读到"演成"这本书是空的"）。
   const hasEvents = !loading && view.event_count > 0
+  // ⚠️ `unknown_keys` 必须算进这一格：盘上只有"模型没格子放"的内容（旧那本的 volumes /
+  // logline、agent 自创的形状）时四张列表全空，不认它就等于连确认弹窗都不弹、直接让模板
+  // 把那份内容整份盖掉 —— 而后端那道闸现在认，结果是套用只收一个 409，界面还说不清为什么。
   const hasStructure =
     !loading &&
     !hasEvents &&
-    (view.group_count > 0 || view.thread_count > 0 || view.edges.length > 0)
+    (view.group_count > 0 ||
+      view.thread_count > 0 ||
+      view.edges.length > 0 ||
+      view.unknown_keys.length > 0)
 
   /** 把预览中的模板写进这本书；拒绝理由原样念出来。 */
   const applyPreview = async () => {
@@ -267,11 +273,25 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
       return
     }
     if (hasStructure) {
+      // 那句话必须点名**实际还剩什么**：只剩"没格子放"的内容时说"还留着 0 个分组、0 条线"，
+      // 作者读到的是"没什么可丢的"，而这一次确认按下去要丢的正是那几格。
+      const left: string[] = []
+      if (view.group_count > 0) left.push(`${view.group_count} 个分组`)
+      if (view.thread_count > 0) left.push(`${view.thread_count} 条线`)
+      if (view.edges.length > 0) left.push(`${view.edges.length} 条因果边`)
+      if (view.unknown_keys.length > 0) {
+        left.push(
+          `${view.unknown_keys.length} 处系统里没有格子放的内容（${view.unknown_keys
+            .slice(0, 3)
+            .map((k) => k.key)
+            .join('、')}）`
+        )
+      }
       const ok = await confirmDialog({
-        title: '替换现有分组与线？',
+        title: '替换现有的大纲骨架？',
         message:
-          `这本书已经没有事件，但还留着 ${view.group_count} 个分组、` +
-          `${view.thread_count} 条线。套用模板会把这套骨架整份替换掉，不能撤销。`,
+          `这本书已经没有事件，但还留着 ${left.join('、')}。` +
+          '套用模板会把这些整份替换掉，不能撤销。',
         confirmText: '替换并套用',
         danger: true,
       })
