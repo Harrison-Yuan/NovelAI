@@ -135,10 +135,12 @@ describe('读数转形状：那四种"看不见"一种都不许折叠', () => {
   test('章绑定：ids 给写回、显示名来自后端、`kind` 说得清是哪一类节点', () => {
     const data = toCanvasData(VIEW)
     assert.equal(data.events[0]!.payload!.kind, 'event')
-    assert.deepEqual(data.events[0]!.payload!.chapters, ['chapter_00003'])
+    // `chapters` 是**形状上的一等标签**（与 `groupIds` / `threadIds` 同族），不住 payload：
+    // 命令那一层要照着它算"撤销重建这条时要交哪几格"，而组件不许读 `payload`。
+    assert.deepEqual(data.events[0]!.chapters, ['chapter_00003'])
     assert.deepEqual(data.events[0]!.payload!.chapter_texts, ['第3章「清场夜」'])
     assert.equal(data.groups[0]!.payload!.kind, 'group')
-    assert.deepEqual(data.groups[0]!.payload!.chapters, [])
+    assert.deepEqual(data.groups[0]!.chapters, [])
   })
 
   test('`adoption`：`null` 是"没记过"、`undefined` 是"这条读路没交出这一格"，两个都不许折', () => {

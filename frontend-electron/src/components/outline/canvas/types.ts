@@ -75,6 +75,15 @@ export interface CanvasNodeData {
   groupIds?: string[]
   /** 只有 `event` 用：落在哪几条线上 —— 标签式，0 / 1 / N 都行。 */
   threadIds?: string[]
+  /**
+   * 只有 `event` 用：写进了哪几章 —— 标签式，0 / 1 / N 都行。
+   *
+   * ⚠️ 它与 `groupIds` / `threadIds` 同一族（一串 id 的标签），因此**必须是这一层的一等字段**，
+   * 不许只住在 `payload` 里：命令那一层要照着它决定"重建这条时要交哪几格"，
+   * 而组件读 `payload` 是禁的（那一格是调用方的私有读数）。
+   * 显示名是另一件事，它留在 `payload.chapter_texts`（只有上屏要它）。
+   */
+  chapters?: string[]
   /** 调用方的私有读数（本项目放 `adoption` / `source`）。组件**不读**，只整片交给插槽。 */
   payload?: Record<string, unknown>
 }

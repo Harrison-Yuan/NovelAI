@@ -68,6 +68,26 @@ const collectionOf = (ctx: CommandContext, column: CanvasColumn): string =>
 const nounOf = (ctx: CommandContext, column: CanvasColumn): string => ctx.schema[column].noun
 
 /**
+ * 把一条事件**重建回盘上**要交的格：九格文本 + 归属标签 + 标章。
+ *
+ * ⚠️ 这三样必须一次交齐。`cells` 结构上只装得下九格（`CanvasNodeData` 里
+ * `groupIds` / `threadIds` / `payload.chapters` 都在它外面），所以只抄 `cells` 的重建
+ * 会建出一张"内容与标签都对、归属与标章全空"的卡：撤销那一刻画布看着完好（状态是整片快照
+ * 放回去的），下一次重新读数就少了标签与标章 —— 与 d9ae2e019 修掉的"只重建卡片、因果链整段
+ * 消失"是同一个形状，那一刀修的是边，这里补上剩下三格。
+ *
+ * 空数组**不交**（交上去等于把那一格显式清空，而 `create` 那一侧本来就没有归属）。
+ */
+function rebuildEventFields(node: CanvasNodeData): Record<string, unknown> {
+  return {
+    ...node.cells,
+    ...(node.groupIds?.length ? { groups: [...node.groupIds] } : {}),
+    ...(node.threadIds?.length ? { threads: [...node.threadIds] } : {}),
+    ...(node.chapters?.length ? { chapters: [...node.chapters] } : {}),
+  }
+}
+
+/**
  * 改一格文本。空串是合法值（把一格清空与"没填过"在存储里是同一件事）。
  * ⚠️ 这条通路**不许**顺带改 `payload`：那一格是调用方的东西，只有调用方自己那扇门能翻。
  */
@@ -369,7 +389,13 @@ export function insertEventBetween(
   }
 }
 
-/** 粘贴进来的一条：九格 + 归属标签 + 落在哪（坐标是展示层，跟着命令一起挪）。 */
+/** 粘贴进来的一条：九格 + 归属标签 + 落在哪（坐标是展示层，跟着命令一起挪）。
+ *
+ * ⚠️ 这里**没有** `chapters`，不是漏了：标章说的是"这一场已经写进了第几章"，
+ * 而复制出来的那一场还一个字都没写。把它一起抄过去等于凭空多出一条
+ * "第 3 章里有两场"的假账，而 agent 正是照着这条数它的因果图的。
+ * （`groupIds` / `threadIds` 反过来是该抄的 —— 归属是哪一卷/哪条线，复制品仍在同一条线上。）
+ */
 export interface PasteEvent {
   tempId: string
   cells: Record<string, string>
@@ -519,7 +545,12 @@ export function deleteNode(ctx: CommandContext, column: CanvasColumn, id: string
     patchFor(phase) {
       if (phase === 'apply') return [{ collection, action: 'delete', entry_id: liveId }]
       if (!snap || !gone) return []
-      return [{ collection, action: 'create', fields: { ...gone.cells } }]
+      return [{
+        collection,
+        action: 'create',
+        // 事件要连标签与标章一起重建；分组/线没有这三格，交 `cells` 就够
+        fields: column === 'event' ? rebuildEventFields(gone) : { ...gone.cells },
+      }]
     },
     adopt(receipt, state) {
       const fresh = receipt.entry_id
@@ -651,7 +682,7 @@ export function deleteMany(ctx: CommandContext, ids: string[]): CanvasCommand {
         return gone.map((item) => ({ collection, action: 'delete' as const, entry_id: item.node.id }))
       }
       return [...gone].sort((a, b) => a.index - b.index).map((item) => ({
-        collection, action: 'create' as const, fields: { ...item.node.cells },
+        collection, action: 'create' as const, fields: rebuildEventFields(item.node),
       }))
     },
     adopt(receipt, state) {

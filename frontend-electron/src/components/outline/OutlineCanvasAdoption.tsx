@@ -66,8 +66,10 @@ export interface ChapterOption {
   label: string
 }
 
+/** 章绑定的一等来源（与 `groupIds` / `threadIds` 同族）：那一串 id 要参与撤销重建的算式，
+ *  所以它不住在 `payload` 里 —— 插槽这一头读它反而无所谓，读哪个都是同一份。 */
 function chapterRefsOf(node: CanvasNodeData): string[] {
-  return (node.payload?.chapters as string[] | undefined) ?? []
+  return node.chapters ?? []
 }
 
 function chapterTextsOf(node: CanvasNodeData): string[] {
@@ -122,6 +124,7 @@ function ChapterBindButton(props: {
 }) {
   const { node, chapters, onSetChapters } = props
   const bound = chapterRefsOf(node)
+  const texts = chapterTextsOf(node)
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<string[]>(bound)
 
@@ -133,6 +136,13 @@ function ChapterBindButton(props: {
   const toggle = (id: string) => {
     setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
+
+  // 已经不在书里的章：它们**必须也能被勾掉**。`chapters` 只列现存的章，如果照着它渲染，
+  // 那个 stale 号从 `picked` 的初值起就没有任何控件对着它 —— 点保存原样写回，这条绑定
+  // 就永远清不掉（而它每轮都进 agent 的注入段）。显示名后端已经算好并标了「已不在书里」。
+  const liveIds = new Set(chapters.map((chapter) => chapter.id))
+  const stale = bound.filter((id) => !liveIds.has(id))
+  const textOf = (id: string) => texts[bound.indexOf(id)] ?? `${id}（已不在书里）`
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -158,7 +168,7 @@ function ChapterBindButton(props: {
             还没写的章不要选。
           </DialogDescription>
         </DialogHeader>
-        {chapters.length === 0 ? (
+        {chapters.length === 0 && stale.length === 0 ? (
           <p className="text-xs text-ink-tertiary">
             这本书还没有章节。先建一章，再回来把这一场标上它。
           </p>
@@ -177,12 +187,20 @@ function ChapterBindButton(props: {
                 <span className="truncate">{chapter.label}</span>
               </label>
             ))}
+            {stale.map((id) => (
+              <label
+                key={id}
+                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[13px] hover:bg-paper-raised"
+              >
+                <input type="checkbox" checked={picked.includes(id)} onChange={() => toggle(id)} />
+                <span className="truncate text-warning">{textOf(id)}</span>
+              </label>
+            ))}
           </div>
         )}
-        {bound.some((id) => !chapters.some((c) => c.id === id)) && (
+        {stale.length > 0 && (
           <p className="text-[11px] text-warning">
-            这一场还标着已经不在书里的章（
-            {chapterTextsOf(node).join('、')}）。保存时如果它没被勾回，就等于不再标它。
+            上面标着「已不在书里」的那几章已经被删掉了。把它们勾掉再点保存，这一场就不再标它们。
           </p>
         )}
         <DialogFooter>

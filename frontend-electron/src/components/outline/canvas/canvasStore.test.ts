@@ -294,6 +294,37 @@ describe('边：一场戏引出 / 导致另一场，分叉与合入', () => {
     )
   })
 
+  test('撤销删事件：标签与标章也要一起重建（只重建 cells 会静默丢三格）', async () => {
+    // `cells` 结构上只装得下文本格；归属标签与标章都在它外面。
+    // 只抄 `cells` 的重建会建出一张"卡回来了、归属与标章没了"的条目：
+    // 撤销那一刻画布看着完好（状态是整片快照放回去的），下一次重新读数才发现少了。
+    const TAGGED: CanvasData = {
+      ...DATA,
+      events: [
+        ...DATA.events,
+        {
+          id: 'r_000', cells: { what: ' tagged 的一场', why: '', next: '' },
+          groupIds: ['g_001'], threadIds: ['t_001'], chapters: ['c_003', 'c_004'],
+        },
+      ],
+    }
+    const s = new CanvasStore(TAGGED)
+    const w = fakeWrite('ok', [{}, { entry_id: 'r_009' }])
+    await s.dispatch(deleteNode(ctx, 'event', 'r_000'), w.fn)
+    await s.undo(w.fn)
+
+    const create = w.sent.find((patch) => patch.action === 'create')
+    assert.ok(create, '撤销没有重建那条事件')
+    assert.deepEqual(
+      create!.fields,
+      {
+        what: ' tagged 的一场', why: '', next: '',
+        groups: ['g_001'], threads: ['t_001'], chapters: ['c_003', 'c_004'],
+      },
+      '撤销建回来的是一条没归属、没标章的空壳'
+    )
+  })
+
   test('批量删事件：撤销时边等所有卡都回来才建（两端都在这一批也接得上）', async () => {
     const LINKED: CanvasData = {
       ...DATA,

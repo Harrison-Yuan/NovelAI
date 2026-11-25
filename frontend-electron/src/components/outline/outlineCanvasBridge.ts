@@ -117,14 +117,18 @@ function toNode(
     cells,
     groupIds: [...(row.groups ?? [])],
     threadIds: [...(row.threads ?? [])],
+    // 章绑定与上面两个标签同族（一串 id），所以它是一等字段而不是 payload 里的一格：
+    // 命令那一层要靠它算出"撤销删事件时要重建哪几格"，而组件不许读 payload。
+    // ⚠️ 这里存的是**规范章身份**（`chapter_00042`），用于写回；显示名另放 payload，
+    // 两份不是同一个事实的两个产地 —— ids 是存储，texts 是那一串 id 的现算读数。
+    chapters: [...chapters],
     payload: {
       adoption: 'adoption' in row ? row.adoption : undefined,
       proposed_edit: 'proposed_edit' in row ? row.proposed_edit : undefined,
       source: null,
       kind,
-      // 章绑定：ids 用于写回（`chapter_00042`），texts 用于上屏（`第3章「清场夜」`）。
-      // ⚠️ 显示名不在前端拼 —— 顺序号与身份号不是一回事（删过章的书里两者不相等）。
-      chapters,
+      // 章的显示名（`第3章「清场夜」`）：只上屏，不写回。
+      // ⚠️ 不在前端拼 —— 顺序号与身份号不是一回事（删过章的书里两者不相等）。
       chapter_texts: chapters.map((id) => chapterLabels[id] ?? `${id}（已不在书里）`),
     },
   }
