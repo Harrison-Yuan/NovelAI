@@ -53,8 +53,14 @@ CONFIG_VERSION = 2
 #: 因为模型别名是 `{provider}/{model}` 拼出来的，id 里再出一个 `/`，拆回来就有两种读法。
 _PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
-#: 自定义模型 id 的判据：与 provider id 同理，额外允许 `.`（厂商 id 里常见 `gpt-4.1`）。
-_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$")
+#: 自定义模型 id 的判据：允许 `.`（厂商 id 里常见 `gpt-4.1`）与 `/`（命名空间）。
+#:
+#: 为什么必须放 `/`：OpenRouter 一类的聚合端点，模型 id 本身就带前缀
+#: （`openai/gpt-4o-mini`、`anthropic/claude-3.5-sonnet`），界面又明确宣称支持 OpenRouter——
+#: 拦住 `/` 等于那一家一个模型都加不上。
+#: 别名拆回来不会有两种读法：`llm_config` 用的是 `partition("/")`，**只切第一个** `/`，
+#: 前面是 provider id（那里仍然不许有 `/`），余下整段原样当 model id 精确匹配。
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 
 #: 能力与兼容开关的**闭集**。写进文件的每一个键都必须在这里有名字：
 #: 用户手改出来的拼写错误不该静默变成一个"看起来配了、其实没生效"的字段。
@@ -497,13 +503,41 @@ def _write_config(
     )
 
 
+def builtin_provider_names() -> set[str]:
+    """内置 provider 的 id 集合 = **那些 key 的家**的名字。
+
+    判据取自 `LLMConfig.MODEL_MAPPING` 里每条的 `provider`，不在这里另列一份名单：
+    名单写第二处，迟早一处认 `openai` 一处不认，而后果是作者的内置 key 被顶掉。
+    """
+    # 延迟 import：`llm_config` 在模块期就 import 本模块，写在文件顶部会成环。
+    from app.core.llm_config import LLMConfig
+
+    return {
+        config["provider"]
+        for config in LLMConfig.MODEL_MAPPING.values()
+        if config.get("provider")
+    }
+
+
 def _normalize_provider_id(provider: str) -> str:
-    """自定义 provider 的 id：小写、不含 `/`。错误信息是给作者看的那一句。"""
+    """自定义 provider 的 id：小写、不含 `/`，且**不许撞上内置 provider 的名字**。
+
+    撞名的后果不是"两个卡片长一样"这种外观问题，而是数据丢失：内置与自定义共用
+    同一个 `providers` 映射（见 `_write_config`），而自定义条目带着 `base_url` 被写进去后，
+    内置那一家的 key 条目就没了位置——作者原来那把 DeepSeek key 一个字都不剩。
+    名字里带 `/` 会被别名拆出两种读法，撞内置名会把内置 key 顶掉，两者都必须在这里拦住。
+    """
     name = (provider or "").strip().lower()
     if not _PROVIDER_ID_RE.match(name):
         raise ValueError(
             "模型服务的标识只能用小写字母、数字、`-` 和 `_`（例如 my-gateway），"
             "而且不能带 `/`——它会被拼进模型名的前缀里。"
+        )
+    if name in builtin_provider_names():
+        raise ValueError(
+            f"「{name}」是应用内置的模型服务，不能被自建的那家顶替——"
+            "同名会把你在设置页里配好的那把 key 冲掉。"
+            "请给自建的服务起一个别的名字（例如 my-gateway）。"
         )
     return name
 

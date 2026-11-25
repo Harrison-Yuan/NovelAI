@@ -182,6 +182,21 @@ def known_providers() -> set[str]:
     }
 
 
+def keyable_providers() -> set[str]:
+    """能收 key、能验真的 provider 集合 = 开放设置的内置那几家 **+ 作者自己建过定义的**。
+
+    自定义 provider 必须算进来，否则设置页里那张卡片上的 key 输入框是条死路：
+    `ProviderCardBlock` 给每张卡片（含自定义的）都画了输入框与「保存并验证」，
+    而它打的是 `PUT /model-config` —— 只认 `known_providers()` 时，作者照表单文案
+    "先建端点、之后再填 key" 回来补 key，永远只会看到
+    「这个应用目前只支持在设置页里给出的那几家的 key」。
+    那家是他刚亲手加的，这句话在这个界面上就是假的。
+
+    判据仍然只有一处：这一格不重复校验 id 形状，只回答"盘上有没有这家"。
+    """
+    return known_providers() | set(model_config.custom_providers())
+
+
 def _verdict_payload(verdict: verify.Verdict) -> dict[str, Any]:
     return {
         "ok": verdict.ok,
@@ -214,7 +229,7 @@ async def submit_model_key(
 ) -> dict[str, Any]:
     """存下这把 key，并**当场验一次**（见模块 docstring 的 ①②）。"""
     name = (body.provider or "").strip().lower()
-    if name not in known_providers():
+    if name not in keyable_providers():
         # 这句会原样出现在界面上：不许有 Python 的 repr 列表，也不许有函数名。
         # 上一版把 `sorted(known_providers())` 直接印出来，作者看到的是一串方括号和引号。
         raise HTTPException(
@@ -259,7 +274,7 @@ async def reverify_saved_key(
        只有"保存前先看一眼"——可 `PUT` 已经做到了：存下来、验、失败也保留并说清原因。
     """
     name = (body.provider or "").strip().lower()
-    if name not in known_providers():
+    if name not in keyable_providers():
         raise HTTPException(status_code=400, detail="这一家现在不在设置页里，无法验证。")
 
     verdict = await verify.verify_provider(name)

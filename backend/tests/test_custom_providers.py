@@ -107,9 +107,19 @@ def test_removing_the_provider_removes_both_definition_and_key():
     "overrides",
     [
         {"provider": "My Gateway"},
+        # 撞内置名：`deepseek` 形状上合法（小写字母），但它是一把 key 的家，
+        # 让自建的那家顶上去会把作者配好的内置 key 整条冲掉（见 `_normalize_provider_id`）
+        {"provider": "deepseek"},
+        {"provider": "openai"},
         {"base_url": "ftp://gateway.example"},
         {"models": []},
-        {"models": [{"id": "bad/id"}]},
+        # 仍然不合法的模型 id：**开头**带 `/`（别名前缀会被拆成一个空 provider）。
+        # ⚠️ 这里以前钉的是 `bad/id`——那个用例本身是错的：别名只用 `partition("/")`
+        # 切第一个 `/`，命名空间 id（`openai/gpt-4o-mini`）在数据层是自洽的，
+        # 拦下来等于把界面宣称支持的 OpenRouter 整家关在门外。放开的边界见
+        # `test_a_namespaced_model_id_round_trips_through_the_alias`。
+        {"models": [{"id": "/leading"}]},
+        {"models": [{"id": "has space"}]},
     ],
 )
 def test_a_bad_definition_is_refused_without_touching_the_disk(overrides):
@@ -126,6 +136,83 @@ def test_a_bad_definition_is_refused_without_touching_the_disk(overrides):
         )
 
     assert model_config.config_path().exists() is before
+
+
+def test_a_namespaced_model_id_round_trips_through_the_alias():
+    """`openai/gpt-4o-mini` 这种带命名空间的 id 必须存得下、也拆得回来。
+
+    这不是"顺手放宽一条正则"。表单第一行就写着支持 OpenRouter，而那一家的模型 id
+    **本身就带前缀**（`anthropic/claude-3.5-sonnet`、`deepseek/deepseek-r1`）——
+    拦住 `/` 的净效果是那一家的每一个模型都报"不合法"，一个都加不上：
+    界面宣称支持，实现拒绝，作者照着做必失败。
+
+    为什么放开是安全的（这里连着钉一遍，因为"两种读法"正是当初拦住它的理由）：
+    别名只按**第一个** `/` 拆（`llm_config._custom_static` 用的是 `partition`），
+    前半段是 provider id（那里仍然不许有 `/`），余下整段拿去和 `model.id` **精确相等**比对。
+    所以 `my-gw` 底下的 `openai/gpt-4o-mini` 与 provider 名叫 `openai` 的那家
+    （别名 `openai/gpt-4o-mini`）是两个不同的字符串，不会互相顶。
+    """
+    model_config.save_provider(
+        "or-gw",
+        api_key=KEY,
+        base_url="https://openrouter.example/api/v1",
+        models=[{"id": "openai/gpt-4o-mini"}, {"id": "anthropic/claude-3.5-sonnet"}],
+    )
+
+    alias = "or-gw/openai/gpt-4o-mini"
+    static = LLMConfig.get_model_static(alias)
+    assert static["model"] == "openai/gpt-4o-mini", "命名空间被从中间切断了"
+    assert static["key_provider"] == "or-gw"
+    assert static["base_url"] == "https://openrouter.example/api/v1"
+    # 同一家底下第二个带前缀的 id 也认（不是只有第一条碰巧能用）
+    assert LLMConfig.get_model_static("or-gw/anthropic/claude-3.5-sonnet")["model"] == (
+        "anthropic/claude-3.5-sonnet"
+    )
+    # 清单里出现的别名与解析器认的别名是同一串字符串（不是一处拼另一处拆）
+    assert alias in LLMConfig.known_aliases()
+
+
+def test_a_custom_provider_cannot_take_a_builtin_names_key_home():
+    """自建 provider 撞内置名 ⇒ 当场拒绝，且**内置那把 key 一个字都不动**。
+
+    这条不是防"两个卡片长一样"。内置与自定义共用同一个 `providers` 映射，
+    自定义条目带着 `base_url` 写进去之后，`_write_config` 里那句
+    `if name not in providers` 会让内置那条 key 没了位置 —— 作者配好的 DeepSeek key
+    就这么在一次"加个自建网关"的操作里消失了，而界面上只写着"保存成功"。
+    """
+    model_config.set_api_key("deepseek", "sk-the-authors-real-key")
+
+    with pytest.raises(ValueError, match="内置"):
+        model_config.save_provider(
+            "deepseek", api_key="", base_url="http://my-vllm:8000/v1", models=[{"id": "m"}]
+        )
+
+    # 拒绝之后盘上那把还在，而且没有多出一条同名的自定义定义
+    assert model_config.api_keys()["deepseek"] == "sk-the-authors-real-key"
+    assert "deepseek" not in model_config.custom_providers()
+
+
+def test_the_settings_page_can_save_a_key_for_a_custom_provider():
+    """自定义那家卡片的 key 输入框走的是 `PUT /model-config`——那道闸必须认它。
+
+    表单文案明写"可先留空，之后再填"，所以"回来补 key"是设计里的一步；
+    而那一步打的正是内置那几家的门。闸只认 `known_providers()`（内置开放设置的那几家）时，
+    作者照文案做回来只会得到「这个应用目前只支持在设置页里给出的那几家的 key」——
+    那家是他刚亲手加的，这句话在这里是假的，而且没有第二条路（只能删了重建整张表）。
+    """
+    from app.api.endpoints import model_config as endpoints
+
+    model_config.save_provider(
+        "my-gw", api_key="", base_url="https://gateway.example/v1", models=[{"id": "kimi-k2"}]
+    )
+
+    assert "my-gw" not in endpoints.known_providers(), "内置那几家不该被自定义影响"
+    assert "my-gw" in endpoints.keyable_providers()
+
+    # 补 key 落得下去，且两处（keys 与自定义定义里的 key）一致
+    model_config.set_api_key("my-gw", KEY)
+    assert model_config.api_keys()["my-gw"] == KEY
+    assert model_config.custom_providers()["my-gw"].api_key == KEY
 
 
 def test_the_defaults_are_the_highest_tier_and_thinking_on():
