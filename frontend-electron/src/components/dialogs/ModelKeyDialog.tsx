@@ -486,10 +486,18 @@ export function ModelKeyDialog() {
   )
   const currentModel = selectedModel || defaultModel
   const currentInOptions = modelOptions.some((option) => option.alias === currentModel)
-  // 选过的那一项现在发不出去了（那家被删，或 key 被撤）。后端对这一格是**静默退回内置默认**
-  // （`llm_config.get_default_model`），所以下拉里显示的那个别名并不是在用的那个：
-  // 不点破，作者会以为稿子走的是自己那台网关——计费、上下文窗口、回的内容都不是一回事。
+  // 选过的那一项现在发不出去了。两档要分两句话说，因为后端给的答案不一样：
+  // · **那一家没了** → `get_default_model()` 认不出这个别名，退回内置默认，
+  //   此时 `default` 与 `selected` 是两个不同的串，"实际用的是 X"是真话；
+  // · **provider 还在、key 被撤** → 别名照样认得（`get_model_static` 不看凭据），
+  //   于是 `default === selected`。这时念"实际用的是「同一个别名」"就是句废话，
+  //   而真相是"下一次生成会当场失败在这一家"。
   const chosenGone = !!selectedModel && !currentInOptions
+  const keyPulled = chosenGone && selectedModel === defaultModel
+  const goneText = keyPulled
+    ? `你选的是「${selectedModel}」，可这一家的 key 已经撤掉了：现在让 AI 写作会当场失败。重新配一把 key，或换一个还能用的。`
+    : `你选过的是「${selectedModel}」，那一家现在发不出去（已删掉或 key 被撤）；` +
+      `AI 写作实际用的是「${defaultModel}」。换一个还能用的，或把那一家重新配好。`
 
   const problemText = problemLine(problem)
 
@@ -544,10 +552,7 @@ export function ModelKeyDialog() {
           {chosenGone && (
             <div className="flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 p-2.5 text-[12px] leading-snug text-warning">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>
-                你选过的是「{selectedModel}」，那一家现在发不出去（已删掉或 key 被撤）； AI
-                写作实际用的是「{defaultModel}」。换一个还能用的，或把那一家重新配好。
-              </span>
+              <span>{goneText}</span>
             </div>
           )}
 
