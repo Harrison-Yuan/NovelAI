@@ -602,7 +602,7 @@ mac 上 `str(Path)` 恒是 `/`，所以这 2457 条测试在本机全绿。
 
 | 红在哪一步 | 那是什么病 |
 |---|---|
-| `交付前提预检` | 不属于代码的那一类：tag 与 version 不等／发布面指回当前仓／发布面匿名读不到（404＝私有或不存在）／签名参数给了一半／tag 触发而 `RELEASE_PAT` 没配。**红在这里是好事**——它拦的是"全绿而用户下不到" |
+| `交付前提预检` | 不属于代码的那一类：tag 与 version 不等／`build.publish` 不是 generic+https+带 path／下载源匿名读不到（403＝没开公开读，连不上＝域名没指过来）／tag 触发而下载源的写凭据没配／签名参数给了一半。**红在这里是好事**——它拦的是"全绿而用户下不到" |
 | `装后端依赖` / `装前端依赖` / `装官网依赖` | 锁与 runner 不匹配（`--frozen-lockfile` 拒绝现场解析），或 yml 少装一个目录（R 组有一条从门禁表倒推它） |
 | **各家 `Setup …` 那一步**（`pnpm/action-setup` 等） | 两种病：① `No pnpm version is specified`＝**地址没给**（那个 action 默认读仓根，而本仓根没有 package.json）；② action 的 major 还绑在 Node 20 上——**今天只是一句 warning**，GitHub 把 Node 20 从 runner 移除之后红在这里，而那种红与代码无关（两条封条见上面那一格） |
 | `打包（与本机同一条命令，含发布门禁）` 里的**门禁**念的是 `❌ …`（中文读数） | 代码/文档/资产真的坏了——与 CI 无关的那一类红，值得认真读 |
@@ -616,8 +616,8 @@ mac 上 `str(Path)` 恒是 `/`，所以这 2457 条测试在本机全绿。
 | `读交付证据`（`ci-signing-verdict.sh`） | `SIGNING.json` 不在／字段不是 signed 也不是 unsigned／**配了证书却读成 unsigned**（第三种最贵，那是"静默不签"） |
 | `收调试产物` | 清单为空（中途崩过）／清单与盘上文件名漂开／**tag 那一发没有 `latest*.yml`**＝自动更新是空话 |
 | `两个平台的产物都到了吗` | 两个 build job 都绿却少一份 ⇒ 那一格的 upload 没落到文件 |
-| `写 Release 正文` 里的 `gh release edit` | 发布面那个仓还没有这次 Release ⇒ **别改成 `gh release create` 兜底**（那是第二个决定"这一发对外叫什么"的地方） |
-| 全绿 | 去 `Harrison-Yuan/NovelAI-public` 的 Releases：应看到 Setup + Portable + dmg + zip 四个包、`latest.yml`/`latest-mac.yml`、正文第一段念的是**签名读数**而不是我写的保证 |
+| `交付` 那一格的红 | 三种：① 索引点名的文件（含 `.blockmap`）没在产物里 ⇒ 收集那一步漏搬了；② 同名索引有两份不同内容 ⇒ mac 那两个架构该先合并；③ 传完之后匿名读回 403/404 ⇒ 桶的公开读或域名绑定没到位。**别改成"跳过回读"**：那正是"传上去了而用户下不到"的形状 |
+| 全绿 | 去 `https://dl.cosvast.cn/novel/`：应看到 Setup + Portable + dmg×2 + zip×2 + AppImage + deb、`latest.yml`/`latest-mac.yml`/`latest-linux.yml`、`.blockmap`，以及 `manifest.json`——清单里那些行念的是**产物读数**（大小、sha256、签名状态），不是我写的保证 |
 
 **验证**（都是实测计数，不写"应该有多少条"）：`test_windows_delivery.py` **53 条**（本轮 pnpm、action major、
 子进程编码、台账键、工具名/缺失工具、路径分隔符与套件读数各长出一格）、`test_release_gate.py` **127 条**
@@ -5374,16 +5374,17 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   新事实站在我们这边：**GitHub 那面是单 commit 镜像、它没有历史**，拦路的一直是 gitee。
   ⇒ 作者定形：**另开一个纯产物公开仓** `Harrison-Yuan/NovelAI-releases`（只放产物、无源码无历史），源码镜像仓继续私有。
 
-  **发布面登记表**（这一格就是它的家，别处不许再抄一遍）：
+  **下载源登记表**（这一格就是它的家，别处不许再抄一遍。2026-11-25 换介质，见本节末尾）：
   | 项 | 值 |
   |---|---|
-  | 仓库 | `Harrison-Yuan/NovelAI-public`（**public**，只放产物） |
-  | 里面放什么 | 只有 Release 与其资产：安装包 + `latest*.yml` + `*.blockmap` |
-  | 里面**绝对不许**出现 | 源码、`docs/`、任何 git 历史、任何 `.env`／`*.toml` 凭据 |
-  | 谁建的 | ✅ **作者建的**（2026-11-16 05:31）。当日读数：`visibility: public`、`size: 0`（**空仓，一个 commit 都没推过**）、`default_branch: main`。名字与我最初提的 `NovelAI-releases` 不同 ⇒ 作者定形：**就用这颗**，用途 = 纯产物发布面 |
-  | 需要配的 secret（配在**源码镜像仓**） | `RELEASE_PAT`（对 `NovelAI-public` 有 `Contents: Write`；自带 `GITHUB_TOKEN` 只管当前仓，跨仓必 401） |
+  | 介质 | Cloudflare R2 桶 + 自定义域。此前是 `Harrison-Yuan/NovelAI-public` 的 GitHub Release（**因 Release 存储到上限而撤**；那个仓的历史条目由作者自行清理） |
+  | 对外地址 | `https://dl.cosvast.cn/novel`。产地只有 `frontend-electron/package.json` 的 `build.publish.url` 一处；官网 `siteLegal.ts::DESKTOP_FEED` 必须与它逐字相同，由 R 组 `test_the_download_page_and_the_installer_point_at_the_same_feed` 对账（这笔债在旧形状里挂了十几发：仓名在 package.json 与 `siteLegal.ts` 各写一遍，没人核过） |
+  | 里面放什么 | 平铺：安装包 + `latest*.yml`（mac 那份是两架构合并的）+ `*.blockmap` + `manifest.json`（对外清单） |
+  | 目录形状 | **一个扁平通道目录**，不按 tag 分：`latest.yml` 每发覆盖一次，而安装包名里恒带 `${version}`。按 tag 分目录 = 老用户身上的更新源永远指向自己那一发的目录，从此收不到新版 |
+  | 绝对不许出现 | 源码、`docs/`、任何 `.env`／`*.toml` 凭据；也不许在 CI 的可执行部分里硬写域名或桶名（`vars.R2_BUCKET` 与 `build.publish.url` 是它们唯一的家） |
+  | 需要配的 secrets（配在**源码镜像仓**） | `R2_ACCESS_KEY_ID`／`R2_SECRET_ACCESS_KEY`／`R2_ENDPOINT`（形如 `https://<账号>.r2.cloudflarestorage.com`）；vars：`R2_BUCKET`。旧的 `RELEASE_PAT` 已无用——这条通路一个字节都不往 GitHub 上写 |
   | 将来签名用（缺了就出内测包，不红） | Win：`WIN_CSC_LINK`／`WIN_CSC_KEY_PASSWORD`；mac：`MAC_CSC_LINK`／`MAC_CSC_KEY_PASSWORD`／`MAC_CSC_NAME`／`MAC_APPLE_ID`／`MAC_APPLE_APP_SPECIFIC_PASSWORD`／`MAC_APPLE_TEAM_ID` |
-  | **本机验到的那一半** | ✅ 拿真配置跑 `bash scripts/ci-preflight.sh`：`🔓 发布面匿名可读（public）：Harrison-Yuan/NovelAI-public`，退出码 0 ⇒ "用户直接下载"第一次有一个**读数**，不再是我对 GitHub 行为的推断 |
+  | 公开读 | 必须在桶与自定义域上设（R2 不支持对象级 ACL，所以 `aws s3 cp` 那里刻意**不带** `--acl`）。两处匿名读数兜着：动手前预检问一次 `${feed}/latest.yml`，传完之后再问一次清单与索引 |
 
   **形状（逐条对上"最佳实践"那句；不写条数——那条律见上面 v6.1 段）**：
   · `.github/workflows/release.yml` 一条通路（`build-windows.yml` 已 `git rm`：两条都监听 `v*` ⇒ 打一次 tag 起两份构建、
@@ -6118,6 +6119,106 @@ got an unexpected keyword argument 'chapter_num'`，随后 `:618` 打 `⚠️ L1
 L0 要补的是"这家店开不开得起来"。两件事不能互相冒充完成度。
 
 ---
+
+## 桌面交付换介质：GitHub Release → R2 下载源（2026-11-25，作者总体要求）
+
+作者给的因由是一句运维事实：**源码镜像仓是私有仓，它的 Release 存储到了上限**，
+所以「打包后传到 release」这条路今天走不通了 ⇒ 定形：**不再发 Release，Actions 打完包直接传到 R2**
+（自定义域匿名可读），发布面那个仓从此不再被这条通路写。
+
+### 换的不只是最后一步
+
+`build.publish` 从 `{provider: github, owner, repo, releaseType}` 换成 `{provider: generic, url}`，
+连带塌掉了四处：
+
+| 旧的那格 | 现在 |
+|---|---|
+| `prepare`（在发布面建 tag ref，产地 `ci-ensure-publish-tag.sh`） | **整格删**：对象存储上没有"Release 必须挂在指向该仓 commit 的 ref 上"这回事 |
+| 三个 build job 各带 `ELECTRON_BUILDER_PUBLISH: tag ? always : never` + `GH_TOKEN` | **都删**：provider 是 generic 时 electron-builder 只生成索引、不上传（`PublishManager.js` 的 `scheduleUpload` 对 generic 直接 return） |
+| `mac-update-index` 独立 job + `gh release upload --clobber` | **并进交付那一格**：合并照旧（`ci-merge-mac-update-yml.mjs`），贴的对象换成下载源 |
+| `notes`（`ci-release-notes.sh` 写 Release 正文 + `gh release edit`） | **整格删**，换成 `scripts/ci-r2-publish.mjs` 产 `manifest.json` |
+
+三个 build job 的串行链（`macos needs: windows`、`linux needs: macos`）也拆了。
+它当初唯一的理由是"两个 publish 抢同一个 tag、同一个 Release"（v1.0.5 那笔账），
+而今天 build job **一个字节都不对外写** ⇒ 该形状不存在了，链子只是白等。
+v1.0.9 那笔"mac 的索引格因为一条与它无关的 linux 边被挡掉"的账，也不再可能有：
+合并、核对、上传都在同一格，输入与动作在一起。
+
+### 换介质新增的那一格，以及它为什么要单独一格
+
+`ci-r2-publish.mjs` 干四件事，顺序不能换：
+
+1. **从 `latest*.yml` 反推该交出去哪些文件**：`files[].url` 是包，带 `blockMapSize` 的条目旁边还有 `<url>.blockmap`。
+   这一步是换介质**新引出来的**——旧形状里 electron-builder 一边写索引一边把它点名的东西都传了，
+   两者不会漂；现在"传什么"由我们决定，就需要一个产地。
+   ⚠️ 实测漏点：`scripts/build-electron.sh` 写的 `ARTIFACTS.txt` 按**打包目标的扩展名**列产物
+   （exe/dmg/zip/AppImage/deb），而 `.blockmap` 不在那个集合里 ⇒ 照旧名单收工会**静默少传全部 blockmap**，
+   症状是增量下载红在用户机器上、发布全绿。已把 blockmap 按「包名 + `.blockmap`」补进
+   `ci-collect-artifacts.sh` 的搬运，并由 `ci-r2-publish.mjs` 逐个对账（缺 ⇒ 红）。
+2. **同名索引只许一份**：两台 mac runner 各写一份是已知的，走合并；别的同名两**都红**——
+   下载源上每个名字只有一个位置，"取第一份"正是本仓那条律点过名的错法。
+3. **产 `manifest.json`**：文件名 / 大小 / sha256 / 签名读数（按 平台×架构 两维）/ 版本 / tag / 镜像 commit 说明。
+   地址是从 `build.publish.url` 推的，不是这里再写一遍。
+4. **`--push` 之前先确认这一发有号可记**（tag 必须是 `v<数字>` 形状）。旧形状里这件事由
+   GitHub 白送（Release 本身就是把产物挂到某次发布上的挂载点），对象存储上没有那一层，
+   `manifest.json` 的 `tag` 就是唯一的记录；空着它 ⇒ 通道上写了一批事后对不上任何发布的东西。
+   这里只判形状，号与 `package.json` 对不对仍由 `ci-preflight.sh` 判（不是第二个家）。
+5. **传完匿名回读**（不带任何凭据）。为什么还要回读一次：写权限与公开读是两件事，
+   桶没开公开读时带签名的请求读起来完全正常，而 `aws s3 cp` 会一路绿。
+   ⚠️ 传的时候**不许加 `--acl public-read`**：R2 不支持对象级 ACL，加了只会让人以为权限已经设过。
+
+### 官网那两侧跟着换
+
+- `frontend-web/src/lib/githubRelease.ts` → **`desktopRelease.ts`**：不再问 GitHub API
+  （那个 API 的匿名配额 60 次/小时/IP 是旧缓存 TTL 的理由，现在换成清单本身的形状校验 + 换 key 的缓存）。
+- `siteLegal.ts::RELEASE_STATUS`：`repo` / `downloadUrl` 两格删掉，换 `manifestUrl`。
+  读不到清单时按钮**收成"暂时读不到安装包"**而不是退回一个发布页外链——
+  下载源上没有那样一个页面可退，而点下去 404 的按钮比一句实话坏得多。
+- 新增一条对账：`test_the_download_page_and_the_installer_point_at_the_same_feed`。
+  这笔债在旧形状里挂了很久（仓名在 `package.json` 与 `siteLegal.ts` 各写一遍，没有任何判据核过，
+  本文 v6.3 那节自己记着"镜像仓地址不在仓里，本机没有产地可对账"）；
+  换介质时两处都变成了同一个 URL，正好补上。
+
+### 判据与门禁的读数（本机）
+
+- R 组 `backend/tests/test_windows_delivery.py`：**83 passed**。
+  其中随介质删掉的旧格：`test_ensure_publish_tag_*`、`test_the_preflight_git_fallback_*`（两条，
+  git 传输复核问的是 `github.com/<发布面>.git`，R2 侧没有对应物）、`test_the_release_face_*`（三条，
+  换成 `test_the_feed_probe_carries_no_credentials` 等）、`test_the_release_notes_*`（三条，换成 manifest 那几条）、
+  `test_both_build_jobs_wait_for_the_publish_prep`（换成 `test_the_build_jobs_never_upload_themselves`）、
+  `test_the_mac_update_index_waits_for_macos_only`（换成 `test_the_mac_index_merge_lives_where_its_inputs_are`）。
+  新增格都做了"在旧代码上会红"的核对（例：只递密钥不递桶名必须红、blockmap 缺席必须红、
+  `--push` 缺 tag 必须红——最后这条实测去掉判据后 `aws s3 cp` 真的开始动了）。
+- `scripts/release_gate.py`：凭据射程从 `GH_TOKEN|GITHUB_TOKEN|*_PAT` 换成
+  `R2_BUCKET|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_ENDPOINT_URL`，并且**不再归成一个通道**
+  （桶名与密钥不是彼此的 fallback，只配一样时另一样仍是空串）；
+  扫描面同时扩到 `*.mjs`（`process.env.X` 这种读法原先一个都看不见）。
+  ⚠️ 这两处不改的后果不是红，是**静默空转**：判据还在，射程里已经没有任何东西。
+- 门禁全跑：`工作区不干净` 之外全部通过；lint 台账仍是 132。
+- `bash -n` / `node --check`：三个 `ci-*.sh` 与三个 `ci-*.mjs` 全过。
+
+### 还欠的外部前提（都不是代码能解决的）
+
+- [ ] 在 Cloudflare 上建桶、绑自定义域 `dl.cosvast.cn` 并**开公开读**（`/novel` 前缀匿名 200 才算成）；
+- [ ] 在本仓配 secrets `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT` 与 vars `R2_BUCKET`；
+      桶名必须与 `build.publish.url` 指的那个桶是同一个，而这条对账只有 runner 上那次匿名回读兜得住；
+- [ ] 删旧的 Release 资产（作者决定：**腾上限，不留兼容**）。⚠️ 一条要说清：已经装机的 1.0.x 包里
+      `app-update.yml` 写的还是那个 GitHub 地址，删掉之后它们检查更新会读不到东西 ⇒
+      这批用户要靠官网手动重装。这不是代码能补的，是一次对外沟通；
+- [ ] 真 runner 上跑一次 `workflow_dispatch`（不 `--push`，只验核对与清单），再打 tag 发第一发；
+- [ ] `RELEASE_PAT` 这个 secret 可以删了（没有任何一步再读它，R 组有一条判据钉着"CI 里不许出现这个名字"）。
+
+### 边界：哪些是我本机验到的，哪些只是推论
+
+- 验到的：`ci-r2-publish.mjs` 对一棵造出来的四平台产物树跑通（13 个文件、sha256 与真文件逐一对得上、
+  三种索引都在清单里、签名读数按两维分开）；合并脚本换用共享解析器后行为不变（原判据全绿）；
+  预检的五种匿名读数各撞一次（R 组）。
+- **没验到的**：真 R2 桶的公开读行为、`aws s3 cp` 对 R2 endpoint 的实际表现、
+  以及 `--publish never` 之下 electron-builder 到底写不写 `latest*.yml`
+  —— 那一条我读的是 25.1.8 的源码（`artifactCreatedWithoutExplicitPublishConfig` 里
+  生成索引只看产物自己的 `isWriteUpdateInfo`，不看 publish 模式），**是读码不是实测**。
+  万一读错，红的落点是 `ci-collect-artifacts.sh` 那句「tag 触发却没有 latest*.yml」，
+  所以它不会长成"静静少一份元数据"；但第一发 tag 之前这一条仍应算推论。
 
 ## 附：本文的事实来源与置信度
 

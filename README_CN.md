@@ -146,14 +146,15 @@ pnpm dev                                     # 启动 Electron + HMR（后端由
 ## 打包与发布
 
 产物只能在**目标平台本机**构建：后端是 PyInstaller 现场产出的，不能交叉编译。
-所以多平台发布由 GitHub Actions 的两台原生 runner 完成，本机只负责打当前平台的包或扣发布扳机。
+所以多平台交付由 GitHub Actions 的**四台**原生 runner 完成（Windows、macOS 两个芯片、Linux），
+本机只负责打当前平台的包或扣交付扳机。
 
 ```bash
 # 本机打包当前平台（含发布门禁、后端可执行文件、前端构建、electron-builder）
 pnpm package
 pnpm package:clean        # 先清旧构建
 
-# 触发 GitHub 多平台发布（Windows + macOS，产物发到 build.publish 指的那个仓）
+# 触发多平台交付（产物传到 build.publish.url 指的那个下载源，不再发 GitHub Release）
 # 1) 先改 frontend-electron/package.json 的 version 并提交（tag 名 = v<version>）
 # 2) dry-run：只打印这次要交出去的内容
 pnpm release -- --remote <github-mirror-url>
@@ -168,7 +169,10 @@ pnpm release -- --remote <github-mirror-url> --push --release
 - 发布脚本需要 `rsync`。Windows 上先装 MSYS2 与 rsync（`scripts/run-bash.mjs` 会自动识别）：
   `winget install --id MSYS2.MSYS2 -e`，然后 `C:\msys64\usr\bin\pacman.exe -S --needed rsync`。
   没装时脚本会在第一步直接说明，不会留下"推到一半"的状态。
-- 签名、公证、`RELEASE_PAT` 这些 secrets 见 [release.yml](.github/workflows/release.yml) 顶部说明。
+- **2026-11-25 换了介质**：产物不再挂 GitHub 仓的 Release（私有仓那格存储到了上限），
+  改传到匿名可读的对象存储（Cloudflare R2 + 自定义域）。地址的产地只有一个：
+  `frontend-electron/package.json` 的 `build.publish`（它同时是应用内自动更新读的那个地址）。
+  签名、公证与下载源的 secrets 见 [release.yml](.github/workflows/release.yml) 顶部说明。
 
 ---
 

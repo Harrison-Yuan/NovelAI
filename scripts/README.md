@@ -13,7 +13,7 @@
 | `pnpm dev:backend` | 只起后端（`uvicorn --reload`） |
 | `pnpm package` | 打当前平台安装包（调用 `build-electron.sh`） |
 | `pnpm package:clean` | 先清旧构建再打 |
-| `pnpm release -- --remote <url> [--push] [--release]` | 调用 `mirror_to_github.sh` 触发 GitHub 多平台发布 |
+| `pnpm release -- --remote <url> [--push] [--release]` | 调用 `mirror_to_github.sh` 推镜像 + 打 tag，触发多平台交付（产物传到下载源，不再发 GitHub Release） |
 
 Windows 上由 `scripts/run-bash.mjs` 自动寻找 Git Bash（`C:\Program Files\Git\bin\bash.exe`），
 不需要把 bash 加进 PATH。发布脚本额外需要 `rsync`：装了 MSYS2 后
