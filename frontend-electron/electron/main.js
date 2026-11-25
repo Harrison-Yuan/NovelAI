@@ -407,10 +407,13 @@ app.whenReady().then(async () => {
   updater.startAutoUpdate({
     stopBackend: () => backendManager.stopAndWait(5000),
     getParentWindow: () => mainWindow,
+    // "下载前先问磁盘"要问的是**更新包真的会落盘的那块卷**，判据（缓存根）只有下面
+    // `updaterCacheRoots` 这一处，所以由这里递给 updater，而不是它自己再拼一遍路径。
+    getCacheRoot: () => updaterCacheRoots()[0] || '',
   })
 
   // 更新包残留超过 7 天就删：它们是可再生成的，不该在作者盘里常驻。
-  // 正在下载时这个函数自己会跳过 pending（见 `pruneUpdaterCache`）。
+  // 正在下载/已下好待装时这个函数自己会跳过 pending（见 `pruneUpdaterCache`）。
   pruneUpdaterCache()
 })
 
@@ -458,16 +461,109 @@ ipcMain.handle('updater:install', () => updater.installUpdate())
 // 并把"删了多少"如实报出来——作者点的是"清理"，不是"清空"。
 const UPDATE_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
-/** electron-updater 的缓存根：包名随打包方式变，探测几个候选，不猜唯一的那个。 */
+/**
+ * electron-updater 真正使用的缓存根。
+ *
+ * ⚠️ 判据不许在这里第二遍猜。库算的是 `getAppCacheDir() + updaterCacheDirName`：
+ * 前者的**基础目录按平台不同**（win = LOCALAPPDATA / mac = ~/Library/Caches /
+ * linux = XDG_CACHE_HOME 或 ~/.cache，见 electron-updater/out/AppAdapter.js），
+ * 后者是 **package.json 的 `name` 消毒后小写加 `-updater`**（app-builder-lib/out/appInfo.js:127），
+ * 打包时由 electron-builder 抄进 `resources/app-update.yml`。
+ * 上一版拿 `app.getPath('userData')` 当基础目录、拿 `app.getName()`（= productName）当名字，
+ * 于是在 mac 与 linux 上这两个候选**从定义上就不可能命中**：统计恒为 0、清理恒为空转。
+ */
 function updaterCacheRoots() {
-  const localBase = process.env.LOCALAPPDATA || app.getPath('userData')
-  return [
-    ...new Set([
-      path.join(localBase, `${app.getName()}-updater`),
-      path.join(localBase, 'NovelAI-updater'),
-      path.join(localBase, 'ainovel-editor-updater'),
-    ]),
-  ]
+  const candidates = []
+  // 1) 权威产地：打包资源里那份 app-update.yml 的 `updaterCacheDirName`。
+  try {
+    const yml = fileSystem.readFileSync(path.join(process.resourcesPath || '', 'app-update.yml'), 'utf8')
+    const match = /^updaterCacheDirName:\s*(\S+)\s*$/m.exec(yml)
+    if (match) candidates.push(match[1])
+  } catch {
+    // 开发态没有那份文件：走下面的推导
+  }
+  // 2) 与库同一条推导：package.json 的 `name`（**不是** productName）消毒后小写。
+  try {
+    const pkgName = require(path.join(app.getAppPath(), 'package.json')).name
+    if (typeof pkgName === 'string' && pkgName) {
+      candidates.push(pkgName.replace(/[^\w.-]/g, '-').toLowerCase() + '-updater')
+    }
+  } catch {
+    // 读不到 package.json 就只剩候选 1
+  }
+  const base = updaterBaseCachePath()
+  return [...new Set(candidates.map((name) => path.join(base, name)))]
+}
+
+/** 基础缓存目录按平台不同——这条判据的家在库里，这里只是取不到时的同规则兜底。 */
+function updaterBaseCachePath() {
+  try {
+    // 库自己的那个函数：它是唯一权威，命中时不必在这里重复平台分支
+    return require('electron-updater/out/AppAdapter').getAppCacheDir()
+  } catch {
+    // 内部路径随版本变了也不能让设置页崩：退成与库同规则的本地推导
+  }
+  const home = require('os').homedir()
+  if (process.platform === 'win32') {
+    return process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
+  }
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Caches')
+  }
+  return process.env.XDG_CACHE_HOME || path.join(home, '.cache')
+}
+
+/**
+ * 一次更新落盘的东西住在 `<root>/pending` 下，而且是**扁平的**：
+ * 安装包、`update-info.json`、`current.blockmap`、`temp-*` 全是这一层的直接子项
+ * （AppUpdater.js:586-590 —— `mkdir(cacheDirForPendingUpdate)` 之后直接
+ * `path.join(cacheDir, updateFileName)`，中间**没有版本号那一层**）。
+ * 上一版按 `pending/<version>/<file>` 两层走，对每个文件 `readdirSync` 抛 ENOTDIR
+ * 被 catch 吞掉 ⇒ `freed` 恒 0，"7 天回收"与"一键清理"这两件事都没发生过。
+ */
+function pendingUpdateFiles(root) {
+  const pending = path.join(root, 'pending')
+  let entries = []
+  try {
+    entries = fileSystem.readdirSync(pending, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  return entries.filter((entry) => entry.isFile()).map((entry) => path.join(pending, entry.name))
+}
+
+/**
+ * 删更新包残留。默认只删超过 7 天的；`all` 是作者主动点"清理"时才用的。
+ *
+ * ⚠️ 保护的是**正在用的那一份**，两种都算：
+ * · `downloading` —— 正在往 pending 里写，删掉等于打断这次下载；
+ * · `downloaded` —— 整包已经下好躺在 pending 里等重启安装。作者主动点清理时最可能
+ *   撞上的恰恰是这一档：删了它，"点此重启安装"就 ENOENT，只能整包重下一遍流量。
+ * 只有那种"既没在下、也没等着装"的陈年残留才是垃圾。
+ */
+function pruneUpdaterCache({ all = false, now = Date.now() } = {}) {
+  // ⚠️ 只在打包态动手。缓存根里有一个候选是从 `package.json` 的 `name` 推导的，
+  // 而这个 name 在开发态与打包态是**同一个字符串** —— 少了这道闸，开发者跑一次
+  // `pnpm dev`（或点一次设置页的"清理"）就会去动那台机器上正式安装版的更新缓存，
+  // 而 dev 态 `getUpdaterState()` 恒是 `unsupported`，"正在下/等着装"那层保护在这里形同不存在。
+  if (!app.isPackaged) return 0
+  const busy = new Set(['downloading', 'downloaded'])
+  if (busy.has(updater.getUpdaterState().status)) return 0
+  let freed = 0
+  for (const root of updaterCacheRoots()) {
+    for (const target of pendingUpdateFiles(root)) {
+      try {
+        const stat = fileSystem.statSync(target)
+        if (all || now - stat.mtimeMs > UPDATE_CACHE_MAX_AGE_MS) {
+          fileSystem.rmSync(target, { force: true })
+          freed += stat.size
+        }
+      } catch {
+        // 单个文件删不掉不影响其它
+      }
+    }
+  }
+  return freed
 }
 
 /** 目录占用（字节）。读不到的条目按 0 算——统计不该因为一个坏文件失败。 */
@@ -490,48 +586,6 @@ function walkBytes(target) {
 
 function updateCacheBytes() {
   return updaterCacheRoots().reduce((sum, root) => sum + walkBytes(root), 0)
-}
-
-/**
- * 删更新包残留。默认只删超过 7 天的；`all` 是作者主动点"清理"时才用的。
- *
- * 正在下载时**不碰 pending**：那里面是这次正在用的块，删掉等于把一次下载打断。
- */
-function pruneUpdaterCache({ all = false, now = Date.now() } = {}) {
-  const downloading = updater.getUpdaterState().status === 'downloading'
-  let freed = 0
-  for (const root of updaterCacheRoots()) {
-    const pending = path.join(root, 'pending')
-    let versions = []
-    try {
-      versions = fileSystem.readdirSync(pending)
-    } catch {
-      continue
-    }
-    for (const version of versions) {
-      if (downloading) break
-      const dir = path.join(pending, version)
-      let files = []
-      try {
-        files = fileSystem.readdirSync(dir)
-      } catch {
-        continue
-      }
-      for (const file of files) {
-        const target = path.join(dir, file)
-        try {
-          const stat = fileSystem.statSync(target)
-          if (all || now - stat.mtimeMs > UPDATE_CACHE_MAX_AGE_MS) {
-            fileSystem.rmSync(target, { force: true })
-            freed += stat.size
-          }
-        } catch {
-          // 单个文件删不掉不影响其它
-        }
-      }
-    }
-  }
-  return freed
 }
 
 async function browserCacheBytes() {

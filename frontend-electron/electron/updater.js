@@ -53,6 +53,7 @@
 const { app, dialog, BrowserWindow } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const fs = require('fs')
+const path = require('path')
 const { isDev } = require('./runtime')
 const locale = require('./locale')
 // 下载页的产地仍是 package.json（`homepage`），不在这里写死域名：换了官网只改那一处
@@ -126,15 +127,62 @@ function formatBytes(bytes) {
   return `${Math.max(1, Math.round(value / 1024 ** 2))} MB`
 }
 
-/** 这次更新要落盘多少字节。拿不到 `size` 就不猜（预检退回"不拦"）。 */
+/**
+ * 往上找到第一个真的存在的目录。
+ *
+ * 为什么要这一层：`statfs` 问的是**路径所在的那块卷**，而路径不存在时它会直接抛。
+ * 第一次更新之前 `<缓存根>/pending` 根本还没建出来（库是在下载那一刻才 `mkdir`），
+ * 于是"先问磁盘"会在最需要它的时候退化成"什么都没问"。根目录还没建 ≠ 这块卷没有余量。
+ * 顺着父目录走到第一个存在的，问到的就是同一块卷。
+ */
+function nearestExistingPath(target) {
+  const fallback = app.getPath('userData')
+  let current = target && path.isAbsolute(target) ? path.normalize(target) : ''
+  while (current && current !== path.parse(current).root) {
+    try {
+      if (fs.existsSync(current)) return current
+    } catch {
+      break
+    }
+    current = path.dirname(current)
+  }
+  return fallback
+}
+
+/**
+ * 这次更新要落盘多少字节。拿不到 `size` 就不猜（预检退回"不拦"）。
+ *
+ * ⚠️ **只算这一台机器会下的那一个文件**，不许把 `files` 全加起来。`latest-mac.yml` 里
+ * 同时挂着 zip 与 dmg，win 那份同时挂着 setup 与 portable（`files` 是"这个 channel 的
+ * 全部产物"，不是"这次要下的东西"），而库每平台只取一个：MacUpdater 用
+ * `findFile(files, "zip", ["pkg", "dmg"])`，NsisUpdater 用 `findFile(files, "exe")`。
+ * 全加起来报出的数字恰好是真实下载量的 2 倍，再乘预检那个 ×2 ⇒ 要 4 倍，
+ * 结果是余量本来够的人被一句"磁盘空间不够，这次没下载"拦在门外，
+ * 而那句是假的 —— 我们没下过，也没试过。
+ */
 function updateDownloadSize(info) {
   const files = Array.isArray(info && info.files) ? info.files : []
-  let total = 0
-  for (const file of files) {
+  // 与库同一条挑选规则：按本机要用的扩展名取，取不到再退到"任何一个正数"
+  const preferred =
+    process.platform === 'darwin' ? ['.zip']
+      : process.platform === 'win32' ? ['.exe']
+        : ['.appimage', '.deb', '.tar.gz', '.zip']
+  const sizeOf = (file) => {
     const size = Number(file && file.size)
-    if (Number.isFinite(size) && size > 0) total += size
+    return Number.isFinite(size) && size > 0 ? size : 0
   }
-  return total > 0 ? total : null
+  const urlOf = (file) => String((file && (file.url || file.path)) || '').toLowerCase()
+
+  for (const suffix of preferred) {
+    const hit = files.find((file) => urlOf(file).endsWith(suffix))
+    if (hit) {
+      const size = sizeOf(hit)
+      if (size) return size
+    }
+  }
+  // 认不出扩展名（自定义发布面、改了 artifactName）：退回**最大那一个**而不是求和，
+  // 因为一次下载只会下一个文件，求和一定是高估
+  return files.reduce((max, file) => Math.max(max, sizeOf(file)), 0) || null
 }
 
 /**
@@ -149,7 +197,14 @@ async function ensureDiskSpace(info) {
 
   let free = null
   try {
-    const stats = await fs.promises.statfs(app.getPath('userData'))
+    // ⚠️ 探的是**这次真的会落盘的那块卷**，不是 `userData`。更新包住在
+    // `<缓存根>/pending`（Windows = `%LOCALAPPDATA%`，mac = `~/Library/Caches`），
+    // 而 `userData` 在 Windows 是 `%APPDATA%`（Roaming）——那一头可以被域策略重定向到
+    // 网络盘或设配额（本仓在 `backend-manager.js` 里就为"Roaming 可能只读"记过一条）。
+    // 探错了卷有两种假：网络盘余量为 0 ⇒ 拦住本来装得下的更新；本地盘满了 ⇒ 放过然后
+    // 在下载到一半时 ENOSPC。取缓存根最近的那个**已存在**的父目录来问。
+    const probe = nearestExistingPath(hooks && hooks.getCacheRoot ? hooks.getCacheRoot() : '')
+    const stats = await fs.promises.statfs(probe)
     free = stats.bavail * stats.bsize
   } catch (error) {
     // 问不到磁盘就不拦：真不够时下载会失败，那边还有一次 ENOSPC 的翻译
@@ -225,7 +280,8 @@ async function showMessage(options) {
   }
 }
 
-//: 同一次运行内的下载重试次数。跨次运行的续传由差分下载负责（见文件头 ⑦）。
+//: 同一次运行内的下载重试次数。见下面 `downloadWithRetry` 那条：库在失败时清空 pending，
+// 所以这几次重试**每次都从 0 开始**，不是续传。
 const DOWNLOAD_RETRIES = 2
 
 async function downloadWithRetry() {
@@ -238,9 +294,12 @@ async function downloadWithRetry() {
       if (attempt >= DOWNLOAD_RETRIES) throw error
       attempt += 1
       console.warn(`⚠️ 更新包下载中断，第 ${attempt} 次重试：`, (error && error.message) || error)
+      // ⚠️ `percent` 必须归零：`updaterLook('downloading')` 念的是"正在下载更新 {percent}%"，
+      // 不复位就会在重下之后仍然显示上一次那个 87%，作者以为快好了，其实在从 0 开始。
       setState({
         status: 'downloading',
-        message: `下载中断，正在重试（${attempt}/${DOWNLOAD_RETRIES}）…`,
+        percent: 0,
+        message: `下载中断，正在重试（${attempt}/${DOWNLOAD_RETRIES}，从头开始下载）…`,
         action: 'none',
       })
       await new Promise((resolve) => setTimeout(resolve, 1500 * attempt))
@@ -298,21 +357,30 @@ async function promptInstall(info) {
   const version = (info && info.version) || state.version || ''
   const answer = await showMessage({
     type: 'info',
-    buttons: ['立即重启并更新', '稍后（退出时更新）'],
+    buttons: ['立即重启并更新', '稍后'],
     defaultId: 0,
     cancelId: 1,
     title: `${locale.dict().appName} ${version} 已下载`,
     message: `新版本 ${version} 已准备好。`,
-    detail: '更新会重启应用。正在编辑的内容请先保存——已自动落盘的部分不会丢。',
+    // ⚠️ 这一句不能说"退出时更新"：那个动作我们做不到，做到它的只有 electron-updater
+    // 自己注册的退出钩子，而**那个钩子只在下载完成那一刻按当时的 `autoInstallOnAppQuit`
+    // 决定装不装**（BaseUpdater.js:69-73：旗子是 false 就直接 return，不补注册）。
+    // 我们把旗子设为 false（文件头 ④：不许在作者写东西时让机器自己重启），下载完再把
+    // 它改成 true 只是一次对库的内部状态赋值 —— Windows 上没人再读它，mac 上 MacUpdater
+    // 根本不走 `addQuitHandler` 这条路。于是那一档在两端都是假的：作者按对话框的承诺
+    // 关掉应用，下次启动仍是旧版本。真实的形状是"包已经就绪，随时从那枚入口按钮装"，
+    // 而入口按钮在 `downloaded` 这一档本来就是可点的（`updaterLook`），不需要新写一套
+    // 退出期生命周期去兑一个本来就没有的承诺。
+    detail: '更新会重启应用。正在编辑的内容请先保存——已自动落盘的部分不会丢。\n'
+      + '选「稍后」不会丢东西：新版本已经下好，随时可以点标题栏那枚更新图标装它。',
     noLink: true,
   })
   if (!answer) return
 
   if (answer.response === 1) {
-    // "稍后"不等于"不装"：交给 electron-updater 在下次退出时装。
-    // 那条路上停后端**不在这里再写一遍**——`main.js` 的 `app.on('before-quit')` 已经
-    // 负责停后端，两处都停就是两个家（而"忘的那一处"永远是被抄的那份）。
-    autoUpdater.autoInstallOnAppQuit = true
+    // "稍后"= 本次不装，但**状态留在 `downloaded`**：标题栏那枚入口由此继续是
+    // "点此重启安装"（`action: 'install'`），作者随时能回来装。不改旗子（理由见上面那段）。
+    console.log(`⏭️ 作者选择稍后安装（${version}），入口保持"可安装"`)
     return
   }
   await stopBackendAndInstall(version)
@@ -337,7 +405,23 @@ async function stopBackendAndInstall(version) {
   autoUpdater.quitAndInstall(true, true)
 }
 
+/**
+ * 走一次检查。`manual` 只决定"已是最新"要不要弹给作者。
+ *
+ * ⚠️ 定时那一条 (`check(false)`) 走的是这里，**绕过了 `checkForUpdates()` 的入口守卫**，
+ * 所以"现在能不能开始一次检查"必须在这一层自己判。上一版没有：每一天的那一跳会
+ *
+ * · 把已经下好待装的 `downloaded` 压成 `checking` ⇒ 入口变灰（`updaterLook`），作者眼看
+ *   着能点的"重启安装"没了，而那 300 MB 的包还躺在 pending 里；
+ * · 在一次 `downloading` 中间重开检查 ⇒ 再弹一次"发现新版本 / 下载并安装"。
+ *
+ * 这几档都是**已经有结论**的状态：定时检查换不来新信息（同一个版本），所以直接跳过。
+ * `available` 也在其列 —— 那一版还等着作者点头，不必替他重问一次。
+ */
+const BUSY_OR_SETTLED = new Set(['checking', 'downloading', 'downloaded', 'available'])
+
 function check(manual) {
+  if (!manual && BUSY_OR_SETTLED.has(state.status)) return
   setState({ status: 'checking', message: '', action: 'none' })
   Promise.resolve(autoUpdater.checkForUpdates())
     .then((result) => {
@@ -361,8 +445,18 @@ let manualCheck = false
  *
  * 会清掉「稍后」的记忆——作者主动点了一次，说明他想再看到那一版；
  * 不清的话，他点了按钮而界面毫无反应，那正是这次改动要消灭的形状。
+ *
+ * ⚠️ 但这一切的前提是 `startAutoUpdate()` 已经跑过。那两行
+ * `autoDownload = false` / `autoInstallOnAppQuit = false` 住在 `startAutoUpdate` 里，
+ * 而它排在 `backendManager.waitForReady(10000)` **之后**（后端起不来还要等满 10 秒），
+ * `ipcMain.handle('updater:check')` 却在模块加载期就挂上了。窗口在那之前已经创建完毕，
+ * 作者完全可能在这段空窗里点一次 —— 那一刻 `autoDownload` 还是库默认的 `true`，
+ * 于是**未经询问整包开下**（文件头 ④ 明令禁止的那件事），而监听器还没挂、
+ * `update-available`/`download-progress` 全部没人接，界面停在 `checking` 转圈。
+ * 所以这里认的是"这条路准备好了没有"，不是"作者点没点"。
  */
 function checkForUpdates() {
+  if (!started) return snapshot()
   if (state.status === 'checking' || state.status === 'downloading') return snapshot()
   dismissedVersion = null
   promptShown = false
