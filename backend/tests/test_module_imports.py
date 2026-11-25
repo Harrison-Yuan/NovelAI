@@ -119,6 +119,10 @@ def test_no_dangling_reference_to_retired_channels():
         # 两条线各自空转。现在只认角色条目上的 Character.relationships
         "app.api.endpoints.character_relationships",
         "app.schemas.character_relationship",
+        # 关系图谱界面（2026-11-24 下线）：它读的是那份图库，而图库本身已因
+        # "写端一句 CREATE TABLE 就让整条链停摆"被删（N14）。关系现在由 agent 的
+        # `read_relationships` 工具按需查，常驻段只留一行指路。
+        "app.api.endpoints.graph_relationships",
     ]
     for name in gone:
         with pytest.raises(ModuleNotFoundError):
