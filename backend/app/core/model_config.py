@@ -12,8 +12,9 @@ key，让用户粘两次就有两个产地，而第二次失败会被读成"我�
 代价"换一台机器要重填一次"由界面写成一句人话即可。
 
 为什么是 `0600`：这把 key 是作者个人的东西，同一台机器上别的进程/账户不该读得到。
-创建时就把权限收到 0600（`os.open` 的 mode 会被 umask 削，所以显式 `chmod` 一次）。
-⚠️ 但那三刀**只在 POSIX 那一头落地**。第八次真跑（Windows runner）念回的
+创建时就把权限收到 0600（临时文件由 `tempfile.mkstemp` 开出来就是 0600，它不看 umask；
+`os.replace` 之后照例再 `chmod` 一次）。
+⚠️ 但那几刀**只在 POSIX 那一头落地**。第八次真跑（Windows runner）念回的
 `权限是 0o666，应该是 0o600` 是这一模块的真缺陷：NTFS 没有 POSIX mode 那套语义，
 Python 在 Windows 上的 `chmod` 只切「只读」一位，读回来恒是 `0o666` ——
 于是那里实际的保护只剩"`USER_DATA_DIR` 住在当前用户的配置目录里"这一层（同机其它账户读不到，
@@ -30,6 +31,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -99,9 +101,6 @@ class ModelEntry:
     context_length: int = DEFAULT_CONTEXT_LENGTH
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     supports_tools: bool = True
-    #: 默认与内置 DeepSeek 一致：思考型模型是当下的常态，默认开着才有 `#reasoning` 那条流。
-    #: 不发思考的端点会在正文里照常回内容，这一格声明错了不会让请求失败。
-    supports_reasoning: bool = True
     #: 只放闭集里的键（见 `MAX_TOKENS_FIELDS` / `SYSTEM_ROLES` / `THINKING_FORMATS`）
     compat: Dict[str, str] = field(default_factory=dict)
 
@@ -236,8 +235,6 @@ def _parse_custom(
                 ),
                 # 默认支持工具：agent 的整条写作链都靠工具调用，默认关掉等于"接进来也不能用"
                 supports_tools=bool(raw.get("supports_tools", True)),
-                # 默认与内置 DeepSeek 一致（思考开着）；不发思考的端点照常回正文，不会因此失败
-                supports_reasoning=bool(raw.get("supports_reasoning", True)),
                 compat=_parse_compat(raw.get("compat")),
             )
         )
@@ -436,7 +433,6 @@ def _provider_payload(entry: ProviderEntry) -> dict:
             "context_length": model.context_length,
             "max_output_tokens": model.max_output_tokens,
             "supports_tools": model.supports_tools,
-            "supports_reasoning": model.supports_reasoning,
         }
         if model.label:
             item["label"] = model.label
@@ -474,23 +470,27 @@ def _write_config(
         payload["default_model"] = default_model
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    # 先写临时文件再 rename：崩在中途留下的是坏损的 `.tmp`，而不是把作者已有的 key 抹掉半截
-    temp_path = path.with_name(f"{path.name}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(temp_path, flags, 0o600)
+    # 先写临时文件再 replace：崩在中途留下的是坏损的临时文件，而不是把作者已有的 key 抹掉半截。
+    # 临时名必须**每次唯一**：往这个文件里写东西的端点有一半是同步 `def`
+    # （`remove_model_key` / `delete_custom_provider` / `choose_default_model`），
+    # FastAPI 把同步端点丢进线程池跑 —— 两个线程共用一个固定名 `{path}.tmp` 时，
+    # 后到的那次 `O_TRUNC` 会把前一个还没 replace 的临时文件截空，
+    # 于是 replace 出去的是半截 JSON：作者所有 key 一起没，且界面上看不出发生过什么。
+    fd, temp_name = tempfile.mkstemp(dir=path.parent)  # mkstemp 恒 0600，不受 umask 削
+    temp_path = Path(temp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
-        os.chmod(temp_path, 0o600)  # umask 会削掉 os.open 的 mode，这里补一刀
         os.replace(temp_path, path)
-        os.chmod(path, 0o600)
+        os.chmod(path, 0o600)  # replace 带过来的是临时文件的 0600，这一刀是给"本来就该如此"上保险
     except OSError:
         temp_path.unlink(missing_ok=True)
         raise
 
-    # ⚠️ 上面三刀在 Windows 上是空操作（NTFS 没有 POSIX mode 那套语义，见 `owner_only_verdict`）。
-    # 这里不静默：写完就照这台机器的读数念一句，作者与日志都看得见"这把 key 到底被谁保护着"。
+    # ⚠️ 上面把文件收到"只有本人可读"这件事在 Windows 上是空操作（NTFS 没有 POSIX mode 那套语义，
+    # 见 `owner_only_verdict`）。这里不静默：写完就照这台机器的读数念一句，
+    # 作者与日志都看得见"这把 key 到底被谁保护着"。
     verdict = owner_only_verdict(path)
     if verdict:
         logger.warning("个人 key 文件的归属没有收到只有本人（%s）：%s", path, verdict)
@@ -542,6 +542,30 @@ def _normalize_provider_id(provider: str) -> str:
     return name
 
 
+def _reject_duplicate_model_ids(models: list) -> None:
+    """同一家里不许填两个同名的模型 —— 填了第二个就是死配置。
+
+    别名 `{provider}/{model}` 认模型走的是"第一个 id 相等的"，重复的第二个永远读不到：
+    作者改的是下面那一行的窗口上限，生效的却是上面那一行，而且界面上两行同名并列，
+    看不出哪一行算数。读侧（盘上已有的旧文件）保持宽容，这里只在写侧拦。
+    """
+    seen: set[str] = set()
+    for item in models or []:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("id")
+        name = model_id.strip() if isinstance(model_id, str) else ""
+        if not name:
+            continue
+        if name in seen:
+            raise ValueError(
+                f"这家服务里「{name}」填了不止一次。同一个 id 填两遍，"
+                "应用只认第一遍，你改第二遍里的数字不会生效——"
+                "请删掉多余的那一行，或者给它填一个真正的模型 id（例如换个版本的号）。"
+            )
+        seen.add(name)
+
+
 def save_provider(
     provider: str,
     *,
@@ -563,6 +587,7 @@ def save_provider(
     stored = load()
     previous = stored.custom.get(name)
     key = (api_key or "").strip() or (previous.api_key if previous else "")
+    _reject_duplicate_model_ids(models)
     raw = {
         "api_key": key,
         "base_url": base_url,

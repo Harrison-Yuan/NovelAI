@@ -82,10 +82,11 @@ def _custom_static(alias: str) -> dict:
         "context_length": model.context_length,
         "max_output_tokens": model.max_output_tokens,
         # 能力与兼容开关随静态事实一起走：factory 建实例时只有这一个来源，
-        # 不允许它再去读一次配置文件（那就是第二个产地）
+        # 不允许它再去读一次配置文件（那就是第二个产地）。
+        # 这里没有 `supports_reasoning`：作者那一侧"要不要思考"由 `compat.thinking_format`
+        # 一个人说（见 `_parse_compat`），再放一格同义的声明就是两个产地管同一件事。
         "capabilities": {
             "supports_tools": model.supports_tools,
-            "supports_reasoning": model.supports_reasoning,
         },
         "compat": dict(model.compat),
         "custom": True,

@@ -22,22 +22,20 @@ interface ModelDraft {
   context_length: string
   max_output_tokens: string
   supports_tools: boolean
-  supports_reasoning: boolean
   max_tokens_field: string
   system_role: string
   thinking_format: string
   advanced: boolean
 }
 
-// 默认取内置 DeepSeek V4 的同一档（"默认最高"）：窗口按小算会让压缩比实际更早触发，
-// 白白丢掉还能用的前文。思考默认开着，与内置 DeepSeek 的行为一致。
+// 默认取内置 DeepSeek V4 的同一档（"默认最高"）：窗口按小算会让压缩比更早触发，
+// 白白丢掉还能用的前文。
 const EMPTY_MODEL: ModelDraft = {
   id: '',
   label: '',
   context_length: '1000000',
   max_output_tokens: '384000',
   supports_tools: true,
-  supports_reasoning: true,
   max_tokens_field: 'max_tokens',
   system_role: 'system',
   thinking_format: '',
@@ -51,7 +49,6 @@ function draftOf(model: ProviderModel): ModelDraft {
     context_length: String(model.context_length),
     max_output_tokens: String(model.max_output_tokens),
     supports_tools: model.supports_tools,
-    supports_reasoning: model.supports_reasoning,
     max_tokens_field: model.compat.max_tokens_field || 'max_tokens',
     system_role: model.compat.system_role || 'system',
     thinking_format: model.compat.thinking_format || '',
@@ -121,7 +118,6 @@ export function CustomProviderForm({
         context_length: toNumber(model.context_length, 1000000),
         max_output_tokens: toNumber(model.max_output_tokens, 384000),
         supports_tools: model.supports_tools,
-        supports_reasoning: model.supports_reasoning,
         compat: {
           max_tokens_field: model.max_tokens_field,
           system_role: model.system_role,
@@ -262,17 +258,6 @@ export function CustomProviderForm({
                       }
                     />
                     支持工具调用（写稿必需）
-                  </label>
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={model.supports_reasoning}
-                      disabled={busy}
-                      onChange={(event) =>
-                        patchModel(index, { supports_reasoning: event.target.checked })
-                      }
-                    />
-                    返回思考过程
                   </label>
                 </div>
 

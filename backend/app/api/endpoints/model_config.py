@@ -120,7 +120,6 @@ def _provider_views(stored: model_config.StoredConfig) -> List[ProviderView]:
                         "context_length": model.context_length,
                         "max_output_tokens": model.max_output_tokens,
                         "supports_tools": model.supports_tools,
-                        "supports_reasoning": model.supports_reasoning,
                         "compat": dict(model.compat),
                     }
                     for model in entry.models
@@ -309,8 +308,6 @@ class CustomModelSpec(BaseModel):
     context_length: int = 1_000_000
     max_output_tokens: int = 384_000
     supports_tools: bool = True
-    # 与内置 DeepSeek 一致：思考默认开着
-    supports_reasoning: bool = True
     #: 兼容开关（`max_tokens_field` / `system_role` / `thinking_format`），闭集见 model_config
     compat: dict = Field(default_factory=dict)
 

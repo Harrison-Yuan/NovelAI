@@ -28,7 +28,6 @@ MODELS = [
         "context_length": 256_000,
         "max_output_tokens": 32_000,
         "supports_tools": True,
-        "supports_reasoning": True,
         "compat": {"max_tokens_field": "max_completion_tokens", "system_role": "developer"},
     }
 ]
@@ -64,7 +63,6 @@ def test_a_custom_provider_survives_a_write_and_read():
         32_000,
     )
     assert model.supports_tools is True
-    assert model.supports_reasoning is True
     assert model.compat["max_tokens_field"] == "max_completion_tokens"
     assert model.compat["system_role"] == "developer"
 
@@ -215,10 +213,10 @@ def test_the_settings_page_can_save_a_key_for_a_custom_provider():
     assert model_config.custom_providers()["my-gw"].api_key == KEY
 
 
-def test_the_defaults_are_the_highest_tier_and_thinking_on():
-    """只填一个模型 id 时：窗口与输出上限取内置 DeepSeek V4 的同一档，思考默认开着。
+def test_the_defaults_are_the_highest_tier():
+    """只填一个模型 id 时：窗口与输出上限取内置 DeepSeek V4 的同一档。
 
-    这三个默认值都是**声明**，不是探测。窗口按小算的代价是压缩比实际更早触发（悄悄丢前文），
+    这两个默认值都是**声明**，不是探测。窗口按小算的代价是压缩比实际更早触发（悄悄丢前文），
     比"报大了被厂商 400"更难发现——所以默认取最高那一档，错了好改也看得见。
     """
     model_config.save_provider(
@@ -229,9 +227,49 @@ def test_the_defaults_are_the_highest_tier_and_thinking_on():
     assert model.context_length == 1_000_000
     assert model.max_output_tokens == 384_000
     assert model.supports_tools is True
-    assert model.supports_reasoning is True
-    # 不额外发 thinking 字段——与内置 DeepSeek 的做法一致（它靠模型默认思考）
+    # 要不要发 thinking 字段只有一个产地：`compat.thinking_format`（这里没填 = 不额外发）
     assert model.compat == {}
+
+
+def test_the_same_model_id_cannot_be_listed_twice_under_one_provider():
+    """同一家里填两行同名 = 第二行是死配置，而界面上看不出哪一行算数。
+
+    别名 `{provider}/{model}` 认的是第一个 id 相等的模型：作者改的是下面那行的窗口，
+    生效的是上面那行 —— 保存还会成功，于是没人能发现这一格从来没被读过。
+    """
+    with pytest.raises(ValueError, match="填了不止一次"):
+        model_config.save_provider(
+            "my-gw",
+            api_key=KEY,
+            base_url="https://gateway.example/v1",
+            models=[
+                {"id": "m", "context_length": 200_000},
+                {"id": "m", "context_length": 32_000},
+            ],
+        )
+
+    assert "my-gw" not in model_config.custom_providers(), "拒绝就不该留下半份定义"
+
+
+def test_an_obsolete_capability_flag_on_disk_is_not_fatal():
+    """盘上旧的 `supports_reasoning` 那一格：多出来的键不许让这家读不出来。
+
+    它被撤掉是因为全仓没有一处读它（`reasoning_content` 一律照收），而"要不要发思考"
+    已由 `compat.thinking_format` 说了一遍 —— 两格同义就是两个产地管同一件事。
+    撤的是写侧与界面，读侧必须继续容忍已经躺在作者机器上的那份文件，并在下次整份
+    重写时把它带走（否则同一件事在盘上还有两个答案）。
+    """
+    _save()
+    path = model_config.config_path()
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["providers"]["my-gw"]["models"][0]["supports_reasoning"] = False
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    assert model_config.custom_providers()["my-gw"].models[0].id == "kimi-k2"
+    assert not hasattr(model_config.custom_providers()["my-gw"].models[0], "supports_reasoning")
+
+    model_config.set_default_model("my-gw/kimi-k2")  # 触发一次整份重写
+    assert "supports_reasoning" not in path.read_text(encoding="utf-8")
 
 
 # ═══════════════════════ 别名与默认模型 ═══════════════════════

@@ -49,14 +49,13 @@ export interface CostPreview {
   scope: string
 }
 
-/** 自定义端点下的一个模型（能力与兼容开关都是用户声明，见后端 `model_config.ModelEntry`）。 */
+/** 自定义端点下的一个模型（工具能力与兼容开关是用户声明，见后端 `model_config.ModelEntry`）。 */
 export interface ProviderModel {
   id: string
   label: string
   context_length: number
   max_output_tokens: number
   supports_tools: boolean
-  supports_reasoning: boolean
   compat: Record<string, string>
 }
 
