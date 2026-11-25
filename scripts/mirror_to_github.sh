@@ -126,15 +126,15 @@ if [ "$DO_RELEASE" -eq 1 ]; then
     fi
     tag_name="v${version}"
     echo "🏷️  要打的 tag：${tag_name}（产地 ${VERSION_SOURCE} 的 version=${version}，与产物名里那个号同源）"
-    # 发布面**不写死在这里**：它的产地是 package.json 的 build.publish（同一个产地也喂给
-    # ci-preflight.sh 与 release 正文）。这里念一句，是因为这个动作会**对外**——
-    # 而"对外的产物落到哪个仓"这件事，在按下 --push 之前必须是看得见的。
-    publish_repo="$("$PY" -c "
+    # 下载源**不写死在这里**：它的产地是 package.json 的 build.publish（同一个产地也喂给
+    # ci-preflight.sh 与 ci-r2-publish.mjs）。这里念一句，是因为这个动作会**对外**——
+    # 而"对外的产物落到哪个地址"这件事，在按下 --push 之前必须是看得见的。
+    publish_feed="$("$PY" -c "
 import json,sys
 p = json.load(open(sys.argv[1], encoding='utf-8'))['build']['publish']
-print(p['owner'] + '/' + p['repo'])
+print(p['provider'] + ' ' + p['url'])
 " "$PROJECT_ROOT/$VERSION_SOURCE" 2>/dev/null || echo '（读不出 build.publish）')"
-    echo "🚚 这一发的安装包会发布到：${publish_repo}（不是当前这个镜像仓 ⇒ 用户才能匿名直接下载）"
+    echo "🚚 这一发的安装包会传到：${publish_feed}（不是当前这个镜像仓 ⇒ 用户才能匿名直接下载）"
 fi
 
 # ── 2. 造那**一个** commit（先有 git 仓，判据才问得出问题）──────────
@@ -222,10 +222,10 @@ if [ "$DO_RELEASE" -eq 1 ]; then
     remote_tag="$(git ls-remote "$REMOTE_URL" "refs/tags/${tag_name}" | cut -f1)"
     if [ "$remote_tag" != "$mirror_rev" ]; then
         echo "❌ 回读 ${tag_name}：远端 = ${remote_tag:-（没有这个 tag）}，刚打的却是 ${mirror_rev}"
-        echo "   tag 没落上去 ⇒ 那两个 runner 不会被触发。远端未改动或改动未知，先核对再重来。"
+        echo "   tag 没落上去 ⇒ 那条监听 v* 的 workflow 不会被触发。远端未改动或改动未知，先核对再重来。"
         exit 1
     fi
     echo "🏷️  ${tag_name} 已落在远端并回读一致 ⇒ 那条监听 v* 的 workflow 会被这次 tag 触发"
     echo "   ⏳ 但要看到红绿得去 Actions 页面：本机 gh 未登录，脚本读不到 runner 的日志；"
-    echo "   而「成功」的定义不是那条绿，是 ${publish_repo} 的 Releases 里能匿名下到那几个文件。"
+    echo "   而「成功」的定义不是那条绿，是 ${publish_feed} 那个地址上能匿名下到清单里那几个文件。"
 fi

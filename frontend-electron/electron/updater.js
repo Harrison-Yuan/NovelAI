@@ -1,6 +1,6 @@
 // 自动更新（electron-updater）
 //
-// 为什么要有这一格：交付面已经改成「GitHub Actions 打包装机 → 公开发布仓挂产物」，
+// 为什么要有这一格：交付的形状是「GitHub Actions 打包装机 → 产物传到匿名可读的下载源」，
 // 而没有 updater 时，"用户直接下载使用"只在那一次下载里成立——下一次修了 bug，
 // 老用户手里那份包不会自己变新，而我们对外说"更新即可拿到"就成了假话。
 //
@@ -11,10 +11,12 @@
 //    开发态没有那份文件 ⇒ 一调就抛，症状是"dev 启动就红"，而红会被当成 updater 本身的错。
 //    所以这里第一行就 `isDev` 拦住。
 //
-// ② **更新源不许在这里写第二遍**。owner/repo 的产地只有一个：`package.json` 的
-//    `build.publish`。electron-builder 把它抄进 `app-update.yml`，electron-updater 读那份文件。
-//    在这里再 `setFeedURL` 一次就是第二个家——将来改发布仓时改一处忘一处，
-//    而"忘了的那一处"永远是被抄的那份（本仓那条律）。这个文件里因此不许出现任何仓库名。
+// ② **更新源不许在这里写第二遍**。那个地址的产地只有一个：`package.json` 的
+//    `build.publish`（今天是 provider generic + url）。electron-builder 把它抄进
+//    `app-update.yml`，electron-updater 读那份文件。
+//    在这里再 `setFeedURL` 一次就是第二个家——将来换下载源时改一处忘一处，
+//    而"忘了的那一处"永远是被抄的那份（本仓那条律）。
+//    这个文件里因此不许出现**任何**对外地址、域名或桶名（R 组按这条判）。
 //
 // ③ **装新版之前必须先停后端**。包里躺着 `resources/backend/novelai-backend.exe`
 //    （`extraResources` 按目录打包，见 package.json），它是个**正在运行的进程**。
@@ -44,7 +46,8 @@
 //    · **跨次运行的差分**靠 electron-builder 的 `*.blockmap`。mac 与 win 两边都会先试
 //      `differentialDownloadInstaller`，拿不到上一次那份缓存包才整包重下
 //      （MacUpdater.js:101-103，退路写在 :95-96）——别以为 zip 就没有差分。
-//      前提是发布面**真的带上了 blockmap**：release.yml 里那条注释钉着"不许手拼产物"。
+//      前提是下载源**真的带上了 blockmap**：`ci-r2-publish.mjs` 按 `latest*.yml` 里那些
+//      `blockMapSize` 逐个要求实到，缺一个就红（不许手拼产物那条律在新介质上的形式）。
 //    · **同一次运行内的网络闪断**：electron-updater 自己不重试，所以下面用
 //      `downloadWithRetry` 做两次退避重试。⚠️ 重试是**整包重来**，不是接着上次那些字节——
 //      库每次下载前都会 `removeFileIfAny()` 把 pending 清掉（AppUpdater.js:617-624 →
@@ -107,7 +110,11 @@ function getUpdaterState() {
   return snapshot()
 }
 
-/** 更新摘要收成对话框能读的一段纯文本（GitHub 生成的 notes 可能带 HTML / Markdown）。 */
+/** 更新摘要收成对话框能读的一段纯文本。
+ *  摘要的产地随介质变过：GitHub provider 时它是那条 Release 的正文，
+ *  generic 下载源时它是 `latest*.yml` 里的 `notes` 字段（今天没写 ⇒ 空）。
+ *  空是一段正常读数（下面按它有无决定文案），所以这里只负责"有就洗干净"，
+ *  不负责编一句出来——为了对话框好看而造一段更新说明，正是本仓那条"对外不许说假话"。 */
 function releaseNotesText(notes) {
   const raw = Array.isArray(notes)
     ? notes.map((item) => (item && item.note) || '').join('\n')
@@ -182,7 +189,8 @@ function updateDownloadSize(info) {
       if (size) return size
     }
   }
-  // 认不出扩展名（自定义发布面、改了 artifactName）：退回**最大那一个**而不是求和，
+  // 认不出扩展名（generic 下载源上改了 artifactName、或索引里那条 url 没有后缀）：
+  // 退回**最大那一个**而不是求和，
   // 因为一次下载只会下一个文件，求和一定是高估
   return files.reduce((max, file) => Math.max(max, sizeOf(file)), 0) || null
 }
@@ -576,7 +584,7 @@ function startAutoUpdate(hostHooks) {
     void promptInstall(info)
   })
 
-  // 冷启动那几秒不去敲发布面（作者点开应用不是为了看更新框）。
+  // 冷启动那几秒不去敲下载源（作者点开应用不是为了看更新框）。
   setTimeout(() => check(false), FIRST_CHECK_DELAY_MS)
   const timer = setInterval(() => check(false), RECHECK_EVERY_MS)
   timer.unref?.()

@@ -17,8 +17,8 @@ import { Button } from "@/components/ui/button";
 import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
 
 /**
- * 发布状态：安装包由 **GitHub Releases** 分发，下载页按平台/架构挑最新一版的直链
- * （资产清单见 `lib/githubRelease`，读不到就退回 `RELEASE_STATUS.downloadUrl` 发布页）；
+ * 发布状态：安装包由**我们自己的下载源**分发（2026-11-25 起不再挂 GitHub Releases），
+ * 下载页按平台/架构从 CI 生成的清单里挑直链（见 `lib/desktopRelease`）；
  * 官网自己**不托管**安装包，所以 `RELEASE_STATUS.available` 仍是 false ——
  * 它管的是 `public/downloads/` 这件事，不是"外面有没有包"。
  *
@@ -26,20 +26,21 @@ import { fadeUp, scaleIn, VIEWPORT_ONCE } from "@/lib/motion";
  * `frontend-web/public/` 这个目录**根本不存在**，整个版本库里 0 个 `.dmg/.exe/.zip`
  * ⇒ 作者点下去必然是 404，而页面、构建、类型检查一声不响（Vite 不解析运行期赋给
  * `window.location.href` 的字符串，所以"链接写了、文件不在"这类病不红任何判据）。
- * 现在指向的是 GitHub Releases 的最新一版页面（四平台资产都在那一页），外链不归
- * `public/` 管；真要改成官网自助分发，先定的是签名与托管，再把 `available` 翻成 true ——
+ * 现在按钮上的直链全部来自清单里**真实存在的那几行**，读不到清单就把按钮收成"暂时读不到"
+ * （旧形状在这里退回一个发布页外链，而下载源没有那样一个页面可退）；
+ * 真要改成官网自助分发，先定的是签名与托管，再把 `available` 翻成 true ——
  * 门禁 `scripts/release_gate.py::web_artifact_link_gaps` 会验站内安装包链接必须有真文件。
  */
 import { RELEASE_STATUS } from "@/legal/siteLegal";
 import {
-  fetchLatestRelease,
+  fetchDesktopRelease,
   formatAssetSize,
   pickMacAppleSilicon,
   pickMacIntel,
   pickWindowsInstaller,
-  type LatestRelease,
-  type ReleaseAsset,
-} from "@/lib/githubRelease";
+  type DesktopRelease,
+  type ReleaseFile,
+} from "@/lib/desktopRelease";
 
 type PlatformKey = "mac" | "windows";
 
@@ -77,28 +78,31 @@ const detectPlatform = (): PlatformKey => {
 };
 
 /**
- * 一个下载按钮。资产还没读到（加载中 / API 被限流 / 网络不通）时退回发布页，
- * 不把「点下去 404」或「点了没反应」的按钮摆在作者面前。
+ * 一个下载按钮。清单还没读到（加载中 / 读不到 / 那一发没有这个架构的包）时
+ * **不给链接**，只说一句读不到：这一发没有"退回发布页"可退（下载源上没有那样一个页面），
+ * 而留一个点下去 404 的按钮比留一句实话坏得多。
  */
 function DownloadButton({
   label,
-  asset,
+  file,
 }: {
   label: string;
-  asset: ReleaseAsset | null;
+  file: ReleaseFile | null;
 }) {
-  const size = asset ? formatAssetSize(asset) : "";
+  const size = file ? formatAssetSize(file) : "";
+  if (!file) {
+    return (
+      <Button variant="gradient" className="w-full rounded-full" disabled>
+        <Download className="mr-2 h-4 w-4" />
+        暂时读不到安装包，请稍后再试
+      </Button>
+    );
+  }
   return (
     <Button asChild variant="gradient" className="w-full rounded-full">
-      <a
-        href={asset?.url || RELEASE_STATUS.downloadUrl}
-        target="_blank"
-        rel="noreferrer"
-      >
+      <a href={file.url} target="_blank" rel="noreferrer">
         <Download className="mr-2 h-4 w-4" />
-        {asset
-          ? `下载 ${label}${size ? ` · ${size}` : ""}`
-          : "前往 GitHub Releases 下载"}
+        {`下载 ${label}${size ? ` · ${size}` : ""}`}
       </a>
     </Button>
   );
@@ -121,12 +125,12 @@ const GradientContainer = () => (
 export default function DownloadPage() {
   const navigate = useNavigate();
   const recommended = detectPlatform();
-  // 最新一版 release 的资产（直链按平台/架构挑）；读不到时按钮退回发布页
-  const [latest, setLatest] = useState<LatestRelease | null>(null);
+  // 最新一版的清单（直链按平台/架构从里面挑）；读不到时按钮收成"暂时读不到"
+  const [latest, setLatest] = useState<DesktopRelease | null>(null);
 
   useEffect(() => {
     let alive = true;
-    fetchLatestRelease().then((release) => {
+    fetchDesktopRelease().then((release) => {
       if (alive) setLatest(release);
     });
     return () => {
@@ -209,35 +213,45 @@ export default function DownloadPage() {
                     支持 {platform.archs.join(" / ")}
                   </p>
 
-                  {/* 直链从最新一版 release 的资产里挑（见 lib/githubRelease）；读不到就退回发布页 */}
+                  {/* 直链从清单里挑（见 lib/desktopRelease）：只列 CI 真交出去的那几个文件 */}
                   <div className="mt-8 w-full space-y-2">
                     {platform.key === "mac" ? (
                       <>
                         <DownloadButton
                           label="macOS · Apple 芯片（dmg）"
-                          asset={pickMacAppleSilicon(latest)}
+                          file={pickMacAppleSilicon(latest)}
                         />
                         <DownloadButton
                           label="macOS · Intel 芯片（dmg）"
-                          asset={pickMacIntel(latest)}
+                          file={pickMacIntel(latest)}
                         />
                       </>
                     ) : (
                       <DownloadButton
                         label="Windows 安装包（exe）"
-                        asset={pickWindowsInstaller(latest)}
+                        file={pickWindowsInstaller(latest)}
                       />
                     )}
-                    <a
-                      href={RELEASE_STATUS.downloadUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block pt-1 text-center text-xs text-ink-tertiary transition-colors hover:text-ink-secondary"
-                    >
-                      {latest
-                        ? `查看 ${latest.tag} 的全部文件与更新说明`
-                        : "前往 GitHub Releases 查看全部版本"}
-                    </a>
+                    {/* 版本号出自清单（CI 从产物写的那一份），不是这里抄的第二个产地；
+                        读不到就不报号——报一个凭印象的号等于对着一件没核过的事打保票 */}
+                    <p className="pt-1 text-center text-xs text-ink-tertiary">
+                      {latest ? (
+                        <>
+                          最新版本 {latest.version}
+                          {latest.tag ? `（${latest.tag}）` : ""} ·{" "}
+                          <a
+                            href={RELEASE_STATUS.manifestUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="transition-colors hover:text-ink-secondary"
+                          >
+                            全部文件与 sha256
+                          </a>
+                        </>
+                      ) : (
+                        "正在读取安装包清单…"
+                      )}
+                    </p>
                   </div>
                 </motion.div>
               );

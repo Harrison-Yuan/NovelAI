@@ -571,11 +571,17 @@ build_electron() {
     # 作者自己开的终端大概没有 CI，所以这件事在**本机**不一定复现；但它在
     # GitHub Actions 上**一定成立**（那里 CI 恒为 true），包括 `workflow_dispatch`
     # 那一次"我就看看红不红"的点击——那等于把一次验证说成一次对外发布。
-    # ⇒ 两边都不许吃默认值：本机默认 `never`，要发的人（release.yml 的 tag 那一发）明说 always。
-    # 产地分两处，各管一件事：`package.json` 的 `build.publish` 管**发到哪儿**，
-    # 这个环境变量管**这一发发不发**。
+    # ⇒ 两边都不许吃默认值。
+    # 2026-11-25 换介质之后，`never` 从"本机的默认"变成**唯一合法的取值**：
+    # `build.publish` 指的是一个 generic 下载源，electron-builder 对它的做法是
+    # **生成 `latest*.yml` 而不上传**（`app-builder-lib/out/publish/PublishManager.js`
+    # 的 `scheduleUpload` 对 provider generic 直接 return）。
+    # 所以这个变量今天已经**不决定任何东西会不会被传到对外**（传由 scripts/ci-r2-publish.mjs 负责，
+    # 见 release.yml 文件头第 ③④ 条），它剩下的作用只是别让人误以为这一步会对外写东西。
+    # 索引本身**照写不误**：那段判的是产物自己的 `isWriteUpdateInfo`，不是 publish 模式
+    # （实测读自 25.1.8；万一读错，红落在 ci-collect-artifacts.sh 那句"tag 触发却没有 latest*.yml"）。
     local publish_mode="${ELECTRON_BUILDER_PUBLISH:-never}"
-    print_info "publish: ${publish_mode}（产地 ELECTRON_BUILDER_PUBLISH，本机默认 never）"
+    print_info "publish: ${publish_mode}（产地 ELECTRON_BUILDER_PUBLISH，默认 never；换介质后没有别的取值合法）"
     # ⚠️ 必须在**调用 electron-builder 之前**做，晚一步就没有意义（v1.0.6 的 mac 就是红在这之前）
     normalize_signing_env
     # ⚠️ 中间**不许加 `--`**：实测 `pnpm run x -- --publish never` 会把那个 `--` 原样

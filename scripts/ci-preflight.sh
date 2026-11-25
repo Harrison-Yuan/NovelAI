@@ -1,13 +1,18 @@
 #!/bin/bash
-# CI 的交付前提预检（v6.3）——把"这一步今天能不能成"里**不属于代码**的那几样先量一遍
+# CI 的交付前提预检（v6.3 定的形，2026-11-25 换介质）——把"这一步今天能不能成"里**不属于代码**的那几样先量一遍
 #
 # 为什么要单独一格：这几样的失败形状全都长得像"代码坏了"。
-#   · tag 是 v9.9.9 而 package.json 写着 1.0.0 ⇒ 发出去的 Release 叫 9.9.9，
+#   · tag 是 v9.9.9 而 package.json 写着 1.0.0 ⇒ 对外那个号叫 9.9.9，
 #     而**产物文件名里印的是 1.0.0**：同一件事两种说法，而 CI 全绿（本仓那条"两个家"律）；
-#   · 发布面指回了当前仓（私有镜像）⇒ GitHub Release 的资产**匿名下载是 404**，
-#     "用户直接下载使用"当场是假话，而构建一步都不红；
-#   · 缺 `RELEASE_PAT` ⇒ electron-builder 报的是 GitHub API 的 404/401，读起来像仓不存在。
+#   · 下载源没开公开读（或域名没指过来）⇒ 包传上去了而匿名读不到，
+#     "用户直接下载"与"自动更新"当场是假话，而构建与上传两步都不红；
+#   · 缺 R2 的凭据或桶名 ⇒ 红的是通路最后一格，前面四台 runner 的分钟已经烧完。
 # ⇒ 三条都在动手之前判，并把修法念出来。
+#
+# 2026-11-25 换的是介质：产物不再发到 GitHub 仓的 Release（那个额度到了上限），
+# 而是传到一个匿名可读的对象存储上（Cloudflare R2 + 自定义域）。于是这一格里
+# "发布面是个公开仓"那一族判据换成了"下载源匿名读得到"，
+# 而**它要保的那件事一个字没变**：对外那句"能下到"必须有一次匿名读数兜着。
 
 set -euo pipefail
 
@@ -26,7 +31,7 @@ case "${GITHUB_REF:-}" in
         tag_ver="${GITHUB_REF_NAME#v}"
         if [ "$tag_ver" != "$version" ]; then
             echo "::error::tag 是 ${GITHUB_REF_NAME}（版本号 ${tag_ver}），而 ${PKG} 写的 version 是 ${version}"
-            echo "::error::产物文件名印的是 ${version}，Release 标题却会写 ${tag_ver} —— 同一件事两种说法。"
+            echo "::error::产物文件名印的是 ${version}，对外那个号却是 ${tag_ver} —— 同一件事两种说法。"
             echo "::error:: 修法二选一：改 package.json 的 version 再重新打 tag；或者删掉这个 tag。"
             echo "::error:: 不许把这里的比较改成'取 tag 的号覆盖 package.json'：那是给漂开留后门。"
             exit 1
@@ -34,158 +39,108 @@ case "${GITHUB_REF:-}" in
         echo "✅ tag 与版本产地一致：${version}"
         ;;
     *)
-        echo "ℹ️  非 tag 触发（GITHUB_REF=${GITHUB_REF:-（空）}）：不出 Release，版本号对账跳过"
+        echo "ℹ️  非 tag 触发（GITHUB_REF=${GITHUB_REF:-（空）}）：不对外发布，版本号对账跳过"
         ;;
 esac
 
-# ── 2. 发布面：必须是**另一个**仓，而且必须是公开仓的形状 ────────
-# 为什么"不能指回当前仓"是判据而不是偏好：当前这个仓是**私有**的单 commit 镜像，
-# 私有仓的 Release 资产对匿名请求返回 404 ⇒ 用户点下载就是 404，而 CI 一步都不红。
-publish="$(node -e '
+# ── 2. 下载源的产地：build.publish 必须是 generic + https + 带 path ────────
+# 这一格同时是"更新源只有一个产地"那件事的守门人：安装包里那条 `app-update.yml`
+# 由 electron-builder 从这一格抄，官网下载页读的是同一格派生出的 manifest.json。
+# 这里若允许 provider 是别的东西，"发到哪儿"就又有了第二个答案。
+feed="$(node -e '
 const p = require("./'"$PKG"'").build.publish;
-if (!p || p.provider !== "github") { console.error("build.publish 不是 provider github"); process.exit(1); }
-process.stdout.write(`${p.owner}/${p.repo}`);
+if (!p || p.provider !== "generic" || !p.url) {
+    console.error("build.publish 必须是 { provider: \"generic\", url }，读到 " + JSON.stringify(p ?? null));
+    process.exit(1);
+}
+let u;
+try { u = new URL(p.url); } catch (e) { console.error("url 解析不出来：" + p.url); process.exit(1); }
+if (u.protocol !== "https:") { console.error("url 必须是 https（更新器要拿它下载可执行文件）：" + p.url); process.exit(1); }
+if (u.pathname.replace(/^\/+|\/+$/g, "") === "") {
+    console.error("url 没有 path（" + p.url + "）⇒ 产物会被倒进桶根，与清单上的地址不是同一件事");
+    process.exit(1);
+}
+process.stdout.write(u.origin + u.pathname.replace(/\/+$/, ""));
 ')"
-echo "🚚 发布面（产地 ${PKG} 的 build.publish）：${publish}"
+echo "🚚 下载源（产地 ${PKG} 的 build.publish）：${feed}"
 
-if [ -n "${GITHUB_REPOSITORY:-}" ] && [ "$publish" = "$GITHUB_REPOSITORY" ]; then
-    echo "::error::发布面指回了当前仓（${GITHUB_REPOSITORY}）。这个仓是私有镜像：它的 Release 资产匿名下载是 404"
-    echo "::error::⇒ '用户直接下载使用'与'自动更新'当场成为假话，而构建全绿。"
-    echo "::error:: 修法：把 build.publish 指到一个**只放产物、无源码无历史**的公开仓（见 launch-checklist 的发布面那一格）。"
-    exit 1
-fi
-
-# ── 2b. 发布面必须**匿名可读**：那才是"用户直接下载"的可观察形式 ──────────
-# 为什么不靠上面那条"不等于当前仓"就够了：当前仓也可能本身是 public 的，
-# 而 private/public 才是那件事的分界。**私有仓的 Release 资产对匿名请求返回 404** ⇒
-# 发布到私有仓时：CI 全绿、Release 页面建得出来、electron-builder 一声不响，
-# 只有用户点下下载那一刻才是假话。这一格把那一句换成一次可观察的读数。
-# ⚠️ 这一次请求**不许带任何 token**：带上就变成"有权限的人读得到"，
-# 而私有仓在带 token 时读起来完全正常——那恰好把要判的事掏空。
-# ⚠️ "读不到"（网络不通、限流 403）既不放行也不当成 404：那是第三种读数，红并注明。
+# ── 2b. 这个下载源今天**匿名读得到**吗 ──────────────────────────
+# 为什么不判"桶存在"而判"匿名读得到"：R2 没有"仓可见性"那一个字段，
+# 而对外那句"能下到"的可观察形式就是——不带任何凭据去问一次，它答不答。
+# ⚠️ 这一次请求**不许带任何 token 或签名**：带上就变成"有权限的人读得到"，
+#   而没开公开读的桶在带签名时读起来完全正常——那正是旧那一格（发布面 public）吃过的同一个形状。
 if ! command -v curl >/dev/null 2>&1; then
-    echo "::error::这台 runner 上没有 curl ⇒ 读不到发布面的可见性，而这一格判的是对外的承诺。"
+    echo "::error::这台 runner 上没有 curl ⇒ 读不到下载源的可见性，而这一格判的是对外的承诺。"
     echo "::error::  不许因为工具不在就当它没问题。"
     exit 1
 fi
-face_body="$(mktemp)"
-trap 'rm -f "$face_body"' EXIT
-face_code="$(curl -sS --max-time 20 -o "$face_body" -w '%{http_code}' \
-    "https://api.github.com/repos/${publish}" 2>/dev/null || true)"
-case "$face_code" in
+probe_body="$(mktemp)"
+trap 'rm -f "$probe_body"' EXIT
+feed_host="${feed#*://}"
+feed_host="${feed_host%%/*}"
+# 问的是**索引本身**（`latest.yml`），不是那个目录：对象存储的"目录"没有 index，
+# 拿它问必然 404，而那既不等于"读不到"也不等于"能读到"。
+probe_code="$(curl -sS --max-time 20 -o "$probe_body" -w '%{http_code}' "${feed}/latest.yml" 2>/dev/null || echo "000")"
+case "$probe_code" in
     200)
-        face_private="$(node -e '
-            const fs = require("fs");
-            const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            process.stdout.write(String(j.private));
-        ' "$face_body")"
-        if [ "$face_private" != "false" ]; then
-            echo "::error::匿名读到 ${publish} 的 private=${face_private} ⇒ 发布面不是公开仓。"
-            echo "::error::  用户点下载会是 404，而这一次构建本来会全绿。"
+        # 读到了旧版本的索引：顺手确认它是 electron-builder 写的那种形状。
+        # 读不懂不当成"没问题"——这一格之后所有判断都建立在"这个地址上放的就是更新索引"上。
+        if grep -q '^version:' "$probe_body"; then
+            old_ver="$(head -1 "$probe_body" | cut -d: -f2- | tr -d ' ')"
+            echo "🔓 下载源匿名可读（已有 ${old_ver} 的索引在位）：${feed}"
+        else
+            echo "::error::匿名读 ${feed}/latest.yml 得到 200，但它不是更新索引（没有 version 行）"
+            echo "::error::  ⇒ 那个地址上躺着别的东西，或它指错了桶/前缀。这一发不许往外发。"
             exit 1
         fi
-        echo "🔓 发布面匿名可读（public）：${publish}"
         ;;
     404)
-        echo "::error::匿名读 ${publish} 得到 HTTP 404 ⇒ 它是**私有仓**，或者那个仓不存在。"
-        echo "::error::  私有仓的 Release 资产匿名下载就是 404：CI 会全绿、Release 也建得出来，"
-        echo "::error::  只有用户点下载那一刻才是假话 ⇒ 这一发不许发出去。"
-        echo "::error::  修法二选一：把 ${publish} 设成 public，或把 build.publish 指到一个 public 的纯产物仓。"
+        # 「没有」与「读不到」是两件事（本仓那条律）：404 是源在答话而内容还没有 ⇒
+        # 第一次往这个前缀发就是这一支，放行但要明说，别让它长成"以为验过了"。
+        echo "ℹ️ 下载源答话了（404）但 ${feed}/latest.yml 还不在 ⇒ 这是往该前缀的第一发。"
+        echo "ℹ️  匿名能读到 404 说明域名指到了桶；公开读是否开到位由传完那一次回读定（ci-r2-publish.mjs）。"
+        ;;
+    403)
+        echo "::error::匿名读 ${feed}/latest.yml 得到 HTTP 403 ⇒ 这个桶**没有开公开读**。"
+        echo "::error::  包照样传得上去（写权限是另一回事），而用户点下载就是 403 —— CI 会全绿。"
+        echo "::error::  修法：在 R2 上给这个桶开公开访问，并把自定义域 ${feed_host} 指过去。"
+        exit 1
+        ;;
+    000)
+        echo "::error::读不到下载源（${feed}）：curl 连上都没连上。"
+        echo "::error::  可能是这台 runner 出不了网，也可能是域名还没指到桶 —— 两者都不等于它没问题，"
+        echo "::error::  也不等于它坏了。宁可红一次让人手工确认，不许拿沉默当通过。"
+        echo "::error::  手工确认的问法（从**你自己的**机器上）：curl -I ${feed}/latest.yml"
         exit 1
         ;;
     *)
-        echo "::error::读不到发布面（${publish}）的可见性：HTTP 码念出来是「${face_code:-（空）}」。"
-        echo "::error::  可能是这台 runner 出不了网，也可能是 API 限流（403）——两者都不等于「发布面是私有」，"
-        echo "::error::  但也不等于它没问题。宁可红一次让人手工确认，不许拿沉默当通过。"
+        echo "::error::匿名读 ${feed}/latest.yml 得到 HTTP ${probe_code}：既不是在位，也不是还没有。"
+        echo "::error::  宁可红一次让人手工确认，不许拿沉默当通过。"
         exit 1
         ;;
 esac
 
-# ── 2c. 本次的号必须在**发布面**也存在：那是 Release 唯一的挂点 ──────────
-# 产地是 v1.0.5 那一发：包建出来了（`building target=nsis …-Setup-1.0.5-x64.exe`），
-# 红在 `PublishManager.awaitTasks`，而日志里 dump 的是一段 GitHub API **响应头**
-# （`x-ratelimit-limit: 5000 / used: 1` ⇒ 那次请求带着一个**被接受**的 token）。
-# 同日另一条独立读数把病定死：`GET /repos/{发布面}/git/refs` 念回 409「Git Repository is empty」
-# ⇒ 那个仓里连一颗 commit 都没有，而 Release 必须挂在指向**该仓内 commit** 的 ref 上。
-# ⚠️ 这一格刻意**不带 token**：判的是"对外看得见的那个号在不在"，带上 token 就读成了
-#   "有权限的人看得见"——那是上一格（2b）已经吃过一次的同一个形状。
+# ── 3. 往外传要的是 R2 的凭据与桶名 ─────────────────────────
+# 这一格只判"配了没"（`run:` 步骤不写 `env:` 就拿不到 secret —— v1.0.1 那一发的病灶）。
+# 真用到它们的是最后一格 `scripts/ci-r2-publish.mjs --push`，它自己还会再判一次；
+# 两处判的是同一批变量的**不同时刻**（动手前 / 动手时），不是两个家。
 if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
-    want_ref="${GITHUB_REF_NAME:-${GITHUB_REF#refs/tags/}}"
-    ref_code="$(curl -sS --max-time 20 -o "$face_body" -w '%{http_code}' \
-        "https://api.github.com/repos/${publish}/git/ref/tags/${want_ref}" 2>/dev/null || echo "000")"
-    case "$ref_code" in
-        200)
-            echo "🔗 发布面上有 ref「${want_ref}」⇒ 这一发的 Release 有地方挂（由 prepare 那一格落上去）"
-            ;;
-        404 | 409)
-            echo "::error::发布面（${publish}）上读不到 ref「${want_ref}」：HTTP ${ref_code}。"
-            echo "::error::  ⇒ electron-builder 那个 `POST /releases {tag_name}` 一定建不出来，"
-            echo "::error::    而红会长成一段 GitHub 响应头（v1.0.5 那一发就是这样，读起来像代码或网络坏了）。"
-            echo "::error::  ⚠️ 这条红不是没配 token：这一行请求没带任何 token，而 v1.0.5 那次带着被接受的认证 token。"
-            echo "::error::  两种可能，按顺序看：① 上面那个 prepare job（scripts/ci-ensure-publish-tag.sh）没跑或红了；"
-            echo "::error::    ② 发布面还是个空仓 ⇒ 一次性往它推一颗 commit（哪怕只有一份说明产物仓用途的 README）。"
-            exit 1
-            ;;
-        *)
-            # 「读不到」有第二种问法，而且它不吃 REST 配额：**匿名走 git 传输**问一次同一件事。
-            # 产地是 v1.1.0 那一发：2c 拿到 403，而那个号**真的在**（同日从另一台机器匿名读
-            # 同一个端点念回 200）。GitHub 对**匿名** REST 请求限的是 60/小时/**出口 IP**，
-            # 而 GitHub 托管的 runner 共用出口 IP 池 —— 于是这条判据的读数取决于"今天这条
-            # IP 被谁用过"，而不是取决于"号在不在"。它把整条链卡在第一个 build job，
-            # macos/linux/notes 全被 needs 挡掉：一个假红停掉了一次真发布。
-            # ⚠️ 只有"读不到"这一类码才回退（403 / 429 / 000 / 空）。404 与 409 是 API **答上了**
-            #   的读数，走上面那一支，不许被回退糊掉——那正是 v1.0.5 那颗雷的读数形状。
-            # ⚠️ 回退必须**同样匿名**。而 git 这条路比 curl 更容易悄悄漏，因为漏在配置里、
-            #   命令行上看不见：`actions/checkout` 默认 `persist-credentials: true`，它往
-            #   **当前仓的 `.git/config`** 里写
-            #   `http."https://github.com/".extraheader = authorization: Basic …`，
-            #   而本脚本第 16 行就 `cd "$PROJECT_ROOT"` ⇒ 在仓内跑 `git ls-remote` 会带上 runner
-            #   那份 GITHUB_TOKEN。那时读回来的"匿名"其实是"有权限的人看得见"——
-            #   而私有仓在有权限时读起来完全正常。这正是 2b 那句警告要拦的形状，只是换了条路。
-            #   ⇒ 四条护栏各堵一个漏点，判据是 `test_the_preflight_git_fallback_stays_anonymous`：
-            #     ① cwd 挪到仓外的临时目录（挡掉仓内 local config 那条 extraheader）
-            #     ② `GIT_CONFIG_NOSYSTEM=1`（挡 runner 镜像的 /etc/gitconfig）
-            #     ③ `-c credential.helper=`（空值**重置** helper 列表，挡镜像与 HOME 里的 helper）
-            #     ④ `GIT_TERMINAL_PROMPT=0` + `GCM_INTERACTIVE=never`（读不到就响亮失败，
-            #        不许挂在一个人机交互上 —— Windows runner 的 GCM 会弹窗）
-            probe_dir="$(mktemp -d)"
-            trap 'rm -f "$face_body"; rm -rf "$probe_dir"' EXIT
-            git_rc=0
-            git_out="$(cd "$probe_dir" \
-                && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GCM_INTERACTIVE=never \
-                   git -c credential.helper= ls-remote "https://github.com/${publish}.git" \
-                       "refs/tags/${want_ref}" 2>"${probe_dir}/err")" || git_rc=$?
-            git_err="$(head -c 240 "${probe_dir}/err" 2>/dev/null | tr '\n\r' '  ' || true)"
-            if [ "$git_rc" -eq 0 ] && [ -n "$git_out" ]; then
-                echo "🔗 发布面上有 ref「${want_ref}」（匿名 REST 念回 ${ref_code} ⇒ 改走 git 传输复核，"
-                echo "    它不吃 api.github.com 的匿名配额；回读：${git_out%%[[:space:]]*}）"
-            else
-                echo "::error::读不到发布面的 ref「${want_ref}」，两条匿名问法各念回一种读不到："
-                echo "::error::  · REST：HTTP 码「${ref_code}」"
-                echo "::error::  · git 传输：退出码 ${git_rc}，输出「${git_out:-（空）}」，stderr「${git_err:-（空）}」"
-                echo "::error::  可能是这台 runner 出不了网，也可能是限流（403）——两者都不等于「号不在」，"
-                echo "::error::  但也不等于它在那儿。宁可红一次让人手工确认，不许拿沉默当通过。"
-                echo "::error::  手工确认的问法（任一条从**你自己的**机器上跑，那个 IP 没被 runner 共用）："
-                echo "::error::    git ls-remote https://github.com/${publish}.git refs/tags/${want_ref}"
-                echo "::error::    curl -s -o /dev/null -w '%{http_code}\n' https://api.github.com/repos/${publish}/git/ref/tags/${want_ref}"
-                exit 1
-            fi
-            ;;
-    esac
-fi
-
-# ── 3. 跨仓发布要的是发布面的写权限 ─────────────────────────
-# workflow 自带的 GITHUB_TOKEN 只对当前仓有效 ⇒ 必须有 PAT。
-publish_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-if [[ "${GITHUB_REF:-}" == refs/tags/v* ]] && [ -z "$publish_token" ]; then
-    echo "::error::tag 触发要发 Release，而 GH_TOKEN / GITHUB_TOKEN 都是空的。"
-    echo "::error::  这一步需要的是**发布面那个仓**（${publish}）的 Contents: Write 权限，"
-    echo "::error::  而自带 token 只管当前仓 ⇒ 请在**本仓**的 secrets 里配 RELEASE_PAT。"
-    echo "::error::没有它，electron-builder 报的是 GitHub API 的 401/404，读起来像仓不存在——所以在这里先说清。"
-    exit 1
-fi
-if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
-    echo "✅ 发布面 token 已给（长度 ${#publish_token}，值不外泄）"
+    # 四个名字**各写一行 `${NAME}`**，不许折成 `for name in …; do [ -n "${!name}" ]`：
+    # 门禁的 `workflow_secret_delivery_gaps` 读的是"脚本里真的展开了读过的变量名"，
+    # 间接展开 `${!name}` 在它眼里没有名字 ⇒ 这条通路会**静默脱管**（判据还在，射程空了）。
+    missing=""
+    [ -n "${R2_BUCKET:-}" ] || missing="${missing} R2_BUCKET"
+    [ -n "${AWS_ACCESS_KEY_ID:-}" ] || missing="${missing} AWS_ACCESS_KEY_ID"
+    [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || missing="${missing} AWS_SECRET_ACCESS_KEY"
+    [ -n "${AWS_ENDPOINT_URL:-}" ] || missing="${missing} AWS_ENDPOINT_URL"
+    if [ -n "$missing" ]; then
+        echo "::error::tag 触发要把产物传到下载源，而这些环境变量是空的：${missing# }"
+        echo "::error::  在**本仓**配：secrets 的 R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_ENDPOINT，"
+        echo "::error::  与 vars 的 R2_BUCKET（桶名不是秘密，但它与 build.publish 指的那个桶必须是同一个）。"
+        echo "::error::  没有它们，红会落在整条链的最后一格 —— 那时四台 runner 的构建分钟已经烧完了。"
+        exit 1
+    fi
+    echo "✅ 下载源的写凭据已给（R2_BUCKET=${R2_BUCKET}，密钥长度 ${#AWS_SECRET_ACCESS_KEY}，值不外泄）"
 fi
 
 # ── 4. 签名参数：给了搭档就必须给本体 ────────────────────────
@@ -202,11 +157,11 @@ require_together() {  # require_together <本体> <搭档> <这件事是什么>
     [ -n "${!self:-}" ] && has_self=yes
     [ -n "${!buddy:-}" ] && has_buddy=yes
     if [ "$has_self" != "$has_buddy" ]; then
-        local missing="$self" present="$buddy"
-        [ -z "$has_self" ] || { missing="$buddy"; present="$self"; }
-        echo "::error::${why}：给了 ${present}，却没给 ${missing}。"
+        local missing_var="$self" present="$buddy"
+        [ -z "$has_self" ] || { missing_var="$buddy"; present="$self"; }
+        echo "::error::${why}：给了 ${present}，却没给 ${missing_var}。"
         echo "::error::  「给了一半」这条路不会红：工具会**静默跳过**签名或公证，"
-        echo "::error::  产出一个看起来正常而实际未签名的包。补齐 ${missing}，或者两样都撤掉。"
+        echo "::error::  产出一个看起来正常而实际未签名的包。补齐 ${missing_var}，或者两样都撤掉。"
         exit 1
     fi
 }

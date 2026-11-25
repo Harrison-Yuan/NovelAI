@@ -88,10 +88,8 @@
     "appId": "com.ainovel.editor",
     "productName": "NovelAI",
     "publish": {
-      "provider": "github",
-      "owner": "Harrison-Yuan",
-      "repo": "NovelAI-public",
-      "releaseType": "release"
+      "provider": "generic",
+      "url": "https://dl.cosvast.cn/novel"
     },
     "directories": {
       "output": "dist-electron"

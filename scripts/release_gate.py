@@ -670,24 +670,40 @@ def suite_tail(stdout: str, stderr: str, rc: int) -> str:
 
 
 #: 脚本会读、而 Actions **不会自动放进 `run:` 步骤环境**的那几个变量名。
-#: `GITHUB_TOKEN` 也在这一列不是笔误：它只有写成 `${{ secrets.GITHUB_TOKEN }}` 或
-#: `${{ github.token }}` 才进得了 `run` 步骤的环境，什么也不写时它是**空的**。
-#: 产地是第一次 tag 触发（v1.0.1）的 runner 读数：预检念出「GH_TOKEN / GITHUB_TOKEN 都是空的」，
-#: 而那一步的 yml 里连一个 `env:` 都没有 ⇒ 这一格无论谁去配 secret 都不可能过。
-_CREDENTIAL_ENV_ALIASES = {"GITHUB_TOKEN": "release_face_token", "GH_TOKEN": "release_face_token"}
-#: 射程**只有"发布面 token"这一族**，签名那组（`CSC_LINK` / `CSC_KEY_PASSWORD` / `APPLE_*`）
-#: 刻意不收：它们的"未配"是作者定形过的合法状态（出未签名内测包），脚本对它只判"成对不成对"
-#: （`ci-preflight.sh:140-145` 的 `require_together`）。把"未配就是错"这套口径套到它们身上，
+#: 2026-11-25 之前这一列是 `GH_TOKEN` / `GITHUB_TOKEN`（发布面 token），产地是第一次 tag
+#: 触发（v1.0.1）的 runner 读数：预检念出「GH_TOKEN / GITHUB_TOKEN 都是空的」，而那一步的
+#: yml 里连一个 `env:` 都没有 ⇒ 这一格无论谁去配 secret 都不可能过。
+#: 换介质之后同一条病落在下载源那四个名字上（`secrets` 与 `vars` 都一样：不写进 `env:`
+#: 就是空串），所以列的是它们。**名字换了，判的还是同一件事**：红话念的那条出路
+#: 必须真的接在线上。
+#: 凭据变量名 → **通道**。空表是今天的答案，而且它是判出来的，不是没写：
+#: 旧那一列是 `{"GH_TOKEN": ..., "GITHUB_TOKEN": ...}`，归堆的理由是脚本把它们写成
+#: `${GH_TOKEN:-${GITHUB_TOKEN:-}}` —— 一级 fallback，给了任意一个就算递到。
+#: 换介质之后这四个名字（桶名 + 三个 AWS_*）**不是彼此的 fallback**：少任何一样，
+#: `ci-preflight.sh` 与 `ci-r2-publish.mjs --push` 都跑不动。归成一个通道会把
+#: "只配了密钥没配桶名"读成"这条通道配过了"—— 那正是本仓最恨的"看着在管，实际没管"。
+#: 所以一个名字就是一条通道，缺一样念一条。
+_CREDENTIAL_ENV_ALIASES: Dict[str, str] = {}
+#: 射程**只有"往外传要用到的那几样"这一族**，签名那组（`CSC_LINK` / `CSC_KEY_PASSWORD` /
+#: `APPLE_*`）刻意不收：它们的"未配"是作者定形过的合法状态（出未签名内测包），脚本对它只判
+#: "成对不成对"（`ci-preflight.sh` 的 `require_together`）。把"未配就是错"这套口径套到它们身上，
 #: 这条判据就会红在自己写的道理上——而本仓那条律说的是：不许让判据红在一条好配置上。
-#: 为什么 token 这一族不同：它"未配"时脚本会**直接 exit 1**，那一步就永远过不了。
+#: 为什么这一族不同：它"未配"时脚本会**直接 exit 1**，那一步就永远过不了。
+#: ⚠️ 旧的 `GH_TOKEN|GITHUB_TOKEN|*_PAT` 已经整条撤掉：今天没有任何一个交付脚本还读它们
+#: （`release.yml` 里也不许再出现，另有一条封条钉着）。留着就是射程里躺着一族没人读的名字，
+#: 而下一个人会以为那条通路还被看着。
 _CREDENTIAL_ENV_RE = re.compile(
-    r"^(?:GH_TOKEN|GITHUB_TOKEN)$"
-    r"|^[A-Z][A-Z0-9_]*_PAT$"
+    r"^(?:R2_BUCKET|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_ENDPOINT_URL)$"
 )
 
 
 def _credential_env_read_by(script: Path) -> Set[str]:
-    """一个 shell 脚本**真的展开读了**哪些凭据环境变量（注释与它自己的赋值不算）。"""
+    """一个脚本**真的展开读了**哪些凭据环境变量（注释与它自己的赋值不算）。
+
+    两种写法都要认：shell 的 `${NAME}` / `$NAME`，以及 Node 的 `process.env.NAME`。
+    只认前者的话，`.mjs` 那一族（`ci-r2-publish.mjs` 读的就是 R2 的四个名字）
+    会读成"这脚本一个凭据都不碰"⇒ 判据还在，射程已经空了。
+    """
     names: Set[str] = set()
     try:
         lines = script.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -696,13 +712,13 @@ def _credential_env_read_by(script: Path) -> Set[str]:
     assigned: Set[str] = set()
     for line in lines:
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped or stripped.startswith("#") or stripped.startswith("//"):
             continue
-        own = re.match(r"^(?:export\s+)?([A-Z][A-Z0-9_]*)=", stripped)
+        own = re.match(r"^(?:(?:export|const|let|var)\s+)?([A-Z][A-Z0-9_]*)\s*=", stripped)
         if own:
             assigned.add(own.group(1))
-        for match in re.finditer(r"\$\{?([A-Z][A-Z0-9_]*)", line):
-            name = match.group(1)
+        for match in re.finditer(r"\$\{?([A-Z][A-Z0-9_]*)|process\.env\.([A-Z][A-Z0-9_]*)", line):
+            name = match.group(1) or match.group(2)
             if _CREDENTIAL_ENV_RE.match(name):
                 names.add(name)
     return {n for n in names if n not in assigned}
@@ -778,14 +794,16 @@ def _iter_workflow_steps(yml: Path) -> List[Dict[str, Any]]:
 def workflow_secret_delivery_gaps(repo_root: Path) -> List[str]:
     """脚本读一个凭据变量，而**调用它的那一步没把那个变量递进去** ⇒ 红。
 
-    这一格的存在理由就是 v1.0.1 那一发读回来的东西：`ci-preflight.sh:106` 读
+    这一格的存在理由就是 v1.0.1 那一发读回来的东西：`ci-preflight.sh` 读
     `${GH_TOKEN:-${GITHUB_TOKEN:-}}`，而 `release.yml` 两个 job 的预检步骤
-    （`:97-100`、`:193-196`）只有 `shell: bash` + `run:`，**一个 `env:` 都没有**。
+    只有 `shell: bash` + `run:`，**一个 `env:` 都没有**。
     于是那条判据念的是"请你去配 RELEASE_PAT"，而无论谁去配，它下一次还是同一句红——
     **红在自己没接好的一根线上**，比漏判贵得多：人照它做了动作却修不好，第二天就会有人整格关掉。
 
-    形状口径：`GH_TOKEN` 与 `GITHUB_TOKEN` 算同一条通道（脚本本来就写成一级 fallback），
-    给了任意一个就算递到了。注释里提到名字不算，脚本自己赋值的变量不算。
+    形状口径（2026-11-25 换介质之后）：
+    · 射程是"往外传要用的那几样"（`R2_BUCKET` + 三个 `AWS_*`），一个名字一条通道；
+    · 脚本两类都看：`*.sh` 与 `*.mjs`（交付那一格是 Node 写的，只扫 shell 就等于没扫它）；
+    · 注释里提到名字不算，脚本自己赋值的变量不算。
     扫描面自证在调用方那一格（与 `workflow_dead_cache_gaps` 同一族）。
     """
     wf_dir = repo_root / ".github" / "workflows"
@@ -806,7 +824,7 @@ def workflow_secret_delivery_gaps(repo_root: Path) -> List[str]:
             run = step.get("run", "")
             if not run:
                 continue
-            for match in re.finditer(r"scripts/([\w.-]+\.sh)", run):
+            for match in re.finditer(r"scripts/([\w.-]+\.(?:sh|mjs))", run):
                 script = scripts_dir / match.group(1)
                 # 扫描面数的是**步骤里的引用**，不是"引用且文件恰好在盘上"。
                 # 这个口径是被既有夹具抓出来的（`_git_repo_with_source_roots` 里那条 workflow
@@ -838,7 +856,7 @@ def workflow_secret_delivery_gaps(repo_root: Path) -> List[str]:
                         "红话念的「去配 secret」只有在变量被递进来之后才是出路："
                         "先在步骤上写 `env:` 把那个名字交给脚本，再谈配没配")
     if scanned == 0:
-        return [f"扫描面不对：{wf_dir} 下没有一步在跑 scripts/*.sh ⇒ 这一格没在看东西"]
+        return [f"扫描面不对：{wf_dir} 下没有一步在跑 scripts/*.sh 或 *.mjs ⇒ 这一格没在看东西"]
     return gaps
 
 

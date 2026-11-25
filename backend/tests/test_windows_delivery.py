@@ -24,14 +24,16 @@
    推之前还要对**将要推出去的那棵树**核一次门禁——对本仓 index 核等于没核，
    因为"摘出跟踪"恰恰只改了 index。
 
-⑤ R 组（v6.3，桌面交付做成"打个 tag 就自动出可下载的 Release"）—— 这一口新增的三个脚本
-   与那条 `release.yml` 各自钉一件事，且**能用行为判的都做成行为判**（在 tmp 里造一棵假树、
+⑤ R 组（v6.3 定形，2026-11-25 换介质：桌面交付做成"打个 tag 就自动出可下载的产物"）——
+   这一口那几条判据各自钉一件事，且**能用行为判的都做成行为判**（在 tmp 里造一棵假树、
    真跑那段 bash / 那段 node，读它的退出码与输出）：
-   · 一个 `v*` tag 只能有**一条** workflow 接着（两份构建抢同一个 Release 不红，只是覆盖）；
-   · 发布面不许指回当前这个私有仓（指回去 = 用户点下载是 404，而 CI 全绿）；
+   · 一个 `v*` tag 只能有**一条** workflow 接着（两条通路各传一次同一个下载源，后写的覆盖前写的）；
+   · 对外那句"能下到"必须有**匿名读数**兜着：发布面上判仓的可见性，换介质之后判下载源
+     （没开公开读 = 传得上去而用户读到 403，而 CI 全绿——同一件事换了个问法）；
    · 签名只认**产物写的读数**：`SIGNING.json` 不在、字段不是 signed/unsigned、
      配了证书却读成 unsigned，三种都要红；
-   · Release 正文的措辞由那份读数决定，下载清单由**真存在的文件**决定，两处都不许手抄；
+   · **该交出去哪些文件**的产地是更新索引本身（`latest*.yml` 的 `files:` 与 `blockMapSize`），
+     对外清单由真产物生成，两处都不许手抄；
    · 自动更新装新版之前必须等到后端进程**真退出**（`stop()` 说的是"下过命令"）。
 
 ⑥ 时间戳当身份（第七次真跑）—— 那台机器的 `datetime.now()` 只有系统 tick（≈15.6 ms）的粒度，
@@ -41,6 +43,7 @@
 """
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -48,7 +51,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 import pytest
 
@@ -58,11 +61,17 @@ BUILD_SCRIPT = ROOT / "scripts" / "build-electron.sh"
 DESKTOP_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 MIRROR_SCRIPT = ROOT / "scripts" / "mirror_to_github.sh"
 PREFLIGHT_SCRIPT = ROOT / "scripts" / "ci-preflight.sh"
-ENSURE_SCRIPT = ROOT / "scripts" / "ci-ensure-publish-tag.sh"
 VERDICT_SCRIPT = ROOT / "scripts" / "ci-signing-verdict.sh"
-NOTES_SCRIPT = ROOT / "scripts" / "ci-release-notes.sh"
 COLLECT_SCRIPT = ROOT / "scripts" / "ci-collect-artifacts.sh"
 MERGE_MAC_SCRIPT = ROOT / "scripts" / "ci-merge-mac-update-yml.mjs"
+# 2026-11-25 换介质：产物不再由 electron-builder 贴到 GitHub Release，改成这一格传上下载源。
+# `ci-ensure-publish-tag.sh`（在发布面建 tag）与 `ci-release-notes.sh`（写 Release 正文）
+# 随介质一起去掉了 —— 下载源上既没有"挂 Release 的 ref"，也没有"一条 Release 的正文"。
+PUBLISH_SCRIPT = ROOT / "scripts" / "ci-r2-publish.mjs"
+UPDATE_INDEX_MODULE = ROOT / "scripts" / "ci-update-index.mjs"
+WEB_DOWNLOAD_PAGE = ROOT / "frontend-web" / "src" / "pages" / "DownloadPage.tsx"
+WEB_LEGAL = ROOT / "frontend-web" / "src" / "legal" / "siteLegal.ts"
+WEB_RELEASE_LIB = ROOT / "frontend-web" / "src" / "lib" / "desktopRelease.ts"
 UPDATER_JS = ROOT / "frontend-electron" / "electron" / "updater.js"
 BACKEND_MANAGER_JS = ROOT / "frontend-electron" / "electron" / "backend-manager.js"
 PACKAGE_JSON = ROOT / "frontend-electron" / "package.json"
@@ -794,19 +803,25 @@ def test_the_desktop_build_jobs_do_not_install_website_dependencies() -> None:
         )
 
 
-def test_the_release_is_published_by_electron_builder_not_hand_assembled_by_ci() -> None:
-    """Release 的**形状**（v6.3 改的）：包与更新元数据由 electron-builder 的 publish 发，CI 只补正文。
+def test_nothing_reaches_the_outside_except_the_one_delivery_job() -> None:
+    """交付通路的**形状**（2026-11-25 换介质之后）：build job 一个字节都不对外写，
+    对外的动作集中在最后一格，而那一格「该交出去哪些文件」的产地是**更新索引本身**。
 
-    为什么不再是 `gh release create` 手传产物：`latest.yml` / `latest-mac.yml` 里写着
-    **文件名 + sha512 + blockmap**，那才是 electron-updater 认的东西。手传就要在这里再拼一遍
-    名字与哈希 ⇒ 第二套真相，而且是"没人读的那一套"（真发出去的文件与更新元数据说的可以不同，
-    用户端表现为"检查到新版本，下载失败"）。electron-builder 生成它们时，名字与哈希出自同一次产出。
+    旧形状里 electron-builder 自己把包与 `latest*.yml` 贴到发布面仓的 Release 上，
+    于是"名字与哈希"只有一套真相；撤掉那条通路**不等于**可以手拼产物——
+    `latest*.yml` 里写着**文件名 + sha512 + blockmap**，那才是 electron-updater 认的东西，
+    谁在 CI 里再拼一遍名字与哈希，谁就是第二套真相（真发出去的文件与更新元数据说的可以不同，
+    用户端表现为"检查到新版本，下载失败"）。索引与包出自同一次产出，
+    所以下载源上该有什么，只能从**那份索引**读（`ci-r2-publish.mjs` 就是这么做的）。
 
-    于是这一格判的是四件事：
-    · **不许出现 `gh release create`**（出现了就是第二个产地，见上面那段）；
-    · 发布面有产地：`build.publish` 在 package.json 里，yml 只**读**它、不写第二遍仓名；
-    · 正文那一格只在 tag 上跑，且排在两个 build job **之后**（`needs`）——
-      对着一个还不存在的 Release 写正文，症状是 `gh release edit` 404 而前面全绿；
+    于是这一格判五件事：
+    · 被执行的部分里不许再出现 `gh release` / `RELEASE_PAT` / `GH_TOKEN`（出现了就是把
+      GitHub 又请回对外那条链，而它现在一个字节都不该写）；
+    · `build.publish` 是 generic + https + 带 path，而**地址只在 package.json 里**：
+      yml 的可执行部分不许出现那个域名，桶名也只许以 `vars.R2_BUCKET` 的形式进来；
+    · build job 不许自己传：只有交付那一格对外写，而它排在三个平台**之后**——
+      半套 `latest*.yml`（索引说有个文件而它不在）比不发坏得多；
+    · `--push` 只绑在 tag 上：`workflow_dispatch` 那一次"我就看看红不红"不许对外发东西；
     · tag 名只有一个产地（`github.ref_name`），yml 里不许手打版本号。
     """
     text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
@@ -817,40 +832,91 @@ def test_the_release_is_published_by_electron_builder_not_hand_assembled_by_ci()
     # 这条律在 `windows_workflow_gaps` 里已经兑现过一次，这里是同一族的第二次。
     code = "\n".join(ln for ln in lines if not ln.startswith("#"))
 
-    assert "gh release create" not in code, (
-        "CI 又开始手拼 Release 了：那会让 latest*.yml 的文件名与哈希变成第二处决定"
-        "（产地是 package.json 的 build.publish + 打包那一次产出）"
-    )
+    for gone in ("gh release", "RELEASE_PAT", "GH_TOKEN"):
+        assert gone not in code, (
+            f"CI 的可执行部分里又出现了「{gone}」：GitHub Release 通路已撤，"
+            "留着它等于给对外动作留第二个出口")
 
     cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
     publish = (cfg["build"].get("publish") or {})
-    assert publish.get("provider") == "github", f"发布面的 provider 不是 github：{publish}"
-    assert publish.get("owner") and publish.get("repo"), "build.publish 没写 owner/repo ⇒ 无处可发"
-    # 仓名在被执行的部分里只许以"读产地"的形式出现，不许被抄成第二份字面量
-    assert 'p.owner+"/"+p.repo' in code, "yml 里的发布面不是从 build.publish 读出来的"
-    assert publish["repo"] not in code and publish["owner"] not in code, (
-        "release.yml 的可执行部分里又写了一遍仓名：那与 package.json 的 build.publish 会漂开，"
-        "而漂开之后 CI 照样绿（发错仓这件事没有读数）"
-    )
+    assert publish.get("provider") == "generic", f"下载源的 provider 不是 generic：{publish}"
+    url = str(publish.get("url") or "")
+    assert url.startswith("https://"), f"更新源必须是 https（更新器要拿它下载可执行文件）：{url}"
+    assert url.split("/", 3)[3:4] != [""], f"build.publish.url 没有 path（{url}）⇒ 产物会被倒进桶根"
+    host = url.split("//", 1)[1].split("/")[0]
+    # 域名与被执行的部分：地址只有一个产地（package.json），yml 抄一遍就会漂
+    assert host not in code, (
+        "release.yml 的可执行部分里又写了一遍下载源的域名：它与 package.json 会漂开，"
+        "而漂开之后 CI 照样绿（传错地方这件事没有读数）")
+    assert "vars.R2_BUCKET" in code, "桶名没有产地（它必须从 vars 读进来，而不是在 yml 里硬写一个桶名）"
+    assert "ELECTRON_BUILDER_PUBLISH" not in code, (
+        "这一发不该再让 electron-builder 决定发不发：provider 是 generic 时它只生成索引、不上传，"
+        "传由 ci-r2-publish.mjs 负责。留着这一行只会让人以为打包那一步会对外写东西")
 
-    notes_at = next(i for i, ln in enumerate(lines) if ln == "notes:")
-    # `notes:` 是本文件**最后一个** job ⇒ 取到末尾。
-    # ⚠️ 原先这里是 `notes_at + 40` 的定长窗口：本轮往那一格里加了两行**注释**，
+    # 交付那一格是本文件**最后一个** job，也是唯一对外写东西的一格 ⇒ 按 job 名切它，
+    # 不按行号取窗口（`notes_at + 40` 那种定长窗口红起来没人看得出来）。
+    # ⚠️ 这条判据曾用 `notes_at + 40` 的定长窗口取 job：那一轮往格子里加了两行**注释**，
     # `github.ref_name` 就被挤出窗外，于是一条没动的配置红在别人的笔上。
     # 定长窗口红起来没人看得出来（它的下场是被改成 `+ 200`，然后照样漂）；
     # 判"最后一段"就取到末尾，判"某一段"要按缩进切，别按行数。
-    block = lines[notes_at:]
-    joined = "\n".join(block)
-    cond = next((ln for ln in block if ln.startswith("if:")), "")
-    assert "startsWith(github.ref, 'refs/tags/v')" in cond, (
-        f"写正文那一格没有只绑在 tag 上：{cond}（手动 dispatch 也去改对外页面 = 把验证说成发布）"
-    )
-    needs = next((ln for ln in block if ln.startswith("needs:")), "")
-    assert "windows" in needs and "macos" in needs and "linux" in needs, (
-        f"正文抢在某个 build job 之前跑（读到的是 {needs}）：少一个平台的产物，那段话就是半张表"
-    )
-    assert "ci-release-notes.sh" in joined, "正文不是那个脚本产的（在这里手抄一遍措辞 = 第二个产地）"
+    joined = "\n".join(_workflow_job_block("delivery"))
+    for job in ("windows", "macos", "linux"):
+        assert job in joined.split("needs:", 1)[-1].split("\n")[0], \
+            f"交付没有等 {job}：少一个平台的产物也会被贴上半套索引"
+    assert "--push" in joined, "交付那一格没有真传的那一步：这条通路一个字节都交不出去"
+    assert "refs/tags/v" in joined, "--push 没有绑在 tag 上：手动 dispatch 那一次也会真的对外发"
+    assert "ci-r2-publish.mjs" in joined, "对外清单不是那个脚本产的（手抄一份文件名 = 第二个产地）"
     assert "github.ref_name" in joined, "tag 名没有产地，只能靠手打一个版本号"
+
+
+def test_the_build_jobs_never_upload_themselves() -> None:
+    """三个 build job 里不许出现任何对外交付的动作。
+
+    为什么单独一条而不并进上面那格：上面判的是"交付那一格等齐了三个"，
+    这一格判的是反方向 —— **"半套通道"这个形状根本不存在**，而不是"存在但被顺序挡住了"。
+    旧形状里三个 job 各自 publish，于是必须串成一条链（v1.0.5 与 v1.0.9 各为它付过一次账）；
+    介质换成对象存储之后，唯一对外写的那一步只剩一次，链子可以拆掉，
+    但拆掉的前提正是这一格：谁哪天往 build job 里加一句上传，串行链就欠它一条 needs。
+    """
+    for name in ("windows", "macos", "linux"):
+        body = "\n".join(_workflow_job_block(name))
+        code = "\n".join(ln for ln in body.splitlines() if not ln.startswith("#"))
+        for needle in ("aws s3", "ci-r2-publish.mjs", "--push"):
+            assert needle not in code, f"build job「{name}」里有「{needle}」：它自己就对外传了"
+
+
+def test_the_download_page_and_the_installer_point_at_the_same_feed() -> None:
+    """同一个下载源有**两个消费者**，而它们隔着一个包边界没法共用常量 ⇒ 由这条判据对账。
+
+    一边是 `frontend-electron/package.json` 的 `build.publish.url`（electron-builder 把它烤进
+    每个安装包的 `app-update.yml`，应用内自动更新读的就是它），
+    另一边是 `frontend-web/src/legal/siteLegal.ts` 里那个 `DESKTOP_FEED`（官网按平台挑直链、
+    读对外清单都从它起）。旧形状里这两处各写了一遍 GitHub 仓名，而**没有任何判据把它们对账**
+    （launch-checklist 里认过这笔债）——换介质时正好补上：
+    漂开的下场是"网页上装的那份，与应用提示有新版的，不是同一批文件"。
+    """
+    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+    feed = str((cfg["build"].get("publish") or {}).get("url") or "").rstrip("/")
+    assert feed, "产地那一格读不到 url"
+
+    legal = WEB_LEGAL.read_text(encoding="utf-8")
+    at = legal.find("const DESKTOP_FEED")
+    assert at != -1, "官网侧那个下载源的格子被改名或删了：这条对账的靶子没了"
+    m = re.search(r'const DESKTOP_FEED\s*=\s*"([^"]+)"', legal[at:])
+    assert m, f"官网那一格读不出字面量：{legal[at:at + 120]!r}"
+    site = m.group(1).rstrip("/")
+    assert site == feed, (
+        f"官网指的是 {site}，而安装包里的更新源是 {feed}：用户从网页装完之后，"
+        "应用会去另一个地址检查更新 —— 两个家，而它不红任何东西")
+
+    # 清单地址必须是从那一格派生的，而不是又在页面里拼一遍域名
+    lib = WEB_RELEASE_LIB.read_text(encoding="utf-8")
+    assert "RELEASE_STATUS.manifestUrl" in lib, \
+        "官网读清单的地址不是从产地来的（在这里再拼一遍域名 = 第三个家）"
+    assert "api.github.com" not in lib, "下载页还在问 GitHub API：那条通路已经撤了，问回来的是空清单"
+    for page in (WEB_DOWNLOAD_PAGE, WEB_LEGAL):
+        assert "github.com" not in page.read_text(encoding="utf-8"), \
+            f"{page.name} 里还留着 GitHub 的地址：那对外说的下载出口已经不存在了"
 
 
 def _fake_delivery_tree(tmp_path: Path, *, version: str = "1.0.0",
@@ -880,19 +946,19 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
                 git_rc: str = "128", git_out: str = "") -> subprocess.CompletedProcess:
     """把交付脚本搬进假树的 `scripts/` 再跑（脚本自己按 `BASH_SOURCE` 找 PROJECT_ROOT）。
 
-    ⚠️ 清掉 `GITHUB_*` 与签名那几样：本机 shell 里万一带着它们，判据会红在环境上而不是
-    红在树上（而"CI 专属变量"这件事本来就该由参数注入，不该由父进程漏下来）。
+    ⚠️ 清掉 `GITHUB_*`、下载源那四个与签名那几样：本机 shell 里万一带着它们，判据会红在
+    环境上而不是红在树上（而"CI 专属变量"这件事本来就该由参数注入，不该由父进程漏下来）。
 
-    ⚠️ 这里还**必须**在 PATH 最前面放一个假 `curl`：预检会匿名读发布面的可见性，
-    那是这段脚本里唯一出门的一行。不打桩的话，判据会跟着真实 API 一起漂
-    （限流、断网、以及最糟的一种：那个仓哪天真被建成 public 了，红就变成了绿）。
-    打桩之后"网络说了什么"由判据自己决定，而**默认值是公开**——因为那件事要被拦的
-    形状是"读到私有 / 读不到"，不是"读到公开"。
+    ⚠️ 这里还**必须**在 PATH 最前面放一个假 `curl`：预检会匿名读一次下载源，
+    那是这段脚本里唯一出门的一行。不打桩的话，判据会跟着真实网络一起漂
+    （DNS、断网、以及最糟的一种：那个桶哪天真开了公开读，红就变成了绿）。
+    打桩之后"网络说了什么"由判据自己决定，而**默认值是一份在位的索引**——
+    因为这一格要被拦的形状是"读不到 / 读到的是别的东西"，不是"读到了"。
 
-    `seq`（第十二次加）：一个脚本会**按顺序发好几次不同的请求**（`ci-ensure-publish-tag.sh`
-    就是 仓→heads→tags→POST→回读 五次），单一的 `http_code` 分不开它们。给了 `seq` 就按顺序
-    逐次回放 `"200:{...}|404:|201:{...}"` 这样的条目；**序列用完**回 599 并留一句人话——
-    因为"请求比预想的多了一次"本身就是要被读出来的事，不能悄悄复用最后一条糊过去。
+    `seq`（第十二次加）：一个脚本会**按顺序发好几次不同的请求**，单一的 `http_code`
+    分不开它们。给了 `seq` 就按顺序逐次回放 `"200:{...}|404:|201:{...}"` 这样的条目；
+    **序列用完**回 599 并留一句人话——因为"请求比预想的多了一次"本身就是要被读出来的事，
+    不能悄悄复用最后一条糊过去。
     """
     dst = tree / "scripts" / script.name
     _write_lf(dst, script.read_text(encoding="utf-8"))
@@ -921,9 +987,9 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
               "printf '%s' \"$code\"\n")
     (stub_dir / "curl").chmod(0o755)
 
-    # 假 `git`：预检 2c 在匿名 REST 撞限流之后会**改走 git 传输复核**（产地 v1.1.0 那一发的
-    # 403 —— 号真在，而从别的 IP 匿名读回 200）。不打桩的话那条判据会跟着真实网络漂，
-    # 最坏的一种与 curl 那条同：那个仓哪天读得到了，红就变成了绿。
+    # 假 `git`：交付脚本会读镜像 commit 的说明，而预检旧形状里那格"改走 git 传输复核"
+    # 已随发布面一起撤了（下载源没有 ref 这件事）。桩留着是有用的：任何一步在判据里摸到真仓
+    # 的 git 状态，读数就会跟着本机那棵树漂——而漂的方向恰好是把红变成绿。
     # ⚠️ 这个桩**必须透明**：只截 `ls-remote`，其余原样 exec 给真 git。第一版无脑接管，
     #   当场咬到隔壁 —— `ci-release-notes.sh` 也经 `_run_script` 跑（它调 `git log -1`），
     #   于是那条判据红成 `returncode=128, stdout='', stderr=''`：一个 git 的退出码，
@@ -960,6 +1026,9 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
 
     full = dict(os.environ)
     for k in ("GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_REPOSITORY", "GH_TOKEN", "GITHUB_TOKEN",
+              # 下载源那四个也一样：本机 shell 里带着真的 R2 凭据时，"缺凭据"那一格的红
+              # 会变成不可达的出路，而判据读的正是那条出路（同一族病，换个通道名而已）
+              "R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_ENDPOINT_URL",
               "CSC_LINK", "CSC_KEY_PASSWORD", "CSC_NAME", "APPLE_ID", "APPLE_TEAM_ID",
               "APPLE_APP_SPECIFIC_PASSWORD", "WIN_SIGNING", "MAC_SIGNING", "TAG", "DL_DIR",
               "GITHUB_OUTPUT"):
@@ -1021,428 +1090,6 @@ def _run_script(tree: Path, script: Path, env: Dict[str, str],
                           text=True, encoding="utf-8", errors="replace", env=full,
                           cwd=str(tree))
 
-
-def test_the_preflight_refuses_a_release_face_that_is_the_private_mirror(tmp_path: Path) -> None:
-    """发布面指回**当前这个仓** = 红。这是本口最贵的一条：它不红，就没人知道下载是 404。
-
-    形状：源码镜像仓是私有的，而 GitHub **私有仓的 Release 资产对匿名请求返回 404**。
-    把 `build.publish` 指回它，electron-builder 会**成功**发上去（token 有权限），
-    CI 一步都不红，Release 页面也建得出来——只有用户点下载时才是 404。
-    也就是说："自动打包 release、用户直接下载"这两句同时成立与否，
-    完全取决于发布面是不是一个**匿名可读**的仓。这件事必须在动手前判，而不是等用户报上来。
-    """
-    same = _fake_delivery_tree(tmp_path / "same",
-                               publish={"provider": "github", "owner": "Harrison-Yuan",
-                                        "repo": "NovelAI"})
-    r = _run_script(same, PREFLIGHT_SCRIPT, {"GITHUB_REPOSITORY": "Harrison-Yuan/NovelAI"})
-    assert r.returncode != 0, "指回当前仓却放行了 ⇒ 下一次就是用户下不到东西"
-    assert "404" in r.stdout, f"红话没说出后果（要念的是匿名下载 404）：{r.stdout}"
-
-    other = _fake_delivery_tree(tmp_path / "other",
-                                publish={"provider": "github", "owner": "Harrison-Yuan",
-                                         "repo": "NovelAI-releases"})
-    ok = _run_script(other, PREFLIGHT_SCRIPT, {"GITHUB_REPOSITORY": "Harrison-Yuan/NovelAI"})
-    assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert "NovelAI-releases" in ok.stdout, "没有把发布面的产地念出来"
-
-
-def test_the_preflight_reads_the_release_face_anonymously(tmp_path: Path) -> None:
-    """发布面**匿名读得到**才算 public。四种网络读数各撞一次，都不许被读成"没问题"。
-
-    为什么"不等于当前仓"那条不够：当前仓也可能本身是 public 的，而 public/private 才是
-    "用户点下载是 404 还是下得动"的分界。私有仓的 Release 资产匿名请求返回 404 ⇒
-    发上去时 CI 全绿、Release 页面建得出来，只有用户那一刻才是假话。
-    唯一能在本机以外证明这件事的，就是**用匿名身份去读一次**。
-    """
-    publish = {"provider": "github", "owner": "Harrison-Yuan", "repo": "NovelAI-public"}
-
-    def run(name: str, **kw: Any) -> subprocess.CompletedProcess:
-        tree = _fake_delivery_tree(tmp_path / name, publish=publish)
-        return _run_script(tree, PREFLIGHT_SCRIPT,
-                           {"GITHUB_REPOSITORY": "Harrison-Yuan/NovelAI"}, **kw)
-
-    ok = run("public", http_code="200", body='{"private": false}')
-    assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert "匿名可读" in ok.stdout, ok.stdout
-
-    private = run("private", http_code="200", body='{"private": true}')
-    assert private.returncode != 0, "读到 private=true 却放行"
-
-    notfound = run("notfound", http_code="404", body='{"message": "Not Found"}')
-    assert notfound.returncode != 0, "404 被放行了 ⇒ 那一发会安静地发到用户下不到的地方"
-    assert "404" in notfound.stdout and "public" in notfound.stdout, (
-        f"红话既没念出读数也没念出修法：{notfound.stdout}"
-    )
-
-    # 第三种读数：出不了网。它既不是"public"也不是"私有"，不许被折进任何一边
-    offline = run("offline", http_code="000")
-    assert offline.returncode != 0, "读不到却放行 = 拿沉默当通过"
-    assert "限流" in offline.stdout or "出不了网" in offline.stdout, (
-        f"红话没念出这只是读不到、不是发布面的病：{offline.stdout}"
-    )
-
-
-def test_the_release_face_probe_carries_no_credentials(tmp_path: Path) -> None:
-    """那次可见性探测**不许带任何凭据**——带了之后这条判据就被掏空了。
-
-    这是判据最容易被"修好"死掉的一种方式：有人看到 404，最省事的改法是
-    "哦，那是权限问题，加上 token 就读得到了"。加上 token 之后请求就不再是匿名的了，
-    而**用户下载时用的是匿名身份**——于是这条判据继续绿，它要防的那件事照旧发生。
-    ⇒ 这里不判"文件里有没有 Authorization 字样"（那段道理必须写在注释里，
-      红在注释上的判据第二天就会被删掉），判的是**那次真发出去的 argv**：
-      既没有任何鉴权参数，也没有 token 的值漏在里面。
-    """
-    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
-                                                  "repo": "NovelAI-public"})
-    dump = tree / "argv.txt"
-    r = _run_script(tree, PREFLIGHT_SCRIPT,
-                    {"GITHUB_REPOSITORY": "someone-else/repo",
-                     "STUB_ARGV_DUMP": str(dump), "GH_TOKEN": "super-secret-token-value"})
-    assert r.returncode == 0, r.stdout + r.stderr
-    argv = dump.read_text(encoding="utf-8")
-    tokens = [t for t in argv.split("\n") if t]
-    assert tokens, "假 curl 一个参数都没收到：那条 dump 白写了"
-    assert "super-secret-token-value" not in argv, (
-        f"探测请求带着 token 出门了：那读到的不再是用户看到的匿名视图 → {argv}"
-    )
-    # ⚠️ 按**整个参数**判，不做 substring 扫：`-o` 后面那个临时文件的路径里
-    # 万一有一段 `-u`，substring 版会红在 mktemp 的命名上（而那种红第二天就被人在判据里绕过）。
-    auth_flags = {"-H", "--header", "-u", "--user", "--oauth-token", "--netrc", "--netrc-optional"}
-    hit = [t for t in tokens if t in auth_flags or t.startswith("--header=")]
-    assert not hit, f"那次匿名请求带着鉴权参数：{hit}（完整 argv：{tokens}）"
-    assert not any(t.startswith("Authorization") for t in tokens), tokens
-    assert "api.github.com/repos/o/NovelAI-public" in argv, f"探针读的不是发布面：{argv}"
-
-
-def test_today_publishes_somewhere_other_than_where_it_is_built(tmp_path: Path) -> None:
-    """拿**今天真配置的那个发布面**撞一次「发布面 == 构建仓」：必须红。
-
-    为什么这一格与上面那条不重复：上面那条判的是规则（喂一棵假树），这一条判的是
-    今天盘上这份 `build.publish` 与那个规则的**配对结果**。
-    ⚠️ 而这条判据能做到的也就到这儿了——镜像仓的地址**不在仓里**（`mirror_to_github.sh`
-    的 `--remote` 是命令行传进去的，实测第 31 行 `REMOTE_URL=""`），
-    所以本机没有任何一个产地可以被拿来与 `build.publish` 对账。
-    真正兜住"发布面写成了构建仓"的，只有 runner 上 `ci-preflight.sh` 那一步
-    （它手里有 `GITHUB_REPOSITORY` 这个真读数）。这条债记在这里而不是藏起来：
-    改错 `build.publish` 当天不会有本机红，红的是打 tag 之后那个 job 的第一格。
-    """
-    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
-    publish = cfg["build"]["publish"]
-    tree = _fake_delivery_tree(tmp_path, publish=publish)
-    r = _run_script(tree, PREFLIGHT_SCRIPT,
-                    {"GITHUB_REPOSITORY": f"{publish['owner']}/{publish['repo']}"})
-    assert r.returncode != 0, (
-        "把构建仓当成发布面这件事，预检没拦住——那「用户直接下载」就是 404，而 CI 全绿"
-    )
-    assert "404" in r.stdout, r.stdout
-
-
-def test_the_updater_and_the_publisher_read_the_same_face() -> None:
-    """更新源与发布面必须是**同一个产地**，否则「发出去了却收不到」。
-
-    `electron-builder` 把 `build.publish` 抄进包里的 `app-update.yml`，
-    `electron-updater` 读那份文件——所以只要 `updater.js` 里不再指一次，两边就天生同源。
-    这一格判的就是"不再指一次"：这里红过一次的话，两个家会在**下一次换发布仓**时才撞上，
-    而那时症状是"老用户永远检查不到更新"（它不红，它只是不说话）。
-    """
-    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
-    publish = cfg["build"]["publish"]
-    assert (publish.get("vPrefixedTagName", True) is True), (
-        "tag 名前缀被改过：`--release` 打的是 v<version>（产地 mirror_to_github.sh），"
-        "而 updater 找 release 时也按同一套拼名，两边必须同一口径"
-    )
-    assert publish.get("releaseType") == "release", (
-        f"releaseType 是 {publish.get('releaseType')}：草稿（draft）的资产匿名下载读不到，"
-        "「用户直接下载」与「自动更新」会同时失效"
-    )
-    src = UPDATER_JS.read_text(encoding="utf-8")
-    # ⚠️ 只看被执行的那部分：这个文件的注释里**必须**能写"不许在这里 setFeedURL"、
-    # "这个文件里因此不许出现任何仓库名"——那是它存在的理由。
-    # 拿全文当判据，红的永远是被抄走的那句道理（这条律本口已经兑现过三次了）。
-    code = "\n".join(ln for ln in src.splitlines() if not ln.strip().startswith("//"))
-    assert "setFeedURL" not in code, "updater 里又指了一次更新源：那是第二个产地"
-    assert "require('electron-updater')" in code or 'require("electron-updater")' in code, (
-        "updater 不是从 electron-updater 拿源了？那 app-update.yml 那个产地就白留了"
-    )
-    for token in (publish["owner"], publish["repo"]):
-        assert token not in code, f"updater 的可执行部分里出现了仓库名 `{token}`：第二个产地"
-
-
-def test_the_preflight_refuses_a_tag_that_disagrees_with_the_version_origin(tmp_path: Path) -> None:
-    """tag 与 `package.json` 的 version 不等 ⇒ 红。允许的方向只有一个：tag 是 version 的宣告。
-
-    不拦的后果是**两种说法都对外**：Release 标题写着 tag 的 9.9.9，而产物文件名里印的
-    是 package.json 的 1.0.0（`artifactName` 里的 `${version}` 出自后者）。
-    ⚠️ 修法不许是"取 tag 覆盖 package.json"：那是把对账改成永远对得上。
-    """
-    tree = _fake_delivery_tree(tmp_path, version="1.0.0",
-                               publish={"provider": "github", "owner": "o", "repo": "r"})
-    bad = _run_script(tree, PREFLIGHT_SCRIPT, {"GITHUB_REF": "refs/tags/v9.9.9",
-                                               "GITHUB_REF_NAME": "v9.9.9",
-                                               "GH_TOKEN": "x"})
-    assert bad.returncode != 0, "tag 与版本产地各说各话却放行了"
-    assert "不许" in bad.stdout and "覆盖" in bad.stdout, (
-        f"红话没把那条错的修法堵住（人只会挑最省事的那一种）：{bad.stdout}"
-    )
-    good = _run_script(tree, PREFLIGHT_SCRIPT, {"GITHUB_REF": "refs/tags/v1.0.0",
-                                                "GITHUB_REF_NAME": "v1.0.0",
-                                                "GH_TOKEN": "x"})
-    assert good.returncode == 0, good.stdout + good.stderr
-
-    no_token = _run_script(tree, PREFLIGHT_SCRIPT, {"GITHUB_REF": "refs/tags/v1.0.0",
-                                                    "GITHUB_REF_NAME": "v1.0.0"})
-    assert no_token.returncode != 0, "tag 触发却没有发布 token ⇒ 必须在这里说清，而不是等 401"
-    assert "RELEASE_PAT" in no_token.stdout, f"没念出该配哪个 secret：{no_token.stdout}"
-
-
-def test_the_preflight_refuses_a_half_configured_certificate(tmp_path: Path) -> None:
-    """签名参数**给一半**必须红：那种形状下工具是静默跳过签名，不是报错。
-
-    `CSC_LINK` 有而 `CSC_KEY_PASSWORD` 没有（或公证三件套少一项），electron-builder
-    会照常产出一个"文件名对、版本号对、退出码 0"的包，而它到用户手里撞的是
-    SmartScreen / Gatekeeper。本仓最恨的就是这个形状，所以预检拦在打包之前。
-    """
-    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o", "repo": "r"})
-
-    half = _run_script(tree, PREFLIGHT_SCRIPT, {"CSC_LINK": "file.pfx"})
-    assert half.returncode != 0, "给了证书没给口令却放行"
-    assert "静默跳过" in half.stdout, f"红话没念出为什么这不算小事：{half.stdout}"
-
-    none = _run_script(tree, PREFLIGHT_SCRIPT, {})
-    assert none.returncode == 0, "两样都不给是**合法的内测包**降级，不许红（红了就没人敢打了）"
-    assert "未配" in none.stdout, "降级了却不吭声"
-
-    notarize_half = _run_script(tree, PREFLIGHT_SCRIPT, {"APPLE_ID": "a@b.c"})
-    assert notarize_half.returncode != 0, "公证只给了 Apple ID：会静默跳过公证"
-
-
-def _workflow_job_block(job: str) -> List[str]:
-    """取 release.yml 里某个 job 的那一段（**按缩进切**，不是定长窗口）。
-
-    为什么不用 `+40` 那种窗口：本文件已经吃过一次——往别处加几行注释就把要读的那几行挤出窗外，
-    于是一条没动的配置红在别人的笔上（而且漂得无声）。job 键恒在缩进 2，下一个 job 键也在缩进 2，
-    这一段就到那里为止。
-    """
-    lines = DESKTOP_WORKFLOW.read_text(encoding="utf-8").splitlines()
-    starts = [i for i, ln in enumerate(lines) if re.match(r"^  [\w-]+:$", ln)]
-    hit = [i for i in starts if lines[i].strip() == f"{job}:"]
-    assert hit, f"release.yml 里没有 job「{job}」：它要么被改名要么被删了，这条判据的靶子没了"
-    begin = hit[0]
-    after = [i for i in starts if i > begin]
-    return lines[begin:after[0]] if after else lines[begin:]
-
-
-def test_both_build_jobs_wait_for_the_publish_prep(tmp_path: Path) -> None:
-    """每个 build job 都必须 `needs: prepare`：号没落到发布面之前，一次构建都不该开始。
-
-    这条接线是 v1.0.5 那一发的红教出来的（`PublishManager.awaitTasks` + 发布面空仓 409），
-    而**接线本身没有读数**：撤掉 `needs: prepare`，本机全绿、下一发 Windows 也照样能构建成功——
-    只是 prepare 与构建**并行**了，谁先跑完变成看运气，输的那一发就回到那段响应头 dump。
-    ⚠️ 今天 build job 之间已经是串行的（macOS `needs: windows`、Linux `needs: macos`），
-    所以"只建一次 ref"目前**同时**依赖 prepare→windows 与那两条平台间的边；少钉第一条就等于把
-    "对外动作只发生一次"押在别人的顺序上（本仓那条"不拿不可知的并发行为赌交付"）。
-    """
-    for job in ("windows", "macos", "linux"):
-        block = _workflow_job_block(job)
-        needs = next((ln.strip() for ln in block if ln.strip().startswith("needs:")), "")
-        assert "prepare" in needs, f"{job} 没有等 prepare（读到的是 {needs or '（没有 needs 行）'}）：" \
-            "发布面的号还没落上去就开始构建 = 白烧一次分钟，红还落在看不懂的 publish 上"
-
-    prep = _workflow_job_block("prepare")
-    joined = "\n".join(ln for ln in prep if not ln.strip().startswith("#"))
-    assert "ubuntu-latest" in joined, "prepare 占的是贵的那台机器：建一个 ref 用不着 Windows/macOS"
-    assert "scripts/ci-ensure-publish-tag.sh" in joined, "prepare 那一格跑的不是那个脚本（第二套说法）"
-    assert "secrets.RELEASE_PAT" in joined, (
-        "prepare 的 `run:` 步骤没把发布面 token 递进 env ⇒ 它读到的永远是空串"
-        "（v1.0.1 那一发的病灶：作者照红话去配 secret，重跑读数一字未变）")
-
-
-def test_the_preflight_fires_when_the_face_cannot_host_the_release(tmp_path: Path) -> None:
-    """tag 触发而**发布面上没有那个号** ⇒ 预检必须红，并把"这不是 token 的锅"写进红话。
-
-    产地是 v1.0.5 那一发：包建出来了（`building target=nsis …-Setup-1.0.5-x64.exe`），
-    死在 `PublishManager.awaitTasks`，日志里只有一段 GitHub 响应头
-    （`x-ratelimit-limit: 5000 / used: 1` ⇒ token 是被接受的），而真因是同日读回来的
-    `GET /repos/{发布面}/git/refs → 409 Git Repository is empty`。
-    那一发的成本是十几分钟 Windows 分钟 + 一次没人看得懂的红；这一格把它挪到第一分钟。
-
-    ⚠️ 这里**必须**用按序回放（`seq`）而不是单一 http_code：预检现在出门两次（可见性、号在不在），
-    给同一个码会把两次请求混成一件事——第一次 404 红的是"私有仓"那一格，
-    于是这条判据会绿在它根本没测的那件事上（本机踩过同族：定长窗口把 `github.ref_name` 挤出窗外）。
-    """
-    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
-                                                  "repo": "NovelAI-public"})
-    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0", "GH_TOKEN": "x"}
-
-    # 绿的那一头：可见性 OK（匿名 public）+ 那个号在发布面存在
-    ok = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                     seq='200:{"private": false}|200:{"object":{"sha":"aaaa"}}')
-    assert ok.returncode == 0, ok.stdout + ok.stderr
-    assert "Release 有地方挂" in ok.stdout, ok.stdout
-
-    missing = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                          seq='200:{"private": false}|404:{"message":"Not Found"}')
-    assert missing.returncode != 0, "发布面上没有那个号却放行：下一步就是那段响应头 dump"
-    assert "不是没配 token" in missing.stdout, (
-        f"红话没把最贵的那句错误归因堵住（人会去改 secret，而 secret 没问题）：{missing.stdout}")
-    assert "ci-ensure-publish-tag.sh" in missing.stdout, (
-            f"红话没念出该看哪个 job：{missing.stdout}")
-    assert "空仓" in missing.stdout, f"红话没念出 v1.0.5 那一发的真形状：{missing.stdout}"
-
-    empty_face = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                             seq='200:{"private": false}|409:{"message":"Git Repository is empty."}')
-    assert empty_face.returncode != 0, "409「空仓」也拦下（它读起来像 API 出错，其实是没初始化）"
-
-    # 读不到（限流/断网）那一支：既不放行，也不当成"号不在"
-    unreadable = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                             seq='200:{"private": false}|403:{"message":"rate limited"}')
-    assert unreadable.returncode != 0, "读不到不等于号不在，但也不等于号在——必须红"
-    assert "不许拿沉默当通过" in unreadable.stdout, unreadable.stdout
-
-
-def _norm_path(p: str) -> str:
-    """把 python 的 `C:\\a\\b` 与 Git Bash 的 `/c/a/b` 归到同一个形状再比。"""
-    q = p.replace("\\", "/").rstrip("/").lower()
-    m = re.match(r"^/([a-z])/(.*)$", q)
-    return f"{m.group(1)}/{m.group(2)}" if m else q
-
-
-def test_the_preflight_git_fallback_rescues_a_rate_limited_read(tmp_path: Path) -> None:
-    """匿名 REST 撞限流而 **git 传输读到了那个号** ⇒ 预检必须绿，并说清是回退读的。
-
-    产地是 v1.1.0 那一发的真读数：2c 拿回 403，而那个号**真的在**（同日从另一台机器
-    匿名读同一个端点念回 200）。GitHub 对**匿名** REST 限的是 60/小时/**出口 IP**，而托管
-    runner 共用出口 IP 池 ⇒ 这条判据的读数取决于"今天这条 IP 被谁用过"，不取决于号在不在。
-    更要紧的是它卡在**第一个 build job**：windows 红 ⇒ macos / linux / mac-update-index /
-    notes 全被 needs 挡掉。**一个假红停掉了一次真发布。**
-
-    三头各钉一次：
-    · 403 + git 读到 ⇒ 绿（就是被限流冤枉掉的那一发）；
-    · **404 + git 读到 ⇒ 仍然红** —— 404 是 API **答上了**的读数，不是"读不到"，
-      把它交给回退救活，等于把 v1.0.5 那颗雷（号根本不在发布面）的读数放过去；
-    · 403 + git 也没读到 ⇒ 红，且两条匿名问法**各念一次**，不许折成同一句话
-      （`sha256sum 不在`与`真的没有文件`念成同一句，是同一个病）。
-    """
-    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
-                                                  "repo": "NovelAI-public"})
-    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0", "GH_TOKEN": "x"}
-    ref_line = "a" * 40 + "\trefs/tags/v1.0.0"
-
-    rescued = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                          seq='200:{"private": false}|403:{"message":"rate limited"}',
-                          git_rc="0", git_out=ref_line)
-    assert rescued.returncode == 0, (
-        f"REST 被限流、git 读到了号，却还是红 ⇒ 回退没接上：{rescued.stdout}")
-    assert "改走 git 传输复核" in rescued.stdout, rescued.stdout
-
-    not_found = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                            seq='200:{"private": false}|404:{"message":"Not Found"}',
-                            git_rc="0", git_out=ref_line)
-    assert not_found.returncode != 0, "404 被 git 回退救活了：那是 API 答上了的读数，不是读不到"
-    assert "ci-ensure-publish-tag.sh" in not_found.stdout, not_found.stdout
-
-    bothblind = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                            seq='200:{"private": false}|403:{"message":"rate limited"}',
-                            git_rc="128", git_out="")
-    assert bothblind.returncode != 0, "两条匿名问法都没读到却放行 = 拿沉默当通过"
-    assert "REST" in bothblind.stdout and "git 传输" in bothblind.stdout, (
-        f"两条读数被折成了一句：{bothblind.stdout}")
-    assert "不许拿沉默当通过" in bothblind.stdout, bothblind.stdout
-    # 出路必须可达：红话里得给出**人**能照着问一次的命令，而不只是一句"读不到"
-    assert "git ls-remote" in bothblind.stdout, f"红话没念出可手工复核的问法：{bothblind.stdout}"
-
-
-def test_the_preflight_git_fallback_carries_no_credentials(tmp_path: Path) -> None:
-    """回退那一次 git 请求**必须真的匿名**，否则这条判据被悄悄掏空。
-
-    ⚠️ 判的不是"文件里有没有 token 字样"，是**四条护栏各自有没有落下**。最危险的那一条漏在
-    git 配置里、命令行上根本看不见：`actions/checkout` 默认 `persist-credentials: true`，
-    它往**当前仓的 `.git/config`** 写
-    `http."https://github.com/".extraheader = authorization: Basic …`，
-    而 `ci-preflight.sh` 第 16 行就 `cd "$PROJECT_ROOT"` ⇒ 在仓内跑 `git ls-remote`
-    会带着 runner 那份 GITHUB_TOKEN 出门。那时读回来的"匿名"其实是"有权限的人看得见"，
-    而**私有仓在有权限时读起来完全正常** —— 判据继续绿，它要防的那件事照旧发生。
-    这正是 2b 那句警告拦的形状，只是换了条更难看见的路。
-    """
-    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
-                                                  "repo": "NovelAI-public"})
-    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0",
-           "GH_TOKEN": "super-secret-token-value"}
-    r = _run_script(tree, PREFLIGHT_SCRIPT, env,
-                    seq='200:{"private": false}|403:{"message":"rate limited"}',
-                    git_rc="0", git_out="a" * 40 + "\trefs/tags/v1.0.0")
-    assert r.returncode == 0, r.stdout + r.stderr
-
-    dump = tree / "_stubgit.txt"
-    assert dump.exists(), "假 git 一次都没被叫到 ⇒ 回退那条路没跑，这条判据没有靶子"
-    lines = [ln for ln in dump.read_text(encoding="utf-8").splitlines() if ln]
-    cwds = [ln[4:] for ln in lines if ln.startswith("CWD=")]
-    args = [ln[4:] for ln in lines if ln.startswith("ARG=")]
-    envs = {ln[4:].split("=", 1)[0]: ln[4:].split("=", 1)[1]
-            for ln in lines if ln.startswith("ENV_")}
-    assert cwds and args, f"桩没抄到 CWD 或 argv（dump 形状漂了）：{lines}"
-
-    # ① cwd 必须在**仓外**：在仓内那一步会把 .git/config 里的 extraheader 一起带上
-    leaked = [c for c in cwds if _norm_path(str(tree)) in _norm_path(c)]
-    assert not leaked, (
-        f"回退是在仓内跑的（cwd={leaked}）⇒ 会带上 actions/checkout 写进 .git/config 的 "
-        "http.extraheader，读回来的不再是匿名视图。"
-        "（若这条红在 mktemp 恰好落进 pytest 的 tmp 树里，那是**偏红**：偏红看得见，偏盲看不见）")
-    # ②③④ 另外三条
-    assert envs.get("GIT_CONFIG_NOSYSTEM") == "1", f"没挡系统级 gitconfig：{envs}"
-    assert envs.get("GIT_TERMINAL_PROMPT") == "0", f"允许人机交互挂住：{envs}"
-    assert envs.get("GCM_INTERACTIVE") == "never", f"Windows runner 的 GCM 会弹窗：{envs}"
-    # `-c credential.helper=`：空值**重置** helper 列表（git 对多值键的语义）
-    assert any(a == "credential.helper=" for a in args), f"没有把 helper 列表清空：{args}"
-    assert "-c" in args, f"argv 里根本没有 -c 覆盖：{args}"
-    # 而 token 的值一个都不许出现在这份记录里
-    assert "super-secret-token-value" not in "\n".join(lines), f"回退带着 token 出门了：{lines}"
-
-
-def test_ensure_publish_tag_creates_once_idempotently_and_reads_back(tmp_path: Path) -> None:
-    """`ci-ensure-publish-tag.sh` 的四个形状，全部**真跑**（它只在 CI 上第一次被执行）。
-
-    判的是四件不同的事，少一件就有一种坏法没人读：
-    ① 号不在 ⇒ POST 建它，且**回读一致**才算成（本仓那条"推上去要回远端确认"）；
-    ② 号已经在 ⇒ 不动它、**也不再 POST**（seq 只给三条：脚本若多发一次就拿 599 而红）；
-    ③ 发布面是空仓 ⇒ 红并把一次性出路念出来（推一颗 README commit），而不是"重试看看"；
-    ④ 回读到的 sha 与刚建的不一样 ⇒ 红（那个号在发布面另有其树，不能继续发）。
-    """
-    tree = _fake_delivery_tree(tmp_path, publish={"provider": "github", "owner": "o",
-                                                  "repo": "NovelAI-public"})
-    env = {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0", "GH_TOKEN": "x"}
-
-    fresh = _run_script(tree, ENSURE_SCRIPT, env, seq="|".join([
-        '200:{"default_branch":"main"}',
-        '200:{"object":{"sha":"aaaa"}}',
-        '404:{"message":"Not Found"}',
-        '201:{"ref":"refs/tags/v1.0.0","object":{"sha":"aaaa"}}',
-        '200:{"object":{"sha":"aaaa"}}',
-    ]))
-    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
-    assert "已建" in fresh.stdout and "回读一致" in fresh.stdout, fresh.stdout
-
-    again = _run_script(tree, ENSURE_SCRIPT, env, seq="|".join([
-        '200:{"default_branch":"main"}',
-        '200:{"object":{"sha":"aaaa"}}',
-        '200:{"object":{"sha":"aaaa"}}',
-    ]))
-    assert again.returncode == 0, f"号已存在时该幂等退出，却红了：{again.stdout}"
-    assert "不动它" in again.stdout, again.stdout
-
-    blank = _run_script(tree, ENSURE_SCRIPT, env, seq='200:{"default_branch":null,"size":0}')
-    assert blank.returncode != 0, "空仓放行了：那正是 v1.0.5 那一发的下场"
-    assert "空仓" in blank.stdout and "README" in blank.stdout, blank.stdout
-
-    drifted = _run_script(tree, ENSURE_SCRIPT, env, seq="|".join([
-        '200:{"default_branch":"main"}',
-        '200:{"object":{"sha":"aaaa"}}',
-        '404:{"message":"Not Found"}',
-        '201:{"ref":"refs/tags/v1.0.0","object":{"sha":"aaaa"}}',
-        '200:{"object":{"sha":"bbbb"}}',
-    ]))
-    assert drifted.returncode != 0, "回读指向另一棵树却继续发：Release 会挂到与本次构建无关的 commit 上"
-    assert "另有其树" in drifted.stdout, drifted.stdout
 
 
 def test_only_one_workflow_listens_for_a_version_tag(tmp_path: Path) -> None:
@@ -2405,11 +2052,17 @@ def test_the_workflow_has_no_cache_config_that_does_nothing(tmp_path: Path) -> N
 #: 注释里那句 `GITHUB_TOKEN` 是给"注释不算读取"这一半当靶子用的。
 _PREFLIGHTISH_SCRIPT = (
     "#!/usr/bin/env bash\n"
-    "# 注释里提一句 GITHUB_TOKEN 不算它在读\n"
-    'publish_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"\n'
-    'if [[ "${GITHUB_REF:-}" == refs/tags/v* ]] && [ -z "$publish_token" ]; then\n'
-    '    echo "::error::去配 RELEASE_PAT"; exit 1\n'
+    "# 注释里提一句 AWS_SECRET_ACCESS_KEY 不算它在读\n"
+    'if [[ "${GITHUB_REF:-}" == refs/tags/v* ]] && [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then\n'
+    '    echo "::error::去配 R2 的写凭据"; exit 1\n'
     "fi\n"
+)
+# 一个脚本读**两条通道**：换介质之后这是常态（桶名 + 密钥不是一回事），
+# 而它正是旧那条"同通道给一个就算递到"的口径失效的地方。
+_PREFLIGHTISH_TWO = (
+    "#!/usr/bin/env bash\n"
+    '[ -n "${R2_BUCKET:-}" ] || { echo "::error::缺桶名"; exit 1; }\n'
+    '[ -n "${AWS_SECRET_ACCESS_KEY:-}" ] || { echo "::error::缺密钥"; exit 1; }\n'
 )
 
 
@@ -2443,23 +2096,40 @@ def test_a_step_that_runs_a_credential_script_but_never_gets_the_secret_is_red(
             "        run: bash scripts/p.sh\n")
 
     bad = _delivery_gaps(tmp_path, head + step)
-    assert len(bad) == 1, f"一步一次只该念一条（GH_TOKEN/GITHUB_TOKEN 是同一条通道）：{bad}"
+    assert len(bad) == 1, f"一步一次只该念一条（那一格只读一条通道）：{bad}"
     assert "交付前提预检" in bad[0] and "scripts/p.sh" in bad[0], bad[0]
-    assert "release_face_token" in bad[0], f"红话没点出是哪条通道：{bad[0]}"
+    assert "AWS_SECRET_ACCESS_KEY" in bad[0], f"红话没点出是哪个变量：{bad[0]}"
     assert "env:" in bad[0], f"红话没给出路（先把名字递进这一步）：{bad[0]}"
 
-    # 出路写了就绿：两个别名各试一次，因为脚本读的是 `${GH_TOKEN:-${GITHUB_TOKEN:-}}`
-    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
-        assert _delivery_gaps(tmp_path, head +
-                              f"      - name: 交付前提预检\n        env:\n"
-                              f"          {name}: ${{{{ secrets.RELEASE_PAT }}}}\n"
-                              "        shell: bash\n        run: bash scripts/p.sh\n") == [], \
-            f"误报了：{name} 正是脚本读的那个名字"
+    # 出路写了就绿：脚本读哪个名字，就得把哪个名字递进来
+    assert _delivery_gaps(tmp_path, head +
+                          "      - name: 交付前提预检\n        env:\n"
+                          "          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n"
+                          "        shell: bash\n        run: bash scripts/p.sh\n") == [], \
+        "误报了：AWS_SECRET_ACCESS_KEY 正是脚本读的那个名字"
+
+    # **一个名字一条通道**（换介质之后改的就是这一条口径）：
+    # 旧那一族里 `GH_TOKEN`/`GITHUB_TOKEN` 是脚本自己写的一级 fallback，给一个就算递到；
+    # 今天桶名与密钥不是彼此的 fallback —— 只递一样，另一样在脚本里还是空串。
+    # 把它们归成一个通道就会把"少配一样"读成"这条通道配过了"。
+    two = "      - name: 交付前提预检\n        env:\n" \
+          "          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n" \
+          "        shell: bash\n        run: bash scripts/p.sh\n"
+    half = _delivery_gaps(tmp_path, head + two, script_text=_PREFLIGHTISH_TWO)
+    assert len(half) == 1 and "R2_BUCKET" in half[0], (
+        f"只递了密钥没递桶名，这一格却没念出缺桶名：{half}")
+    both = ("      - name: 交付前提预检\n        env:\n"
+            "          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n"
+            "          R2_BUCKET: ${{ vars.R2_BUCKET }}\n"
+            "        shell: bash\n        run: bash scripts/p.sh\n")
+    assert _delivery_gaps(tmp_path, head + both, script_text=_PREFLIGHTISH_TWO) == [], \
+        "两样都递了还红：那这条判据拦的是它自己"
 
     # job 级 env 同样算递到（步骤继承 job 的环境）
     assert _delivery_gaps(tmp_path,
                           "name: x\njobs:\n  windows:\n    runs-on: windows-latest\n"
-                          "    env:\n      GITHUB_TOKEN: ${{ github.token }}\n    steps:\n"
+                          "    env:\n      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n"
+                          "    steps:\n"
                           "      - name: 交付前提预检\n        run: bash scripts/p.sh\n") == [], \
         "误报了 job 级 env：步骤继承它，脚本读得到"
 
@@ -2504,22 +2174,38 @@ def test_the_credential_scope_deliberately_excludes_the_signing_family(tmp_path:
         p.write_text(body, encoding="utf-8")
         return sorted(reads(p))
 
-    assert probe('x="${GH_TOKEN:-${GITHUB_TOKEN:-}}"\n') == ["GH_TOKEN", "GITHUB_TOKEN"]
-    # 签名组：脚本真的读了它们（`:144` 那一行就是），而这条判据刻意不收
+    assert probe('x="${AWS_SECRET_ACCESS_KEY:-${AWS_ACCESS_KEY_ID:-}}"\n') == \
+        ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
+    # 签名组：脚本真的读了它们（预检最后那几行就是），而这条判据刻意不收
     assert probe('echo "CSC_LINK=${CSC_LINK:-}" "APPLE_ID=${APPLE_ID:-}"\n') == []
     # 注释里的名字不算读取（否则每个解释性注释都会把自己判成有病）
-    assert probe("# GH_TOKEN 这里没接线\nx=1\n") == []
+    assert probe("# AWS_SECRET_ACCESS_KEY 这里没接线\nx=1\n") == []
     # 脚本自己赋值的变量不算"需要从外面递进来"
-    assert probe('export GH_TOKEN="现场拼的"\nif [ -n "$GH_TOKEN" ]; then :; fi\n') == []
-    # 另一种写法：以 `_PAT` 结尾的都在射程内
-    assert probe('t="${RELEASE_PAT:-}"\n') == ["RELEASE_PAT"]
+    assert probe('export AWS_SECRET_ACCESS_KEY="现场拼的"\nif [ -n "$AWS_SECRET_ACCESS_KEY" ]; then :; fi\n') == []
+    # Node 那一侧同样在射程内（交付那一格是 .mjs，读法完全不同）
+    assert probe('const k = process.env.AWS_SECRET_ACCESS_KEY ?? ""\n') == ["AWS_SECRET_ACCESS_KEY"]
+    assert probe('const BUCKET = process.env.R2_BUCKET ?? ""\nprocess.stdout.write(BUCKET)\n') == ["R2_BUCKET"]
+    assert probe('// process.env.AWS_SECRET_ACCESS_KEY 只是注释\nx = 1\n') == []
+    # **旧那一族今天已出射程**：没有任何交付脚本再读它们（`release.yml` 里也不许出现，
+    # 由 `test_nothing_reaches_the_outside_except_the_one_delivery_job` 钉着）。
+    # 留着它们只会让人以为那条通路还被看着。
+    assert probe('x="${GH_TOKEN:-${GITHUB_TOKEN:-}}" t="${RELEASE_PAT:-}"\n') == []
 
-    # 端到端再走一次：`*_PAT` 没接线必须红（它是发布面 token 的正主写法）
+    # 端到端再走一次：射程内的名字没接线必须红（红话里要念出那个名字与出路）
     head = "name: x\njobs:\n  windows:\n    runs-on: windows-latest\n    steps:\n"
     step = ("      - name: 交付前提预检\n        shell: bash\n"
             "        run: bash scripts/p.sh\n")
-    bad = _delivery_gaps(tmp_path, head + step, script_text='t="${RELEASE_PAT:-}"\n')
-    assert len(bad) == 1 and "RELEASE_PAT" in bad[0], bad
+    bad = _delivery_gaps(tmp_path, head + step, script_text='b="${R2_BUCKET:-}"\n')
+    assert len(bad) == 1 and "R2_BUCKET" in bad[0], bad
+
+    # Node 那一格也一样：交付步骤跑的是 `node scripts/*.mjs`，只扫 `.sh` 就漏掉了它
+    mjs = _delivery_gaps(tmp_path, head +
+                         "      - name: 交付\n        shell: bash\n"
+                         "        run: node scripts/p.mjs\n",
+                         script_text='const b = process.env.R2_BUCKET ?? ""\n',
+                         script_name="p.mjs")
+    assert len(mjs) == 1 and "R2_BUCKET" in mjs[0], \
+        f"交付那一格（Node 写的）不在这条判据的射程里：{mjs}"
 
 
 def test_a_credential_check_with_nothing_to_look_at_says_so(tmp_path: Path) -> None:
@@ -2681,7 +2367,7 @@ def test_the_normalizer_is_wired_before_the_invocation_it_protects() -> None:
 
 
 def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() -> None:
-    """`--publish` 必须被**显式**说定：本机默认 `never`，CI 只在 tag 上给 `always`。
+    """打包那条命令必须**显式**给 `--publish`，而 CI 那一侧今天不许再提这个开关。
 
     这一格是被本机实跑**打出来的**（2026-11-16），而因果要说准：
     我以为"配了 `build.publish` 而没给 `--publish` 时，electron-builder 按 `onTagOrDraft`
@@ -2689,9 +2375,17 @@ def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() 
     `GitHub Personal Access Token is not set`（栈顶正是 `artifactCreatedWithoutExplicitPublishConfig`），
     **包全打出来了却一个都拿不到**。触发条件是**这台执行环境里 `CI=true`**（实测 `echo $CI`），
     而 `onTagOrDraft` 在"CI 已检测到"时就把发布这条路打开 ⇒
-    ⚠️ 作者在**自己的终端**里不一定复现，但 GitHub Actions 上 `CI` 恒为 true，
+    作者在**自己的终端**里不一定复现，但 GitHub Actions 上 `CI` 恒为 true，
     所以真正的病形状在 CI 那一侧：连 `workflow_dispatch` 那次"我就看看红不红"的点击
     都会去**尝试对外发布**（把一次验证说成一次发布）。⇒ 两边都不许吃默认值。
+
+    2026-11-25 换介质之后这条律换了问法：`build.publish` 现在是 generic 下载源，
+    electron-builder 对它**只生成索引、不上传**（`PublishManager.js` 的 `scheduleUpload`
+    对 provider generic 直接 return），所以"这一发发不发"不再需要由 CI 说定。
+    反过来，yml 里若还出现这个名字，读的人会以为**打包那一步会对外写东西**
+    —— 而今天对外动作只有一个产地：交付那一格。所以判两句：
+      · 脚本里那个 `${ELECTRON_BUILDER_PUBLISH:-never}` 不许丢（它仍是"别吃工具默认值"那道闸）；
+      · yml 的可执行部分里不许再出现它。
     """
     code = _build_script_code()
     assert re.search(r'ELECTRON_BUILDER_PUBLISH:-never', code), (
@@ -2700,7 +2394,7 @@ def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() 
     assert re.search(r'--publish\s+"\$\{?publish_mode', code), (
         "读出了 publish_mode 却没传给 electron-builder：那这行只是个装饰"
     )
-    # ⚠️ 参数中间**不许夹一个 `--`**（实测：`pnpm run x -- --publish never` 把那个 `--`
+    # 参数中间**不许夹一个 `--`**（实测：`pnpm run x -- --publish never` 把那个 `--`
     # 原样传给子进程，`GOT: ["--","--publish","never"]`）。这个形状最坏的地方是**它不报错**：
     # electron-builder 照打他的包，只是把那条 publish 参数当成别的东西读了。
     assert 'build:electron -- --publish' not in code.replace("\n", " "), (
@@ -2708,14 +2402,14 @@ def test_the_publish_decision_is_made_explicitly_not_inherited_from_a_default() 
         "而 pnpm 本来就会把脚本名之后的参数转过去（实测两种写法各传了什么）"
     )
 
-    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
-    lines = [ln.strip() for ln in text.splitlines() if not ln.strip().startswith("#")]
-    tagged = [ln for ln in lines if ln.startswith("ELECTRON_BUILDER_PUBLISH:")]
-    assert len(tagged) == 3, f"三个 build job 都该显式说定发不发，读出 {len(tagged)} 行"
-    for ln in tagged:
-        assert "refs/tags/v" in ln and "'always'" in ln and "'never'" in ln, (
-            f"这一行的形状不是「tag 才发」：{ln}"
-        )
+    lines = [ln.strip() for ln in DESKTOP_WORKFLOW.read_text(encoding="utf-8").splitlines()
+             if not ln.strip().startswith("#")]
+    echoed = [ln for ln in lines if ln.startswith("ELECTRON_BUILDER_PUBLISH:")]
+    assert not echoed, (
+        f"CI 又把 publish 开关接回来了（{echoed}）：介质换成 generic 下载源之后 electron-builder"
+        "一个字节都不往外传，这一行只会让人误以为打包那一步会对外写东西")
+
+
 
 
 def test_the_repo_has_exactly_one_tag_trigger_today() -> None:
@@ -3002,20 +2696,26 @@ def test_every_bash_step_in_the_workflow_parses_as_bash(tmp_path: Path) -> None:
 
 
 def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
-    """`scripts/` 下每一个 `.sh` 都要过 `bash -n`——包括**只在 CI 上才会被执行**的那几个。
+    """`scripts/` 下每一个 CI 专属脚本都要过语法闸——包括**只在 CI 上才会被执行**的那几个。
 
     为什么单开一格而不是并入上一条：上一条管 yml 里的 inline 段（只有 release.yml 一个文件），
-    这一条管仓里所有真脚本。`ci-*.sh` 这一族在本机永远没人跑，
+    这一条管仓里所有真脚本。`ci-*` 这一族在本机永远没人跑，
     它们坏了的第一现场是 runner 上某一步红在别处，而那次红的解释成本全在人对日志上。
+
+    2026-11-25 换介质之后这一族多了 `.mjs` 那几个（交付与索引那两格是 Node 写的），
+    而 `bash -n` 不认识它们 ⇒ 射程必须跟着换介质一起扩，否则新脚本落在判据外面：
+    那正是本仓最恨的形状——一条通路看起来被守着，实际一个字节都没被读过。
+    `node --check` 读的是文件（不是模块图），所以 `import` 语句也算语法过。
     """
     scripts = sorted((ROOT / "scripts").glob("*.sh"))
     assert len(scripts) >= 5, f"scripts/ 下的脚本少到 {len(scripts)} 个：这条判据的射程空了"
     ci_scripts = [s for s in scripts if s.name.startswith("ci-")]
-    # 第五个是 `ci-ensure-publish-tag.sh`（2026-11-19，产地 v1.0.5 那一发红在发布：
-    # 发布面是空仓 ⇒ Release 无处可挂）。它同样只会在 runner 上第一次被执行，
-    # 所以它的读者在这里，而不是"本机能跑就算数"。
-    assert len(ci_scripts) == 5, (
-        f"CI 专属的脚本有 {len(ci_scripts)} 个（{[s.name for s in ci_scripts]}）："
+    # 三个：`ci-preflight.sh`（动手前的那几眼）、`ci-collect-artifacts.sh`（照对账过的清单收货）、
+    # `ci-signing-verdict.sh`（签没签由产物说）。
+    # 原先的 `ci-ensure-publish-tag.sh` 与 `ci-release-notes.sh` 随介质一起撤了：
+    # 下载源上既没有"挂 Release 的 ref"，也没有"一条 Release 的正文"。
+    assert len(ci_scripts) == 3, (
+        f"CI 专属的 shell 脚本有 {len(ci_scripts)} 个（{[s.name for s in ci_scripts]}）："
         "加一个就要在这里一起加，因为它同样只会在 runner 上第一次被执行"
     )
     for script in scripts:
@@ -3031,6 +2731,22 @@ def test_every_ci_script_in_scripts_dir_parses_as_bash(tmp_path: Path) -> None:
                               encoding="utf-8", errors="replace")
         assert proc.returncode == 0, (
             f"{script.name} 语法不过：{proc.stderr.strip()}{_machine_note(script)}")
+
+    ci_nodes = sorted(s for s in (ROOT / "scripts").glob("*.mjs") if s.name.startswith("ci-"))
+    assert len(ci_nodes) == 3, (
+        f"CI 专属的 Node 脚本有 {len(ci_nodes)} 个（{[s.name for s in ci_nodes]}）："
+        "交付与索引那几格是 Node 写的，同样只在 runner 上第一次被执行"
+    )
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("这台机器上没有 node ⇒ 那一族的语法读不到（不是通过）")
+    for script in ci_nodes:
+        proc = subprocess.run([node, "--check", str(script)], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        assert proc.returncode == 0, (
+            f"{script.name} 语法不过：{(proc.stderr or proc.stdout).strip()[:400]}")
+
+
 
 
 def test_the_repo_not_that_machines_git_config_decides_line_endings(tmp_path: Path) -> None:
@@ -3353,221 +3069,6 @@ def test_the_signing_verdict_refuses_to_invent_a_reading(tmp_path: Path) -> None
     assert "CSC_LINK" in r.stdout, f"没念出是证书这一对的事：{r.stdout}"
 
 
-def test_the_release_notes_are_written_from_the_readings(tmp_path: Path) -> None:
-    """Release 正文：下载清单与签名措辞都必须**由产物决定**，抄来的那份一定漂开。
-
-    实测形状（v6.3 本口）：上一版这里手抄了一张四行的文件名表，其中
-    `AINovelEditor-1.0.0.zip` 那行**当天就是假的**——`mac.artifactName` 带 `${arch}`，
-    真名是 `AINovelEditor-1.0.0-arm64.zip`；而"这一发只产 arm64"这件事表里也没有。
-    也就是说：正文里那几句话看起来完全正常，用户按图找文件却找不到。
-    ⇒ 这一格判的是"文件从真产物来 + 措辞从 SIGNING.json 来"，两个方向都撞一次。
-    """
-    def make_tree(name: str, win: str, mac_arm: str, mac_x64: str,
-                  archs: tuple = ("arm64", "x64")) -> Path:
-        """造一棵**照 CI 形状**的 `dl/`：四个目录、每目录一份带 arch 的 SIGNING.json。
-
-        ⚠️ 目录名不是随手起的：`upload-artifact` 的 `name` 是 `macos-${{ matrix.arch }}-run`
-        （release.yml 的 macos job），而 notes 那一格专门有一步要求
-        `windows-run / macos-x64-run / macos-arm64-run / linux-run` 四个都在。
-        夹具上一版把这些拍成一个 `macos-run` 还塞两个架构的包——那正是"夹具抄了我想象中的输出"
-        那一族（第十五次立的律）：它让"两个架构两份读数"这件事在判据里根本不存在过。
-        """
-        tree = _fake_delivery_tree(tmp_path / name,
-                                   publish={"provider": "github", "owner": "o",
-                                            "repo": "NovelAI-releases"})
-        _write_signing(tree, {"platform": "windows", "backend_binary": "novelai-backend.exe",
-                              "backend_signing": win, "note": ""})
-        dl = tree / "dl"
-        jobs = (("windows-run", "windows", "x64", win),
-                ("macos-arm64-run", "macos", "arm64", mac_arm),
-                ("macos-x64-run", "macos", "x64", mac_x64),
-                ("linux-run", "linux", "x64", "unsigned"))
-        for job, platform, arch, verdict in jobs:
-            if platform == "macos" and arch not in archs:
-                continue                     # 那一发没有这台 runner：连目录都不该有
-            d = dl / job
-            d.mkdir(parents=True, exist_ok=True)
-            (d / "SIGNING.json").write_text(json.dumps(
-                {"platform": platform, "arch": arch, "backend_binary": "b",
-                 "backend_signing": verdict, "note": ""}), encoding="utf-8")
-        (dl / "windows-run" / "NovelAI-Setup-1.0.0-win-x64.exe").write_text("win", encoding="utf-8")
-        (dl / "windows-run" / "NovelAI-Portable-1.0.0-win-x64.exe").write_text("win", encoding="utf-8")
-        for arch in archs:
-            d = dl / f"macos-{arch}-run"
-            (d / f"NovelAI-1.0.0-mac-{arch}.dmg").write_text("dmg", encoding="utf-8")
-            (d / f"NovelAI-1.0.0-mac-{arch}.zip").write_text("zip", encoding="utf-8")
-        (dl / "linux-run" / "NovelAI-1.0.0-linux-x64.AppImage").write_text("app", encoding="utf-8")
-        (dl / "linux-run" / "NovelAI-1.0.0-linux-x64.deb").write_text("deb", encoding="utf-8")
-        subprocess.run(["git", "init", "-q"], cwd=tree, check=True)
-        subprocess.run(["git", "config", "user.email", "t@t"], cwd=tree, check=True)
-        subprocess.run(["git", "config", "user.name", "t"], cwd=tree, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=tree, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "单 commit 镜像：源仓 abc1234（测试）"],
-                       cwd=tree, check=True)
-        return tree
-
-    unsigned = make_tree("unsigned", "unsigned", "unsigned", "unsigned")
-    r = _run_script(unsigned, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
-    assert r.returncode == 0, r.stdout + r.stderr
-    notes = (unsigned / "notes.md").read_text(encoding="utf-8")
-    for name in ("NovelAI-Setup-1.0.0-win-x64.exe", "NovelAI-Portable-1.0.0-win-x64.exe",
-                 "NovelAI-1.0.0-mac-arm64.dmg", "NovelAI-1.0.0-mac-x64.dmg",
-                 "NovelAI-1.0.0-mac-arm64.zip", "NovelAI-1.0.0-linux-x64.AppImage",
-                 "NovelAI-1.0.0-linux-x64.deb"):
-        assert name in notes, f"真产出的 {name} 没进正文（正文与产物是两个家）"
-    # 平台分流必须念得出来：每个阅读者只该看到"我这台机器下哪个"
-    assert "## 选哪个包" in notes, "正文没有『按机器选包』这一节：四个平台的文件会糊成一张清单"
-    assert "Apple 芯片" in notes and "macOS · Intel" in notes, "macOS 两个架构没有分开"
-    assert "sudo apt install" in notes and "chmod +x" in notes, "Linux 的两种装法没有分开"
-    assert "请不要手动下载" in notes, "mac 的 zip 没被标成自动更新专用：用户会以为那是可选安装包"
-    assert "内测包" in notes and "SmartScreen" in notes and "Gatekeeper" in notes, (
-        "读数是未签名，正文却没把后果念出来：那一句「下载即可用」就是假话"
-    )
-    assert "源仓 abc1f" not in notes and "源仓 abc1234" in notes, (
-        "正文没有把镜像 commit 的说明原样贴进去：单 commit 镜像的 release 说不出源仓出处"
-    )
-    assert re.search(r"[0-9a-f]{64}", notes), "校验和那一段是空的（算不出来必须红，不许空着发）"
-
-    # ── 这一发是判据的主体：**两个 mac 架构各念各的读数** ──────────────
-    # 只测"两边都 unsigned"是测不出接线错误的（两份一样，抄错也看不出来）。
-    # 这里故意让 arm64 signed、x64 unsigned：正文必须把这两个不同的答案分开念。
-    mixed = make_tree("mixed", "signed", mac_arm="signed", mac_x64="unsigned")
-    r = _run_script(mixed, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
-    assert r.returncode == 0, r.stdout + r.stderr
-    body = (mixed / "notes.md").read_text(encoding="utf-8")
-    arm_line = next(ln for ln in body.splitlines() if "Apple 芯片 arm64）包内" in ln)
-    x64_line = next(ln for ln in body.splitlines() if "Intel x64）包内" in ln)
-    assert "**signed**" in arm_line, f"arm64 那行没念自己那台的读数：{arm_line}"
-    assert "**unsigned**" in x64_line, f"Intel 那行没念自己那台的读数：{x64_line}"
-    assert "内测包" in body, "有一个架构没签，正文却不提后果：那一句「下载即可用」是半真半假"
-
-    # 只有一个 mac 架构真产出了包：另一行**不该出现**（"这台 runner 今天没跑"
-    # ≠"读数丢了"，把前者念成后者，下一个人会去查一条并不存在的通路）
-    one_arch = make_tree("one_arch", "unsigned", mac_arm="unsigned", mac_x64="unsigned",
-                         archs=("arm64",))
-    r = _run_script(one_arch, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
-    assert r.returncode == 0, r.stdout + r.stderr
-    only = (one_arch / "notes.md").read_text(encoding="utf-8")
-    assert "Apple 芯片 arm64）包内" in only, f"有包的那个架构该念出来：{only}"
-    assert "Intel x64）包内" not in only, "没有 x64 的包却念了 x64 那一行（连「读不到」都不该有）"
-    assert "NovelAI-1.0.0-mac-x64.dmg" not in only, "x64 的包不在盘上却进了正文清单"
-
-    # 有包、没读数 ⇒ 必须是「读不到」，而且要走"这一发没证书"那段警告（不许静默成一格空白）
-    missing = make_tree("missing", "unsigned", mac_arm="signed", mac_x64="unsigned")
-    (missing / "dl" / "macos-arm64-run" / "SIGNING.json").unlink()
-    r = _run_script(missing, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
-    assert r.returncode == 0, r.stdout + r.stderr
-    gap = (missing / "notes.md").read_text(encoding="utf-8")
-    arm_line = next(ln for ln in gap.splitlines() if "Apple 芯片 arm64）包内" in ln)
-    assert "读不到" in arm_line, f"包在而读数不在，正文却混成了别的词：{arm_line}"
-
-    signed = make_tree("signed", "signed", "signed", "signed")
-    r = _run_script(signed, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
-    assert r.returncode == 0, r.stdout + r.stderr
-    body = (signed / "notes.md").read_text(encoding="utf-8")
-    assert "内测包" not in body, "每个架构都签了名，正文还挂着「这是内测包」——那是把真话写成了谦虚"
-    assert "每一行都签了名" in body, "全签那一支没有自己的措辞：正文里的「这两行」是抄来的旧话"
-
-    empty = _fake_delivery_tree(tmp_path / "empty",
-                                publish={"provider": "github", "owner": "o", "repo": "r"})
-    (empty / "dl" / "windows-run").mkdir(parents=True)
-    (empty / "dl" / "macos-run").mkdir(parents=True)
-    subprocess.run(["git", "init", "-q"], cwd=empty, check=True)
-    subprocess.run(["git", "config", "user.email", "t@t"], cwd=empty, check=True)
-    subprocess.run(["git", "config", "user.name", "t"], cwd=empty, check=True)
-    (empty / "x").write_text("x", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=empty, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=empty, check=True)
-    r = _run_script(empty, NOTES_SCRIPT, {"DL_DIR": "dl", "TAG": "v1.0.0"})
-    assert r.returncode != 0, "一个安装包都没有却照样写正文：Release 页面会对着一张空表说「下载」"
-
-
-def test_the_signing_reading_records_the_arch(tmp_path: Path) -> None:
-    """`SIGNING.json` 必须带 `arch`，而且那个词是**归一过的**（与产物文件名里 `${arch}` 同口径）。
-
-    产地是四平台通路之后的一格：mac 两台 runner 各交一份读数，而两份的 `platform` 都是
-    `macos`——`uname -s` 在 Intel 与 Apple 芯片上念的是同一个词。正文要把它们分开念，
-    唯一能分开的键就是架构。⇒ 这一格管三件事，缺一件都会**静默**出错：
-    · `uname -m` 给的四个名字要归一成两个词（arm64/aarch64 → arm64；x86_64/amd64/AMD64 → x64）；
-    · 认不出来的架构**不许补默认值**（补了 = 那一台 runner 的读数被挂到另一个名字下）；
-    · 打包写的那个键名，与正文读的那个键名，必须是同一个。
-    """
-    harness = tmp_path / "arch.sh"
-    probe = "".join(
-        f'echo "{name}=$(host_arch_from "{name}" || echo 认不出)"\n'
-        for name in ("arm64", "aarch64", "x86_64", "amd64", "AMD64", "riscv64", "ppc64le")
-    )
-    _write_lf(harness, "set -euo pipefail\n" + _shell_function("host_arch_from") + "\n" + probe)
-    out = subprocess.run([_bash_or_skip(), str(harness)], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace")
-    assert out.returncode == 0, out.stdout + out.stderr
-    for name, want in (("arm64", "arm64"), ("aarch64", "arm64"),
-                       ("x86_64", "x64"), ("amd64", "x64"), ("AMD64", "x64")):
-        assert f"{name}={want}" in out.stdout, (
-            f"`uname -m` 念「{name}」时归一出来的不是 {want}：{out.stdout}")
-    for unknown in ("riscv64", "ppc64le"):
-        assert f"{unknown}=认不出" in out.stdout, (
-            f"认不出的架构「{unknown}」被归一成了某个值——那等于把一台没跑过的 runner "
-            f"的读数挂到别人名下：{out.stdout}")
-
-    script = BUILD_SCRIPT.read_text(encoding="utf-8")
-    # 接线：认不出来必须**停在这一步**，而不是继续打包、最后写出一份挂错名字的读数
-    assert re.search(r'^if ! HOST_ARCH="\$\(host_arch_from ', script, re.M), (
-        "`host_arch_from` 定义了却没被 `if !` 那条守卫调用：认不出的架构会带着空的 HOST_ARCH 往下走"
-    )
-    guard = script.index('if ! HOST_ARCH="$(host_arch_from')
-    assert "exit 1" in script[guard:guard + 900], (
-        "认不出架构那一段没有 exit 1：宁可红这一条律就没了"
-    )
-    assert re.search(r'^HOST_ARCH=', script, re.M) is None, (
-        "无条件给 HOST_ARCH 赋了一个默认值：默认值在这里的症状是正文那一行念别人的读数"
-    )
-
-    # 两头都要钉，否则"写了"与"读了"可以各漂各的：打包那一步不写 arch，正文挑不到 ⇒ 静默少一行
-    assert re.search(r"""printf '  "arch": "%s",\\n' "\$HOST_ARCH\"""", script), (
-        "SIGNING.json 里没有 arch 字段：正文按 (平台, 架构) 挑 mac 两份读数会两份都挑不到"
-    )
-    notes = NOTES_SCRIPT.read_text(encoding="utf-8")
-    assert "j.arch" in notes, "正文读的不是打包写的那个键名（两边各叫一个名字 = 两个家）"
-    assert 'read_verdict macos arm64' in notes and 'read_verdict macos x64' in notes, (
-        "mac 只用平台挑读数：那两份 `platform` 都是 `macos` 的文件会撞自己那条「两个家」判据，"
-        "或者更坏——被念成「两个架构同一个答案」"
-    )
-
-
-def test_the_release_notes_never_read_a_verdict_from_a_job_output() -> None:
-    """Release 正文的签名措辞**只认 `dl/` 里的文件**，不认 job 输出注入。
-
-    病形状（v1.0.7 之前的接线，四平台通路之后才会咬人）：`notes` 那一步的 env 写着
-    `MAC_SIGNING: ${{ needs.macos.outputs.signing }}`，而 `macos` 现在是**矩阵 job**——
-    一个 job 的 output 对应多台 runner 的多次运行，那**不是一个字符串**。
-    于是对外正文那一行要么念出一段集合形状的东西，要么为空、落到脚本自己那条
-    「同一个键两份 = 两个家」判据而红。两种都不是"这句话读起来正常"的形状，
-    但最坏的是第三种：有人为了消掉那句红而改成"取第一份"——那 Intel 那一行念的就是
-    Apple 芯片那台的签名状态，退出码 0、文件在、话是别人的。
-    ⇒ 撤掉整条注入：正文手里有 `dl/`，那里每台 runner 都交了自己的读数（带平台与架构）。
-    """
-    yml = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
-    step = yml[yml.index("组正文"):]
-    step = step[:step.index("run: bash scripts/ci-release-notes.sh")]
-    injected = re.findall(r"^\s+([A-Z_]*SIGNING):\s*\$\{\{", step, re.M)
-    assert not injected, (
-        f"正文那一步又从 job 输出里拿签名读数：{injected}——矩阵 job 的输出不是一个字符串，"
-        "而 `dl/` 里的文件才是产地"
-    )
-    assert not re.search(r"outputs:\s*\n\s*signing:", yml), (
-        "build job 又把 signing 导出了一遍：导出而没人读是死配置，有人读就回到了上面那个形状"
-    )
-
-    notes = NOTES_SCRIPT.read_text(encoding="utf-8")
-    for name in ("WIN_SIGNING", "MAC_SIGNING", "LINUX_SIGNING"):
-        assert name not in notes, (
-            f"接线撤了而脚本还在读 {name}：那是留着一条随时能被重新接上的后门（死码）"
-        )
-    assert 'find "$DL_DIR" -name SIGNING.json' in notes, (
-        "正文不再扫 dl/ 里的 SIGNING.json ⇒ 这一格判据的对象已经不存在，去看上面的接线是不是回来了"
-    )
-
 
 def test_the_mac_update_index_is_merged_across_architectures(tmp_path: Path) -> None:
     """两份 `latest-mac.yml` 必须合成一份：electron-updater 在 mac 上按 url 里有没有 `arm64` 挑包。
@@ -3617,10 +3118,11 @@ def test_the_mac_update_index_is_merged_across_architectures(tmp_path: Path) -> 
 
 
 def test_the_workflow_builds_both_mac_architectures_and_linux() -> None:
-    """四平台发布通路的形状：mac 两个架构各一台真机、Linux 一台、索引合并一格。
+    """四平台交付通路的形状：mac 两个架构各一台真机、Linux 一台、索引在交付格里合一次。
 
     这些都不是"风格"：后端由 PyInstaller 在**本机**产出 ⇒ 每个平台必须原生跑；
-    而 mac 两个架构各自 publish 会互相覆盖 `latest-mac.yml` ⇒ 必须有一格把两份合回去。
+    而 mac 两个架构各写一份只列自己那个架构的 `latest-mac.yml` ⇒ 必须有人把两份合回去，
+    否则后落的那一份覆盖前一份，另一个架构永远收不到更新（发布本身全绿）。
     """
     text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
     code = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("#"))
@@ -3628,41 +3130,52 @@ def test_the_workflow_builds_both_mac_architectures_and_linux() -> None:
     assert re.search(r"runner:\s*macos-15-intel\b", code), "macOS 的 Intel runner 不见了"
     assert re.search(r"runner:\s*macos-15\b", code), "macOS 的 Apple 芯片 runner 不见了"
     assert "arch: x64" in code and "arch: arm64" in code, "矩阵没有把 arch 分出来：两个架构会撞名"
-    assert "max-parallel: 1" in code, "两个架构会并发 publish 同一个 Release"
     assert re.search(r"linux:\n(?:.*\n)*?\s+runs-on: ubuntu-latest", code), "Linux 没有真 linux 机器"
-    assert "ci-merge-mac-update-yml.mjs" in code, "两份 latest-mac.yml 没有合并的落点"
-    assert "gh release upload" in code and "--clobber" in code, (
-        "合并后的索引没有贴回那次 Release：自动更新读到的还是单个架构的那一份"
-    )
+
+    delivery = "\n".join(_workflow_job_block("delivery"))
+    assert "ci-merge-mac-update-yml.mjs" in delivery, \
+        "两份 latest-mac.yml 没有合并的落点：后传的那一份会覆盖另一架构的索引"
+    assert "ci-r2-publish.mjs" in delivery, "交付那一格不产清单：对外那些文件名与校验和就没有产地"
+    # 这一格不再有 `max-parallel: 1`：那一条押的是"两台 publish 抢同一个 Release"。
+    # 今天两个架构只是各交一份产物（文件名里带 `${arch}`，本来就不撞名），
+    # 对外写东西的动作只剩交付那一格一次。
+    macos = "\n".join(_workflow_job_block("macos"))
+    assert "max-parallel" not in macos, (
+        "mac 矩阵又串起来了：那个理由（两台同时 publish 同一个对外目标）今天已经不存在，"
+        "留着它只是白等一台 runner 的分钟")
 
 
-def test_the_mac_update_index_waits_for_macos_only() -> None:
-    """`mac-update-index` 只准等 `macos`，**不准等 `linux`**——一条没有数据依赖的边，
-    会把 macOS 的自动更新押在 Linux 的成败上。
+def test_the_mac_index_merge_lives_where_its_inputs_are() -> None:
+    """合并索引这一步必须与它的输入在**同一格**里；独立成一格反而欠一条边。
 
-    这不是假想的形状，是 v1.0.9 的读数：deb 抛「Please specify project homepage」⇒ linux 红
-    ⇒ 这一格被 needs 挡掉（needs 失败时下游是 **skipped**，不是 failed）⇒ 两台 mac runner
-    各自 publish 的 `latest-mac.yml` 没人合 ⇒ 对外留下后跑那台的单架构索引（509 B，只有 arm64
-    两项）。而 Release 页面上 Windows 与 macOS 的包**全在**，看起来是一次成功的发布。
+    旧形状里 `mac-update-index` 是一个独立 job，于是产生了一条只关乎顺序、不关乎数据的
+    `needs` 边。v1.0.9 那一发量到的代价就是这条边：deb 红在缺顶层 `homepage` ⇒
+    linux 红 ⇒ 这一格被 needs 挡掉（needs 失败时下游是 **skipped**，不是 failed）⇒
+    对外那份 `latest-mac.yml` 停在 arm64 的单架构版本（509 B，时间戳就在 linux 失败之前）
+    ⇒ **是 macOS 的用户在为 Linux 的失败买单，而两个 job 之间没有任何数据依赖。**
 
-    两个方向各钉一次，因为它们都会被"顺手改坏"：
-    · 少了 `macos` ⇒ 两台 mac 还没交卷就去下载 artifact，合并出一半的表；
-    · 多了 `linux` ⇒ 就是上面那一发。
-    只钉一头等于把另一头交给记性。
+    换介质之后这件事结构上没了：合并、核对、上传都在交付那一格，而它等齐四个平台是
+    **有数据依赖**的（清单要列四份产物）。所以这里判两句：
+      · 合并的落点在那一格里面（不是又拆出一个独立 job，那会把老问题请回来）；
+      · 不再存在那个只为顺序而存在的 job。
     """
-    code = [ln.strip() for ln in _workflow_job_block("mac-update-index")
-            if ln.strip() and not ln.strip().startswith("#")]
-    needs_line = next((ln for ln in code if ln.startswith("needs:")), "")
-    assert needs_line, "mac-update-index 没有 needs 行 ⇒ 它会在两台 mac 交卷之前就去合并索引"
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    starts = [i for i, ln in enumerate(lines) if re.match(r"^  [\w-]+:$", ln)]
+    jobs = [lines[i].strip()[:-1] for i in starts]
+    assert "mac-update-index" not in jobs, (
+        f"那个独立索引格又回来了（jobs={jobs}）：它欠一条没有数据依赖的 needs 边，"
+        "而那条边的代价 v1.0.9 已经付过一次")
+    delivery = "\n".join(_workflow_job_block("delivery"))
+    at = delivery.find("ci-merge-mac-update-yml.mjs")
+    assert at != -1 and delivery.find("ci-r2-publish.mjs") > at, \
+        "合并索引排在了交付之后：传上去的还是两台各自那份单架构索引"
+    head = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("#"))
+    assert "mac-update-index" not in head, "被执行的部分里还挂着一个 mac-update-index job"
 
-    payload = needs_line.split(":", 1)[1]
-    assert "macos" in payload, f"mac-update-index 没等 macos（读到 {needs_line}）：索引会缺一半"
-    assert "linux" not in payload, (
-        f"mac-update-index 又去等 linux 了（读到 {needs_line}）：这一格的输入只有两份 "
-        "latest-mac.yml，靶子是 `dl/macos-*-run/` 里那两份，Linux 的产物一个字节都不进 "
-        "ci-merge-mac-update-yml.mjs。多这条边的唯一效果是 Linux 一红、"
-        "Intel Mac 的自动更新跟着停摆——v1.0.9 就是这么坏的。"
-    )
+
+
+
 
 
 def _node_stop_and_wait(tmp_path: Path, mode: str) -> Dict:
@@ -3752,11 +3265,15 @@ def test_the_updater_acts_on_whether_the_backend_really_exited(tmp_path: Path) -
     # ②更新源不许有第二个产地
     assert "setFeedURL" not in code, "又在这里指了一次更新源（产地是 package.json 的 build.publish）"
     cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
-    repo = (cfg["build"].get("publish") or {}).get("repo", "\u0000")
-    owner = (cfg["build"].get("publish") or {}).get("owner", "\u0000")
-    assert repo not in src and owner not in src, (
-        "updater.js 里出现了仓库名：改发布仓时这里必定被忘（被抄的那一份）"
-    )
+    feed = str((cfg["build"].get("publish") or {}).get("url") or "")
+    assert feed, "产地那一格读不到 url ⇒ 下面这三句判的是空集（旧写法读 repo/owner，换介质后它们恒缺）"
+    host = feed.split("//", 1)[1].split("/")[0]
+    # 只看被执行的那部分：解释性注释里提到"下载源"这个概念是这份文件的职责，不算接线
+    body = "\n".join(ln for ln in src.splitlines() if not ln.strip().startswith("//"))
+    for leak in (host, feed, "/novel"):
+        assert leak not in body, (
+            f"updater.js 里出现了对外地址的一部分「{leak}」：换下载源时这一处必定被忘——"
+            "被抄的那一份永远是漏的那一份，而更新器真正读的是 electron-builder 生成的 app-update.yml")
 
 
 # ══════════ ⑥ 时间戳当身份：把 Windows 那个粗钟搬进本机判一次（第七次真跑） ══════════
@@ -3852,3 +3369,433 @@ def test_the_one_producer_stays_unique_under_a_windows_tick_clock(
     assert stamps == sorted(stamps), "字典序不再是时间序：下游「按名字排=按落下先后排」全错"
     assert all(re.fullmatch(r"\d{8}\d{6}\d{6}", s) for s in stamps), \
         "形状变了（glob 与正则都按这个定宽写）"
+
+
+# ═════════════ R2 组（2026-11-25 换介质）：下载源、匿名那一眼、对外清单 ═════════════
+# 旧那一族（发布面是个公开仓 / Release 得挂在有 commit 的 ref 上 / 正文贴回那条 Release）
+# 随介质一起删了。这里补回来的是**同一批事实**在新介质上的问法：
+#   · "用户点下载下得到" ← 不带任何凭据去读一次下载源；
+#   · "装上旧版的人收得到这一发" ← 索引点名的每个文件（含 blockmap）都真在要交出去的东西里；
+#   · "这一发对外叫什么" ← 只有一个产地（package.json 的 url + tag），CI 里不许再抄一遍。
+
+def _workflow_job_block(job: str) -> List[str]:
+    """取 release.yml 里某个 job 的那一段（**按缩进切**，不是定长窗口）。
+
+    为什么不用 `+40` 那种窗口：本文件已经吃过一次——往别处加几行注释就把要读的那几行挤出窗外，
+    于是一条没动的配置红在别人的笔上（而且漂得无声）。job 键恒在缩进 2，下一个 job 键也在缩进 2，
+    这一段就到那里为止。
+    """
+    lines = DESKTOP_WORKFLOW.read_text(encoding="utf-8").splitlines()
+    starts = [i for i, ln in enumerate(lines) if re.match(r"^  [\w-]+:$", ln)]
+    hit = [i for i in starts if lines[i].strip() == f"{job}:"]
+    assert hit, f"release.yml 里没有 job「{job}」：它要么被改名要么被删了，这条判据的靶子没了"
+    begin = hit[0]
+    after = [i for i in starts if i > begin]
+    return lines[begin:after[0]] if after else lines[begin:]
+
+
+# 判据里的下载源一律用这个假域：curl 在 `_run_script` 里打了桩，它不会真出门，
+# 而万一哪天桩没生效，`dl.example.test` 会响亮地连不上，而不是悄悄摸到真的下载地址上。
+FEED = {"provider": "generic", "url": "https://dl.example.test/novel"}
+# 预检 2b 拿 `^version:` 判"读到的是不是更新索引"，所以打桩的 200 默认值必须是一份索引
+FEED_INDEX = "version: 0.9.9\nfiles:\n  - url: NovelAI-0.9.9-win-x64.exe\n    sha512: a\n    size: 1\n"
+
+
+def test_the_preflight_refuses_a_feed_that_cannot_host_artifacts(tmp_path: Path) -> None:
+    """`build.publish` 那三种"看着像配了、其实交不出去"的形状都要在动手之前红。
+
+    为什么不是偏好：换介质之后，"发到哪儿"这一格同时是**安装包里那条更新源**。
+    它配错的下场不是红，是"包传到了一个没人会去读的地方"——CI 全绿，
+    而装上旧版本的人永远等不到这一发。三种坏形状各自对应一种错法：
+      · provider 还是 `github`：介质没换干净，electron-builder 会去发一条已不存在的 Release；
+      · url 是 `http`：更新器下载可执行文件走明文；
+      · url 没有 path：s3 前缀为空，产物被倒进桶根，与清单上那个地址不是同一件事。
+    """
+    stale = _fake_delivery_tree(tmp_path / "github",
+                                publish={"provider": "github", "owner": "o", "repo": "r"})
+    r = _run_script(stale, PREFLIGHT_SCRIPT, {})
+    assert r.returncode != 0, "provider 还是 github 却放行了：那条通路已经撤了"
+    assert "generic" in (r.stdout + r.stderr), f"红话没念出该换成什么：{r.stdout}"
+
+    plain = _fake_delivery_tree(tmp_path / "http",
+                                publish={"provider": "generic", "url": "http://dl.example.test/novel"})
+    r = _run_script(plain, PREFLIGHT_SCRIPT, {})
+    assert r.returncode != 0, "http 的更新源放行了"
+    assert "https" in (r.stdout + r.stderr)
+
+    root = _fake_delivery_tree(tmp_path / "noroot",
+                               publish={"provider": "generic", "url": "https://dl.example.test"})
+    r = _run_script(root, PREFLIGHT_SCRIPT, {})
+    assert r.returncode != 0, "url 没有 path 却放行：产物会被倒进桶根"
+    assert "path" in (r.stdout + r.stderr), f"红话没说出是 path 这一格的事：{r.stdout}"
+
+
+def test_the_preflight_reads_the_feed_anonymously(tmp_path: Path) -> None:
+    """「用户下得到」必须被换成一次**匿名**读数，而不是"我们配过公开读了吧"。
+
+    五种出口各撞一次（与旧那一格的四种同一条律，只是问的对象从仓的可见性换成了下载地址）：
+      · 200 且读得到 `version:` ⇒ 绿，念出在位的旧版本；
+      · 200 但**不是索引** ⇒ 红——那个地址上躺着别的东西，指错了桶/前缀；
+      · 403 ⇒ 红并念"公开读"：**包照样传得上去**（写权限是另一回事），而用户读到 403；
+      · 404 ⇒ 放行但明说"这是往该前缀的第一发"：**没有**与**读不到**是两件事；
+      · 连不上 ⇒ 红并念"不许拿沉默当通过"（它既不等于坏了，也不等于没问题）。
+    """
+    tree = _fake_delivery_tree(tmp_path / "feed", publish=FEED)
+
+    ok = _run_script(tree, PREFLIGHT_SCRIPT, {}, body=FEED_INDEX)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "匿名可读" in ok.stdout, f"没念出这一格量的是匿名可读：{ok.stdout}"
+    assert "0.9.9" in ok.stdout, f"没把在位的版本念回来（那是这一眼唯一读到的东西）：{ok.stdout}"
+
+    wrong = _run_script(tree, PREFLIGHT_SCRIPT, {}, body="not an index at all")
+    assert wrong.returncode != 0, "读到 200 就当没问题：那个地址上可能放着一份别的东西"
+    assert "不是更新索引" in wrong.stdout, wrong.stdout
+
+    locked = _run_script(tree, PREFLIGHT_SCRIPT, {}, http_code="403")
+    assert locked.returncode != 0, "桶没开公开读却放行 ⇒ 传上去而用户 403，CI 全绿"
+    assert "公开" in locked.stdout, f"红话没念出是公开读这一件事：{locked.stdout}"
+
+    first = _run_script(tree, PREFLIGHT_SCRIPT, {}, http_code="404")
+    assert first.returncode == 0, f"第一次往这个前缀发就拦路：404 是「还没有」，不是「读不到」\n{first.stdout}"
+    assert "第一发" in first.stdout, f"放行却没说清它读到了什么：{first.stdout}"
+
+    dark = _run_script(tree, PREFLIGHT_SCRIPT, {}, http_code="000")
+    assert dark.returncode != 0, "连不上当通过：那正是「以为验过了」的形状"
+    assert "沉默" in dark.stdout, f"红话没念出宁可红一次的态度：{dark.stdout}"
+
+
+def test_the_feed_probe_carries_no_credentials(tmp_path: Path) -> None:
+    """那一次匿名读**不许带任何凭据**——带上就读成了"有权限的人读得到"。
+
+    旧那一格（判发布面 public）吃过这个形状：私有仓在带 token 时读起来完全正常。
+    R2 这边同构：桶没开公开读时，带签名的请求照样 200。
+    所以这里不看"脚本里有没有写 token"，看**桩真收到的 argv**：
+    既不许出现凭据的值，也不许出现 `-H` / `--header` / `-u` / netrc 这些"顺手带上"的写法。
+    """
+    tree = _fake_delivery_tree(tmp_path / "argv", publish=FEED)
+    dump = tree / "_stubargv.txt"
+    dump.unlink(missing_ok=True)
+    r = _run_script(tree, PREFLIGHT_SCRIPT,
+                    {"R2_BUCKET": "b", "AWS_ACCESS_KEY_ID": "AKIA-SUPER-SECRET",
+                     "AWS_SECRET_ACCESS_KEY": "sk-super-secret",
+                     "AWS_ENDPOINT_URL": "https://acct.r2.cloudflarestorage.com",
+                     "STUB_ARGV_DUMP": str(dump),
+                     "GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0"},
+                    body=FEED_INDEX)
+    assert r.returncode == 0, r.stdout + r.stderr
+    argv = dump.read_text(encoding="utf-8") if dump.exists() else ""
+    assert argv, "桩没收到任何 curl 请求：这一格的靶子不在了（预检不再匿名读下载源？）"
+    assert "dl.example.test/novel/latest.yml" in argv, \
+        f"预检问的不是**索引本身**：对象存储的目录没有 index，拿目录问必然 404\n{argv}"
+    for leak in ("AKIA-SUPER-SECRET", "sk-super-secret", "-H", "--header", "-u", "--netrc",
+                 "Authorization"):
+        assert leak not in argv, f"那次匿名读带上了「{leak}」：读到的就不是用户那一眼了"
+
+
+def test_the_preflight_names_the_credentials_the_delivery_needs(tmp_path: Path) -> None:
+    """tag 那一发要往外传，而 `run:` 步骤不写 `env:` 就拿不到 secret（v1.0.1 那一发的病灶）。
+
+    这一格判的不是"配得对不对"，是**那句话在一根接上的线上说不说得出口**：
+    缺凭据时红话必须点名要配哪几个名字，否则作者只能猜。
+    """
+    tree = _fake_delivery_tree(tmp_path / "cred", publish=FEED)
+    bare = _run_script(tree, PREFLIGHT_SCRIPT,
+                       {"GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0"},
+                       body=FEED_INDEX)
+    assert bare.returncode != 0, "tag 触发、凭据全空却放行：红会落在整条链的最后一格"
+    for name in ("R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_ENDPOINT_URL"):
+        assert name in bare.stdout, f"红话没点名 {name}：作者只能猜要配哪一样\n{bare.stdout}"
+    assert "RELEASE_PAT" not in bare.stdout, "红话还在教人配那个已经不用的 GitHub PAT"
+
+    given = _run_script(tree, PREFLIGHT_SCRIPT,
+                        {"R2_BUCKET": "my-bucket", "AWS_ACCESS_KEY_ID": "ak",
+                         "AWS_SECRET_ACCESS_KEY": "sk", "AWS_ENDPOINT_URL": "https://e",
+                         "GITHUB_REF": "refs/tags/v1.0.0", "GITHUB_REF_NAME": "v1.0.0"},
+                        body=FEED_INDEX)
+    assert given.returncode == 0, given.stdout + given.stderr
+    assert "写凭据已给" in given.stdout, given.stdout
+
+
+def test_the_preflight_refuses_a_tag_that_disagrees_with_the_version_origin(tmp_path: Path) -> None:
+    """tag 与 `package.json` 的 version 不等 ⇒ 红（版本号的产地是 package.json）。
+
+    坏的形状不是"发不出去"，是**发出去之后两种说法**：产物文件名里印的是 package.json 的号，
+    对外的号是 tag 的号，而 `latest*.yml` 里的 `version` 又是第三个（electron-builder 读
+    package.json）—— 更新器比出来的"有没有新版"于是与用户看到的号不一致。
+    这条与介质无关，换 R2 之后更要判：R2 上没有任何东西会替你核对名字。
+    """
+    tree = _fake_delivery_tree(tmp_path, version="1.0.0", publish=FEED)
+    r = _run_script(tree, PREFLIGHT_SCRIPT,
+                    {"GITHUB_REF": "refs/tags/v9.9.9", "GITHUB_REF_NAME": "v9.9.9"},
+                    body=FEED_INDEX)
+    assert r.returncode != 0, "tag 与版本产地不一致却放行"
+    assert "9.9.9" in r.stdout and "1.0.0" in r.stdout, r.stdout
+    assert "不许" in r.stdout or "后门" in r.stdout, \
+        f"红话没拦住那个最省事的改法（拿 tag 覆盖 package.json = 给漂开留后门）：{r.stdout}"
+
+
+def test_the_preflight_refuses_a_half_configured_certificate(tmp_path: Path) -> None:
+    """签名参数只给一半 = 红。工具对缺项的做法是**静默跳过**，产出看着完全正常的包。
+
+    两个方向都要判（第一版只判了"有搭档没本体"那一半，于是测试里的另一半被放行了）：
+    `CSC_LINK` 有而口令没有、口令有而证书没有，坏得一模一样。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish=FEED)
+    half = _run_script(tree, PREFLIGHT_SCRIPT, {"CSC_LINK": "file.p12"}, body=FEED_INDEX)
+    assert half.returncode != 0, "只给证书没给口令却放行"
+    assert "CSC_KEY_PASSWORD" in half.stdout, half.stdout
+    reverse = _run_script(tree, PREFLIGHT_SCRIPT, {"CSC_KEY_PASSWORD": "pw"}, body=FEED_INDEX)
+    assert reverse.returncode != 0, "只给口令没给证书却放行（同一个形状，方向相反）"
+    assert "CSC_LINK" in reverse.stdout, reverse.stdout
+    none = _run_script(tree, PREFLIGHT_SCRIPT, {}, body=FEED_INDEX)
+    assert none.returncode == 0 and "未配" in none.stdout, f"两样都没给是合法态：{none.stdout}"
+
+
+# ── 对外清单与"该交出去哪些文件"（`ci-r2-publish.mjs`）────────────────
+def _fake_dl(tmp_path: Path, *, with_index: bool = True, with_blockmap: bool = True,
+             mac_two_arch: bool = True, win_verdict: str = "1.0.0") -> Path:
+    """造一棵 download-artifact 的落点：`dl/<job 名>/<包 + 索引 + SIGNING.json>`。
+
+    只放交付脚本要读的那几样，且**故意让索引点名一个 blockmap**：
+    那一格是换介质之后新出现的漏点（`ARTIFACTS.txt` 按扩展名列包，blockmap 从来不在里面），
+    所以它必须有判据，而且必须在旧代码上会红。
+    """
+    dl = tmp_path / "dl"
+    win = dl / "windows-run"
+    win.mkdir(parents=True)
+    (win / "NovelAI-1.0.0-win-x64.exe").write_bytes(b"setup-bytes")
+    if with_blockmap:
+        (win / "NovelAI-1.0.0-win-x64.exe.blockmap").write_bytes(b"map-bytes")
+    (win / "SIGNING.json").write_text(
+        json.dumps({"platform": "windows", "arch": "x64", "backend_signing": "signed"}),
+        encoding="utf-8")
+    if with_index:
+        (win / "latest.yml").write_text(
+            f"version: {win_verdict}\n"
+            "files:\n"
+            "  - url: NovelAI-1.0.0-win-x64.exe\n"
+            "    sha512: aaa\n"
+            "    size: 11\n"
+            "    blockMapSize: 9\n"
+            "path: NovelAI-1.0.0-win-x64.exe\n"
+            "releaseDate: '2026-11-25T00:00:00.000Z'\n",
+            encoding="utf-8")
+    for arch in (("arm64", "x64") if mac_two_arch else ("arm64",)):
+        mac = dl / f"macos-{arch}-run"
+        mac.mkdir()
+        (mac / f"NovelAI-1.0.0-mac-{arch}.zip").write_bytes(f"zip-{arch}".encode())
+        (mac / f"NovelAI-1.0.0-mac-{arch}.dmg").write_bytes(f"dmg-{arch}".encode())
+        (mac / "SIGNING.json").write_text(
+            json.dumps({"platform": "macos", "arch": arch,
+                        "backend_signing": "signed" if arch == "arm64" else "unsigned"}),
+            encoding="utf-8")
+        (mac / "latest-mac.yml").write_text(
+            f"version: 1.0.0\nfiles:\n  - url: NovelAI-1.0.0-mac-{arch}.zip\n"
+            f"    sha512: s{arch}\n    size: 6\npath: NovelAI-1.0.0-mac-{arch}.zip\n",
+            encoding="utf-8")
+    lin = dl / "linux-run"
+    lin.mkdir()
+    (lin / "NovelAI-1.0.0-linux.AppImage").write_bytes(b"appimage-bytes")
+    (lin / "NovelAI-1.0.0-linux.deb").write_bytes(b"deb-bytes")
+    (lin / "SIGNING.json").write_text(
+        json.dumps({"platform": "linux", "backend_signing": "unsigned"}), encoding="utf-8")
+    (lin / "latest-linux.yml").write_text(
+        "version: 1.0.0\nfiles:\n  - url: NovelAI-1.0.0-linux.AppImage\n"
+        "    sha512: lll\n    size: 14\npath: NovelAI-1.0.0-linux.AppImage\n",
+        encoding="utf-8")
+    return dl
+
+
+def _merged_mac(tree: Path, dl: Path) -> Path:
+    """真跑一次合并脚本，产出交给 publisher 的那一份 `latest-mac.yml`。"""
+    out = tree / "merged" / "latest-mac.yml"
+    r = subprocess.run(
+        ["node", str(MERGE_MAC_SCRIPT), str(dl / "macos-arm64-run" / "latest-mac.yml"),
+         str(dl / "macos-x64-run" / "latest-mac.yml"), str(out)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(tree))
+    assert r.returncode == 0, r.stdout + r.stderr
+    return out
+
+
+def _run_publish(tree: Path, dl: Path, extra: List[str] | None = None,
+                 env: Dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """把 publisher 连它依赖的那个索引模块一起搬进假树再跑。
+
+    脚本按 `import.meta.url` 找仓根，于是读的是假树里那份 package.json —— 这正是
+    "地址与版本只有一个产地"要判的东西。假树不在任何 git 里，
+    所以 `sourceCommitNote` 走的是"读不到"那一档（顺手也撞了一次那一档）。
+    """
+    scripts = tree / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for script in (PUBLISH_SCRIPT, UPDATE_INDEX_MODULE):
+        _write_lf(scripts / script.name, script.read_text(encoding="utf-8"))
+    full = dict(os.environ)
+    for k in ("R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_ENDPOINT_URL",
+              "GITHUB_REF", "GITHUB_REF_NAME", "TAG"):
+        full.pop(k, None)
+    full.update(env or {})
+    args = [str(scripts / PUBLISH_SCRIPT.name), f"--dl={dl}", f"--out={tree / 'out'}"]
+    return subprocess.run(["node"] + args + list(extra or []), capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", env=full, cwd=str(tree))
+
+
+def test_the_delivery_asks_the_index_what_must_ship(tmp_path: Path) -> None:
+    """该交出去哪些文件，产地是**索引本身**：它点名的包与 blockmap 必须都在，缺就红。
+
+    这是换介质新引入的那一格。旧形状里 electron-builder 一边写索引一边把它点名的东西
+    都传了，两者不会漂；现在"传什么"由我们这个脚本决定，于是：
+      · 索引点名一个盘上没有的文件 ⇒ 红（症状是"检查到新版本，下载失败"）；
+      · 带 `blockMapSize` 而 `.blockmap` 不在 ⇒ 同一格拦住，而它**不在 `ARTIFACTS.txt` 里**
+        （那份名单按打包目标的扩展名生成），所以这是最容易静默漏掉的一类文件；
+      · 索引本身都不在 ⇒ 红一句"对外不会有更新元数据"（包能下载，但没人知道有新包）。
+    """
+    # `tmp_path` 这棵树是给后面几个出口用的（scripts/ 与假 package.json 都得先有）
+    _fake_delivery_tree(tmp_path, publish=FEED)
+
+    bare_tree = _fake_delivery_tree(tmp_path / "bare", publish=FEED)
+    no_index = tmp_path / "bare" / "dl"
+    (no_index / "windows-run").mkdir(parents=True)
+    (no_index / "windows-run" / "NovelAI-1.0.0-win-x64.exe").write_bytes(b"x")
+    r = _run_publish(bare_tree, no_index)
+    assert r.returncode != 0, "一个索引都没有也算交付成功：对外那句「会自动更新」就这么发出去了"
+    assert "latest" in r.stderr, f"红话没念出缺的是更新索引：{r.stderr}"
+
+    dl = _fake_dl(tmp_path)
+    ok = _run_publish(tmp_path, dl, [f"--merged-mac={_merged_mac(tmp_path, dl)}"])
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text(encoding="utf-8"))
+    listed = {item["name"]: item for item in manifest["files"]}
+    # 索引点名的（含 blockmap）+ 索引没列但人要手装的（dmg / deb）都得到
+    for name in ("NovelAI-1.0.0-win-x64.exe", "NovelAI-1.0.0-win-x64.exe.blockmap",
+                 "latest.yml", "latest-mac.yml", "latest-linux.yml",
+                 "NovelAI-1.0.0-mac-arm64.dmg", "NovelAI-1.0.0-linux.deb"):
+        assert name in listed, f"{name} 没进要交出去的清单：{sorted(listed)}"
+    # 校验和与大小是**真算出来的**，不是抄索引里的 sha512（那是另一种编码、另一种用途）
+    for name, item in listed.items():
+        if name.startswith("latest"):
+            continue  # 索引本身的名字会漂（合并那份与两台各自那份不同），只验它进了清单
+        local = next((p for p in dl.rglob(name) if p.is_file()), None)
+        assert local is not None, f"{name} 在清单里却没有本地文件"
+        assert item["size"] == local.stat().st_size, f"{name} 的大小不对"
+        assert item["sha256"] == hashlib.sha256(local.read_bytes()).hexdigest(), f"{name} 的 sha256 不对"
+    # 地址只有一个产地：清单里每条 url 都从 package.json 那个 url 起
+    assert all(item["url"].startswith("https://dl.example.test/novel/")
+               for item in manifest["files"]), "清单上的地址不是从产地推的"
+
+    bare_map = _fake_delivery_tree(tmp_path / "nomap", publish=FEED)
+    dl_missing_map = _fake_dl(tmp_path / "nomap", with_blockmap=False)
+    r = _run_publish(bare_map, dl_missing_map,
+                     [f"--merged-mac={_merged_mac(bare_map, dl_missing_map)}"])
+    assert r.returncode != 0, "索引要 blockmap 而盘上没有，却照样交付：增量下载红在用户机器上"
+    assert ".blockmap" in r.stderr, f"红话没念出漏的是 blockmap：{r.stderr}"
+
+
+def test_the_manifest_words_the_signing_reading_per_arch(tmp_path: Path) -> None:
+    """签名那一格按 **(平台, 架构)** 两维读，且缺读数念成「读不到」而不是「签了」。
+
+    与旧的 Release 正文同一条律：两台 mac runner 各交一份 `SIGNING.json`，而两份的
+    `platform` 都是 `macos`（`uname -s` 在两种芯片上都念 Darwin）。只按平台挑有两个下场，
+    一个比一个坏：撞上"同一个键两份"这条判据（响的，能接受），或者有人为了不让它响
+    而"取第一份"⇒ Intel 那一行念出来的是 Apple 芯片那台的读数（不响，才是本仓最恨的）。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish=FEED)
+    dl = _fake_dl(tmp_path)
+    r = _run_publish(tree, dl, [f"--merged-mac={_merged_mac(tree, dl)}"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    manifest = json.loads((tree / "out" / "manifest.json").read_text(encoding="utf-8"))
+    by_key = {item["key"]: item["verdict"] for item in manifest["signing"]}
+    assert by_key["macos/arm64"] == "signed", by_key
+    assert by_key["macos/x64"] == "unsigned", "两个架构被读成了同一个答案：先到那一台赢了"
+    assert by_key["windows/x64"] == "signed"
+    assert by_key["linux/"] == "unsigned", by_key
+    assert manifest["sourceCommitNote"] is None, \
+        "读不到源仓出处却被当成读到了（假树不在任何 git 里）：那一句得留白，不许猜"
+
+    # 同一个键两份不同读数 = 两个家，必须红。做法是再交一份**同平台同架构**的读数
+    # （另一台 runner 的目录里）：只按平台挑的话这两份会合成一个答案，而那正是这条判据要拦的。
+    (dl / "macos-arm64-run" / "SIGNING.json").write_text(
+        json.dumps({"platform": "macos", "arch": "arm64", "backend_signing": "unsigned"}),
+        encoding="utf-8")
+    twin = dl / "macos-arm64-run-second"
+    twin.mkdir()
+    (twin / "SIGNING.json").write_text(
+        json.dumps({"platform": "macos", "arch": "arm64", "backend_signing": "signed"}),
+        encoding="utf-8")
+    r = _run_publish(tree, dl, [f"--merged-mac={_merged_mac(tree, dl)}"])
+    assert r.returncode != 0, "同一个 (平台, 架构) 有两份不同读数却放行"
+    assert "两个家" in r.stderr, f"红话没念出这是两个产地：{r.stderr}"
+
+
+def test_two_differing_mac_indices_must_be_merged_first(tmp_path: Path) -> None:
+    """两台 mac runner 各写一份只列自己架构的 `latest-mac.yml`，不许挑一份发出去。
+
+    这正是 v1.0.7 那一格的账：直接发出去的话，后传的那份覆盖先传的，
+    于是另一个架构的更新器读到"这一发没有我的包"——发布全绿，而它永远停在旧版本。
+    合并的产地是 `ci-merge-mac-update-yml.mjs`；这里判的是**没合并就传**这条路被堵住。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish=FEED)
+    dl = _fake_dl(tmp_path)
+    r = _run_publish(tree, dl)
+    assert r.returncode != 0, "两份不一致的 latest-mac.yml 被放行了：其中一个架构会收不到更新"
+    assert "ci-merge-mac-update-yml.mjs" in r.stderr, \
+        f"红话没给出路（该先合并）：{r.stderr}"
+
+
+def test_the_index_version_must_match_the_version_origin(tmp_path: Path) -> None:
+    """索引里那个 `version:` 必须与 `package.json` 一致：更新器拿它比"有没有新版"。
+
+    它漂了不会有人喊 —— 包名里的号、索引里的号、tag 的号是三个不同的产地，
+    而用户端只看得见"有新版本"与"下载失败"两件事。tag ↔ package.json 由预检对账，
+    索引 ↔ package.json 由这一格对账（第三条边 `latest*.yml` ↔ 文件名 由 electron-builder
+    的同一次产出保证，不在这里再判一遍）。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish=FEED)
+    dl = _fake_dl(tmp_path, win_verdict="1.0.7")
+    r = _run_publish(tree, dl, [f"--merged-mac={_merged_mac(tree, dl)}"])
+    assert r.returncode != 0, "索引写 1.0.7 而版本产地是 1.0.0，却照样交付"
+    assert "1.0.7" in r.stderr and "1.0.0" in r.stderr, f"红话没念出两个号：{r.stderr}"
+
+
+def test_a_write_to_the_channel_has_to_carry_a_release_tag(tmp_path: Path) -> None:
+    """真往外写（`--push`）而手上没有一个 tag 形状的号 ⇒ 红在传之前。
+
+    对象存储没有 Release 那一层可以把文件挂到某次发布上，`manifest.json` 里的 `tag`
+    就是"下载源上这批东西属于哪一发"唯一的记录。旧形状里这件事由 GitHub 白送
+    （Release 本身就是那个挂载点），换介质之后它变成必须自己判的一格。
+
+    这里只判**形状**；号与 package.json 对不对的产地是 `ci-preflight.sh`（上面那条），
+    两处判的不是同一件事。
+    """
+    tree = _fake_delivery_tree(tmp_path, publish=FEED)
+    dl = _fake_dl(tmp_path)
+    merged = f"--merged-mac={_merged_mac(tree, dl)}"
+    # 凭据齐备，好让红只能来自 tag 那一格（缺凭据是另一条已判的通路）
+    creds = {"R2_BUCKET": "novel", "AWS_ACCESS_KEY_ID": "ak",
+             "AWS_SECRET_ACCESS_KEY": "sk", "AWS_ENDPOINT_URL": "https://r2.example.test"}
+    for tag in ("master", ""):
+        r = _run_publish(tree, dl, [merged, "--push", f"--tag={tag}"], env=creds)
+        assert r.returncode != 0, f"--push 带着 `{tag or '（空）'}` 也算过：通道会被写上一批对不上发布号的产物"
+        assert "tag" in r.stderr, f"红话没念出缺的是 tag：{r.stderr}"
+        assert "⬆️" not in r.stdout, f"红之前已经动手传了：{r.stdout}"
+
+
+def test_the_delivery_never_reads_a_verdict_from_a_job_output() -> None:
+    """签名状态只认产物交回的那份文件，不许走 job output 注入。
+
+    为什么这条判据换了介质还得留着（原先它盯着 `ci-release-notes.sh`）：
+    `macos` 是**矩阵 job**，一个 job 的 output 对应多次运行，**不是一个字符串**。
+    把那种东西注入给对外那一格，等于赌一个我们没读过的平台行为；
+    而 v1.0.7 之后并进主干的四平台通路让这件事从"别扭"变成"必错"。
+    读数本来就在 `dl/*/SIGNING.json` 里（平台与架构都在字段里），走 env 是第二个产地。
+    """
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    # ⚠️ 判的是被执行的那部分：本文件第一职责就是"为什么不能用矩阵 job 的 output"，
+    # 那句话必须留在注释里（拿全文判，红就红在自己写的道理上）
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    assert "outputs:" not in code, "build job 又开始往外传 output 了（矩阵 job 的 output 不是一个字符串）"
+    assert not re.search(r"^\s+\w*SIGNING\w*:\s*\$\{\{", text, re.MULTILINE), \
+        "yml 又把签名读数当 env 注进交付那一格：那是第二个产地"
+    script = PUBLISH_SCRIPT.read_text(encoding="utf-8")
+    for name in ("WIN_SIGNING", "MAC_SIGNING", "LINUX_SIGNING"):
+        assert name not in script, f"接线撤了而脚本还在读 {name}：留着一条随时能被重新接上的后门（死码）"
+    assert "SIGNING.json" in script, "交付那一格不再扫 SIGNING.json ⇒ 判据的对象已经不存在，去查接线是不是回来了"
