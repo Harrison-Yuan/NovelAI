@@ -268,6 +268,7 @@ async def verify_provider(provider: str) -> Verdict:
     import httpx
 
     from app.core import model_config
+    from app.llm.base import ProviderHTTPError
     from app.llm.factory import get_llm_provider
 
     name = (provider or "").strip().lower()
@@ -300,7 +301,17 @@ async def verify_provider(provider: str) -> Verdict:
         )
     except asyncio.TimeoutError:
         return classify_failure(None, f"别名={alias}", timed_out=True, vendor_name=vendor)
+    except ProviderHTTPError as e:
+        # ⚠️ 分档判据必须走**这一条**，而不是下面那条 `except httpx.HTTPStatusError`：
+        # provider 那一侧早就把 HTTPStatusError 换成 `Exception("API 返回错误: 401: …")` 了，
+        # 那条分支在真链路上一次都命中不了（`test_model_key_setup` 用假 Provider 直接抛
+        # HTTPStatusError，测的是分支而不是链路，所以封条一直是绿的）。
+        # 现在 provider 抛的是带 `status_code` 的那一只，401/402/400/429 才分得开。
+        return classify_failure(
+            e.status_code, vendor_error_text(_try_json(e.body)), vendor_name=vendor
+        )
     except httpx.HTTPStatusError as e:
+        # 仍然留着：不是所有调用路都过 provider 那层翻译（未来的直接请求会走这里）。
         body = e.response.text
         return classify_failure(
             e.response.status_code, vendor_error_text(_try_json(body)), vendor_name=vendor

@@ -16,6 +16,7 @@
 """
 
 import ast
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -513,6 +514,49 @@ def test_a_rejected_key_is_still_kept_and_the_reason_is_classified(
     assert answer["verified"] is False
     assert answer["verification"]["reason"] == verify.REASON_KEY_REJECTED
     assert model_config.api_keys()["deepseek"] == USER_KEY
+
+
+@pytest.mark.parametrize(
+    "status,expect_reason",
+    [
+        (401, verify.REASON_KEY_REJECTED),
+        (402, verify.REASON_INSUFFICIENT_BALANCE),
+        (429, verify.REASON_RATE_LIMITED),
+    ],
+)
+def test_the_status_code_survives_the_providers_own_translation(
+    monkeypatch: pytest.MonkeyPatch, status: int, expect_reason: str
+) -> None:
+    """分档判据必须吃得到**真链路**上的那个状态码，不是只吃到测试自己造的 `HTTPStatusError`。
+
+    上面那条 `test_a_rejected_key_is_still_kept_and_the_reason_is_classified` 拿
+    `_status_error(401, …)` 直接抛给假 Provider —— 那测的是 `verify_provider` 里
+    `except httpx.HTTPStatusError` **那一行代码**，不是那条路。真跑的时候 provider
+    自己先把 `HTTPStatusError` 翻成了一句 `"API 返回错误: 401: …"`，状态码就此消失在
+    文本里，于是那一档在真链路上**一次都没命中过**，八档全塌进
+    "验真时撞上一个没预料到的错误"。厂商明明说了"key 不对"，作者听到的却是"出错了"，
+    而他下一步就该去查网络 —— 这正是本模块 docstring 明令不许合成一句话的那件事。
+
+    所以这里抛的是 provider **实际会抛的那一只**（`ProviderHTTPError`），
+    夹具与真出口同形，判据才有靶子。
+    """
+    from app.llm.base import ProviderHTTPError
+
+    # 先真存一把：`verify_provider` 第一道问的是"本机有没有 key"，
+    # 没存就短路成 `no_local_key`，那一次厂商错误根本发不出去（靶子就没了）。
+    model_config.set_api_key("deepseek", USER_KEY)
+    recorder = _RecordingProvider(raise_with=ProviderHTTPError(status, "vendor said no"))
+    from app.llm import factory
+
+    monkeypatch.setattr(factory, "get_llm_provider", lambda model=None: recorder)
+
+    verdict = asyncio.run(verify.verify_provider("deepseek"))
+
+    assert recorder.calls == 1, "没走到发请求那一步，这一档测的是短路而不是分档"
+    assert verdict.ok is False
+    assert verdict.reason == expect_reason, (
+        f"{status} 塌成了 {verdict.reason}：{verdict.message}"
+    )
 
 
 def test_an_unknown_provider_is_the_clients_fault_not_a_crash(

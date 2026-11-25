@@ -28,6 +28,7 @@ from app.llm.base import (
     LLMProvider,
     LLMResponse,
     Message,
+    ProviderHTTPError,
     StreamResult,
     ToolCall,
     context_overflow_error,
@@ -187,7 +188,7 @@ class OpenAICompatibleProvider(LLMProvider):
             overflow = context_overflow_error(e.response.status_code, body)
             if overflow is not None:
                 raise overflow from None
-            raise Exception(f"API 返回错误: {e.response.status_code}: {body}")
+            raise ProviderHTTPError(e.response.status_code, body)
 
         usage = data.get("usage") or {}
         choice = (data.get("choices") or [{}])[0]

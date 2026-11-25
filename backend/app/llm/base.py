@@ -59,6 +59,29 @@ class LLMResponse(BaseModel):
     reasoning_content: str = ""
 
 
+class ProviderHTTPError(Exception):
+    """厂商以某个 HTTP 状态码拒了这一次请求。
+
+    为什么要有这一只，而不是继续 `Exception(f"API 返回错误: {code}: {body}")`：
+    那句话对**人**是够的，对**上层是聋的** —— `model_verification.classify_failure` 判的
+    正是"401（key 被拒）/ 402（没钱）/ 400（没这个模型）/ 429（限流）分别是哪一件事"，
+    而这几家给的下一步动作完全不同（换 key、充值、换别名、等一会），它自己那段 docstring
+    明写着"这几件事不许合成一句话"。上一版那里写着 `except httpx.HTTPStatusError`，
+    但 provider 早就把那个异常换成裸 `Exception` 了 ⇒ **那条分支永不可能命中**，
+    八档全塌成"验真时撞上一个没预料到的错误"。今天把自定义端点接进验真，才让它成了主路径。
+
+    ⚠️ `str()` 必须与换掉之前**逐字相同**：agent 那一侧有按这句话的文本做判断的路径
+    （`ContextOverflowError` 的注释记着 400 里"超长"要与"参数非法"分开那一族），
+    改了措辞就是改了契约。它同时是 `Exception` 的子类，所以所有 `except Exception`
+    的调用点行为一个字都不变。
+    """
+
+    def __init__(self, status_code: int, body: str = ""):
+        super().__init__(f"API 返回错误: {status_code}: {body}")
+        self.status_code = status_code
+        self.body = body
+
+
 class ContextOverflowError(Exception):
     """请求超出模型的上下文窗口。
 

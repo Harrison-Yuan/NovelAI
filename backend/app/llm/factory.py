@@ -45,11 +45,31 @@ def get_provider_class(provider_name: str) -> Type[LLMProvider]:
 
 # 全局 LLM 提供商实例缓存
 #
-# 键是 `(模型别名, 这一把 api_key, base_url)`：**缓存必须覆盖实例真正依赖的东西**。
-# key 属于"这台机器现在的配置"（作者随时能在界面里换一把），base_url 同理——
-# 自定义端点改地址而不换 key 是常见动作。只按模型名做键，改完仍旧拿到旧实例，
-# 症状是"改了配置没反应，得重启"。
-_llm_providers: dict[tuple[str, str, str], LLMProvider] = {}
+# 键是 `(模型别名, 这一把 api_key, base_url, 能力声明, 兼容开关)`：
+# **缓存必须覆盖实例真正依赖的东西**。key 属于"这台机器现在的配置"（作者随时能在界面里
+# 换一把），base_url 同理——自定义端点改地址而不换 key 是常见动作。
+#
+# ⚠️ `capabilities` 与 `compat` 也在这一串里，它们不是"调用时才读的参数"：
+# `OpenAICompatibleProvider.__init__` 在**构造期**就把 `_max_tokens_field` /
+# `_system_role` / `_thinking_format` 固化进了实例。只按前三项做键，作者按厂商那句 400
+# 回到设置页把「输出上限字段名」从 `max_tokens` 改成 `max_completion_tokens`（或勾掉
+# 「支持工具调用」），key 与地址一个字没动 ⇒ 命中旧实例 ⇒ 发出去的请求形状一个字没变。
+# 那恰好是本注释原先声称要杀掉的"改了配置没反应，得重启"——只是这次是它自己造的。
+# 这两格取自 `llm_config.get_model_static`（唯一的产地），在这里只做规范化，不另判一遍。
+_llm_providers: dict[tuple, LLMProvider] = {}
+
+
+def _instance_cache_key(model: str, api_key: str, base_url: Optional[str], config: dict) -> tuple:
+    """实例真正依赖的那几格。顺序无关（dict 键可能来自配置文件）。"""
+    caps = config.get("capabilities") or {}
+    compat = config.get("compat") or {}
+    return (
+        model,
+        api_key,
+        base_url or "",
+        tuple(sorted(caps.items())),
+        tuple(sorted(compat.items())),
+    )
 
 
 def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
@@ -88,7 +108,7 @@ def get_llm_provider(model: Optional[str] = None) -> LLMProvider:
     api_key = config["api_key"]
     base_url = config.get("base_url")
 
-    key = (model, api_key, base_url or "")
+    key = _instance_cache_key(model, api_key, base_url, config)
     if key in _llm_providers:
         return _llm_providers[key]
 

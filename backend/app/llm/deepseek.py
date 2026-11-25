@@ -8,6 +8,7 @@ from app.llm.base import (
     LLMProvider,
     LLMResponse,
     Message,
+    ProviderHTTPError,
     StreamResult,
     ToolCall,
     context_overflow_error,
@@ -233,7 +234,7 @@ class DeepSeekProvider(LLMProvider):
             overflow = context_overflow_error(e.response.status_code, body)
             if overflow is not None:
                 raise overflow from None
-            raise Exception(f"API 返回错误: {e.response.status_code}: {body}")
+            raise ProviderHTTPError(e.response.status_code, body)
         except Exception as e:
             logger.error(f"❌ DeepSeek API 调用失败: {type(e).__name__}: {e}")
             raise
