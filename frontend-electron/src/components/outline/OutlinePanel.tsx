@@ -32,9 +32,25 @@
  * 措辞与判据共用 `lib/entryAdoption` 那个产地；那一族格名已从四格扩成五格）。
  * ⚠️ 2026-11-03 组件化那一口把那颗按钮从画布里**搬到项目侧的插槽实现**
  * （`OutlineCanvasAdoption.tsx`）：画布组件从此不认识"采纳态"这一格。
+ *
+ * 2026-11-26 加了**折叠**（作者："方便在可视区域看到更多信息，方便整理查看大纲数据"）：
+ * 块（分组 / 线 / 事件）与条（每一张卡）两级开关，**默认收起**（作者定形）——
+ * 打开这一屏先看到的是一行行标题，一屏十几场，扫完再点开要读的那几条。
+ * 为什么是这两级而不是一排筛选：他要的是"我都有哪些场、它们挂在哪"——
+ * 那件事靠**缩短每一行的体积**才能一屏看十几条；换成过滤，滤掉的那部分恰是他在核对的东西。
+ * 两级互不牵连（收块不动条），展回来还是刚才的样子；翻面只在按钮上，点正文不会 ——
+ * 这一屏要能选字抄走。
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, BookOpen, LayoutTemplate, RefreshCw, Waypoints } from 'lucide-react'
+import {
+  AlertTriangle,
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  LayoutTemplate,
+  RefreshCw,
+  Waypoints,
+} from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { PanelShell } from '@/components/panel/PanelShell'
@@ -79,6 +95,25 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
   // 模板库是这一屏的弹窗（入口在头部「画布」旁边），开关跟着面板走
   const [templatesOpen, setTemplatesOpen] = useState(false)
 
+  /**
+   * 折叠（2026-11-26）：这一屏是"读 + 整理"，而一条事件有八格正文 ——
+   * 八九条就把可视区填满，想看"都有哪几场"得一路滚过去。
+   * 两级开关，各管自己那一格，互不牵连：
+   *   · **块**（分组 / 线 / 事件）：收起来只留那行标题与条数；
+   *   · **条**（一块里的每一张）：收成一行，只留标题（章标签与归属标签仍然看得见）。
+   * **默认收起**是作者的定形：打开就是一行行标题，一屏十几场；要读的那一条再点开。
+   * ⚠️ 所以这一格存的是"**展开**了哪些"，不是"收起了哪些" —— 存收起的话，
+   * 默认值得写成"全部"（要等读完才知道有哪些键），而新读出来的条目会漏在规则外面。
+   * 展开放着是作者的临时动作，换一本书就该从头来（下面那个 effect 清掉）。
+   */
+  const [foldedSections, setFoldedSections] = useState<Set<string>>(new Set())
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    // 换书（或换项目）时把"展开过哪几条"清掉：号是书内的（`e_001` 这种），
+    // 两本书撞号的话，上一本展开的那条会把下一本的同号条目也撑开 —— 那是别人的上下文。
+    setExpandedRows(new Set())
+  }, [projectPath])
+
   const load = useCallback(async () => {
     if (!projectPath) {
       setLoading(false)
@@ -113,6 +148,10 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
   // （号只有代码用，作者拿它做不了任何事）。
   const groupNames = new Map(view.groups.map((g) => [g.id, g.label || UNNAMED]))
   const threadNames = new Map(view.threads.map((t) => [t.id, t.label || UNNAMED]))
+  // 折叠用到的键：与 React 的 `key` 同形（`g-` / `t-` / `e-` 前缀），一处改两处都跟着变
+  const groupKeys = view.groups.map((row) => `g-${row.id}`)
+  const threadKeys = view.threads.map((row) => `t-${row.id}`)
+  const eventKeys = view.events.map((row) => `e-${row.id}`)
 
   return (
     <>
@@ -194,7 +233,13 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
         )}
 
         {!loading && view.parsable && view.groups.length > 0 && (
-          <Section title={`分组（${view.group_count} 组）`}>
+          <Section
+            title={`分组（${view.group_count} 组）`}
+            folded={foldedSections.has('groups')}
+            onToggleFold={() => setFoldedSections((prev) => toggleIn(prev, 'groups'))}
+            allRowsExpanded={groupKeys.every((key) => expandedRows.has(key))}
+            onExpandAllRows={(expand) => setExpandedRows((prev) => setAll(prev, groupKeys, expand))}
+          >
             {view.groups.map((row) => (
               <Event
                 key={`g-${row.id}`}
@@ -202,13 +247,23 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
                 heading={row.label || UNNAMED}
                 groupNames={groupNames}
                 threadNames={threadNames}
+                folded={!expandedRows.has(`g-${row.id}`)}
+                onToggleFold={() => setExpandedRows((prev) => toggleIn(prev, `g-${row.id}`))}
               />
             ))}
           </Section>
         )}
 
         {!loading && view.parsable && view.threads.length > 0 && (
-          <Section title={`线（${view.thread_count} 条）`}>
+          <Section
+            title={`线（${view.thread_count} 条）`}
+            folded={foldedSections.has('threads')}
+            onToggleFold={() => setFoldedSections((prev) => toggleIn(prev, 'threads'))}
+            allRowsExpanded={threadKeys.every((key) => expandedRows.has(key))}
+            onExpandAllRows={(expand) =>
+              setExpandedRows((prev) => setAll(prev, threadKeys, expand))
+            }
+          >
             {view.threads.map((row) => (
               <Event
                 key={`t-${row.id}`}
@@ -216,13 +271,21 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
                 heading={row.label || UNNAMED}
                 groupNames={groupNames}
                 threadNames={threadNames}
+                folded={!expandedRows.has(`t-${row.id}`)}
+                onToggleFold={() => setExpandedRows((prev) => toggleIn(prev, `t-${row.id}`))}
               />
             ))}
           </Section>
         )}
 
         {!loading && view.parsable && view.events.length > 0 && (
-          <Section title={`事件（${view.event_count} 场）`}>
+          <Section
+            title={`事件（${view.event_count} 场）`}
+            folded={foldedSections.has('events')}
+            onToggleFold={() => setFoldedSections((prev) => toggleIn(prev, 'events'))}
+            allRowsExpanded={eventKeys.every((key) => expandedRows.has(key))}
+            onExpandAllRows={(expand) => setExpandedRows((prev) => setAll(prev, eventKeys, expand))}
+          >
             {view.events.map((row) => (
               // 标题用投影交的 `label`（作者起的卡片名；空着画"未命名"，**不拿 id 顶替**）
               <Event
@@ -234,6 +297,8 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
                 chapters={(row.chapters ?? []).map(
                   (id) => view.chapter_labels[id] ?? `${id}（已不在书里）`
                 )}
+                folded={!expandedRows.has(`e-${row.id}`)}
+                onToggleFold={() => setExpandedRows((prev) => toggleIn(prev, `e-${row.id}`))}
               />
             ))}
           </Section>
@@ -269,13 +334,74 @@ function Warn({ text }: { text: string }) {
   )
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * 一块（分组 / 线 / 事件）的抬头就是它的开关：**点标题收起这一块**，条数一直念着。
+ * 块里还另给一枚「全部收起 / 全部展开」—— 一条一条点太慢，而"扫一遍都有哪些场"
+ * 正是作者要的那一下（收成一行行标题之后，一屏能看十几场）。
+ * 两级开关互不牵连（收块不改变条的状态），所以展回来还是他刚才的样子。
+ */
+function Section(props: {
+  title: string
+  folded: boolean
+  onToggleFold: () => void
+  allRowsExpanded: boolean
+  onExpandAllRows: (expand: boolean) => void
+  children: ReactNode
+}) {
+  const { title, folded, onToggleFold, allRowsExpanded, onExpandAllRows, children } = props
   return (
     <section className="mt-3">
-      <h4 className="text-[11px] font-medium text-ink-tertiary mb-1">{title}</h4>
-      <div className="space-y-1.5">{children}</div>
+      {/* 抬头**钉在滚动区顶部**：长列表里"全部收起 / 全部展开"要一直够得着 ——
+          否则收完几十条想再展开，得先滚回最开始那一行去点它。
+          `bg-paper-card` 是必须的：不垫底色，滚过去的正文会从字缝里透出来。
+          钉住的边界是这一块自己（sticky 的父级就是 `<section>`），所以不会串到下一块去。 */}
+      <div className="sticky top-0 z-10 -mt-1 flex items-center gap-1 bg-paper-card pt-1 pb-1">
+        <h4 className="text-[11px] font-medium text-ink-tertiary">
+          <button
+            type="button"
+            onClick={onToggleFold}
+            aria-expanded={!folded}
+            title={folded ? '展开这一块' : '收起这一块（只留标题与条数）'}
+            className="-mx-1 flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-surface-2 hover:text-ink-primary"
+          >
+            {folded ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            {title}
+          </button>
+        </h4>
+        {!folded && (
+          <button
+            type="button"
+            onClick={() => onExpandAllRows(!allRowsExpanded)}
+            title={
+              allRowsExpanded ? '把这一块的每一条都收成一行，只留标题' : '把这一块的每一条都展开'
+            }
+            className="ml-auto rounded px-1 py-0.5 text-[11px] text-ink-tertiary hover:bg-surface-2 hover:text-ink-primary"
+          >
+            {allRowsExpanded ? '全部收起' : '全部展开'}
+          </button>
+        )}
+      </div>
+      {!folded && <div className="space-y-1.5">{children}</div>}
     </section>
   )
+}
+
+/** 折叠状态只有一个改法：同一个键再来一次就翻面。 */
+function toggleIn(prev: Set<string>, key: string): Set<string> {
+  const next = new Set(prev)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  return next
+}
+
+/** 把一整块设成同一个状态：`expanded = true` 全部展开，`false` 全部收起。 */
+function setAll(prev: Set<string>, keys: readonly string[], expanded: boolean): Set<string> {
+  const next = new Set(prev)
+  for (const key of keys) {
+    if (expanded) next.add(key)
+    else next.delete(key)
+  }
+  return next
 }
 
 /**
@@ -283,6 +409,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  *
  * 空着的格子**照原样画出来**并写"还没填" —— 滤掉它们，作者就看不出
  * "这一行有五个格子、只填了两个"，而他要的正是知道还缺哪一格。
+ *
+ * 收起之后只剩标题那一行（章标签、归属标签都还在）：那是"整理与扫读"用的形态，
+ * 展开时一个格子都不少 —— 两种形态读的是同一份投影，没有第二份数据。
  */
 function Event(props: {
   row: OutlineRowView
@@ -292,8 +421,10 @@ function Event(props: {
   threadNames: Map<string, string>
   /** 写进哪几章（显示名，后端随读数交；空 = 老书没标过，不是"还没写"）。 */
   chapters?: string[]
+  folded: boolean
+  onToggleFold: () => void
 }) {
-  const { row, heading, groupNames, threadNames, chapters } = props
+  const { row, heading, groupNames, threadNames, chapters, folded, onToggleFold } = props
   const badge = adoptionBadge(row.adoption)
   return (
     // 面板里的子块：比面板亮一档（raised），同档就没有"浮着"这层意思
@@ -323,11 +454,27 @@ function Event(props: {
             线 {row.threads.map((id) => threadNames.get(id) ?? UNNAMED).join('、')}
           </span>
         )}
+        {/* 收 / 展这一条：**只有这一枚按钮**翻面，点正文不会 —— 这块面板要能选字抄走 */}
+        <button
+          type="button"
+          onClick={onToggleFold}
+          aria-expanded={!folded}
+          title={folded ? '展开这一条的格子' : '收起这一条（只留标题）'}
+          className="ml-auto shrink-0 self-center -mr-1 p-0.5 rounded text-ink-tertiary hover:text-ink-primary"
+        >
+          {folded ? (
+            <ChevronRight className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5" />
+          )}
+          <span className="sr-only">{folded ? '展开' : '收起'}</span>
+        </button>
       </p>
-      {row.cells.map((cell, index) =>
-        // 第一格是**身份格**（事件 = 卡片名、分组 = 分组名），上面已经念过一次，正文里不再重复
-        index === 0 ? null : <Cell key={cell.key} cell={cell} />
-      )}
+      {!folded &&
+        row.cells.map((cell, index) =>
+          // 第一格是**身份格**（事件 = 卡片名、分组 = 分组名），上面已经念过一次，正文里不再重复
+          index === 0 ? null : <Cell key={cell.key} cell={cell} />
+        )}
     </div>
   )
 }
