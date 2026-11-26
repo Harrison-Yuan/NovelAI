@@ -160,6 +160,12 @@ jobs:
           name: windows-run
           path: artifacts/*
           if-no-files-found: error
+          # ⚠️ 保留期必须短：这一份就有两三百 MB，而它们只需要活到**同一发**的
+          # `交付` 那一格取走（几分钟后）。默认留 90 天 ⇒ 几发就把 Free 的 0.5 GB
+          # artifact 配额顶满（2026-11-26 实测：14 个旧 artifact 合计 4.76 GB，
+          # 而 storage 那一条已经 100%）。1 天 = 够 delivery 取、不够它堆成账单。
+          retention-days: 1
+
 
   # ══════════════════════ macOS（两个芯片各一台真机）══════════════════════
   # Intel 与 Apple 芯片用**同一条 job 的矩阵**：步骤一模一样，只有 runner 与 arch 不同。
@@ -257,6 +263,7 @@ jobs:
           name: macos-${{ matrix.arch }}-run
           path: artifacts/*
           if-no-files-found: error
+          retention-days: 1      # 理由同 windows-run 那一格：只需活到本发交付
 
   # ══════════════════════ Linux ══════════════════════
   # 与 macOS 同一条律：后端由 PyInstaller 在**本机**产出，不能交叉编译 ⇒ 一台 ubuntu 真机。
@@ -320,6 +327,7 @@ jobs:
           name: linux-run
           path: artifacts/*
           if-no-files-found: error
+          retention-days: 1      # 理由同 windows-run 那一格：只需活到本发交付
 
   # ══════════════════════ 交付（整条链里唯一对外写东西的一格）══════════════════════
   # 这一格做三件事：合并 mac 两个架构的更新索引 → 核对"该交出去哪些文件"并生成
@@ -412,3 +420,5 @@ jobs:
           name: published-manifest
           path: out/manifest.json
           if-no-files-found: error
+          # 这一份只有几 KB，而且它是给人事后核"那一发到底交了什么"的 ⇒ 不跟着上面三格
+          # 收成 1 天（收的是几百 MB 的安装包，两者不是同一种东西）。

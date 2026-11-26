@@ -3410,6 +3410,31 @@ R2_MISSING_PAGE = (
 )
 
 
+def test_the_big_artifacts_do_not_outlive_the_run() -> None:
+    """三个平台交回的中间产物必须**短命**：它们只活到同一发的 `交付` 那一格。
+
+    为什么这也要判：这三份各自两三百 MB，而 GitHub 默认留 **90 天**。2026-11-26 实测
+    那颗仓上躺着 14 个旧 artifact 合计 **4.76 GB**，Free 的 0.5 GB artifact 配额顶成 100% ——
+    症状不是红，是**下一发跑不动**（额度那一格红了，而红话只说"付费/限额"，看不出是这个原因）。
+    所以判据放在这里：这一条要是被谁删了，配额会以"慢慢长回去"的方式复发，没有别的信号。
+
+    只判 `*-run` 那三格；`published-manifest` 只有几 KB、且是给人事后核的，不算在射程里。
+    """
+    for job in ("windows", "macos", "linux"):
+        block = "\n".join(_workflow_job_block(job))
+        assert "upload-artifact" in block, f"{job} 那格不再交产物：这条判据的靶子没了"
+        # 那个 upload 步骤的 `with:` 里必须是 1（且不许是 0 —— 0 是"用仓默认"，
+        # 而仓默认就是 90 天，等于没写）
+        found = re.search(r"retention-days:\s*(\d+)", block)
+        assert found, (
+            f"{job} 那格交的产物没有写 retention-days ⇒ 走仓默认（90 天），"
+            f"一发就是两三百 MB ⇒ 几发就把 artifact 配额顶满，而没有任何东西会红")
+        days = int(found.group(1))
+        assert 1 <= days <= 3, (
+            f"{job} 那格的 retention-days 是 {days}：它只需要活到同一发的「交付」那一格"
+            f"（几分钟后），留久了就是在给配额攒账单")
+
+
 def test_the_preflight_refuses_a_feed_that_cannot_host_artifacts(tmp_path: Path) -> None:
     """`build.publish` 那三种"看着像配了、其实交不出去"的形状都要在动手之前红。
 

@@ -6236,9 +6236,18 @@ v1.0.9 那笔"mac 的索引格因为一条与它无关的 linux 边被挡掉"的
       「The job was not started because recent account payments have failed or your spending
       limit needs to be increased. Please check the 'Billing & plans' section」）⇒ 病因在账户
       付费/消费限额，不在这棵树；**这条不修，本节所有"只有 runner 上那次匿名回读兜得住"的对账
-      都还没有落点**。⚠️ 顺带给 `v1.2.0` 那一发（2026-11-23，mac-arm64 两秒红、后面三格 skipped、
+      都还没有落点**。作者给的 billing 面板读数：Free 计划，**Compute `$12.00/$12.00`（2000 分钟）、
+      Actions storage `0.5 GB/0.5 GB`，两条都 100%**，`Billable usage $0`（被折扣盖住），
+      下一个重置在 5 天后 ⇒ 定形为**等 2026-12-01 额度重置**，不充值。
+      ⚠️ 顺带给 `v1.2.0` 那一发（2026-11-23，mac-arm64 两秒红、后面三格 skipped、
       6 秒整发失败）记一笔：它的 runner 日志今天已读不到（GitHub 回 `BlobNotFound`），
       而形状与今天这一发一模一样 ⇒ **高度疑似同因，但没有 annotation 原文作证，所以算未证**；
+- [x] ~~清 artifact 与加保留期~~ ⇒ 2026-11-26 做完：那颗仓上 **14 个旧 artifact（4.76 GB）
+      全部删除**（成品都在发行面，中间产物删了不影响任何东西；删后 `total_count=0`），
+      并给 windows / macos / linux 三处 `upload-artifact` 加 **`retention-days: 1`**
+      （默认 90 天 ⇒ 一发两三百 MB，几发就把 0.5 GB 配额顶满；`published-manifest` 只有几 KB
+      且是给人事后核的，不收）。判据：`test_the_big_artifacts_do_not_outlive_the_run`
+      （按 job 段找 `retention-days`，必须在 1..3；去掉实测会红）。
 - [ ] ⚠️ **GitHub 面上现在躺着一发"半套 v1.2.0"**（2026-11-26 匿名读到，不是推论）：
       `published_at=2026-11-23T09:18:55Z`、5 个 Release 里它占 649 MB，其中
       `latest.yml` 只列 `NovelAI-Setup-1.2.0-win-x64.exe`，`latest-mac.yml` 只列 mac-**x64** 的 zip/dmg，
