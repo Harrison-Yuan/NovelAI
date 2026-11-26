@@ -5377,7 +5377,7 @@ BYOK 之后"包里没有 key"**是正确设计**——key 本来就该由用户�
   **下载源登记表**（这一格就是它的家，别处不许再抄一遍。2026-11-25 换介质，见本节末尾）：
   | 项 | 值 |
   |---|---|
-  | 介质 | Cloudflare R2 桶 + 自定义域。此前是 `Harrison-Yuan/NovelAI-public` 的 GitHub Release（**因 Release 存储到上限而撤**；那个仓的历史条目由作者自行清理） |
+  | 介质 | Cloudflare R2 桶 + 自定义域。此前是 `Harrison-Yuan/NovelAI-public` 的 GitHub Release（**因私有仓 `NovelAI` 的 Release 存储到上限而撤**；2026-11-26 实测：私有仓已 **0 发**（作者清过），公开面仍挂 **5 发 / 约 4.3 GB** 且**不占私有仓额度** ⇒ 那 5 发是旧装机目前唯一还读得到的更新来源，见本节末尾"半套 v1.2.0"） |
   | 对外地址 | `https://dl.cosvast.cn/novel`。产地只有 `frontend-electron/package.json` 的 `build.publish.url` 一处；官网 `siteLegal.ts::DESKTOP_FEED` 必须与它逐字相同，由 R 组 `test_the_download_page_and_the_installer_point_at_the_same_feed` 对账（这笔债在旧形状里挂了十几发：仓名在 package.json 与 `siteLegal.ts` 各写一遍，没人核过） |
   | 里面放什么 | 平铺：安装包 + `latest*.yml`（mac 那份是两架构合并的）+ `*.blockmap` + `manifest.json`（对外清单） |
   | 目录形状 | **一个扁平通道目录**，不按 tag 分：`latest.yml` 每发覆盖一次，而安装包名里恒带 `${version}`。按 tag 分目录 = 老用户身上的更新源永远指向自己那一发的目录，从此收不到新版 |
@@ -6215,23 +6215,61 @@ v1.0.9 那笔"mac 的索引格因为一条与它无关的 linux 边被挡掉"的
       "不公开"两种可能，桶名到底是不是 `novel-release` 匿名也读不出来。它由传完那一次回读定；
       在此之前可以在面板上核两件事：桶的 Settings → Public R2 自定义域列着 `dl.cosvast.cn`，
       且"公开访问"是 Allowed；
-- [ ] 在本仓配 secrets `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENDPOINT`（值见上面的登记表）
-      与 vars `R2_BUCKET=novel-release`；桶名必须与 `build.publish.url` 指的那个桶是同一个，
-      而这条对账只有 runner 上那次匿名回读兜得住。⚠️ API token 请**直接填进仓的 secrets**，
-      不要贴在对话里（access key secret 一旦进过聊天记录就当它已泄）；权限给 **Object Read & Write**
-      限定到 `novel-release` 就够，不要给桶级管理权；
-- [ ] 删旧的 Release 资产（作者决定：**腾上限，不留兼容**）。⚠️ 一条要说清：已经装机的 1.0.x 包里
-      `app-update.yml` 写的还是那个 GitHub 地址，删掉之后它们检查更新会读不到东西 ⇒
-      这批用户要靠官网手动重装。这不是代码能补的，是一次对外沟通；
-- [ ] 真 runner 上跑一次 `workflow_dispatch`（不 `--push`，只验核对与清单），再打 tag 发第一发；
-- [ ] `RELEASE_PAT` 这个 secret 可以删了（没有任何一步再读它，R 组有一条判据钉着"CI 里不许出现这个名字"）。
+- [x] ~~在本仓配 secrets 与 vars~~ ⇒ 2026-11-26 用 `gh variable list` / `gh secret list` 读到：
+      repository 层的 **Variables** 有 `R2_BUCKET=novel-release`（变量的值 GitHub 是明文给的，
+      所以核对到的是**值**而不只是名字 —— 与 `build.publish.url` 指的是同一个桶），
+      **Secrets** 有 `R2_ACCESS_KEY_ID`／`R2_SECRET_ACCESS_KEY`／`R2_ENDPOINT`（值不可读）。
+      这颗仓的 environments 是空数组 ⇒ "配到 environment 层"那一档在这儿不可能发生。
+      ⚠️ 仍欠两格：`R2_ENDPOINT` 的**值**对不对（账号 ID 错一位就写到别处去）与"公开读开没开"，
+      都只有 runner 上那一发能定 —— 而它今天起不来（下面两条）；
+- [ ] 删旧的 Release 资产（作者原决定：**腾上限，不留兼容**）。⚠️ 2026-11-26 真读回来之后这条**要改**：
+      到上限的是**私有仓 `Harrison-Yuan/NovelAI`**，而它现在 `releases` 已经是 **0 发**（作者删过了）；
+      还挂着 **5 发（约 4.3 GB）的是公开产物面 `Harrison-Yuan/NovelAI-public`**，那一份**不计入私有仓额度**。
+      ⇒ 腾上限这个动因已经满足，**整面删掉换不来空间**，只会把老用户最后一处更新来源也拆掉。
+      反建议（与下面"半套 v1.2.0"那一格合起来看）：**留 4 删 1** —— 只删 `v1.2.0` 那一发，
+      因为它是半套（mac 索引缺 arm64、linux 整个不在），而其余 4 发的索引是齐的。
+- [ ] ⚠️ 对外沟通的名单比原先写的更大（2026-11-26 实测）：收不到下一次自动更新的**不只是 1.0.x**，
+      还包括**已经升上 1.2.0 的 Windows 用户与 mac-x64 用户** —— 他们身上的 `app-update.yml`
+      指着 GitHub 面，而新内容只会上 R2 ⇒ 这批人同样要手动重装一次；
+- [ ] **GitHub Actions 的 hosted runner 现在一个都起不来**（2026-11-26 实测：`workflow_dispatch`
+      那一发四个 build job 全在 5 秒内 `failure`、**steps 为空**，annotation 原文是
+      「The job was not started because recent account payments have failed or your spending
+      limit needs to be increased. Please check the 'Billing & plans' section」）⇒ 病因在账户
+      付费/消费限额，不在这棵树；**这条不修，本节所有"只有 runner 上那次匿名回读兜得住"的对账
+      都还没有落点**。⚠️ 顺带给 `v1.2.0` 那一发（2026-11-23，mac-arm64 两秒红、后面三格 skipped、
+      6 秒整发失败）记一笔：它的 runner 日志今天已读不到（GitHub 回 `BlobNotFound`），
+      而形状与今天这一发一模一样 ⇒ **高度疑似同因，但没有 annotation 原文作证，所以算未证**；
+- [ ] ⚠️ **GitHub 面上现在躺着一发"半套 v1.2.0"**（2026-11-26 匿名读到，不是推论）：
+      `published_at=2026-11-23T09:18:55Z`、5 个 Release 里它占 649 MB，其中
+      `latest.yml` 只列 `NovelAI-Setup-1.2.0-win-x64.exe`，`latest-mac.yml` 只列 mac-**x64** 的 zip/dmg，
+      而**没有 `latest-linux.yml`** —— 那一发的 arm64 与 Linux 两格都没跑完（旧形状里每个平台各自 publish，
+      于是"半套索引"照样能贴出去。这正是新形状把对外动作收成最后一格要根除的东西，它有活样本了）。
+      两个后果：① mac 的 **arm64** 用户读到的那份 `latest-mac.yml` 里**没有 arm64 的文件**，
+       而 1.2.0 号又比他们手上的大 —— 症状取决于 updater 选文件那一步（报"找不到文件"，
+       还是按名字挑到 x64），**本机没有实测，所以只登记这个洞**；
+       ② **"挪 `v1.2.0` 那颗 tag 再发一次"作废** —— 挪完之后 `1.2.0` 这个号在两处对应两批不同的文件
+       （GitHub 面那半套 + R2 面那套完整），是"两个家"律点名的形状 ⇒ 第一发 R2 要抬号（`1.2.1` 起）。
+       最小修法（作者点头才做）：**只删 GitHub 面上的 `v1.2.0` 那一发**，让 `latest` 退回 `v1.1.0`
+       （那一发的 mac 索引两架构齐全、linux 也在）；其余 4 发留着当旧装机的更新来源。
+      📌 **这一条同时是本口的一句更正**：我在定形那一问里写过"v1.2.0 从没发出去过"，
+       那是从"6 秒红的那一发 run"**推**出来的，没去读公开面；作者据这句错话点了"挪 tag"这个选项。
+       "没有"与"读不到"要分两档这条律对本口自己同样生效 —— 读不到日志不等于没有发过。
+- [ ] 真 runner 上跑一次 `workflow_dispatch`（不 `--push`，只验核对、清单，以及第 3 段那四行
+      凭据读数），再打 tag 发第一发；
+- [x] ~~`RELEASE_PAT` 这个 secret 可以删了~~ ⇒ 作者已删（2026-11-26 `gh secret list` 里已无此名；
+      R 组有一条判据钉着"CI 的可执行部分里不许出现这个名字"）。同一份列表也确认了：
+      **签名那几样（`WIN_CSC_LINK` / `MAC_CSC_*`）都没配** ⇒ 第一发是未签名内测包，
+      `manifest.json` 里签名读数会写"未签"，官网那句措辞由这份读数决定（不是我们替它写的）；
 
 ### 边界：哪些是我本机验到的，哪些只是推论
 
 - 验到的：`ci-r2-publish.mjs` 对一棵造出来的四平台产物树跑通（13 个文件、sha256 与真文件逐一对得上、
   三种索引都在清单里、签名读数按两维分开）；合并脚本换用共享解析器后行为不变（原判据全绿）；
   预检的匿名读数六种出口各撞一次（R 组：200 是索引／200 不是索引／403／404 且是 R2 的话／
-   404 但不是 R2 的话／连不上）。
+  404 但不是 R2 的话／连不上）。
+- 也验到了：**新通路已经在镜像仓上**（2026-11-26 `main = 89a210937` ↔ 源仓 `76c06386a`，
+  dry-run 先核过 836 个文件逐字节相同），tag 未动（`v1.2.0` 仍指着 11-23 那棵树）。
+  所以下一次 dispatch 跑的就是这份新形状 —— 而它今天起不来，因为 runner 起不来（见上面的前提）。
 - **没验到的**：真 R2 桶的公开读行为（`dl.cosvast.cn` 已接到 R2 这一点今天有了读数，
   可"接到的是不是 `novel-release` 这个桶"与"公开读开没开"匿名都读不出来 —— 那句 404 自己就把
   两种可能写在一句话里）、`aws s3 cp` 对 R2 endpoint 的实际表现、
