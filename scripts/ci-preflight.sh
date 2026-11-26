@@ -156,6 +156,18 @@ if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
         exit 1
     fi
     echo "✅ 下载源的写凭据已给（R2_BUCKET=${R2_BUCKET}，密钥长度 ${#AWS_SECRET_ACCESS_KEY}，值不外泄）"
+else
+    # 非 tag 触发**不拦路**，但四样的读数要念出来：作者刚配完 vars/secrets，而
+    # `workflow_dispatch` 那一发是他在烧四台 runner 之前唯一能看一眼的机会。
+    # ⚠️ 这里念的是「这一步收到了没」，不是「仓里配了没」：`run:` 步骤不写 `env:` 时
+    #   脚本拿到的就是空串，两种空在这里长得一样 ⇒ 所以措辞按"读到空"说，不写"你没配"。
+    # 四个名字照样各写一行 `${NAME}`（同上：折进循环会让门禁的射程变空）。
+    read_state() { if [ -n "$1" ]; then echo 已给; else echo "空（没配 或 没递进这一步的 env）"; fi; }
+    echo "ℹ️ 非 tag 触发：不往外发，凭据这一格不拦路。四样的读数——"
+    echo "ℹ️   R2_BUCKET=$(read_state "${R2_BUCKET:-}")${R2_BUCKET:+（${R2_BUCKET}）}"
+    echo "ℹ️   AWS_ACCESS_KEY_ID=$(read_state "${AWS_ACCESS_KEY_ID:-}")"
+    echo "ℹ️   AWS_SECRET_ACCESS_KEY=$(read_state "${AWS_SECRET_ACCESS_KEY:-}")"
+    echo "ℹ️   AWS_ENDPOINT_URL=$(read_state "${AWS_ENDPOINT_URL:-}")"
 fi
 
 # ── 4. 签名参数：给了搭档就必须给本体 ────────────────────────

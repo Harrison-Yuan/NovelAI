@@ -3535,6 +3535,19 @@ def test_the_preflight_names_the_credentials_the_delivery_needs(tmp_path: Path) 
     assert given.returncode == 0, given.stdout + given.stderr
     assert "写凭据已给" in given.stdout, given.stdout
 
+    # 非 tag 那一发不拦路，但**读数要念出来**：作者刚配完这四样，而 `workflow_dispatch`
+    # 是烧四台 runner 之前唯一一次能确认"这一步真收到了"的机会（`env:` 漏写时它们全是空串）。
+    dry = _run_script(tree, PREFLIGHT_SCRIPT, {}, body=FEED_INDEX)
+    assert dry.returncode == 0, f"非 tag 触发不该拦路：{dry.stdout}{dry.stderr}"
+    for name in ("R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_ENDPOINT_URL"):
+        assert name in dry.stdout, f"空跑那一发没念出 {name} 的读数 ⇒ 配没配上只能靠猜\n{dry.stdout}"
+    assert "空" in dry.stdout, f"四样全空却念成已给：这一句会替漏配作保\n{dry.stdout}"
+
+    half = _run_script(tree, PREFLIGHT_SCRIPT, {"R2_BUCKET": "my-bucket"}, body=FEED_INDEX)
+    assert "R2_BUCKET=已给" in half.stdout and "my-bucket" in half.stdout, half.stdout
+    assert "没配 或 没递进" in half.stdout, \
+        f"另外三样仍是空，可没人说清「空」有两种来历（没配 / 配了没递进来）：{half.stdout}"
+
 
 def test_the_preflight_refuses_a_tag_that_disagrees_with_the_version_origin(tmp_path: Path) -> None:
     """tag 与 `package.json` 的 version 不等 ⇒ 红（版本号的产地是 package.json）。
