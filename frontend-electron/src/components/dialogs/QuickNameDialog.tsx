@@ -99,6 +99,14 @@ export function QuickNameDialog({ open, onOpenChange, onSelectName }: QuickNameD
     setList({ kind: 'sample', names: getSampleNames(categoryId) })
   }
 
+  /** 换位置：姓氏按新位置的上限当场收口。否则界面写着「最多 2 字」而框里躺着 4 字，
+   *  作者要点一次生成才会撞回后端的 422 —— 那是把一句说假话的状态留在屏幕上。 */
+  const handleLocationChange = (location: string) => {
+    const limit = SURNAME_LIMIT[location] ?? 8
+    setFieldValues((prev) => ({ ...prev, location, surname: prev.surname.slice(0, limit) }))
+    setFailure('')
+  }
+
   const handleRandomSurname = async (surnameType: 'single' | 'double') => {
     setFailure('')
     try {
@@ -225,7 +233,8 @@ export function QuickNameDialog({ open, onOpenChange, onSelectName }: QuickNameD
                   {COMMON_OPTIONS.locations.map((loc) => (
                     <button
                       key={loc}
-                      onClick={() => updateField('location', loc)}
+                      onClick={() => handleLocationChange(loc)}
+                      aria-pressed={fieldValues.location === loc}
                       className={`px-4 h-[32px] rounded-lg border transition-colors ${
                         fieldValues.location === loc
                           ? 'border-brand bg-brand/10 text-brand'
