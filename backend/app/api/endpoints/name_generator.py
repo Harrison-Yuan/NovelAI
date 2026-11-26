@@ -10,9 +10,47 @@ from app.config.name_config import get_surnames, get_category_config
 import httpx
 import logging
 import random
+import re
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# 模型偶尔不守"只返回名字、无序号"那句 —— 这些前缀要剥掉，否则作者拿到的是
+# "1. 梅博宇"、"- 龙渊剑"这种带壳的名字，填进字段就是一串脏数据。
+_NAME_PREFIX_RE = re.compile(r"^\s*(?:[-*•·]|\d+[.、)）]|[（(]\d+[)）])\s*")
+# 姓氏只收汉字（西方/日本的姓氏库也是音译汉字），长度按位置定：中国复姓最长 2 字，
+# 西方音译姓氏最长 7 字。与前端 QuickNameDialog 的 SURNAME_LIMIT 同规 —— 两处不一致，
+# 就会出现"前端能填、后端把整串塞进 prompt"或反之。
+_SURNAME_MAX = {"中国": 2, "西方": 8, "日本": 8}
+
+
+def _clean_name_line(line: str) -> str:
+    """剥掉序号/项目符号与包裹引号，返回干净名字（可能为空串）。"""
+    line = _NAME_PREFIX_RE.sub("", line).strip()
+    # 去掉整体包裹的中英文引号（模型爱给名字加「」或""）
+    for pair in (("「", "」"), ("『", "』"), ("“", "”"), ("\"", "\""), ("'", "'")):
+        if len(line) >= 2 and line.startswith(pair[0]) and line.endswith(pair[1]):
+            line = line[1:-1].strip()
+            break
+    return line
+
+
+def _parse_names(content: str, limit: int = 30) -> List[str]:
+    """把模型返回的整段文本解析成去重、去壳、封顶的名字列表。"""
+    seen: set[str] = set()
+    names: List[str] = []
+    for raw in content.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name = _clean_name_line(line)
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+        if len(names) >= limit:
+            break
+    return names
 
 
 class NameGenerateRequest(BaseModel):
@@ -50,6 +88,23 @@ async def generate_names(
 ):
     """生成名字"""
     try:
+        # 入参校验放在拼 prompt 之前：绕过前端直接调 API 时，这里兜住
+        # （前端 QuickNameDialog 同规，两处不一致就会出现"一边能过一边不能过"）。
+        # HTTPException 从这里原样传出去（见函数末尾 `except HTTPException: raise`）。
+        surname = (request.surname or "").strip()
+        if surname:
+            if not re.fullmatch(r"[\u4e00-\u9fff]+", surname):
+                raise HTTPException(status_code=422, detail="姓氏只能是汉字")
+            limit = _SURNAME_MAX.get(request.location, 8)
+            if len(surname) > limit:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{request.location}姓氏最多 {limit} 个字",
+                )
+        if len(request.requirement or "") > 150:
+            # 超长不静默截断 —— 截了就和作者写的不是一回事
+            raise HTTPException(status_code=422, detail="取名灵感最多 150 字")
+
         # 构建提示词
         category_map = {
             'character': '人物',
@@ -72,9 +127,10 @@ async def generate_names(
         if request.category == 'character':
             surnames_config = get_surnames(request.location)
             
-            if request.surname:
-                # 用户指定了姓氏
-                prompt_parts.append(f"姓氏必须是：{request.surname}。")
+            if surname:
+                # 用户指定了姓氏（用校验过的那个局部值，不用 `request.surname`：
+                # 只填空格时它非空而 `surname` 为空，两处读的不是同一件事）
+                prompt_parts.append(f"姓氏必须是：{surname}。")
             else:
                 # 提供姓氏参考
                 if request.location == "中国":
@@ -210,7 +266,7 @@ async def generate_names(
         
         if request.word_count and request.word_count != "不限":
             word_num = request.word_count.replace("字", "")
-            if request.surname:
+            if surname:
                 prompt_parts.append(f"名字部分必须是{word_num}个字。")
             else:
                 prompt_parts.append(f"名字必须是{word_num}个字。")
@@ -258,12 +314,10 @@ async def generate_names(
                 )
             raise HTTPException(status_code=500, detail="未能生成有效的名字")
         
-        # 解析名字列表
-        names = [
-            line.strip() 
-            for line in content.strip().split('\n') 
-            if line.strip() and not line.strip().startswith('#')
-        ]
+        # 解析名字列表：去序号/项目符号、去包裹引号、去重、封顶 30。
+        # 旧写法只滤 `#` 开头的行 —— 模型一旦不守"不要序号"，"1. 梅博宇"会整串
+        # 进名字列表，作者点一下，序号就进了角色名。
+        names = _parse_names(content)
 
         # 确保至少有一些名字
         if not names:
