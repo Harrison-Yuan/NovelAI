@@ -516,10 +516,19 @@ class SessionEventLog:
         messages: List[Any],
         tools: Optional[List[Dict[str, Any]]] = None,
         model: str = "",
+        prompt: Optional[Dict[str, Any]] = None,
     ) -> int:
-        """记录模型请求（模型可见即已记录）"""
+        """记录模型请求（模型可见即已记录）
+
+        `prompt` 是这一发请求的 prompt 指纹（哪版 system 资产、哪几份能力正文、
+        注入了哪几段）。`prompt` 键**恒在场**：读不到时写 `{"origin": "unrecorded"}`，
+        而不是省掉这个键。理由与 `model` 那一格同一条教训——`record_llm_request`
+        一直有 `model` 形参而唯一调用点从不传，于是它恒为空串，"这条上下文发给了
+        哪个模型"在事实源里问不出来；一个存在但没人填的字段比缺字段更难发现。
+        """
         return self.append(EventType.LLM_REQUEST, {
             "model": model,
+            "prompt": prompt if prompt else {"origin": "unrecorded"},
             "messages": [_msg_summary(m) for m in messages],
             "tools_available": [
                 (t.get("function", {}).get("name") if isinstance(t, dict) else "")
@@ -1153,6 +1162,11 @@ class SessionEventLog:
                 "timestamp": e.get("ts", ""),
                 "input_messages": req.get("messages", []),
                 "tools_available": req.get("tools_available", []),
+                # 这一发是哪版 prompt 打的。`record_llm_request` 已经保证 `prompt` 键恒在
+                # 场（读不到时是 `{"origin": "unrecorded"}`），这里再兜一层同样的形状：
+                # 配对可能拿到一条**旧事件**（老会话里根本没有这个字段），
+                # 那时它必须念成"没记录"，而不是缺键——缺键的下游会写出一句 `None` 的话。
+                "prompt": req.get("prompt") or {"origin": "unrecorded"},
                 "response": {
                     "content": d.get("content", ""),
                     "finish_reason": d.get("finish_reason"),

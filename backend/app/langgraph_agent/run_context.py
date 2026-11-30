@@ -99,6 +99,35 @@ def current_attribution() -> "tuple[Optional[str], Optional[int]]":
 
 
 # ═══════════════════════════════════════════════════════════
+# 这一发请求是哪版 prompt 打的（Step 0：让"改了 prompt 之后有没有变好"可比）
+# ═══════════════════════════════════════════════════════════
+
+
+def set_prompt_stamp(stamp: Optional[dict]) -> None:
+    """把本轮渲染出来的 prompt 指纹挂到**本次运行**上（None = 清掉）。
+
+    为什么挂在 RunContext 上而不是一个独立的 contextvar：运行是可以嵌套的
+    （`spawn_subagent` 在同一条协程链上开自己的 RunContext）。独立 contextvar 要自己
+    管 push/pop，漏一次 pop 的结果是**子运行的号串到父运行头上**——而父的那一发请求
+    用的是另一支模板（`delegated` 旗标），串了号就等于把两份不同的 prompt 记成同一版。
+    挂在这里，`__aexit__` 恢复外层绑定那一步已经把号切回去了，不需要新增一份生命周期。
+
+    不在任何运行内（HTTP 端点直接调模型、后台蒸馏）时是 no-op：那一发请求本来就没有
+    "哪版 system prompt"这回事，`current_prompt_stamp()` 会据实念成 `unrecorded`。
+    """
+    ctx = _current_run_context.get()
+    if ctx is None:
+        return
+    ctx._prompt_stamp = stamp
+
+
+def current_prompt_stamp() -> Optional[dict]:
+    """本次运行的 prompt 指纹；不在运行内 / 还没渲染过 ⇒ None（调用方负责念成 `unrecorded`）。"""
+    ctx = _current_run_context.get()
+    return None if ctx is None else ctx._prompt_stamp
+
+
+# ═══════════════════════════════════════════════════════════
 # AgentRunContext
 # ═══════════════════════════════════════════════════════════
 
@@ -132,6 +161,9 @@ class AgentRunContext:
         # 给了 relay 就等于"这份队列已经有了"，下面的懒建因此不会触发
         self._sse_queue = relay_queue
         self._compactor_state = None
+        # 本轮 prompt 的指纹（哪版 system 资产、哪几份能力正文、注入了哪几段）。
+        # 它跟着运行走而不是做成独立 contextvar，理由见文件里 `set_prompt_stamp` 那段。
+        self._prompt_stamp: Optional[dict] = None
         # 投影出流的摘钩函数（__aenter__ 装、__aexit__ 卸），见下方说明
         self._detach_projection: Optional[Any] = None
         # 进入前各 contextvar 的原值；退出时据此恢复（None 表示进入前就没有绑定）
