@@ -10,21 +10,33 @@ logger = get_logger(__name__)
 # ==================== Pydantic模型(用于验证) ====================
 
 class NovelContext(BaseModel):
-    """小说上下文信息"""
+    """小说上下文信息
+
+    ⚠️ 这两个字段之外**别再往回补**。此前它还挂着
+    `current_position` / `selected_text` / `characters` / `outline` / `worldbuilding` /
+    `writing_style` / `novel_genre` / `model` 八个字段，全部经 `runtime.py` 从
+    `context_data` 逐轮赋值 —— 而：
+
+    · **零读者**：`novel_context` 全仓只有两处取值（`providers/builtin.py:588` 与 `:610`），
+      读的都是 `current_chapter`。
+    · **零产地**：前端每轮发的 `context` 只有 `session_id` / `work_id` /
+      `current_chapter` / `model`（`ChatPanel.tsx:329-334`）；`writing_style` 那一族住在
+      `Work` SQL 表上，而 `api/router.py` **从没挂过 works 路由**，
+      `WorkCreate` / `WorkResponse` 零 import ⇒ 作者没有任何地方能填它。
+
+    所以这不是"作者填了而 agent 没看见"，是**一条早就断掉的旧通路还在每轮搬运 None**。
+    它与已删的 `plot_phase` 段同族（`docs/harness-alignment.md`：挂载等于每轮对每本书
+    宣称一件没有产地的事）。那些事实现在各在自己的家里，且都有产地：
+    设定/人物/矛盾/大纲 → 文件层世界圣经（`foundation` / `outline_context` 两段）；
+    文风 → 由现稿量出来的 `style_baseline` 段；选中文字 → 前端选区不走后端状态；
+    用哪个模型 → `get_worker_model()`（界面那一格经 `PUT /api/model-config/default` 落盘）。
+    """
     user_id: str = Field(..., description="用户ID（自建账号 Integer 主键的字符串形式）")
     current_chapter: Optional[str] = Field(
         None,
         description="当前章节标识 = 规范形态 chapter_%05d（如 chapter_00042），"
                     "不是文件名 stem、也不是第几章",
     )
-    current_position: Optional[Dict[str, Any]] = Field(None, description="当前位置")
-    selected_text: Optional[str] = Field(None, description="选中的文本")
-    characters: List[Dict[str, Any]] = Field(default_factory=list, description="角色列表")
-    outline: Optional[Dict[str, Any]] = Field(None, description="大纲信息")
-    worldbuilding: Optional[Dict[str, Any]] = Field(None, description="世界观设定")
-    writing_style: Optional[str] = Field(None, description="写作风格")
-    novel_genre: Optional[str] = Field(None, description="小说类型")
-    model: Optional[str] = Field("deepseek", description="使用的模型: deepseek, gpt-4o")
 
 
 # ==================== TypedDict状态定义 ====================

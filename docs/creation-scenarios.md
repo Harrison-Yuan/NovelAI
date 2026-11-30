@@ -1188,6 +1188,16 @@ P0a（打标）与"账本改投影"不是两个功能，是**律二和律一各�
 每条都能单独存活到另两条兜不住的那一轮。另有 `reject_all_endpoint_silent` /
 `reject_all_notifies_per_proposal` 一对，钉的是"四个入口都得发、且只按章发一次"。
 
+**R3 第二口（2026-11-13，`ARCHITECTURE.md` N60）**：上面那三条通路有个共同的前提 ——
+**它得先去读那一章**。而模型改写前往往不读：它按前情摘要与账本动手，那两样里没有退回的痕迹。
+⇒ 新增第四口 `rejection_ledger`（`providers/builtin.py`，挂常驻能力，每一轮都在）：跨章聚合、
+现算不落盘、只报处数与改法类型（**不寄被退回的文字**）、账的作废仍只有
+`reverted_change_is_live` 一个定义处。判据 13 条 `tests/test_rejection_ledger_section.py`，
+其中一条专门钉"唯一那笔账落在窗口外时不许返回空串"—— 空串在这里读作"全书没人退回过"。
+疗效今天仍是**零样本**（这段与 `REMINDER_MARK` 同病：上线后没有真实会话跑过），
+读数路径是 Step 0 那道闸门留下的 prompt 指纹（`llm/request.prompt.sections` 里有没有
+`rejection_ledger`），不是本文这段话。
+
 ---
 
 ### 6.5 P3：导入即建理解
@@ -2211,7 +2221,8 @@ S 只读与常量读者 3 + M 下家 2）、32 个变异全杀、后端全量 13
    ⚠️ 那段注解又被 P1/P3 改了一次：现写"10 段注册 = 10 段挂载，来源是能力声明不是手抄"，
    `ARCHITECTURE.md` §3.2 里那个 `{{ tool_descriptions }}` 的渲染链示例也已随 v3 资产订正。
    ⚠️ **上面这几个数字（8/9/10）现在又过期了**：v2.7 为「几点啦」加了 `current_time`，实跑是
-   **11 段注册 = 11 段挂载**。这条审计链本身就是"计数会漂"的活证据 ——
+   **11 段注册 = 11 段挂载**；R3 第二口（跨章退回台账 `rejection_ledger`，`ARCHITECTURE.md` N60）
+   又加了第 12 段，实跑 **12 = 12**。这条审计链本身就是"计数会漂"的活证据 ——
    **权威是 `BUILTIN_SECTIONS` 那份注册表加那条空集封条，不是本文 Paragraph 里的数字**）
 9. **`operation-history.store.ts` + `PreviewDialog.tsx`**：`addOperation/undo/redo` 全仓零调用方，`PreviewDialog` 未被任何地方挂载。是提案闸门之前的旧确认机制残留（见 §6.7 的"不要复活它"）。
 10. **`GET /sessions/{id}/history`**：端点还在（`ws_agent_sessions.py:51-84`），前端已不消费（改走 `/transcript`）。

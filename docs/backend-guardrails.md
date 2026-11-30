@@ -445,7 +445,7 @@ word_count_tool = Tool(
    「注册 ≠ 挂载」，`tests/test_capability_registry.py::test_no_section_is_registered_without_being_claimed`
    把未认领的集合钉死成**空集**，出现任何一个都红。挂载判据本体是纯函数
    `capabilities.select_context_sections(capabilities, active_ids, ordered_ids)` —— 抽出来
-   是因为"激活会新增一段"这条分支在真实能力表上选不到样本（resident 那条恰好认领了全部 11 段），
+   是因为"激活会新增一段"这条分支在真实能力表上选不到样本（resident 那条恰好认领了全部 12 段），
    只在真表上断言就是自欺，必须能用合成能力测。
 3. **prompt 层不 import `app.tools`**。工具名校验走启动期入口（`main.py`），
    渲染路径不看注册表。原因与被实测踩过的代价写在

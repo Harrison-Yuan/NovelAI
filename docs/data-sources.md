@@ -488,6 +488,13 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 - **删章时由 `ChapterStore.delete` 连带清掉整个章目录**（`purge_chapter`）。
   幽灵计数的正解在写入侧，不在读侧：给计数加"这一章还在不在"的过滤，
   会让临时读不到的章的未处置计数凭空消失（作者的改动看不见 = 更坏的故障）。
+- **读侧共四类消费者**（`docs/creation-scenarios.md` §6.4 的三条通路 + R3 第二口）：
+  当场打断（`task_change_detail`）· 逐章读侧注解（`rejected_review_note`，挂在 `read_file`
+  与 `deslop_chapter` 回执尾部）· notice（`note_rejection`）· **跨章台账段**
+  （`providers/builtin.py::rejection_ledger_section`，每一轮都在，经 `iter_rejected` 现算）。
+  `iter_rejected` 与 `list_all_pending` 同一条律：**遍历盘上的章目录，不遍历章节清单**，
+  所以从外部编辑器删掉的章（没走 `ChapterStore.delete`）那笔账仍数得出 —— 台账段不列它，
+  但会念一句"那之外还有 N 章压着退回记录"，不悄悄归零。
 - 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（有意：那是账本不是内容）。
   ~~旧 `unmerged_review_note` 会在检索零命中时补一句"待审队列覆盖不到"~~ —— 那句话随翻面
   **删除**：改动已经在正文里，检索天然覆盖得到，留着只会让模型凭空怀疑一次干净的否定结论。

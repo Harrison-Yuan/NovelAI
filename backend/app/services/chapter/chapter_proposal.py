@@ -468,6 +468,23 @@ def applicable_hunks(proposal: Proposal, current_body: str) -> List[Hunk]:
     return [h for h in proposal.hunks if hunk_is_applicable(h, current_body)]
 
 
+def author_facing_kind(hunk: Hunk) -> str:
+    """这一处**当时 AI 干了什么**（`insert` / `delete` / `replace`）。
+
+    与 `Hunk.kind` 恰好相反：那边说的是"退回这个动作"（要把 new 插回去 = insert），
+    这里说的是"被撤掉的那个动作"（原文被 AI 删过 = delete）。措辞只在这一层对调一次。
+
+    提出来是因为它现在有两个读者：审阅界面（`proposal_view`）与跨章台账
+    （`rejection_ledger_section`）。各自写一遍 if/elif，改了一边的下场是界面说
+    "AI 删掉了它其实加上的内容"，而模型收到的台账指着反方向。
+    """
+    if not hunk.old:
+        return "delete"
+    if not hunk.new:
+        return "insert"
+    return "replace"
+
+
 def proposal_view(proposal: Proposal) -> List[Dict]:
     """逐处改动的可处置形态：`[{id, kind, landed, original, anchor, added, removed}]`
 
@@ -502,12 +519,7 @@ def proposal_view(proposal: Proposal) -> List[Dict]:
     views = []
     for hunk in proposal.hunks:
         landed, original = list(hunk.old), list(hunk.new)
-        if not landed:
-            kind = "delete"
-        elif not original:
-            kind = "insert"
-        else:
-            kind = "replace"
+        kind = author_facing_kind(hunk)
         text = compute_unified_diff(
             "\n\n".join(original), "\n\n".join(landed), label="hunk"
         )
@@ -691,6 +703,34 @@ class ChapterProposalStore:
             except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
                 logger.warning(f"⚠️ 被拒记录损坏，跳过: {path.name}, {e}")
         out.sort(key=lambda p: (p.rejected_at or 0.0, p.id))
+        return out
+
+    def iter_rejected(self) -> List[Tuple[int, List[Proposal]]]:
+        """全项目各章的被拒台账：`[(chapter_no, records)]`，只列真有记录的章。
+
+        与 `list_all_pending` 同一条律：**遍历盘上的章目录，不遍历章节清单**。
+        被删掉的章也可能还压着账；按索引遍历会让这些账变成谁也数不清的幽灵，
+        而在这里顺手过滤，调用方就再也没机会说"这笔账因为章没了而作废"。
+        要不要只留在册章节，是调用方的事。
+
+        只返回真有记录的章：判"这笔账今天还算不算"要拿现文比对
+        （`reverted_change_is_live`），让调用方为一千多章各读一遍正文是白烧。
+        """
+        root = self._root()
+        if not root.exists():
+            return []
+        out: List[Tuple[int, List[Proposal]]] = []
+        for chapter_dir in sorted(root.iterdir()):
+            if not chapter_dir.is_dir():
+                continue
+            chapter_no = parse_id(chapter_dir.name)
+            if chapter_no is None:
+                continue
+            records = self.list_rejected(chapter_no)
+            if records:
+                out.append((chapter_no, records))
+        # 最近被拒的先说（台账是给"接下来别重犯"用的，不是考古）
+        out.sort(key=lambda item: (-max((r.rejected_at or 0.0) for r in item[1]), item[0]))
         return out
 
     def _trim_rejected(self, chapter_no: int) -> None:
