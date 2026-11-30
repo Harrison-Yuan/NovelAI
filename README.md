@@ -2,6 +2,8 @@
 
 > AI-powered novel writing engine. One LLM agent + 8 atomic tools solve context memory, token cost, writing quality, and model unreliability for Chinese web novel (网文) creation.
 
+**How it differs from most web-novel editors**: they keep the manuscript on their servers and stop at "select a passage, continue it once" — here the manuscript and your own model key never leave your machine (nothing goes through our servers), and the AI is a local agent that first reads your book chapter by chapter into structure (events, entities, conflicts, foreshadowing) before it writes, so every change it makes to a draft is a proposal waiting for you to accept it.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Ready-important)](https://github.com/langchain-ai/langgraph)

@@ -2,6 +2,8 @@
 
 > AI 网文创作引擎。一个 LLM Agent + 8 个原子工具，解决中文网文写作场景中的上下文记忆、Token 成本、写作质量和模型不可靠四大工程难题。
 
+**与多数网文编辑器的区别**：它们把稿子存在平台云端、AI 停在"选中一段、续写一次"；这里反过来——文稿与你自己的模型 key 只待在你机器上（不经过任何我们的服务器），而 AI 是一个先把你这本书逐章读成结构（事件、实体、冲突、伏笔）再动笔的本地 Agent，它对稿子的每一次改动都只是等你采纳的提案。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Ready-important)](https://github.com/langchain-ai/langgraph)
