@@ -394,3 +394,22 @@ AI-Novel-Writing-Assistant/
 trae-agent/
 codex/
 deepseek-harness/
+
+# ==================== 工具缓存（2026-12-01 补）====================
+# 这一节**追加在文件末尾**而不是插进上面的主题块，是刻意的：上面那些行号被逐处引用过 ——
+# `docs/launch-checklist.md` 引 `.gitignore:295` / `.gitignore:396`，`scripts/release_gate.py`
+# 与 `scripts/make_icons.py` 引 `.gitignore:16,207`。那些是在某天 `git check-ignore -v` 的输出上
+# 做的取证；插一行就让它们全部指向别的行，而引用本身不会报错、也没人会回头读。
+# ⇒ 新增规则继续往这里追加，别动上半部分的行数。
+
+# pnpm 的内容寻址库（store）：不进仓，也不许在仓里生成。
+# 现跑 `pnpm store path`（在 frontend-electron 里）= `/Volumes/ZHITI/.pnpm-store/v11`，本来就在仓外；
+# 但 2026-12-01 在**仓根**实测到一个 `.pnpm-store/v3`（649MB / 44,498 个文件，v3 是 pnpm 8 时代的格式），
+# 而当时没有任何规则挡它 ⇒ 一次 `git add -A` 会把这 649MB 全提上去（实测 `git add -An` 正好 44,498 行）。
+# 不写前导斜杠：任何深度冒出来的 store 都不该入库（子项目从自己目录跑 pnpm 可能再生成一份）。
+.pnpm-store/
+
+# ruff 的缓存。今天它恰好挡得住 —— ruff 会在缓存目录里自己写一份 `.gitignore`（内容一行 `*`），
+# 所以 `git status` 看不到它。但那是工具的实现细节，不是本仓的规则；本文件已经为
+# 「规则与库各说一套」付过三次账（`lib/`、`public`、`build_backend.spec`）。
+.ruff_cache/
