@@ -698,11 +698,17 @@ def rejection_ledger_section(state: dict) -> str:
     提前到每轮都在的地方。
 
     两类原料（2026-12-01 起第二类才存在，见 `ARCHITECTURE.md` N62）：
-    · **撤销**（`rej_`，作者点了退回）—— 要的反应是"别把这些改回去"；
-    · **直接重写**（`inv_`，作者没点任何按钮，自己把那段换成他自己的话）——
-      要的反应是"先读现文"。**这两句不许合并**：合并之后模型拿到的是同一个动词
+    · **撤销**（`rej_`，作者点了退回）—— 归属确定，要的反应是"别把这些改回去"；
+    · **被改走的 AI 稿**（`inv_`，落盘那一处后来在盘上找不到了）—— 要的反应是
+      "先读现文"。**这两句不许合并**：合并之后模型拿到的是同一个动词
       （"别再改"），而真相是它记着的那一版已经不在稿子里了 —— 那正是它整段替换掉
-      作者手稿的那次事故的形状。第二类比第一类更早也更普遍：作者懒得点按钮。
+      作者手稿的那次事故的形状。
+      ⚠️ 第二类的**归属说不出口**：留痕只到"这次写入之前它就不在盘上了"，最常见的原因是
+      作者懒得点按钮、直接在编辑器里把那段换成他自己的话，但另一轮任务或一次导入同样
+      会留下这一档。⇒ 措辞只报"被改走了"＋动作，**不替作者编一句他没表过的态**。
+      ⚠️ 第二类只数 `invalidated_by == before_this_write`（作者或别的任务动过手）那一档；
+      `this_write`（这次 AI 写入自己盖的）与无归因（没对照）都不是作者的表态，
+      把它们算进来 = 对模型谎称作者否过这一版，而那正是本仓反复罚过的那类错。
 
     五条纪律：
     · **只报处数与改法类型，不寄被退回的文字**（与 `rejected_review_note` 同一条）：
@@ -716,6 +722,7 @@ def rejection_ledger_section(state: dict) -> str:
     try:
         from app.novel_services import chapter_utils
         from app.services.chapter.chapter_proposal import (
+            INVALIDATED_BEFORE,
             ChapterProposalStore,
             author_facing_kind,
             reverted_change_is_live,
@@ -732,7 +739,15 @@ def rejection_ledger_section(state: dict) -> str:
         # 第二份原料：作者**没点撤销、自己动手重写过**的那些处（`inv_` 留痕，N62）。
         # 它比撤销更值钱，也更早：撤销要作者看见工具条并且愿意点，而重写只是他在编辑器里
         # 把那句话换成自己的话——绝大多数否决其实走的是这条路，此前它一条痕都不留。
-        inv_by_chapter = {no: len(recs) for no, recs in store.iter_invalidated() if recs}
+        # ⚠️ 只数 `before_this_write` 那一档（N62 (a) 立的三档归因）。另两档都不是作者的
+        # 表态：`this_write` 是**这次 AI 写入自己盖掉的**，无归因是"没对照，不知道"。
+        # 连它们一起念，模型连着改写同一章就会被整批数成"作者否掉了这一版" —— 而这段的
+        # 措辞会把那个假信号送回每一轮，比工程读数念错严重得多（读数没人照着它动手）。
+        inv_by_chapter = {
+            no: sum(1 for r in recs if r.invalidated_by == INVALIDATED_BEFORE)
+            for no, recs in store.iter_invalidated()
+        }
+        inv_by_chapter = {no: n for no, n in inv_by_chapter.items() if n}
         if not by_chapter and not inv_by_chapter:
             return ""
 
@@ -791,7 +806,7 @@ def rejection_ledger_section(state: dict) -> str:
         if not lines and not unreadable and not rewritten and not outside and not outside_inv:
             return ""
 
-        parts = ["## 作者否掉的 AI 改法（撤销 / 直接重写）"]
+        parts = ["## 作者退回过的改法 / 被改走的 AI 稿"]
         parts.extend(lines)
         if lines:
             parts.append(
@@ -802,13 +817,18 @@ def rejection_ledger_section(state: dict) -> str:
             named = "、".join(
                 f"第{chapter['order']}章（{chapter['id']}）" for chapter, _n in rewritten[:3]
             )
+            # ⚠️ 措辞**不断言是作者动的手**：`before_this_write` 那一档的原文是
+            # "这次写入之前就已经不在盘上了"，作者自己重写只是最常见的一种可能，
+            # 另一轮任务/一次导入同样会留下这一档。要的动作（先读现文）不依赖是谁动的，
+            # 所以这里少说一句归属、一句都不少地给出动作。
             parts.append(
-                f"- {named}：合计 {sum(n for _c, n in rewritten)} 处 AI 写的段落被作者"
-                "**直接重写成他自己的话**（没点撤销，是自己动的手）。你记着的那一版已经不"
-                "在这份稿子里 —— **动这几章之前先读现文**，别照记忆续写，更别整段替换。"
+                f"- {named}：合计 {sum(n for _c, n in rewritten)} 处 AI 写过的段落"
+                "**后来被改走了**（没点撤销，是有人直接改了那段字 —— 可能是作者重写，"
+                "也可能是另一轮改动）。你记着的那一版已经不在这份稿子里 —— "
+                "**动这几章之前先读现文**，别照记忆续写，更别整段替换。"
             )
             if len(rewritten) > 3:
-                parts.append(f"- 另有 {len(rewritten) - 3} 章同样有被重写过的段落。")
+                parts.append(f"- 另有 {len(rewritten) - 3} 章同样有被改走的段落。")
         for chapter in unreadable[:3]:
             parts.append(
                 f"- 第{chapter['order']}章（{chapter['id']}）的正文这次没读到：它那几处退回"
@@ -828,7 +848,7 @@ def rejection_ledger_section(state: dict) -> str:
             if outside:
                 kinds.append(f"{outside} 章退回记录")
             if outside_inv:
-                kinds.append(f"{outside_inv} 章重写记录")
+                kinds.append(f"{outside_inv} 章 AI 稿被改走的记录")
             listed = "、".join(kinds)
             if not window:
                 # 册子被删空了还留着账：这时念"核对了最近 40 章"是假话（一章都没得核对）。
