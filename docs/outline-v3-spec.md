@@ -471,3 +471,119 @@ v2 把「目标」「核心矛盾」「情绪弧线」「人物弧线」塞进�
 **微周期在场卡上是只读的对账，不是输入项**——作者规划不到"章内 2000 字处的转折"，那是写出来之后
 L1（`emotion_curve` / `intensity` / `trigger_pattern`）回填的结果。**没标章就显示「未观测」，不许演成「没节奏」**
 （「没测到 ≠ 测到 0」那条不变量）。
+
+---
+
+## 十五、实施顺序与待裁清单（2026-12-01 交接稿）
+
+口径已在 §十–§十四 定完，**代码零改动**。这一节只回答三个问题：下一口做什么、按什么顺序、怎么把今天的读数在家里重跑一遍。
+
+### 1. 建议顺序（**排序判据是"删比补便宜 → 高频时刻优先 → 依赖前置"，未获作者点头**）
+
+| 期 | 做什么 | 为什么在这个位置 | 动哪儿 |
+|---|---|---|---|
+| **P1** | **空壳折叠**（§十二 缺 2）：注入侧把空卡 / 空 `goal` / 空线折成一句汇总 | 纯减法，不动本体不动交互，**立刻**止住每轮 316 字空转；本表最便宜的一条 | `outline_view.render_for_prompt` |
+| **P2** | **术语收口**：画布对作者一律叫「场」，L1 的 `event_count` 改口叫"动作数"（不进画布） | 一个词两个所指（`OutlineEvent` vs 每章 5.6 个 L1 事件）是后续所有口径的歧义源，越晚切越贵 | 前端文案 + guide（已写）+ 判据钉字面 |
+| **P3** | **`Group` 加 1 格 `bet`（押）** | "段"这一层的第一块砖。**必须先于 P4**——没有押，段带只能显示名字，"到期未还"无从判 | `models.py` / `outline_view.GROUP_CELLS` + `cell_labels` / 画布 / 投影通路 |
+| **P4** | **段视图**：两级带（投影式嵌套）＋压放条＋三态（挂账/到期/结清）＋账龄＋默认聚焦"最后一个已标章那场 ±3 场" | §十四 的主体；也是最见效的一屏（T3/T8 两个高频时刻都落在它上面） | 画布视图层 + `CanvasSchema`。⚠️ 聚焦值**必须由调用方喂** `current_chapter`，组件不许自己认章（N52 零项目 import 红线） |
+| **P5** | **接三个零读者字段**：`work.core_selling_point` / `character.golden_fingers` → 画布顶栏 | 纯接线、零新事实源，顺手把"有生产者无消费者"那族病收掉一格 | 后端读数 + 顶栏组件 |
+| **P6** | **三条对账边**：`emotion_beat`↔`core_emotion`、`hook_out`↔`reader_hook`、`foreshadow`+线↔账本未回收 | S15「大纲与正文脱节」唯一能机械判的部分；依赖 P3（押）与 P4（显示位） | 新增投影（住 `services/`，**现算不落盘**） |
+| **P7** | **自量节奏带**（§十三 阈值方案） | **必须排在 P6 之后**：先有兑现观测才谈得上量带；且真书今天 0 次爽感，先做只会得到一个恒走"闭嘴"分支的空函数 | `services/`（形状照 `services/style/baseline.py`：P10–P90 宽带、样本不足返回空） |
+| **P8** | 收 §十 那四个结构漏口与死键（边采纳态、`main` 切档、`color` 去留、`source` 投影、三个死消息键、未接线的 `onInsertAfter`） | 都是账上的旧债，不在业务流主线上；但**先删后补**——死键那组是纯删，随时可插队 | 前后端各处 |
+| **P9** | 采纳落点迁移 → **退役伏笔面板** | N69 定的顺序，**排最后**：面板今天不咬人，而它是 32 条账唯一落点，先拆就无处落地 | 删 3 文件 + 从 6 张枚举表摘一格 + 15 个测试文件封条 |
+
+### 2. 每期的验收（做没做到，看这个数）
+
+| 期 | 现量基线（2026-12-01 真书） | 做完应当变成 |
+|---|---|---|
+| P1 | 大纲段 **316 字**（5 行"还空着"＋4 行"目标（还没填）"＋2 条空线） | **≤ 120 字**；且「未标章 5 场」那一行**原样保留**（申报不许一起折掉） |
+| P3 | `GROUP_CELLS` 现量 **1 格** | **2 格**（`goal` ＋ `bet`），`cell_labels` 里念得出「押」 |
+| P4 | 画布打开＝全书缩略图 | 默认只见 ±3 场；`⌘2` 仍能回全图（不许做成"按不动的按钮"） |
+| P6 | 三条边一条都不存在 | 各出一个数，且**"没测到 ≠ 测到 0"** 三处都说话 |
+| P7 | — | 样本不足时**输出空串 ⇒ 零 token**，不许拿行业默认值冒充这本书的观察 |
+
+### 3. 等作者答的问题（**两条硬阻塞，三条不阻塞**）
+
+| | 问题 | 卡住 |
+|---|---|---|
+| 硬 ① | **"一次兑现"用哪把尺子**：`core_emotion=爽感`，还是 `intensity` 的局部峰？两把今天都能自圆其说，**选错整条线就偏** | P6 / P7 |
+| 硬 ② | **先做 P1 还是 P3**：我建议 P1（最便宜、立刻见效），但排期是作者的 | 整个排期 |
+| 软 ③ | 边要不要作者批（N71 漏口 1：`Edge` 无 `adoption`，代码里没有一句理由） | P8 |
+| 软 ④ | `color` 是补完（投影＋取色优先读它）还是摘掉（承认配色是投影不是内容） | P8 |
+| 软 ⑤ | **这本书到底该几章一还**（作者覆盖值）——今天连作者自己也没说 | P7 的初值 |
+
+### 4. 怎么把今天的读数在家里重跑（`/tmp` 那几支探针不在版本库，换机器就没了）
+
+环境：`cd backend && source .venv/bin/activate`（**Python 必须在 `.venv` 里起**）。
+
+**A · 大纲段念的是什么（只读，真书）**
+
+```python
+import pathlib
+from app.services.world_bible import outline_view as OV
+p = pathlib.Path.home() / ".novelai/projects/372bf698"      # 只读！不许写
+v = OV.read_outline_view(p)
+t = OV.render_for_prompt(v)
+print(len(t), sum(1 for l in t.splitlines() if "还空着" in l))
+print(t)
+```
+
+**B · 空卡能不能建（必须在临时目录，绝不碰作者的书）**
+
+```python
+import pathlib, tempfile
+from app.services.world_bible import outline_edit as OE, outline_view as OV
+from app.services.world_bible.manager import WorldBibleManager
+tmp = pathlib.Path(tempfile.mkdtemp()); (tmp / ".novelai" / "world_bible").mkdir(parents=True)
+wb = WorldBibleManager.get_instance(tmp)                    # 注意：WorldBible() 才吃路径，Manager 用 get_instance
+for fields in ({"happen": ""}, {"happen": "   "}, {}, {"label": "先建后补"}):
+    try:
+        OE.apply_outline_edit(wb, "events", "create", fields=fields)   # 签名：(wb, collection, action, *, entry_id, fields, to_index)
+        print("落盘", fields)
+    except OE.OutlineEditError as e:
+        print("被拒", fields, str(e)[:60])
+wb.save_module("outline")
+v = OV.read_outline_view(tmp)
+print(v.has_content, len(v.missing_cells), [(r.id, len(r.blanks)) for r in v.events])
+```
+
+**C · agent 到底用没用（只认 `args`，别数整行）**
+
+```python
+import collections, json, pathlib
+ev = pathlib.Path.home() / ".novelai/projects/372bf698/.novelai/agent/events"
+mod = collections.Counter()
+for f in sorted(ev.glob("*.jsonl")):
+    for line in f.read_text(encoding="utf-8").splitlines():
+        e = json.loads(line)
+        if (e.get("event_type") or e.get("type")) != "tool/call": continue
+        d = e.get("data") or {}; a = d.get("args") or {}
+        if isinstance(a, str):
+            try: a = json.loads(a)
+            except Exception: a = {}
+        if (d.get("tool") or d.get("name")) == "edit_world_bible":
+            mod[f"{a.get('module')}/{a.get('action')}"] += 1     # 期望：15 次全 create，其中 outline 3 次
+print(mod)
+```
+
+**L1 侧的节奏原料**（真书 8/8 章带 `emotional_engine`、0 章爽感）：
+
+```python
+import json, pathlib
+d = pathlib.Path.home() / ".novelai/projects/372bf698/.novelai/indexes/l1_index"
+for f in sorted(d.glob("*.json")):
+    o = json.loads(f.read_text(encoding="utf-8")); ee = o["emotional_engine"]; td = o["tree_data"]
+    print(o["metadata"]["chapter_no"], o["metadata"]["word_count"], td["event_count"],
+          td["climax_count"], ee["core_emotion"], ee["intensity"], ee["emotion_curve"])
+```
+
+⚠️ 两条取证纪律（本人口栽过的坑）：**拿被裁的事件流正文搜段标题当注入率是错的**（`_LLM_REQUEST_MSG_MAX=2000` 而段合计约 4076 字，测的是标题落进保留窗的概率，见 N68）；**数调用只认 `args`**，整行含 `outline` 大多是 prompt 正文里的工具清单（假阳性）。
+
+### 5. 已知坑（新环境先读这段）
+
+1. **作者的 `~/.novelai/` 只读**——要写就 `tempfile.mkdtemp()`。按 N48/N49 那条律，不代笔动他文件正文。
+2. **动 `app/` 之前现跑 `pgrep`**（契约 42）：本机 18888 上常驻两个 `--reload` 进程 ⇒ 变异测试全放影子树跑，别改到作者的活树。
+3. **N56 / N57 那两行"没做"已过期**（小地图、右键、`⌘C`/`⌘V`、对齐等距、批量删除都在 `11d8aa5c8` 落了）——照它规划就是把做过的再规划一遍。回写台账要归档那条规矩，见 N73 与 N71 ④。
+4. **台账每行必须恰好 5 枚未转义竖线**、`**` 成对；插行走一次性脚本自检（现算未转义竖线数 == 5 再加一次整表扫描），别用编辑工具硬撞几千字的长行（N65 那次把整行劈成两半过）。
+5. **`docs/` 里相对链接以本目录为基准**；往别处搬文件要重算链接基准——而"同行带 ⚠️ 就豁免"不是正确，是漏口的遮羞布（N42 那条教训）。
+6. 上一口留下的旧账别忘：**N68（历史注入不可审计）** 与 **N72 缺 1「下一章写什么」那一格**——后者是全书最高频时刻，今天仍然完全没有，排在画布之外（正文旁边一行话），**别因为它不在画布上就当它不存在**。
