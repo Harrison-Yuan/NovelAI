@@ -1348,3 +1348,62 @@ def rejected_review_note(
         "**不要再把它们改回去**：作者已经用一次撤销表过态，改回去只会让他再撤一次。"
         "确实认为这个改动必要，就在回答里说明理由并直接问他要不要，别提交。"
     )
+
+
+def revert_recurrence_note(
+    project_path: Path, chapter_no: Optional[int], proposal: Optional[Proposal]
+) -> str:
+    """刚写进去的这几处里，有几处**正是作者退回过的那一处** —— 附在**写正文的回执尾部**。
+
+    **为什么另外三处信号在这一刻全是静音的**（这一句的存在理由，不是锦上添花）：
+    `rejected_review_note`、跨章台账段（`rejection_ledger_section`）、审阅总览数的都是
+    "退回**仍然生效**"，判据 `reverted_change_is_live` —— 而"重提"恰恰把 AI 那一版又写回了
+    正文，于是那个判据当场变假，三处一起闭嘴。**R3 那个循环里最该响的一刻，正是它们
+    一起安静的一刻**：作者退、模型写回、账上"仍然生效"归零 ⇒ 系统看起来干干净净，
+    而作者屏幕上那一处又要变回去了。
+    ⇒ 所以这一句的判据只能是 **`Hunk.id` 逐字相同**（内容哈希），**绝不许过 live**。
+    把它接进 live 那一族，本函数就退化回它要补的那个洞。
+
+    三个边界都得说清：
+    · **下界，而且知道漏在哪**：`Hunk.id = sha256([old, new, after])`，而现跑证实 `after`
+      装的是**前一段**的文字 —— 于是"同一处重犯但邻段也改了"对不上号，"换了两个字的重犯"
+      也对不上号。宁可按逐字算准，不做相似度猜测：误报一次"你重犯了"被作者看见是假的，
+      这句以后就没人信（判据 `test_a_repeat_with_a_changed_neighbour_is_not_reported`
+      钉的就是这个形状，将来换尺子必须连它一起改）。
+    · **只报处数与遍数，不寄被退回的文字**：那些措辞是 AI 写的、作者明确不要的东西，
+      原样送回上下文等于再递一次（与 `rejected_review_note`、台账段同一条律）。
+    · **不拦**：改动此刻已经在正文里（2026-11-10 之后没有待审队列）。这句要的是模型把
+      它当"没谈定"处理 —— 说明理由去问，或者自己换回原文；替作者挡下这次写入不是这里的事，
+      那是"拿少一次打扰去换系统替作者做主"。
+
+    Args:
+        proposal: **这一次落盘刚记下的那份账**（`record_landed_change` 的返回值）。
+            传 None（这一轮没有实质改动）时返回空串。
+    """
+    if chapter_no is None or proposal is None or not proposal.hunks:
+        return ""
+    tally: Dict[str, int] = {}
+    for record in ChapterProposalStore(Path(project_path)).list_rejected(chapter_no):
+        for hunk in record.hunks:
+            tally[hunk.id] = tally.get(hunk.id, 0) + 1
+    if not tally:
+        return ""
+
+    hit = [h.id for h in proposal.hunks if h.id in tally]
+    if not hit:
+        return ""
+    worst = max(tally[hid] for hid in hit)
+    repeated = next((hid for hid in hit if tally[hid] == worst and worst > 1), "")
+
+    lines = [
+        f"\n\n⛔ 这一次写进去的内容里，有 {len(hit)} 处**与作者退回过的那一处逐字相同**"
+        "（按内容对上的，不是猜的）。"
+    ]
+    if repeated:
+        lines.append(f"其中有一处作者已经退回过 **{worst}** 次 —— 这是第 {worst + 1} 遍。")
+    lines.append(
+        "改动已经在正文里了，但请把它当作**还没谈定**：要么在回答里说明你为什么认为该改、"
+        "直接问作者要不要；他没说要，就把这几处换回原文。**别等作者再退一次** —— "
+        "同一处反复第三次，消耗的不是你的时间，是他还愿不愿意继续改这本书。"
+    )
+    return "".join(lines)
