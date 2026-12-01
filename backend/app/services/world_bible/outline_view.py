@@ -23,7 +23,8 @@
 
 两面分开交，这一刀顺手把 N39 那条不对称收平：
 · `to_api()` = **作者面**：全部条目都交，带 `adoption`，待打标的照看得见（他要照着它批）。
-· `render_for_prompt()` = **agent 面**：只念已采纳的条目，待打标那几条**整条不念并申报数量**。
+· `render_for_prompt()` = **agent 面**：只念已采纳的条目，待打标那几条**整条不念并申报数量**；
+  内容格全空的**空壳**同样折成一句汇总（§十二 缺 2）—— 作者面照旧逐格给 `blank`。
   判据只有一个产地（`models.is_adopted`），两面共用它 —— 以前这一格是"大纲内容进上下文
   **不过** `is_adopted`"，于是 `edit_world_bible` 说"agent 读不到自己刚建的那条"，
   常驻段却把它原样念给模型看，两句相反的话同时在场。
@@ -346,6 +347,35 @@ def _cells_of(entry: Any, spec: Tuple[Tuple[str, str], ...]) -> Tuple[Tuple[str,
     return tuple((key, name, _text(getattr(entry, key, ""))) for key, name in spec)
 
 
+# ═══════════════════════════════════════════════════════════
+# 空壳（spec §十二 缺 2）：只有身份、没有内容的行
+# ═══════════════════════════════════════════════════════════
+#
+# 「空壳」的判据只有一条，而且它就写在本模块已有的那组注释里：
+# **身份格（事件 `label`、分组 `name`）不是内容格**（见 `EVENT_NAME_CELL` /
+# `GROUP_NAME_CELL`）。所以「作者起了个名、内容格一格没填」与「连名都还没起」
+# 是同一件事——这一行没有承载任何作者写下的剧情。
+#
+# 为什么只折注入侧、不拦写侧：「先占个位、回头再补」是正当意图，拦 `happen=""`
+# 等于惩罚作者的正常动作。真正该改的是它凭什么占用模型的注意力（§十二 原话）。
+# 作者面（`to_api`）**一个字都不动**：卡片照常画、`blank: true` 照给——他要补的就是它。
+
+
+def _content_is_blank(row: OutlineRow, name_key: str) -> bool:
+    """除身份格以外，这一行的内容格是不是**一格都没写**。"""
+    return not any(text for key, _name, text in row.cells if key != name_key)
+
+
+def event_is_shell(row: OutlineRow) -> bool:
+    """一场戏是不是空壳：九格内容全空（卡片名填没填都算——名字是身份，不是内容）。"""
+    return _content_is_blank(row, EVENT_NAME_CELL[0])
+
+
+def group_is_shell(row: OutlineRow) -> bool:
+    """一个分组是不是空壳：内容格（只有 `goal`）全空。"""
+    return _content_is_blank(row, GROUP_NAME_CELL[0])
+
+
 def project_outline(raw: Any, chapter_labels: Optional[Dict[str, str]] = None) -> OutlineView:
     """盘上那一份（合法 JSON 的对象）→ 读数。
 
@@ -475,6 +505,12 @@ def render_for_prompt(
     `current_chapter` 给的是规范章身份（`chapter_00012`）。给了就把**这一章对应的那几场**
     九格全念、并标出主线上的前后继；其余场只念一行索引 —— 写这一章真正需要的就这些，
     而索引让"整张图有多少场、怎么排"在预算内始终看得见。
+
+    **空壳折成一句汇总**（spec §十二 缺 2；判据见上面的「空壳」小节）：内容格全空的场、
+    只起了名的分组、没有一场挂上的线，都不再逐行占预算，只在尾巴上报一个数。
+    两件事不受影响，各有各的判据钉着：
+    · 作者面（`to_api`）一个字不少 —— 面板要照着空壳补，`blank: true` 必须照给；
+    · 凡是**写过字的格子**照原样念 —— 折的是"这行没内容"，不是"这行的内容"。
     """
     if not view.exists:
         return ""
@@ -576,16 +612,36 @@ def render_for_prompt(
     group_names = {r.id: f"《{r.label}》" if r.label else r.id for r in readable_groups}
     thread_names = {r.id: f"《{r.label}》" if r.label else r.id for r in readable_threads}
 
+    # ── 空壳分流（§十二 缺 2）：内容格全空的行不再逐条占行，只报一个数 ──
+    # 一条线的"内容"不在它自己身上（`Thread` 只有名字 + 颜色），在它经过的场
+    # ——所以"这条线有没有场挂着"才是它的空壳判据。挂没挂认**全部事件**（含待打标那些）：
+    # 那是作者写在盘上的结构事实，而"读不到"那句话由下面的待采纳申报另说。
+    attached_threads = {t for r in view.events for t in r.threads}
+    shell_events = [r for r in readable_events if event_is_shell(r)]
+    listed_events = [r for r in readable_events if not event_is_shell(r)]
+    shell_groups = [r for r in readable_groups if group_is_shell(r)]
+    listed_groups = [r for r in readable_groups if not group_is_shell(r)]
+    shell_threads = [r for r in readable_threads if r.id not in attached_threads]
+    listed_threads = [r for r in readable_threads if r.id in attached_threads]
+
     chains = view.main_chains(visible_only=True)
     main_ids = [event_id for chain in chains for event_id in chain]
     main_set = set(main_ids)
-    current_rows = [r for r in readable_events if current_chapter and current_chapter in r.chapters]
+    listed_ids = {r.id for r in listed_events}
+    # 主线一块要有**真能念的场**才立标题：一条链上全是空壳时，那句【主线】后面是空的。
+    has_main_listing = bool(chains) and any(i in listed_ids for i in main_ids)
+    current_all = [r for r in readable_events
+                   if current_chapter and current_chapter in r.chapters]
+    current_rows = [r for r in current_all if not event_is_shell(r)]
+    shell_current = len(current_all) - len(current_rows)
     hidden_current = [
         r for r in view.events
         if current_chapter and current_chapter in r.chapters and not r.visible_to_agent
     ]
 
-    total = len(readable_events) + len(readable_groups) + len(readable_threads)
+    #: 预算申报数的分母是**此刻逐条念得出**的行数——空壳已经折成一句汇总，
+    #: 拿 `readable_*` 的全量当分母就会报出一个"还差 N 条"，而那 N 条根本不该逐条念。
+    total = len(listed_events) + len(listed_groups) + len(listed_threads)
     listed: set = set()
     stopped = False
 
@@ -616,15 +672,19 @@ def render_for_prompt(
                 if stopped or not emit(full_block(row), ("e", row.id)):
                     stopped = True
                     break
-        else:
+        elif hidden_current:
             lines.append(
-                "  （这一章还没有哪一场标了它；空 = 没有记录，不等于还没写）"
-                if not hidden_current
-                else f"  （这一章标着 {len(hidden_current)} 场，但它们还没被作者采纳，你现在读不到）"
-            )
+                f"  （这一章标着 {len(hidden_current)} 场，但它们还没被作者采纳，你现在读不到）")
+        elif shell_current:
+            # 全是空壳也要说一句：模型据此知道"这一章在大纲上是有位置的，只是还没写内容"，
+            # 而不是"这一章没排进大纲"。折的是逐行 id，不是这件事本身。
+            lines.append(
+                f"  （这一章标着 {shell_current} 场，可它们都还是空壳：只有占位、没写内容）")
+        else:
+            lines.append("  （这一章还没有哪一场标了它；空 = 没有记录，不等于还没写）")
 
-    if not stopped and readable_events:
-        if chains:
+    if not stopped and listed_events:
+        if has_main_listing:
             if len(chains) > 1:
                 lines.append(f"⚠️ 主线不唯一（读到 {len(chains)} 条起点）；下面按各条链依次列出。")
             title = "【主线】" if len(chains) == 1 else "【主线（分条）】"
@@ -632,11 +692,14 @@ def render_for_prompt(
             title = "【事件（盘上顺序；还没有主线边）】"
         if not emit([title]):
             stopped = True
-        order = main_ids if chains else [r.id for r in readable_events]
+        order = main_ids if has_main_listing else [r.id for r in listed_events]
+        # 逐行只走**非空壳**那些：`by_id` 留着全量是给"上一场/下一场"当引用用的
+        # （引用一张空卡是结构事实，占一行才是浪费）。
+        listed_by_id = {r.id: r for r in listed_events}
         for event_id in order:
             if stopped:
                 break
-            row = by_id.get(event_id)
+            row = listed_by_id.get(event_id)
             if row is None:
                 continue
             key = ("e", row.id)
@@ -648,8 +711,8 @@ def render_for_prompt(
             if not emit([compact(row)], key):
                 stopped = True
 
-    if not stopped and chains:
-        outside = [r for r in readable_events if r.id not in main_set]
+    if not stopped and has_main_listing:
+        outside = [r for r in listed_events if r.id not in main_set]
         if outside:
             if not emit(["【主线之外】"]):
                 stopped = True
@@ -666,15 +729,15 @@ def render_for_prompt(
                     break
 
     if not stopped:
-        for index, row in enumerate(readable_groups):
+        for index, row in enumerate(listed_groups):
             if not emit(group_block(row, first=index == 0), ("g", row.id)):
                 stopped = True
                 break
 
-    if not stopped and readable_threads:
+    if not stopped and listed_threads:
         if not emit(["【线】"]):
             stopped = True
-        for row in readable_threads:
+        for row in listed_threads:
             if stopped or not emit([f"· 《{row.label}》｜{row.id}"], ("t", row.id)):
                 stopped = True
                 break
@@ -690,6 +753,20 @@ def render_for_prompt(
             f"  …（预算到这里；这份大纲此刻能念的有 {total} 条，上面**整条念全**的有 {len(listed)} 条，"
             f"还差 {total - len(listed)} 条。别把念到的条数当成全部——要其余就 read_file 这份大纲）"
         )
+    # ── 空壳汇总：**一句**，不是 N 句；报的是数量，逐行 id 不念（§十二 缺 2） ──
+    # 这一行与下面的【未标章】同为**申报**，不受预算切摆——折掉申报就等于把
+    # "这本书的大纲此刻是空的"这件事藏起来，而那正是要治的病反过来长一遍。
+    shells: List[str] = []
+    if shell_events:
+        shells.append(f"{len(shell_events)} 场只有占位没写内容")
+    if shell_groups:
+        shells.append(f"{len(shell_groups)} 个分组只起了名")
+    if shell_threads:
+        shells.append(f"{len(shell_threads)} 条线没有一场挂上")
+    if shells:
+        lines.append(
+            "【空壳】" + "；".join(shells) + "（要原文 read_file 这份大纲）")
+
     unbound = [r for r in readable_events if not r.chapters]
     if unbound:
         lines.append(

@@ -52,6 +52,8 @@ from app.services.world_bible.outline_view import (
     OutlineRow,
     OutlineView,
     THREAD_NAME_CELL,
+    event_is_shell,
+    group_is_shell,
     project_outline,
     read_outline_view,
     render_for_prompt,
@@ -144,6 +146,37 @@ BIG_OUTLINE = {
          "emotion_beat": f"读完之后停下的情绪{i}"}
         for i in range(1, 31)
     ],
+}
+
+#: **真书 `372bf698` 那一刻的形状**（2026-12-01 现量：注入段 316 字、0 字剧情信息）。
+#: 判据不拿作者的书做夹具（要能自己跑），复刻的是那条读数的**结构**：
+#: 5 张没名字也没内容的卡（一张都没标章）+ 4 个只起了名的分组 + 2 条没有一场挂上的线。
+#: P1（空壳折叠）整族判据都跑这一份 —— 它不是编的极端形状，是作者此刻每天在付的那一份。
+REAL_BOOK_SHAPE = {
+    "version": "3.0.0",
+    "events": [{"id": f"ev_{i:03d}", "happen": ""} for i in range(1, 6)],
+    "edges": [],
+    "groups": [{"id": f"g_{i:03d}", "name": n, "goal": ""}
+               for i, n in enumerate(["开局", "第一卷", "转折", "收尾"], start=1)],
+    "threads": [{"id": "t_001", "name": "主角弧线"}, {"id": "t_002", "name": "核心矛盾"}],
+}
+
+#: 折叠最容易犯的错不是折多了，是**顺手把写过字的行也折了**。这一份一半有内容一半是空壳，
+#: 还有"名字起了但内容一格没填"那种（作者的正常动作：先占位），专门量边界。
+HALF_FILLED_SHAPE = {
+    "version": "3.0.0",
+    "events": [
+        {"id": "ev_001", "label": "清场夜", "happen": "他当着全栈的面把名字划掉",
+         "hook_out": "为什么是他", "chapters": ["chapter_00008"], "threads": ["t_001"]},
+        {"id": "ev_002", "happen": ""},
+        {"id": "ev_003", "label": "先建后补", "happen": "   "},
+    ],
+    "edges": [{"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": True}],
+    "groups": [
+        {"id": "g_001", "name": "第一卷", "goal": "活着离开采季站"},
+        {"id": "g_002", "name": "第二卷", "goal": ""},
+    ],
+    "threads": [{"id": "t_001", "name": "主角弧线"}, {"id": "t_002", "name": "空线"}],
 }
 
 #: 三种形状各代表一种来路：证物那份读不懂、新本体那份读得懂、能读出来的最小一份。
@@ -425,6 +458,7 @@ def test_the_four_tables_are_what_the_author_settled():
 
     这一条是那句决定的落点。软上限"不要"也在这里 —— 表里不许长出 `max_events` 之类
     由系统替作者判断"这一卷拖不拖"的格子。
+
 
     ⚠️ 这里刻意量**两次**：先量产地那两份名单常量，再量**模型自己**的字段集。
     只量常量的话，有人往 `Group` 里加第二格而**不**把它挂进
@@ -1043,3 +1077,181 @@ def test_the_api_carries_chapters_and_display_names():
     api = project_outline(raw, {"chapter_00003": "第3章「清场夜」"}).to_api()
     assert api["events"][0]["chapters"] == ["chapter_00003"]
     assert api["chapter_labels"] == {"chapter_00003": "第3章「清场夜」"}
+
+
+# ═════════════════ ⑪ 空壳折叠（spec §十二 缺 2 · 实施顺序 P1）═════════════════
+#
+# 起点不是"段太长"，是**长的那一段里没有一句剧情**：作者那本真书 8 章正文、32 条未回收
+# 伏笔，而大纲常驻段 316 字全是「这一格还空着」——每轮都付，按 518 发请求摊出去是 16.4 万字。
+# 治法只在注入侧（§十二 那张表的第二行）：**折的是空壳的数量，不是空壳的内容**。
+# 于是这一族判据两半都得钉：折得掉（下面 ①②③），且折不错（④⑤⑥⑦）。
+# 写侧一格都不拦 —— 「先占个位、回头再补」是正当意图，拦 `happen=""` 是惩罚作者的正常动作。
+
+#: P1 的验收数（spec §十五 2）：316 → **≤ 120 字**，且「未标章」那一行**原样保留**。
+P1_TARGET_CHARS = 120
+
+
+def _bullet_rows(text: str) -> List[str]:
+    return [ln for ln in text.splitlines() if ln.lstrip().startswith("·")]
+
+
+def test_the_shell_criterion_is_content_cells_not_the_name():
+    """空壳 = **内容格全空**，与"名字起没起"无关（名字是身份格，不是内容）。
+
+    这条判的是折叠的**边界**，不是文案：`《先建后补》` 那张卡一格内容都没写，
+    它就是空壳；反过来只要有一格写过字（哪怕只有 `hook_out`），它就不许被折掉。
+    ⚠️ 只认真实存在的空白形态：`""` 与 `"   "` 都算没写（作者面写路守的是键存在，
+    实测 `{"happen": "   "}` 照样落盘，见 spec §十五 4·B）。
+    """
+    view = project_outline(HALF_FILLED_SHAPE)
+    by_id = {r.id: r for r in view.events}
+    assert not event_is_shell(by_id["ev_001"]), "写过字的那场被判成空壳了"
+    assert event_is_shell(by_id["ev_002"]), "没名字没内容的卡没被认成空壳"
+    assert event_is_shell(by_id["ev_003"]), "起了名但内容格全空（含只填空白字符）也是空壳"
+
+    groups = {r.label: r for r in view.groups}
+    assert not group_is_shell(groups["第一卷"]), "填了目标的分组不许折"
+    assert group_is_shell(groups["第二卷"]), "只起了名的分组没被认成空壳"
+
+
+def test_the_real_book_shape_folds_into_one_line(work):
+    """真书那份形状折完：字数达标、逐行 id 不念、三个数都还在。"""
+    _write(work, REAL_BOOK_SHAPE)
+    view = read_outline_view(work)
+    text = render_for_prompt(view)
+
+    assert "还空着" not in text, f"空壳还在逐行占行：{text}"
+    assert "还没填" not in text, f"空目标还在逐行占行：{text}"
+    assert "【空壳】" in text, text
+    for claim in ("5 场", "4 个分组", "2 条线"):
+        assert claim in text, f"汇总里没报出 {claim}：{text}"
+    for shell_id in ("ev_001", "ev_005", "g_004", "t_002"):
+        assert shell_id not in text, f"{shell_id} 还在逐行列 id"
+    assert len(text) <= P1_TARGET_CHARS, f"P1 验收没过：{len(text)} 字 > {P1_TARGET_CHARS}\n{text}"
+
+
+def test_the_unbound_declaration_survives_the_fold(work):
+    """「未标章 5 场」那一行**必须原样留着**（spec §十五 2 的 P1 验收后半句）。
+
+    折叠管的是"重复的行"，不是"申报"。把未标章一起折掉，模型就再也问不出
+    "这五场还没落到章上"——那是 T6（写完对齐）唯一的落点。
+    """
+    _write(work, REAL_BOOK_SHAPE)
+    text = render_for_prompt(read_outline_view(work))
+    assert "【未标章】5 场（空 = 没有记录，**不等于还没写**）" in text, text
+
+
+def test_the_fold_never_eats_a_cell_that_has_words(work):
+    """反面对照（这一族最容易自我误伤）：**写过字的行一个字都不许少**。
+
+    没有这一条，"折叠"就退化成"少说话"——产地可以靠把有内容的场也折掉来达成字数目标，
+    而字数判据照样绿。所以这里断的是内容，不只是长度：当前章那场**九格里填过的每一格**
+    都得还在，而三样空壳各自只留一个数。
+    """
+    _write(work, HALF_FILLED_SHAPE)
+    view = read_outline_view(work)
+    text = render_for_prompt(view, current_chapter="chapter_00008")
+
+    assert "写：他当着全栈的面把名字划掉" in text, "有内容的场被折掉了"
+    assert "出钩：为什么是他" in text, "填过的 hook_out 没了"
+    assert "活着离开采季站" in text, "填了目标的分组被折掉了"
+    assert "《主角弧线》｜t_001" in text, "挂了场的线被折掉了"
+    # 断的是**行**：`· ` 那些是逐条念的条目。空壳可以在别人的"下一场"里被指到
+    # （那是引用，不是占行），但不许自己占一行。
+    rows = "\n".join(_bullet_rows(text))
+    for folded in ("《第二卷》", "《空线》", "《先建后补》"):
+        assert folded not in rows, f"{folded} 还逐行念着\n{rows}"
+    assert not any(ln.lstrip().startswith(("· ev_002", "· ev_003"))
+                   for ln in _bullet_rows(text)), rows
+    assert "2 场只有占位没写内容" in text, text
+    assert "1 个分组只起了名" in text, text
+    assert "1 条线没有一场挂上" in text, text
+
+
+def test_a_thread_is_judged_by_the_cards_on_it_not_by_its_name():
+    """线的空壳判据是**有没有一场挂在它上面**——`Thread` 只有名字和颜色，内容在别的表里。
+
+    这条同时钉住一个反例：作者新建一条线想接下来排场（正当动作），今天它一个字都不该念；
+    而一旦有场挂上，它的名字就得回来（那是"这本书有几条线在跑"的唯一读数）。
+    """
+    bare = project_outline({"threads": [{"id": "t_001", "name": "主角弧线"}]})
+    assert "1 条线没有一场挂上" in render_for_prompt(bare)
+    assert "《主角弧线》" not in render_for_prompt(bare)
+
+    attached = project_outline({
+        "events": [{"id": "ev_001", "happen": "他登船", "threads": ["t_001"]}],
+        "threads": [{"id": "t_001", "name": "主角弧线"}],
+    })
+    text = render_for_prompt(attached)
+    assert "《主角弧线》｜t_001" in text, text
+    assert "没有一场挂上" not in text, text
+
+
+def test_all_shells_never_become_no_outline(work):
+    """整份大纲都是空壳 ≠ 这本书没有大纲：数量要说，`has_content` 也不许翻。
+
+    这一条与 ⑥ 那两条（`test_an_empty_outline_does_not_leave_a_dangling_heading`）是一对：
+    真空大纲整段不出，**有壳有名字**的这份必须出、且必须说得出它有几场。
+    """
+    _write(work, REAL_BOOK_SHAPE)
+    view = read_outline_view(work)
+    assert view.has_content, "五张卡被折叠判成了没有内容"
+
+    text = render_for_prompt(view)
+    assert "已采纳 5 场" in text, text
+    assert "这本书还没有" not in text and "没有大纲" not in text, text
+
+
+def test_a_chapter_whose_cards_are_all_shells_says_so():
+    """当前章标了场、但那些场全是空壳 ⇒ 说一句"还是空壳"，既不念九行空白，也不说"没排进大纲"。"""
+    raw = {"events": [{"id": "ev_001", "happen": "", "chapters": ["chapter_00008"]},
+                      {"id": "ev_002", "label": "占位", "happen": "",
+                       "chapters": ["chapter_00008"]}]}
+    view = project_outline(raw, {"chapter_00008": "第8章「清场夜」"})
+    text = render_for_prompt(view, current_chapter="chapter_00008")
+
+    assert "还是空壳" in text, text
+    assert "还没有哪一场标了它" not in text, f"说了假话：这一章明明标了场\n{text}"
+    assert "【当前章这一场】" not in text, f"空壳也念了九格：{text}"
+    assert text.count("还缺：") == 0, text
+
+
+#: 一份**空壳与内容混在一起、且长到必被切**的大纲：12 场有内容 + 7 场空壳 + 6 个只起名的分组。
+#: 只跑纯空壳那份量不出这条（整段三行，永远切不到），只跑 `BIG_OUTLINE` 也量不出（它没有空壳）。
+SHELLY_BIG = {
+    "version": "3.0.0",
+    "events": [
+        {"id": f"ev_{i:03d}", "label": f"第{i}场", "groups": [f"g_{(i % 6) + 1:03d}"],
+         "happen": f"这一场真的写了东西{i}",
+         "hook_out": f"这一场留下的问号{i}"}
+        for i in range(1, 13)
+    ] + [{"id": f"ev_{i:03d}", "happen": ""} for i in range(13, 20)],
+    "edges": [{"id": f"e_{i:03d}", "from_id": f"ev_{i:03d}", "to_id": f"ev_{i + 1:03d}",
+               "main": True} for i in range(1, 12)],
+    "groups": [{"id": f"g_{i:03d}", "name": f"第{i}卷", "goal": ""} for i in range(1, 7)],
+    "threads": [{"id": "t_001", "name": "一条空线"}],
+}
+
+
+@pytest.mark.parametrize("budget", [150, 230, 320])
+def test_the_folded_totals_still_add_up(budget):
+    """**有空壳的大纲**也必须过那两条自洽判据：三个数对得上，且念到的行数与申报一致。
+
+    分母若还按 `readable_*` 全量算，折掉的那几行就变成一句永远对不上的"还差 N 条"——
+    模型据此以为剩下 N 条有内容，而它们其实只是占位。取样点跑三个，理由与
+    `test_the_clipped_count_is_not_hand_written` 相同（单一取样点等于赌那一刀正好落在这里）。
+    """
+    view = project_outline(SHELLY_BIG)
+    tight = render_for_prompt(view, budget=budget)
+    claim = _CLAIM.search(tight)
+    assert claim, f"预算 {budget}：切掉了却没有那句申报\n{tight[-240:]}"
+    total, listed, skipped = (int(g) for g in claim.groups())
+    assert listed + skipped == total, f"{listed}+{skipped}≠{total}"
+
+    rows = _bullet_rows(tight)
+    assert listed == len(rows), f"报念到 {listed} 条，段落里出现 {len(rows)} 行"
+    # 空壳既不在分母里，也不该在行里冒出来
+    assert not any("ev_01" in ln and "还空着" in ln for ln in rows), rows
+    assert "7 场只有占位没写内容" in tight, tight
+    assert "6 个分组只起了名" in tight, tight
+
