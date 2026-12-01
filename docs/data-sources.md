@@ -519,10 +519,19 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 - **读侧共四类消费者**（`docs/creation-scenarios.md` §6.4 的三条通路 + R3 第二口）：
   当场打断（`task_change_detail`）· 逐章读侧注解（`rejected_review_note`，挂在 `read_file`
   与 `deslop_chapter` 回执尾部）· notice（`note_rejection`）· **跨章台账段**
-  （`providers/builtin.py::rejection_ledger_section`，每一轮都在，经 `iter_rejected` 现算）。
+  （`providers/builtin.py::rejection_ledger_section`，每一轮都在）。
+  台账段自 2026-12-01 起读**两类**原料：`iter_rejected()`（作者点了退回）与
+  `iter_invalidated()` 里 **`invalidated_by == before_this_write` 那一档**
+  （AI 稿在下次写入之前就已不在盘上）。另两档刻意不进：`this_write` 是这次 AI 写入自己盖的、
+  空串是没对照 —— 都不是作者的表态（N65）。且即使落在作者档，段也只报"后来被改走了"，
+  **不替作者编一句他没表过的态**（对照物是调用方手里那一版正文，不是重读磁盘）。
   `iter_rejected` 与 `list_all_pending` 同一条律：**遍历盘上的章目录，不遍历章节清单**，
   所以从外部编辑器删掉的章（没走 `ChapterStore.delete`）那笔账仍数得出 —— 台账段不列它，
-  但会念一句"那之外还有 N 章压着退回记录"，不悄悄归零。
+  但会念一句"那之外还有 N 章退回记录 / N 章 AI 稿被改走的记录"（只念非零那一类），不悄悄归零。
+- **第五类消费者是它自己的疗效读数**（2026-12-01，N66）：`services/analytics/ledger_followthrough.py`
+  拿同一批作者档（同一条 `INVALIDATED_BEFORE` 判据）× 事件流的动笔与读章 × `llm/request` 的
+  prompt 指纹，算"段在场时动有账的章之前读没读现文"；入口 `backend/scripts/report_ledger_followthrough.py`
+  （现算不落盘 ⇒ 这里没有它的存储格）。**它不改任何行为**，只是那把尺子。
 - 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（有意：那是账本不是内容）。
   ~~旧 `unmerged_review_note` 会在检索零命中时补一句"待审队列覆盖不到"~~ —— 那句话随翻面
   **删除**：改动已经在正文里，检索天然覆盖得到，留着只会让模型凭空怀疑一次干净的否定结论。
