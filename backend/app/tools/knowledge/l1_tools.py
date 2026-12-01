@@ -144,7 +144,7 @@ async def extract_chapter_l1(
                 },
                 message=(
                     f"## L1 已存在：第{order}章「{title}」\n"
-                    f"- 事件: {len(events)} 条\n"
+                    f"- 动作数: {len(events)}\n"
                     f"- 详细摘要: {tree.get('detailed_summary', '（无）')[:200]}\n"
                     f"- 冲突数: {len(tree.get('conflicts', []))}\n"
                     f"- 伏笔数: {len(tree.get('open_loops', []))}"
@@ -186,7 +186,7 @@ async def extract_chapter_l1(
         msg_lines = [
             f"## ✅ L1 提取完成：第{order}章「{title}」",
             f"- 字数: {word_count}",
-            f"- 事件: {len(events)} 条",
+            f"- 动作数: {len(events)}",
             f"- 实体: {len(entities)} 个",
             f"- 冲突: {len(conflicts)} 条",
             f"- 伏笔: {len(open_loops)} 条",

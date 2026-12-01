@@ -165,7 +165,7 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
               variant="ghost"
               onClick={onOpenCanvas}
               className="h-7 px-1.5 text-[11px] gap-1 text-brand-500 hover:text-brand-600"
-              title="在画布上逐条改（事件 + 因果边 + 分组 + 线；这里仍然只能看）"
+              title="在画布上逐条改（场戏 + 因果边 + 分组 + 线；这里仍然只能看）"
             >
               <Waypoints className="w-3.5 h-3.5" />
               画布
@@ -280,7 +280,7 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
 
         {!loading && view.parsable && view.events.length > 0 && (
           <Section
-            title={`事件（${view.event_count} 场）`}
+            title={`一场戏（${view.event_count} 场）`}
             folded={foldedSections.has('events')}
             onToggleFold={() => setFoldedSections((prev) => toggleIn(prev, 'events'))}
             allRowsExpanded={eventKeys.every((key) => expandedRows.has(key))}
@@ -499,7 +499,7 @@ function Legend({ labels }: { labels: OutlineView['cell_labels'] }) {
               ? '一个分组要定的是：'
               : kind === 'threads'
                 ? '一条线要定的是：'
-                : '一条事件要定的是：'}
+                : '一场戏要定的是：'}
             {labels[kind].map((l) => l.label).join(' ／ ')}
           </p>
         ) : null

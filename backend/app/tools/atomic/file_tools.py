@@ -1085,7 +1085,9 @@ async def _read_file_fn(
                         l1_lines.append(f"概要: {summary}")
                     events = tree.get("events", parsed.get("events", parsed.get("plot_points", [])))
                     if events:
-                        l1_lines.append(f"事件数: {len(events)}")
+                        # 这个数对模型念「动作数」，不念「事件数」：大纲里的「一场戏」在 agent 面
+                        # 曾被叫作事件，而每章 L1 还有一堆更小的东西（口径见 docs/outline-canvas-guide.md §〇）。
+                        l1_lines.append(f"动作数: {len(events)}")
                         for ev in (events if isinstance(events, list) else [])[:5]:
                             if isinstance(ev, dict):
                                 l1_lines.append(f"  • {ev.get('description', ev.get('desc', str(ev)))}")

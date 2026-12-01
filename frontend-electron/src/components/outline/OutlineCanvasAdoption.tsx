@@ -164,7 +164,7 @@ function ChapterBindButton(props: {
         <DialogHeader>
           <DialogTitle>这一场写进哪几章</DialogTitle>
           <DialogDescription>
-            一个事件可以对应多章，一章也可以覆盖多场。章号由章节顺序现算，不在这里手填；
+            一场戏可以对应多章，一章也可以覆盖多场。章号由章节顺序现算，不在这里手填；
             还没写的章不要选。
           </DialogDescription>
         </DialogHeader>

@@ -40,7 +40,7 @@ def edge_problem(
     known: Set[str] = {_s(e) for e in event_ids}
     for side, value in (("from_id", src), ("to_id", dst)):
         if value not in known:
-            return f"「{value}」不是一场戏：edges 的 {side} 必须指向已存在的事件"
+            return f"「{value}」不是一场戏：edges 的 {side} 必须指向大纲里已有的一场戏"
     if src == dst:
         return "一场戏不能引出它自己（from_id 与 to_id 相同）"
 

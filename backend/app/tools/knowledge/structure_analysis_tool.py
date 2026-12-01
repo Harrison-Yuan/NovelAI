@@ -242,7 +242,7 @@ def _analyze_opening_density(chapters: List[Dict]) -> str:
         ee = ee if isinstance(ee, dict) else {}
         
         lines.append(f"**第{order}章「{title}」**")
-        lines.append(f"- 事件数: {len(events)}")
+        lines.append(f"- 动作数: {len(events)}")
         lines.append(f"- 冲突数: {len(conflicts)}")
         lines.append(f"- 待回收悬念: {len(loops)}")
         if have:
@@ -472,7 +472,7 @@ async def analyze_structure(
             if gaps:
                 max_gap = max(gaps) if gaps else 0
                 if max_gap > 5:
-                    lines.append(f"- ⚠️ 情绪高潮间隔过大: 最长 {max_gap} 章无高强度事件")
+                    lines.append(f"- ⚠️ 情绪高潮间隔过大: 最长 {max_gap} 章无高强度动作")
         lines.append("")
         
         # 开篇三章密度
