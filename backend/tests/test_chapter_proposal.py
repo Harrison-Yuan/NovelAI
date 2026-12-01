@@ -30,8 +30,13 @@ from pathlib import Path
 import pytest
 
 from app.services.chapter.chapter_proposal import (
+    INVALIDATED_BEFORE,
+    INVALIDATED_BY_WRITE,
+    INVALIDATED_PREFIX,
+    INVALIDATED_UNKNOWN,
     ChapterProposalStore,
     Hunk,
+    InvalidatedLanding,
     LocateError,
     Proposal,
     applicable_hunks,
@@ -455,3 +460,199 @@ def test_prune_drops_the_irrevertible_hunk_and_keeps_the_revertible_ones(tmp_pat
 
     assert (dropped, pruned) == (1, 1)
     assert store.list_pending(1) == []
+
+
+# ============ 失效留痕（`inv_`）：摘账那一刻是唯一的取证现场（2026-12-01） ============
+
+
+def _inv_names(root, chapter_no=1):
+    d = root / PROP_SUBPATH / f"chapter_{chapter_no:05d}"
+    return sorted(p.name for p in d.iterdir() if p.name.startswith(INVALIDATED_PREFIX))
+
+
+def test_pruning_a_hunk_leaves_a_record_carrying_what_cannot_be_recomputed(tmp_path):
+    """摘掉一处 = 抹掉一条证据。留痕必须带走**那一刻之后再也算不回来**的几样。
+
+    为什么不存正文而存量（`ai_chars` / `base_chars`）：AI 那一版从这一刻起已经不在盘上，
+    任何后来者都算不回它的长度；而把作者已经不要的文字再存一份，与本模块
+    「不寄被退回的文字」那条纪律正好相反。身份交给 `hunk_id`（内容哈希）指认。
+    """
+    make_chapter(tmp_path, 1, "一。\n\n二。\n\n三。")
+    store = ChapterProposalStore(tmp_path)
+    prop = land(tmp_path, 1, "一变。\n\n二变。\n\n三。")
+    assert len(prop.hunks) == 2
+
+    # 作者把第一段整段重写（没点任何按钮），下一次落盘时两处都退不回去了
+    store.prune_unapplicable(1, "一被作者改写了。\n\n二被作者改写了。\n\n三。")
+
+    names = _inv_names(tmp_path)
+    assert len(names) == 2, f"一处一条：{names}"
+    records = store.list_invalidated(1)
+    assert [r.hunk_id for r in records] == [prop.hunks[0].id, prop.hunks[1].id], (
+        "身份必须是内容哈希本身，不是序号"
+    )
+    assert records[0].proposal_id == prop.id and records[0].source_tool == "edit_file"
+    assert records[0].ai_chars == len("一变。") and records[0].base_chars == len("一。")
+    assert records[0].created_at == prop.created_at, "created_at 是 AI 落盘那一刻"
+    assert records[0].invalidated_at >= records[0].created_at
+
+    # 摘完账就没有了：这条记录是"这一处曾经落过盘"唯一的残留
+    assert store.list_pending(1) == []
+    assert store.count_pending_by_chapter() == {}, "已失效的账不许继续占着作者界面的角标"
+
+
+def test_without_a_baseline_the_bucket_is_unknown_instead_of_a_guess(tmp_path):
+    """没传 `previous_body` 就记「无对照」。猜一个方向比承认不知道更贵。
+
+    拿 `current_body` 自己当基线会把"AI 连续改写同一章"整批数成作者动过手 ——
+    而这条读数存在的全部理由，恰恰是分清「作者的手」与「模型的手」。
+    """
+    make_chapter(tmp_path, 1, "一。\n\n二。")
+    store = ChapterProposalStore(tmp_path)
+    land(tmp_path, 1, "一变。\n\n二。")
+
+    store.prune_unapplicable(1, "二变。\n\n三。")
+
+    records = store.list_invalidated(1)
+    assert len(records) == 1
+    assert records[0].invalidated_by == INVALIDATED_UNKNOWN, "不许把没对照的算成任何一档真话"
+
+
+def test_the_write_that_covered_it_up_is_attributed_to_the_write_not_the_author(tmp_path):
+    """AI 上一版被 AI 这一版盖掉 ⇒ `this_write`。这条读数一旦数错，整个失去意义。
+
+    `prune_unapplicable` 唯一的调用点比的就是「刚写进去的那版」，两种情形走同一段
+    摘账代码；能分开的只有 `previous_body`（这次写入之前那一版）—— 它在不在那一版里，
+    就是「这次盖的」与「早就没了」的分界。判据仍是同一个 `hunk_is_applicable`，
+    只是换了份正文，所以这里不会有第二把尺子。
+    """
+    make_chapter(tmp_path, 1, "一。\n\n二。")
+    store = ChapterProposalStore(tmp_path)
+    land(tmp_path, 1, "一变。\n\n二。")
+
+    store.prune_unapplicable(
+        1, "二变。\n\n三。",
+        previous_body="一变。\n\n二。",
+        found_session_id="sess_x", found_turn_seq=7,
+    )
+
+    records = store.list_invalidated(1)
+    assert [r.invalidated_by for r in records] == [INVALIDATED_BY_WRITE]
+    assert records[0].found_session_id == "sess_x" and records[0].found_turn_seq == 7, (
+        "记的是**发现它的那次写入**，不是动过那一段的人 —— 所以字段名带 found_"
+    )
+
+
+def test_an_author_edit_of_that_very_paragraph_is_attributed_to_the_author(tmp_path):
+    """作者自己改掉那一段（一个按钮都没点）⇒ `before_this_write`。这是这条读数的正主。"""
+    make_chapter(tmp_path, 1, "一。\n\n二。")
+    store = ChapterProposalStore(tmp_path)
+    land(tmp_path, 1, "一变。\n\n二。")
+
+    # 作者手改那一段（编辑器落盘，不经过提案层，所以它不会留下任何一条"表态"）
+    ChapterStore(tmp_path).save_content(1, "作者自己写的一段。\n\n二。")
+    store.prune_unapplicable(
+        1, "作者自己写的一段。\n\n三。",
+        previous_body="作者自己写的一段。\n\n二。",
+    )
+
+    records = store.list_invalidated(1)
+    assert [r.invalidated_by for r in records] == [INVALIDATED_BEFORE]
+
+
+def test_the_three_prefixes_do_not_fall_into_each_other(tmp_path):
+    """`prop_` / `rej_` / `inv_` 同住一个目录：各认各的前缀，串一类就换了一种谎。
+
+    `inv_` 混进 `prop_` 的后果最阴：那处改动早就退不回去了，却还在作者界面上挂着
+    一个点了没反应的角标（与 `test_rejection_ledger` 那条"把拒掉的当成还等人点头"同族）。
+    """
+    make_chapter(tmp_path, 1, "一。\n\n二。\n\n三。")
+    store = ChapterProposalStore(tmp_path)
+    first = land(tmp_path, 1, "一变。\n\n二。\n\n三。")
+    assert store.reject(1, first.id)[0] == 1                      # → rej_
+    second = land(tmp_path, 1, "一变。\n\n二变。\n\n三。")          # → prop_
+
+    ChapterStore(tmp_path).save_content(1, "四。\n\n五。\n\n三。")
+    store.prune_unapplicable(1, "四。\n\n五。\n\n三。",
+                             previous_body="四。\n\n五。\n\n三。")  # → inv_
+
+    d = tmp_path / PROP_SUBPATH / "chapter_00001"
+    kinds = {"prop": 0, "rej": 0, "inv": 0}
+    for p in d.iterdir():
+        for prefix in kinds:
+            if p.name.startswith(prefix + "_"):
+                kinds[prefix] += 1
+    assert kinds == {"prop": 0, "rej": 1, "inv": 1}, f"盘上的三类各数各的：{kinds}"
+
+    assert store.list_pending(1) == []
+    assert [p.id for p in store.list_rejected(1)] == [first.id], "被拒的读不到失效记录"
+    assert [r.proposal_id for r in store.list_invalidated(1)] == [second.id], (
+        "失效的读不到被拒的记录"
+    )
+    assert store.count_pending_by_chapter() == {}
+
+
+def test_a_corrupt_invalidation_file_never_hides_the_rest(tmp_path):
+    """与未处置侧、被拒侧同一口径：坏的一条跳过并告警，不许带走整本账。"""
+    make_chapter(tmp_path, 1, "一。\n\n二。")
+    store = ChapterProposalStore(tmp_path)
+    land(tmp_path, 1, "一变。\n\n二。")
+    store.prune_unapplicable(1, "二变。\n\n三。", previous_body="二变。\n\n三。")
+    assert len(store.list_invalidated(1)) == 1
+
+    bad = next(p for p in (tmp_path / PROP_SUBPATH / "chapter_00001").iterdir()
+               if p.name.startswith(INVALIDATED_PREFIX))
+    good = bad.read_text(encoding="utf-8")
+    bad.write_text('{"chapter_no": ', encoding="utf-8")          # 半截 JSON
+
+    assert store.list_invalidated(1) == []
+    bad.write_text(good, encoding="utf-8")
+    assert len(store.list_invalidated(1)) == 1, "上面那条不许是因为整目录读崩了才为空"
+
+
+def test_purging_a_chapter_clears_the_invalidation_records_too(tmp_path):
+    """删章连 `inv_` 一起清 —— 靠的是同一个目录，不是多写一处 `unlink`。"""
+    make_chapter(tmp_path, 1, "一。\n\n二。")
+    store = ChapterProposalStore(tmp_path)
+    land(tmp_path, 1, "一变。\n\n二。")
+    store.prune_unapplicable(1, "二变。\n\n三。", previous_body="二变。\n\n三。")
+    assert _inv_names(tmp_path)
+
+    assert store.purge_chapter(1) is True
+    assert store.list_invalidated(1) == []
+    assert not (tmp_path / PROP_SUBPATH / "chapter_00001").exists()
+
+
+def test_iter_invalidated_walks_directories_not_the_chapter_list(tmp_path):
+    """从外部编辑器删掉的章（没走 `ChapterStore.delete`）那批记录仍数得出。
+
+    与 `iter_rejected` 同一条律：顺手在这里过滤"这一章还在不在"，调用方就再也没机会
+    说"这笔账因为章没了而作废"，而那批记录也会变成谁也数不清的幽灵。
+    """
+    make_chapter(tmp_path, 1, "一。\n\n二。")
+    store = ChapterProposalStore(tmp_path)
+    land(tmp_path, 1, "一变。\n\n二。")
+    store.prune_unapplicable(1, "二变。\n\n三。", previous_body="二变。\n\n三。")
+
+    assert [no for no, _recs in store.iter_invalidated()] == [1]
+    entry = ChapterStore(tmp_path).index.by_no(1)
+    entry.path.unlink()
+    assert [no for no, _recs in store.iter_invalidated()] == [1], "记录凭空消失了"
+
+
+def test_an_invalidated_record_round_trips_its_own_shape(tmp_path):
+    """读回来必须与写下去的完全一致（含 `""` 那一档与那两个可选的 found_ 键）。
+
+    `invalidated_by` 是**空串也有意义**的那一格，所以它不许沿用"只在有值时写键"
+    的写法：漏掉这个键，读回来会被 `from_dict` 折成同一个空串，看起来对得上，
+    而盘上其实分不清"记的是无对照"与"这条记录被谁改写过"。
+    """
+    record = InvalidatedLanding(
+        proposal_id="prop_x", hunk_id="h1", chapter_no=2, source_tool="write_file",
+        created_at=1.0, invalidated_at=2.0, invalidated_by=INVALIDATED_UNKNOWN,
+        found_session_id=None, found_turn_seq=None, ai_chars=13, base_chars=7,
+    )
+    raw = record.to_dict()
+    assert "invalidated_by" in raw, "空串那一档也必须写进盘，它是判据不是缺省值"
+    assert "found_session_id" not in raw and "found_turn_seq" not in raw
+    assert InvalidatedLanding.from_dict(raw) == record

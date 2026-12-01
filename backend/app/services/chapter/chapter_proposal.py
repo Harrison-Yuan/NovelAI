@@ -35,10 +35,23 @@
 要读 `h.new` 以外的另一侧（`h.old`）。界面措辞、读侧注解、台账判据三处都因此重写过，
 漏一处就是对着作者撒一个方向相反的谎。
 
-存下来的两样
+存下来的三样
 ------------
 hunks        段落级的 {现文, 原文} 对 —— "这一处被改成了什么、退回会变回什么"（`prop_` 前缀）
 rejected_at  作者点"退回"的时刻 —— 同一份形状的另一档下落（`rej_` 前缀）
+失效记录     AI 那一版文字不再逐字躺在正文里，这一处因此退不回去了（`inv_` 前缀）
+
+第三样是 2026-12-01 补的，补的是**唯一一条会自己销毁证据的路**：`prune_unapplicable`
+摘掉一处"退不回去"的改动时，原先只 `logger.info` 一句就把它从账上抹了。而"退不回去"
+恰恰是"作者自己动手改了那一段"在盘上唯一的表征 —— 摘掉之后再问"AI 写的稿子被作者改
+掉了多少"就没有任何原料可读（`applicable_hunks` 每次读都会重算一遍，算完就丢）。
+它与 `rej_` 的区别是**作者没点过任何按钮**：一次直接编辑与一次明确收下，此前在盘上
+完全同形（`drop-hunk` 只销账、零留痕），所以这条读数今天只能数出"改掉原话"，
+数不出"明确收下"——那句实话写在 `services/analytics/decisions.py` 里。
+
+它刻意**不存正文**：身份由 `hunk_id`（内容哈希）承担，再存一份作者已经不要的文字，
+与本模块"不寄被退回的文字"那条纪律相反。存的是量（`ai_chars` / `base_chars`），
+因为那一刻之后那两个数再也算不回来。
 
 每份账只描述 **AI 那一次落盘的动作**，不存"本轮的净改动"，也不存整章基线：
 一次落盘的差异精确等于它自己盖掉的那几段，退回它才不会顺手抹掉作者在两次落盘之间
@@ -113,13 +126,35 @@ logger = get_logger(__name__)
 # 真正会让账自动变少的是 `prune_unapplicable`：作者改掉那一处现文，那条就退不回去，
 # 摘掉它 —— 那是"这条账已经无法兑现"，不是"太多了"。
 
-# 目录里两类文件的命名。**待审的一律 `prop_` 开头、被拒的一律 `rej_` 开头**，
-# 所有计数与列举都按这两个前缀过滤 —— 用前缀而不是用子目录，是为了让"某一章的全部
-# 提案记录"仍然是一个目录一件事（删章清理、按章统计都不用两处跑）。
+# 目录里三类文件的命名。**待审的一律 `prop_` 开头、被拒的一律 `rej_` 开头、已失效的
+# 一律 `inv_` 开头**，所有计数与列举都按这三个前缀过滤 —— 用前缀而不是用子目录，是为了
+# 让"某一章的全部提案记录"仍然是一个目录一件事（删章清理、按章统计都不用两处跑）。
+# 三个前缀必须**同时**出现在每一处过滤点上：漏一个不是少算一类，是把那一类
+# 当成另一类来数（`inv_` 混进 `prop_` 就是"作者还没处置的改动"里凭空多了几条永远处置
+# 不掉的账）。封条：`test_pending_and_rejected_do_not_bleed_into_each_other`。
 PENDING_PREFIX = "prop_"
 REJECTED_PREFIX = "rej_"
+INVALIDATED_PREFIX = "inv_"
 _PENDING_GLOB = f"{PENDING_PREFIX}*.json"
 _REJECTED_GLOB = f"{REJECTED_PREFIX}*.json"
+_INVALIDATED_GLOB = f"{INVALIDATED_PREFIX}*.json"
+
+#: 一处改动"退不回去"的**归因**。只有两档是真的，第三档是承认不知道：
+#: · `before_this_write` 这次写入之前它就已经不在盘上了 —— 作者（或另一个任务）动过那一段
+#: · `this_write`        是**这次写入**把它盖掉的 —— AI 自己改的，一条作者的表态都没有
+#: · `""`                没有基线可比（调用方没给 `previous_body`），不许猜是哪一档
+#:
+#: 为什么必须有第二档：`prune_unapplicable` 唯一的调用点在 `record_landed_change` 里，
+#: 而那一步的"现正文"就是刚写进去的 `landed_body`。模型连着改写同一章三五次是常态
+#: （模块上面"条数的量级"那条注释写的就是这件事），于是**上一轮的 AI 稿被这一轮的 AI
+#: 盖掉**也会被同一段代码摘掉。把它记成"作者改掉了原话"，就是拿系统自己的动作冒充
+#: 作者的否决 —— 与 §6.4 那条"收下被记成被拒"是同一个错的镜像面。
+#: 所以两档的并集才是"AI 稿没活下来"，而"作者动过手"只认第一档，且它还得扣掉
+#: 同 hunk 已另有 `rej_` 记录的那些（那是明确退回，不是直接编辑）。
+#: 判据写在 `services/analytics/decisions.py`，那里不许把三档合成一个数。
+INVALIDATED_BEFORE = "before_this_write"
+INVALIDATED_BY_WRITE = "this_write"
+INVALIDATED_UNKNOWN = ""
 
 # 每章最多留几条被拒记录。超了从最旧开始丢 —— 这是**提示台账**不是审计日志：
 # 它唯一的用途是告诉模型"这一处作者刚说过不要"，那个价值随正文变动而自然消失
@@ -280,6 +315,78 @@ class Proposal:
             session_id=(str(raw["session_id"]) if raw.get("session_id") else None),
             turn_seq=(int(turn_seq) if isinstance(turn_seq, int) and not isinstance(turn_seq, bool) else None),
             rejected_at=(float(rejected_at) if rejected_at else None),
+        )
+
+
+@dataclass(frozen=True)
+class InvalidatedLanding:
+    """一处**已失效的落盘**：AI 那一版文字不再逐字躺在正文里，这一处再也退不回去了。
+
+    它是一条**事件**，不是一份状态 —— 记录的是"某一刻发现定位不上"，所以：
+
+    · `invalidated_at` 是**发现时刻**，不是作者动手的时刻。作者的编辑没有事件
+      （编辑器 3 秒防抖落盘，不经过这里），真实时刻今天无从得知，
+      所以读数不许拿它算"作者多久之后改的"。
+    · `proposal_id` / `hunk_id` 是身份：`hunk_id` 由内容哈希算出（见 `Hunk.id`），
+      因此"哪一处"可以被指认，而**不必再存一份作者已经不要的文字**。
+    · `found_by_*` 是**发现它的那次 AI 写入**的归属，不是动过那一段的人。字段名带上
+      `found_` 就是为了不许后来的人把它读成归属：拿它统计"哪一轮的改动被改掉了"
+      会数到改写下一版的那一轮头上，而那一轮什么都没做错。
+    · `ai_chars` / `base_chars` 是**量**（AI 那几段 / 原文那几段的字符数）。它们必须在
+      这一刻记下来：此后 AI 那一版已经从盘上消失了，任何后来者都算不回来。
+    """
+
+    proposal_id: str
+    hunk_id: str
+    chapter_no: int
+    source_tool: str
+    created_at: float
+    invalidated_at: float
+    invalidated_by: str
+    found_session_id: Optional[str]
+    found_turn_seq: Optional[int]
+    ai_chars: int
+    base_chars: int
+
+    def to_dict(self) -> dict:
+        return {
+            "proposal_id": self.proposal_id,
+            "hunk_id": self.hunk_id,
+            "chapter_no": self.chapter_no,
+            "source_tool": self.source_tool,
+            "created_at": self.created_at,
+            "invalidated_at": self.invalidated_at,
+            # 无对照也照写（空串是有意义的第三档），但发现归属那两个键仍守"只在有值时写"
+            "invalidated_by": self.invalidated_by,
+            **(
+                {"found_session_id": self.found_session_id}
+                if self.found_session_id is not None
+                else {}
+            ),
+            **(
+                {"found_turn_seq": self.found_turn_seq}
+                if self.found_turn_seq is not None
+                else {}
+            ),
+            "ai_chars": self.ai_chars,
+            "base_chars": self.base_chars,
+        }
+
+    @staticmethod
+    def from_dict(raw: dict) -> "InvalidatedLanding":
+        turn = raw.get("found_turn_seq")
+        return InvalidatedLanding(
+            proposal_id=str(raw.get("proposal_id") or ""),
+            hunk_id=str(raw.get("hunk_id") or ""),
+            chapter_no=int(raw["chapter_no"]),
+            source_tool=str(raw.get("source_tool") or ""),
+            created_at=float(raw.get("created_at") or 0),
+            invalidated_at=float(raw.get("invalidated_at") or 0),
+            invalidated_by=str(raw.get("invalidated_by") or INVALIDATED_UNKNOWN),
+            found_session_id=(str(raw["found_session_id"]) if raw.get("found_session_id") else None),
+            found_turn_seq=(int(turn) if isinstance(turn, int) and not isinstance(turn, bool) else None),
+            ai_chars=int(raw.get("ai_chars") or 0),
+            base_chars=int(raw.get("base_chars") or 0),
         )
 
 
@@ -567,6 +674,16 @@ class ChapterProposalStore:
     def _rejection_path(self, chapter_id: str, record_id: str) -> Path:
         return self._chapter_dir(chapter_id) / f"{REJECTED_PREFIX}{record_id}.json"
 
+    def _invalidation_path(self, chapter_id: str, proposal_id: str, hunk_id: str) -> Path:
+        """`inv_<提案 id>_<处 id>.json` —— **一处一个文件**，不像 `rej_` 那样一批一个。
+
+        理由有两个。① 同一份提案里几处改动的**归因可以不同**（这一处被本次写入盖掉、
+        那一处在这次写入之前就已经不在盘上），合成一份文件就得为它再发明一个
+        "批内每条各自为什么"的形状；② `hunk_id` 是内容哈希，天然唯一且幂等 ——
+        同一处不可能被失效两次（第一次就把它从待审里摘了），所以不存在撞名。
+        """
+        return self._chapter_dir(chapter_id) / f"{INVALIDATED_PREFIX}{proposal_id}_{hunk_id}.json"
+
     # ── 写 ──
 
     def record_landed_change(
@@ -607,7 +724,14 @@ class ChapterProposalStore:
         # 读侧计数，而作者会对着一个反复点击、永远没反应的工具条以为界面坏了。
         # 判据用 `landed_body`（**此刻磁盘上的正文**），与作者随后打开这一章 GET 到的
         # 那份是同一把尺子 —— 两边的输入必须一致，否则总览数出来的处数点不进去。
-        dropped, pruned = self.prune_unapplicable(chapter_no, landed_body)
+        # `prev_body` 一并传下去做归因：它是唯一能区分"这次写入盖掉的"与"这次写入之前
+        # 就已经不在盘上的"那份对照物，而只有这一步的调用方手里有它。
+        dropped, pruned = self.prune_unapplicable(
+            chapter_no, landed_body,
+            previous_body=prev_body,
+            found_session_id=session_id,
+            found_turn_seq=turn_seq,
+        )
         if dropped or pruned:
             logger.info(
                 f"🧹 {chapter_id} 回收 {pruned} 处已无法退回的改动（{dropped} 份账随之清空）"
@@ -790,7 +914,15 @@ class ChapterProposalStore:
             self.delete(chapter_no, proposal.id)
         return len(rejected), len(self.list_pending(chapter_no))
 
-    def prune_unapplicable(self, chapter_no: int, current_body: str) -> Tuple[int, int]:
+    def prune_unapplicable(
+        self,
+        chapter_no: int,
+        current_body: str,
+        *,
+        previous_body: Optional[str] = None,
+        found_session_id: Optional[str] = None,
+        found_turn_seq: Optional[int] = None,
+    ) -> Tuple[int, int]:
         """把**退不回去**的改动从账上摘掉，返回 (整份删掉的份数, 摘掉的处数)。
 
         判据与写盘同源（`hunk_is_applicable` 拿这一处试退一遍）：作者在那一段又改了字，
@@ -800,17 +932,119 @@ class ChapterProposalStore:
         **逐处摘，不是整份删**：一份账三处改动，作者改掉其中一处的现文，另外两处
         还在等他处置 —— 连着一起丢就是第二次误删（判据从整章指纹换成段落定位要修的
         正是这类账）。摘到一处不剩才删记录 —— replace_hunks 本来就管这件事。
+
+        ⚠️ 摘之前先留一条 `inv_` 记录（2026-12-01 补）。原先这里只 `logger.info` 一句
+        就把证据抹了，而"退不回去"恰恰是"作者自己动手改掉了 AI 那段"在盘上唯一的表征：
+        账一摘，`applicable_hunks` 从此看不见它，"AI 稿被改掉了多少"这个数就永远算不出来
+        —— 销毁证据的那一步恰好是唯一的取证现场。
+
+        `previous_body` 决定归因能不能分档，**只有本次写入的调用方给得出**（它就是这次
+        写入之前的那一版）。不传就记成"无对照"而不是猜一个：拿 `current_body` 自己当
+        基线会把"AI 连续改写同一章"全数成作者动过手，那正是本模块反复罚过的
+        "拿系统自己的动作冒充作者的表态"。
         """
         dropped = pruned = 0
         for existing in self.list_pending(chapter_no):
-            live = applicable_hunks(existing, current_body)
-            dead = len(existing.hunks) - len(live)
-            if dead <= 0:
+            live_ids = {h.id for h in applicable_hunks(existing, current_body)}
+            dead = [h for h in existing.hunks if h.id not in live_ids]
+            if not dead:
                 continue
-            pruned += dead
+            pruned += len(dead)
+            live = [h for h in existing.hunks if h.id in live_ids]
+            self._record_invalidated(
+                existing, dead,
+                previous_body=previous_body,
+                found_session_id=found_session_id,
+                found_turn_seq=found_turn_seq,
+            )
             if self.replace_hunks(existing, live) is None:
                 dropped += 1
         return dropped, pruned
+
+    def _record_invalidated(
+        self,
+        proposal: Proposal,
+        hunks: Sequence[Hunk],
+        *,
+        previous_body: Optional[str],
+        found_session_id: Optional[str],
+        found_turn_seq: Optional[int],
+    ) -> None:
+        """留痕：一处一条 `inv_` 记录。**唯一写这类记录的地方**（封条钉的就是这一处）。
+
+        留痕失败不许拖垮这次写入：调用方是 AI 落盘那条热路径，账摘错了大不了少一条
+        统计，而写入半途失败是"作者看不到改动"。所以这里整段吞异常，只 warn ——
+        与 `record_rejection` 那条"记不上就如实报"不同：那一处是作者的否决权，
+        少一条就再也补不回来；这一处是工程读数。
+        """
+        try:
+            chapter_id = format_id(proposal.chapter_no)
+            now = time.time()
+            for hunk in hunks:
+                by = (
+                    INVALIDATED_UNKNOWN
+                    if previous_body is None
+                    else (
+                        INVALIDATED_BY_WRITE
+                        if hunk_is_applicable(hunk, previous_body)
+                        else INVALIDATED_BEFORE
+                    )
+                )
+                record = InvalidatedLanding(
+                    proposal_id=proposal.id,
+                    hunk_id=hunk.id,
+                    chapter_no=proposal.chapter_no,
+                    source_tool=proposal.source_tool,
+                    created_at=proposal.created_at,
+                    invalidated_at=now,
+                    invalidated_by=by,
+                    found_session_id=found_session_id,
+                    found_turn_seq=found_turn_seq,
+                    # 量要在这一刻算：AI 那一版从此刻起就不在盘上了
+                    ai_chars=sum(len(p) for p in hunk.old),
+                    base_chars=sum(len(p) for p in hunk.new),
+                )
+                path = self._invalidation_path(chapter_id, proposal.id, hunk.id)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self._atomic_write(path, json.dumps(record.to_dict(), ensure_ascii=False, indent=2))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"⚠️ 失效落盘留痕失败（不影响这次写入）: {e}")
+
+    def list_invalidated(self, chapter_no: int) -> List[InvalidatedLanding]:
+        """某一章已失效的落盘（按发现时刻升序）。损坏的一条跳过并留声，不当没有。"""
+        chapter_dir = self._chapter_dir(format_id(chapter_no))
+        if not chapter_dir.exists():
+            return []
+        out: List[InvalidatedLanding] = []
+        for path in sorted(chapter_dir.glob(_INVALIDATED_GLOB)):
+            try:
+                out.append(InvalidatedLanding.from_dict(json.loads(path.read_text(encoding="utf-8"))))
+            except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+                logger.warning(f"⚠️ 失效记录损坏，跳过: {path.name}, {e}")
+        out.sort(key=lambda r: (r.invalidated_at, r.hunk_id))
+        return out
+
+    def iter_invalidated(self) -> List[Tuple[int, List[InvalidatedLanding]]]:
+        """全项目各章的失效记录：`[(chapter_no, records)]`，只列真有记录的章。
+
+        与 `iter_rejected` 同一条律：**遍历盘上的章目录，不遍历章节清单** —— 从外部
+        编辑器删掉的章那批记录仍在盘上，按索引遍历会让它们变成谁也数不清的幽灵。
+        要不要只留在册章节，是调用方的事。
+        """
+        root = self._root()
+        if not root.exists():
+            return []
+        out: List[Tuple[int, List[InvalidatedLanding]]] = []
+        for chapter_dir in sorted(root.iterdir()):
+            if not chapter_dir.is_dir():
+                continue
+            chapter_no = parse_id(chapter_dir.name)
+            if chapter_no is None:
+                continue
+            records = self.list_invalidated(chapter_no)
+            if records:
+                out.append((chapter_no, records))
+        return out
 
     def replace_hunks(
         self, proposal: Proposal, hunks: Sequence[Hunk]

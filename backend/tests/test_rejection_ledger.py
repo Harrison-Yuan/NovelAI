@@ -39,6 +39,7 @@ from app.api.endpoints import project as api
 from app.langgraph_agent import notices
 from app.services.chapter import change_task
 from app.services.chapter.chapter_proposal import (
+    INVALIDATED_PREFIX,
     MAX_REJECTED_PER_CHAPTER,
     PENDING_PREFIX,
     REJECTED_PREFIX,
@@ -84,12 +85,14 @@ def call(coro):
 
 
 def prefixes(project, chapter_no):
-    """这一章目录里各类记录的数量：{'prop': n, 'rej': m}
+    """这一章目录里各类记录的数量：{'prop': n, 'rej': m, 'inv': k}
 
     直接数前缀而不是数 store 的返回值 —— 台账与视图若各错各的，只比返回值比不出来。
+    三类都必须数：漏掉 `inv_` 之后，一个多出来的失效记录在这些断言里是**隐身**的，
+    而那正是本文件那条串台判据要去抓的东西。
     """
     d = project / ".novelai" / "proposals" / f"chapter_{chapter_no:05d}"
-    out = {"prop": 0, "rej": 0}
+    out = {"prop": 0, "rej": 0, "inv": 0}
     if not d.is_dir():
         return out
     for p in d.iterdir():
@@ -97,6 +100,8 @@ def prefixes(project, chapter_no):
             out["prop"] += 1
         elif p.name.startswith(REJECTED_PREFIX):
             out["rej"] += 1
+        elif p.name.startswith(INVALIDATED_PREFIX):
+            out["inv"] += 1
     return out
 
 
@@ -199,21 +204,27 @@ def test_reverting_leaves_a_record_clears_the_account_and_the_disk(book):
     records = store.list_rejected(1)
     assert [r.id for r in records] == [p.id]
     assert records[0].rejected_at, "没有时刻就无法比较哪一次更近"
-    assert prefixes(book, 1) == {"prop": 0, "rej": 1}
+    assert prefixes(book, 1) == {"prop": 0, "rej": 1, "inv": 0}
     assert text_of(book, 1) == BODY, "退回之后盘上必须就是作者原来那一版"
 
 
 def test_pending_and_rejected_do_not_bleed_into_each_other(book):
-    """前缀分家：未处置的读不到被退的，反之亦然。串台的后果是把退掉的当成还等人处置"""
+    """前缀分家：未处置的读不到被退的，反之亦然。串台的后果是把退掉的当成还等人处置。
+
+    2026-12-01 起这条要盖三类：`inv_` 混进 `prop_` 比前两类的串台更阴 —— 那处改动
+    早就退不回去了，却还占着作者界面一个点了没反应的角标。
+    """
     a = land(book, AI_NEW)
     revert_whole(book, a.id)
     b = land(book, f"{P1}\n\n风很大，他把外套脱了。\n\n{P3}\n\n{P4}")
+    c = land(book, f"{P1}\n\n{A3}\n\n{P3}\n\n{P4}")      # 把 b 那段整段盖掉 ⇒ b 那处失效
 
     store = ChapterProposalStore(book)
-    assert [p.id for p in store.list_pending(1)] == [b.id]
+    assert [p.id for p in store.list_pending(1)] == [c.id]
     assert [p.id for p in store.list_rejected(1)] == [a.id]
+    assert [r.proposal_id for r in store.list_invalidated(1)] == [b.id]
     assert store.count_pending_by_chapter() == {CID: 1}
-    assert prefixes(book, 1) == {"prop": 1, "rej": 1}
+    assert prefixes(book, 1) == {"prop": 1, "rej": 1, "inv": 1}
 
 
 def test_rejection_keeps_the_account_content_and_attribution(book):
@@ -282,7 +293,7 @@ def test_reverting_an_unknown_account_records_nothing(book):
 
     assert rejected == 0 and remaining == 0
     assert ChapterProposalStore(book).list_rejected(1) == []
-    assert prefixes(book, 1) == {"prop": 0, "rej": 0}
+    assert prefixes(book, 1) == {"prop": 0, "rej": 0, "inv": 0}
 
 
 def test_a_corrupt_rejection_file_never_hides_the_rest(book):
@@ -531,7 +542,7 @@ def test_accepting_a_hunk_records_no_rejection_and_sends_no_notice(book):
     assert res["remaining"] == 1
     assert text_of(book, 1) == before, "收下 = 认可现文，正文一个字都不该动"
     assert ChapterProposalStore(book).list_rejected(1) == [], "台账一个字都不许写"
-    assert prefixes(book, 1) == {"prop": 1, "rej": 0}
+    assert prefixes(book, 1) == {"prop": 1, "rej": 0, "inv": 0}
     assert notices.read_unconsumed_notices(book) == []
     assert rejected_review_note(book, 1, render("开局", before)) == ""
     left = ChapterProposalStore(book).get(1, p.id)
@@ -590,7 +601,7 @@ def test_deleting_a_created_chapter_records_no_rejection_but_still_counts(book):
     assert result.deleted == [f"chapter_{created.chapter_no:05d}"]
     assert result.dropped_proposals == [pid]
     assert ChapterProposalStore(book).list_all_pending() == []
-    assert prefixes(book, created.chapter_no) == {"prop": 0, "rej": 0}, \
+    assert prefixes(book, created.chapter_no) == {"prop": 0, "rej": 0, "inv": 0}, \
         "删掉的章不留被拒记录，也不留任何未处置文件"
     # 章没了 ⇒ 那条「该轮还留有 N 处尚未处置已被拒」的从句不该出现：它讲的是台账里
     # 的记录，而台账已经被 purge 清干净了，留着就是在断言一件撑不住的事实。
@@ -625,7 +636,7 @@ def test_deleting_a_chapter_clears_its_whole_dir(book):
     land(book, AI_HEAD)
     p2 = land(book, AI_TWO)
     revert_whole(book, p2.id)
-    assert prefixes(book, 1) == {"prop": 1, "rej": 1}
+    assert prefixes(book, 1) == {"prop": 1, "rej": 1, "inv": 0}
 
     ChapterStore(book).delete(1)
 

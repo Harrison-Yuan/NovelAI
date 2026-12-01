@@ -16,6 +16,13 @@
 S 只读封条（统计层不许写盘、不许修事件流）、M 下家（读数脚本真的跑一遍——
 统计没人调就是 §6.11 那个"产物没有下家"的病再犯一遍）。
 
+⚠️ 上面那句「采纳留 `pre_accept` 版本快照」在 2026-12-01 被推翻：那个来源名今天装的是
+"**退回之前**那一版"（`proposal_landing.land_proposal` 写的，命名债它自己登记过），
+而同一次退回**另外**还会留一条 `rej_*.json` —— 所以那两个字数的是同一族动作的两个面，
+"拒绝率"是一个分子分母不同单位的假百分比。本文件因此删掉 `rejection_rate` 一族用例，
+补上的是两件事：`inv_` 留痕（AI 稿不再逐字躺在现文里，三档归因）与那句
+"作者明确收下今天**算不出来**"（`drop-hunk` 只销账、零留痕）。见 `decisions.py` 文件头。
+
 2026-11-10 翻面时本文件删了一条用例：`test_an_auto_landed_chapter_write_is_not_a_ledger_change`。
 它的前提是"这一章走的是自动落盘放行（`change_task.auto_landing_eligible`）⇒ 不过提案、
 直接落盘"，而放行判据与"落盘可以不过账"这个形态一起被删掉了：**现在每一笔正文落盘都必然
@@ -44,13 +51,22 @@ from app.services.analytics import (
     decisions_to_text,
 )
 from app.services.analytics.decisions import (
-    ACCEPT_SOURCE,
     BIBLE_MANUSCRIPT,
     BIBLE_OTHER,
     BUCKETS,
+    INVALIDATED_BUCKETS,
+    INVALIDATED_SINCE,
     count_events,
 )
-from app.services.chapter.chapter_proposal import ChapterProposalStore
+from app.services.chapter.chapter_proposal import (
+    INVALIDATED_BEFORE,
+    INVALIDATED_BY_WRITE,
+    INVALIDATED_UNKNOWN,
+    ChapterProposalStore,
+    Hunk,
+    InvalidatedLanding,
+    Proposal,
+)
 from app.services.chapter.chapter_store import ChapterStore
 from app.services.world_bible.assets import ASSET_LABELS, ASSET_MODULES
 from app.tools.atomic.file_tools import _edit_file_fn, _write_file_fn
@@ -77,28 +93,114 @@ def _events(turns=2, notices=(), voided=(), writes=()):
     return out
 
 
-def test_no_decisions_yet_reports_no_rate():
-    """一次都没决定过时说"拒绝率 0%"是把没数据当结论 —— 宁缺勿假在这里同样成立。"""
+def test_an_empty_ledger_says_so_instead_of_printing_a_rate():
+    """一次决定都没发生过时，宁可念"算不出来"，也不许印一个百分比。
+
+    这一条钉的正是被删掉的那个东西：这里曾有一个 `rejection_rate`，分子是
+    `rej_*.json` 的处数、分母是"退回快照数 + 同一个数"—— 一次都没决定时它印 `—`，
+    有过一次退回时它印一个理直气壮的百分比，而那个百分比从来没有一个单位说得通
+    （处 ÷ 动作+处）。见 `decisions.py` 文件头。
+    """
     stats = compute_decisions_from_facts(
-        events_by_session={}, version_records=[], rejected_records=[], roots=ROOTS
+        events_by_session={}, rejected_records=[], roots=ROOTS
     )
-    assert stats.decided == 0
-    assert stats.rejection_rate is None
-    assert "—" in decisions_to_text(stats)
+    assert not hasattr(stats, "rejection_rate") and not hasattr(stats, "decided"), (
+        "那个假分母又长回来了"
+    )
+    assert stats.edited_away == 0 and stats.reverted_hunks == 0
+    assert set(stats.invalidated) == set(INVALIDATED_BUCKETS), "三档必须恒在（缺格与 0 要能分开）"
+    text = decisions_to_text(stats)
+    assert "算不出来" in text, "「明确收下」那一格不许被省略"
+    assert INVALIDATED_SINCE in text, "射程起点必须说出来：这一档的 0 是「没数到」不是「没发生过」"
 
 
-def test_rejection_rate_counts_hunks_not_actions():
-    """作者拒掉三处 = 一次动作、三个决定。分母用"处"才是对 AI 产出的真实否决率。"""
+def _inv(hunk_id: str, by: str, *, proposal_id: str = "p1", ai_chars: int = 10) -> InvalidatedLanding:
+    return InvalidatedLanding(
+        proposal_id=proposal_id, hunk_id=hunk_id, chapter_no=1, source_tool="edit_file",
+        created_at=1.0, invalidated_at=2.0, invalidated_by=by,
+        found_session_id="sess_x", found_turn_seq=3, ai_chars=ai_chars, base_chars=5,
+    )
+
+
+def _hunk(tag: str) -> Hunk:
+    """一处改动。它的 `id` 是 (old,new,after) 的内容哈希，**不是**这里那个 tag ——
+    所以下面凡是要把两账对上的地方，都必须从 `Hunk.id` 取号，不能自己编。"""
+    return Hunk(old=(f"AI{tag}",), new=(f"原{tag}",))
+
+
+def _rej(proposal_id: str, hunks):
+    return Proposal(
+        id=proposal_id, chapter_no=1,
+        hunks=tuple(hunks),
+        source_tool="edit_file", created_at=1.0, rejected_at=2.0,
+    )
+
+
+def test_reverts_count_hunks_and_actions_as_two_separate_numbers():
+    """作者一次退回三处 = 一次动作、三处改动。两个数各报各的，不再相除。
+
+    旧语义里"拒掉三处 = 三个决定"这句话本身没错，错在拿它去除一个"采纳次数"——
+    那个"采纳"数的其实是同一批退回动作留下的快照。
+    """
     stats = compute_decisions_from_facts(
         events_by_session={},
-        version_records=[{"source": ACCEPT_SOURCE}, {"source": "manual_save"}],
-        rejected_records=[["h1", "h2", "h3"], []],
+        rejected_records=[_rej("p1", [_hunk("a"), _hunk("b"), _hunk("c")]), _rej("p2", [])],
         roots=ROOTS,
     )
-    assert stats.accepted == 1
-    assert stats.rejected_hunks == 3
-    assert stats.rejection_actions == 1, "空记录（0 处）不该算一次拒绝动作"
-    assert abs(stats.rejection_rate - 0.75) < 1e-9
+    assert stats.reverted_hunks == 3
+    assert stats.revert_actions == 1, "空记录（0 处）不该算一次退回动作"
+
+
+def test_the_three_invalidated_buckets_never_merge_into_one_number():
+    """三档归因各自成数。合成一个"失效数"就读不出"模型反复改写"与"作者动手改"的差别。
+
+    最要紧的是 `this_write` 那一档：`prune_unapplicable` 唯一的调用点在 AI 落盘那条路上，
+    比的是**刚写进去的那版**——模型连着改写同一章三五次是常态，于是"上一轮的 AI 稿被
+    这一轮的 AI 盖掉"也会走同一段摘账代码。把它算进"作者改掉原话"，就是拿系统自己的
+    动作冒充作者的表态，而这条读数存在的唯一理由恰恰是作者的那只手。
+    """
+    stats = compute_decisions_from_facts(
+        events_by_session={},
+        rejected_records=[],
+        roots=ROOTS,
+        invalidated_records=[
+            _inv("h1", INVALIDATED_BEFORE),
+            _inv("h2", INVALIDATED_BEFORE),
+            _inv("h3", INVALIDATED_BY_WRITE),
+            _inv("h4", INVALIDATED_UNKNOWN),
+        ],
+    )
+    assert stats.invalidated == {
+        INVALIDATED_BEFORE: 2, INVALIDATED_BY_WRITE: 1, INVALIDATED_UNKNOWN: 1,
+    }
+    assert stats.edited_away == 2
+    assert stats.edited_away_ai_chars == 20, "量只跟着「作者动过手」那一档走"
+
+
+def test_a_revert_that_collaterally_voided_another_entry_is_not_an_edit():
+    """作者点退回 A 处，会连带让同一章别处的账退不回去 —— 那不该数成"直接编辑掉了那一段"。
+
+    两账同键（提案 id + `Hunk.id`）能对上号，所以对得上就必须扣掉。不扣，`edited_away`
+    就会把"明确表过态的退回"重复算成一次没打招呼的改写，而这两个数要回答的
+    是两个完全不同的问题（前者问按钮好不好用，后者问稿子合不合口味）。
+
+    ⚠️ 对号用的 `hunk_id` 是**内容哈希**（见 `Hunk.id`），所以这里必须拿同一个 `Hunk`
+    对象的 `.id` 喂两边 —— 自己编一个字符串会把"join 得上"这件事测成假。
+    """
+    same = _hunk("退回连带")
+    stats = compute_decisions_from_facts(
+        events_by_session={},
+        rejected_records=[_rej("p1", [same])],
+        roots=ROOTS,
+        invalidated_records=[
+            _inv(same.id, INVALIDATED_BEFORE, proposal_id="p1"),      # 退回的连带
+            _inv(_hunk("自己改的").id, INVALIDATED_BEFORE, proposal_id="p1"),
+        ],
+    )
+    assert stats.invalidated[INVALIDATED_BEFORE] == 2, "分档那一格照实数两处"
+    assert stats.reverted_collateral == 1
+    assert stats.edited_away == 1, "净值不许把连带算成作者直接编辑"
+    assert stats.edited_away_ai_chars == 10, "量也要跟着扣掉"
 
 
 def test_bucket_separates_the_things_an_author_cares_about():
@@ -234,9 +336,10 @@ def test_stats_are_idempotent_and_order_free():
             # 否则"最常被改的那一类"会只统计到最后读的那条会话。
             "b": _events(turns=1, notices=["style", "style"], writes=[("追踪/进度.md", "write_file", "")]),
         },
-        version_records=[{"source": ACCEPT_SOURCE}],
-        rejected_records=[["h1"]],
+        rejected_records=[_rej("p1", [_hunk("a")])],
         roots=ROOTS,
+        invalidated_records=[_inv(_hunk("a").id, INVALIDATED_BEFORE, proposal_id="p1")],
+        pending_hunks=4,
     )
     once = compute_decisions_from_facts(**kwargs)
     flipped = compute_decisions_from_facts(
@@ -273,7 +376,8 @@ def test_reads_the_whole_work_from_disk(tmp_path, monkeypatch):
     assert compute_author_decisions(None).sessions == 0
     empty = tmp_path / "fresh"
     empty.mkdir()
-    assert compute_author_decisions(empty).decided == 0
+    assert compute_author_decisions(empty).pending_hunks == 0
+    assert compute_author_decisions(empty).edited_away == 0
 
 
 # ═══════════════════════ W：埋点真的落进事件流 ═══════════════════════
@@ -563,86 +667,126 @@ def test_stats_read_the_facts_the_tools_produced(work):
 
 
 def test_unreadable_parts_are_declared_not_counted_as_zero(work):
-    """一份读不出的章节清单会让"采纳次数"变成 0，而 0 与"没读到"是两个事实。
-    后者必须申报出来 —— 不然这份统计会替人说一句它没资格说的话。"""
+    """"读不出"与"数是 0"是两个事实，前者必须申报出来 —— 不然这份统计会替人
+    说一句它没资格说的话（"这本书没人退过稿"）。
+
+    ⚠️ 这条判据原先拿**坏章节清单**当故障源（`chapters.json` 写坏 ⇒ 按清单翻历史的
+    那条读路整条断掉 ⇒ "采纳次数"静默变 0）。2026-12-01 那条依赖被拆了：账本三个读法
+    全部**遍历盘上目录**（`iter_rejected` / `iter_invalidated` / `list_all_pending`），
+    章节清单坏了也照样数得出账。所以这里换成一个仍能打断它的形状 —— 账本根目录本身
+    不是一个目录。故障变了，判据要跟着换，不然这条测试只是在演一件不再会发生的事。
+    """
     with _bound_log(work):
         asyncio.run(_write_file_fn(file_path=".novelai/config/settings.json", content="{}"))
-    # 版本目录存在，读取才会真的走到"按章节清单翻历史"那一步（清单坏了要在两处都炸出来）
-    (work / ".novelai" / "chapter_versions").mkdir(parents=True, exist_ok=True)
-    (work / ".novelai" / "chapters.json").write_text('{"nope": 1}', encoding="utf-8")
+    (work / ".novelai" / "proposals").write_text("我不是目录", encoding="utf-8")
 
     stats = compute_author_decisions(work)
     assert stats.nonchapter_writes == 1, "事件流读得出来，就不该跟着一起归零"
     assert "事件流" not in stats.unreadable
-    assert set(stats.unreadable) == {"版本历史", "被拒台账"}
-    assert stats.accepted == 0
+    assert set(stats.unreadable) == {"改动账本"}, stats.unreadable
+    assert stats.reverted_hunks == 0 and stats.edited_away == 0, (
+        "0 本身可以是真话，但它上面必须压着那条申报"
+    )
     assert "读不出" in decisions_to_text(stats)
 
 
-def test_rejections_and_accepts_are_read_from_where_they_actually_live(work):
-    """拒绝读 `rej_*.json` 台账，采纳读 `pre_accept` 版本快照 —— 都是既有事实源，
-    这一层一个新存储都不加（律一）。
+def test_the_whole_chain_from_a_landing_to_a_number_end_to_end(work):
+    """盘上真长出一条 `inv_`，统计真读回一个数 —— 前面那些判据喂的是人造记录，这条不是。
 
-    ⚠️ 台账那一半的**造法**在 2026-11-10 换了：账目必须"先落盘、再登记"
-    （`ChapterStore.save_content` + `record_landed_change`）。只登记不写盘是在造一条
-    指向"盘上根本不存在的内容"的假账 —— 任何走 `prune_unapplicable` 的读路径都会当场
-    把它摘掉，统计读回来就是 0，而没人看得出为什么（前身用的 `store.create` 恰好就是
-    那种只挂账不写盘的旧入口）。
-
-    `pre_accept` 那个来源名也换了含义：今天它标的是"**退回之前**那一版"
-    （`proposal_landing.land_proposal` 写的），名字是登记过的债务，这里按新含义读。
+    这条读数唯一值得信的地方在于它数的是**作者的那只手**，而那只手不点任何按钮：
+    他直接在编辑器里把 AI 那段改了。全程没有一次"登记"动作，留痕只能来自
+    `prune_unapplicable` 摘账的那一刻 —— 所以必须端到端跑，不能只测纯函数。
     """
     store = ChapterStore(work)
-    original = "他推开棺盖，里面是空的。"
-    landed = "他推开棺盖，里面躺着他自己。"
-    store.create("第一章 开棺", original)
-    store.save_content(1, landed, force_version=True)          # 先落盘
     proposals = ChapterProposalStore(work)
-    proposal = proposals.record_landed_change(
-        1, prev_body=original, landed_body=landed,
+    original = "他推开棺盖，里面是空的。"
+    ai_v1 = "他推开棺盖，里面躺着他自己。"
+    store.create("第一章 开棺", original)
+    store.save_content(1, ai_v1, force_version=True)
+    first = proposals.record_landed_change(
+        1, prev_body=original, landed_body=ai_v1,
         source_tool="edit_file", session_id="sess_x", turn_seq=2,
     )
-    assert proposal is not None, "夹具坏了：这笔落盘没记下账"
+    assert first is not None, "夹具坏了：这笔落盘没记下账"
 
-    rejected_hunks, _remaining = proposals.reject(1, proposal.id)
-    assert rejected_hunks == 1
+    # 作者自己动手改掉那一段（一个按钮都没点），之后 AI 又写了新的一版
+    author_v = "他推开棺盖。棺里没有他，只有一件叠好的外套。"
+    ai_v2 = author_v + "\n\n雨停了。"
+    store.save_content(1, author_v, force_version=True)
+    store.save_content(1, ai_v2, force_version=True)
+    second = proposals.record_landed_change(
+        1, prev_body=author_v, landed_body=ai_v2,
+        source_tool="edit_file", session_id="sess_x", turn_seq=5,
+    )
+    assert second is not None
 
-    ChapterStore(work).save_content(
-        1, "定稿正文。", force_version=True, version_source=ACCEPT_SOURCE,
-        version_attribution=("sess_x", 2),
+    on_disk = list((work / ".novelai" / "proposals" / "chapter_00001").glob("inv_*.json"))
+    assert len(on_disk) == 1, f"摘账时没留下痕：{[p.name for p in on_disk]}"
+
+    stats = compute_author_decisions(work)
+    assert stats.invalidated[INVALIDATED_BEFORE] == 1
+    assert stats.edited_away == 1 and stats.edited_away_ai_chars == len(ai_v1)
+    assert stats.invalidated[INVALIDATED_BY_WRITE] == 0
+    assert stats.pending_hunks == len(second.hunks), "新落盘那一处还挂着，它算另一档"
+    assert stats.reverted_hunks == 0, "作者没点过退回，那一格必须是 0 而不是缺键"
+
+
+def test_ai_overwriting_its_own_landing_is_not_the_author_editing(work):
+    """AI 连着改写同一章，上一版被自己盖掉 —— 一条作者的表态都不许记。
+
+    这是这条读数最容易犯的错，也是它唯一会失去意义的地方：`prune_unapplicable`
+    唯一的调用点比的就是"刚写进去的那版"，两种情形走的是同一段摘账代码。
+    没有 `previous_body` 这层对照，这两件事在盘上根本分不开。
+    """
+    store = ChapterStore(work)
+    proposals = ChapterProposalStore(work)
+    original = "他推开棺盖，里面是空的。"
+    ai_v1 = "他推开棺盖，里面躺着他自己。"
+    ai_v2 = "他推开棺盖，里面躺着他死去的师父。"
+    store.create("第一章 开棺", original)
+    store.save_content(1, ai_v1, force_version=True)
+    assert proposals.record_landed_change(
+        1, prev_body=original, landed_body=ai_v1,
+        source_tool="edit_file", session_id="sess_x", turn_seq=2,
+    ) is not None
+
+    store.save_content(1, ai_v2, force_version=True)          # 作者一个字没动
+    proposals.record_landed_change(
+        1, prev_body=ai_v1, landed_body=ai_v2,
+        source_tool="edit_file", session_id="sess_x", turn_seq=3,
     )
 
     stats = compute_author_decisions(work)
-    assert stats.rejected_hunks == 1 and stats.rejection_actions == 1
-    assert stats.accepted == 1
-    assert abs(stats.rejection_rate - 0.5) < 1e-9
+    assert stats.edited_away == 0, "把 AI 自己的改写数成作者的否决，这条读数就废了"
+    assert stats.invalidated[INVALIDATED_BY_WRITE] == 1
+    assert stats.invalidated[INVALIDATED_UNKNOWN] == 0, "有对照物，不许落进「不知道」那一档"
+
+
+def test_the_readout_declares_what_it_cannot_count(work):
+    """「作者明确收下了」今天**没有产地**，读数必须念出来，不许印成 0 或一个率。
+
+    `drop-hunk` 只销账、不写盘、也不留任何痕迹（`api/endpoints/project.py` 明写），
+    于是"作者收下了"与"作者还没看到"在盘上完全同形。这一格是明知不填的：
+    填一个 0 就是告诉读的人"没有一次收下"，而真相是"没人记过"。
+    """
+    text = decisions_to_text(compute_author_decisions(work))
+    assert "明确收下" in text and "算不出来" in text, text
+    assert "%" not in text.split("整体撤回")[0], (
+        "退回/改掉这两档不许被除成一个百分比：它们的单位不同，且缺一整块分母"
+    )
 
 
 # ═══════════════════════ R：同源与登记封条 ═══════════════════════════════════════════════
 
 
-def test_the_accepted_label_matches_the_service_that_writes_it():
-    """统计数的 `pre_accept` 与落地动作写的那个字符串必须同源 ——
-    同名不同义（或改了一处忘另一处）会让"采纳次数"静默变成 0，而界面一切正常。
+def _call_sites(keyword: str, value: str):
+    """按 AST 找出「以 `keyword=value` 调用某函数」的那些位置。
 
-    ⚠️ 这条判据的家搬过一次，搬家原因是 §E5 契约 1：采纳逻辑从 `project.py` 的端点
-    抽进了 `services/chapter/proposal_landing.py`，让 HTTP 按钮与对话工具**同调一处**。
-    端点里那个字面量因此消失了 —— 旧断言（"project.py 里含这句"）当时立刻变红，
-    这正是它该有的反应：它钉的从来不是"project.py 里有个字符串"，
-    而是"发布采纳这个动作的地方与统计读的地方同名"。
-
-    顺手把它升级成**单产地**：只判"存在"会放过第二处写 `"pre_accept"` 的地方
-    （两处各写一次，早晚会有一处被改成别的词，而读数只认一个字面量）。
-
-    ⚠️ 升级的第一版又踩了本仓这两年反复踩的那一脚：按**源码文本**扫，
-    于是 `decisions.py` 里那句解释读数的**注释**
-    （`#: 采纳一次的证据：chapter_store.save_content(..., version_source="pre_accept")`）
-    被算成了第二个产地，封条红得理直气壮而盘上只有一处在写。
-    ⇒ 判"谁在写这个值"必须按 AST 认**调用里带这个关键字**的那一处；
-    提它名字的注释不但该放过，而且是要留的（它是读侧唯一的说明书）。
+    为什么按 AST 而不按源码文本：这是本仓这两年反复栽的那一脚 —— 上一版这条封条按文本扫，
+    于是 `decisions.py` 里那句**解释读数的注释**被算成第二个产地，红得理直气壮而盘上
+    只有一处在写。提它名字的注释不但该放过，而且是要留的（它是读侧唯一的说明书）。
     """
-    writers = []
-    unparseable = []
+    writers, unparseable = [], []
     for path in sorted(APP.rglob("*.py")):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -655,14 +799,87 @@ def test_the_accepted_label_matches_the_service_that_writes_it():
             if not isinstance(node, ast.Call):
                 continue
             for kw in node.keywords:
-                if (kw.arg == "version_source" and isinstance(kw.value, ast.Constant)
-                        and kw.value.value == ACCEPT_SOURCE):
+                if (kw.arg == keyword and isinstance(kw.value, ast.Constant)
+                        and kw.value.value == value):
                     writers.append(path.relative_to(APP).as_posix())
+    return writers, unparseable
 
+
+def test_pre_accept_is_still_written_by_exactly_one_place():
+    """`pre_accept` 这个来源名的写侧仍是单产地（它的含义已经登记成债务，名字不许再分叉）。
+
+    ⚠️ 这条判据的家搬过一次，搬家原因是 §E5 契约 1：采纳逻辑从 `project.py` 的端点
+    抽进了 `services/chapter/proposal_landing.py`，让 HTTP 按钮与对话工具**同调一处**。
+    它钉的从来不是"某个文件里有个字符串"，而是"发这个动作的地方只有一处"。
+    """
+    writers, unparseable = _call_sites("version_source", "pre_accept")
     assert not unparseable, f"这些文件解析不了，封条量不到它们：{unparseable}"
     assert sorted(set(writers)) == ["services/chapter/proposal_landing.py"], \
-        f"真的在写 {ACCEPT_SOURCE} 的地方变成了 {sorted(set(writers))}"
-    assert ACCEPT_SOURCE == "pre_accept", "读数那侧的常量漂了，写侧还写着老字面量"
+        f"真的在写 pre_accept 的地方变成了 {sorted(set(writers))}"
+
+
+def test_the_analytics_layer_no_longer_reads_pre_accept_as_adoption():
+    """统计层里不许再出现 `pre_accept`，也不许再有"采纳/拒绝率"那两个字。
+
+    这条封条钉的是**一个已经改掉的事实**：这里曾经写着
+    `ACCEPT_SOURCE = "pre_accept"` + `rejection_rate`，把作者点「退回」时留下的那份
+    快照读成"采纳了一次"（含义在 2026-11-10 翻面，`proposal_landing.py` 自己登记了
+    那笔命名债）。于是"采纳 N 次 / 拒绝 M 处 → 拒绝率 X%"的分子分母数的是同一族动作的
+    两个面 —— 而它下面还压着更硬的一条：**真正的"收下"根本没有产地**
+    （`drop-hunk` 只销账、零留痕），所以那个百分比连"缺一块分母"都不是，是缺整块。
+
+    按 AST 量而不是按文本扫：解释这段历史的注释必须留着（它是唯一的说明书），
+    被禁止的只是**代码里再拿它当一个统计口径**。
+    """
+    py = APP / "services" / "analytics" / "decisions.py"
+    tree = ast.parse(py.read_text(encoding="utf-8"))
+    # 注释性 docstring **必须放过**（它是读侧唯一的说明书，也是本口特意留下来解释
+    # 这段历史的地方）—— 上一版这条封条按源码文本扫，就是把这种注释算成了第二个产地。
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+    }
+    literals = {
+        node.value for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        and id(node) not in docstrings
+    }
+    assert "pre_accept" not in literals, (
+        "统计层又开始把「退回快照」当采纳数了 —— 那是一份更粗的副本在数同一件事"
+    )
+    for gone in ("ACCEPT_SOURCE", "rejection_rate", "decided"):
+        assert gone not in {getattr(n, "name", "") for n in ast.walk(tree) if isinstance(n, ast.Name)}, \
+            f"{gone} 又长回统计层了"
+        assert gone not in {
+            t.attr for t in ast.walk(tree) if isinstance(t, ast.Attribute)
+        }, f"{gone} 又长回统计层了"
+
+
+def test_the_invalidation_record_has_exactly_one_producer():
+    """`inv_` 记录只许在摘账那一刻产生（别处再写一份就是第二个口径）。
+
+    为什么这条必须有：留痕的**唯一**理由就是"证据本来会在读路径上被销毁"。如果有人
+    图方便在别处也写一条（比如"读到定位失败就补记一笔"），那同一处改动会被数两遍，
+    而这条读数从头到尾就在回答一个数 —— 处数。重复产地正是它自己要去修的病。
+    """
+    definitions, callers = [], []
+    for path in sorted(APP.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(APP).as_posix()
+        if "def _record_invalidated(" in text:
+            definitions.append(rel)
+        if "self._record_invalidated(" in text:
+            callers.append(rel)
+    assert definitions == ["services/chapter/chapter_proposal.py"], definitions
+    assert callers == ["services/chapter/chapter_proposal.py"], \
+        f"写失效留痕的地方不止摘账那一步：{callers}"
+    # 正例：证明这条判据不是空转 —— 扫描器抓不到调用点的话，"只有一处"就是恒真
+    assert sorted(set(_call_sites("version_source", "pre_accept")[0])) == [
+        "services/chapter/proposal_landing.py"
+    ], "扫描器抓不到 `version_source=`，上面那条封条就是空转的"
 
 
 def test_the_statistic_reads_the_same_names_the_log_writes():
@@ -847,7 +1064,8 @@ def test_the_readout_actually_runs(tmp_path, capsys):
 
     assert module.main([str(book)]) == 0
     out = capsys.readouterr().out
-    assert "作者决策" in out and "拒绝率" in out
+    assert "作者决策" in out and "算不出来" in out
+    assert "拒绝率" not in out, "那个假分母不许从文案这一侧长回来"
 
     assert module.main([str(tmp_path / "没有这部作品")]) == 2, "路径写错时该说清楚，而不是报一份空统计"
 
@@ -860,4 +1078,10 @@ def test_the_readout_leans_on_json_for_trend_lines(tmp_path, capsys):
 
     assert module.main([str(book), "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert set(payload) >= {"nonchapter_writes", "writes_by_bucket", "rejection_rate", "unreadable"}
+    assert set(payload) >= {
+        "nonchapter_writes", "writes_by_bucket", "invalidated", "unreadable", "edited_away",
+    }
+    assert "rejection_rate" not in payload, "那个假分母不许从 JSON 那一侧长回来"
+    assert set(payload["invalidated"]) == set(INVALIDATED_BUCKETS), (
+        "攒趋势的那段脚本按档位取数，缺键会让它把「没这一档」读成「这一档是 0」"
+    )

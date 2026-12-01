@@ -90,7 +90,7 @@ class AgentRuntime:
             # ── 1. 状态初始化（每轮新建）──
             # 跨轮上下文不在状态里持久化——conversation_history 统一从事件流恢复。
             # 只搬 `current_chapter` 那一格：其余旧字段（写作风格 / 大纲 / 世界观 / 角色 /
-            # 选中文字 / 模型 …）既没有读者也没有产地，2026-11-13 整批摘掉，
+            # 选中文字 / 模型 …）既没有读者也没有产地，2026-11-30 整批摘掉，
             # 理由与各事实现在的家写在 `state.NovelContext` 上。
             novel_context = NovelContext(
                 user_id=user_id,
