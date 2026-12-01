@@ -32,8 +32,10 @@ import pytest
 
 from app.api.endpoints.outline import get_outline
 from app.services.world_bible.assets import ASSET_MODULES
+from app.services.world_bible import models as wb_models
 from app.services.world_bible.fill import entry_collections, identity_field
 from app.services.world_bible.manager import WorldBibleManager
+from app.services.world_bible.outline_edit import OutlineEditError, apply_outline_edit, editable_fields
 from app.services.world_bible.models import (
     AdoptionState,
     Group,
@@ -454,18 +456,22 @@ METADATA_CELLS = {"source", "adoption", "created_at", "updated_at", "proposed_ed
 
 
 def test_the_four_tables_are_what_the_author_settled():
-    """作者定形 v3：事件九格不变；分组内容格只有「目标」；线只有名字；边只有 from/to/main。
+    """作者定形 v3：事件九格不变；分组内容格 = 目标 ＋ 押；线只有名字；边只有 from/to/main。
 
     这一条是那句决定的落点。软上限"不要"也在这里 —— 表里不许长出 `max_events` 之类
     由系统替作者判断"这一卷拖不拖"的格子。
 
+    ⚠️ 分组那一格 2026-12-01 由 **1 格改口成 2 格**（spec §十三 本体总账，实施顺序 P3）：
+    `goal`（方向）＋ `bet`（押：这一段读者在等什么）。同一口刻意**没有**加「爆」「果」——
+    那两样能从成员场现算，能现算的就是投影，把投影当事实存是本仓点过名最多的那族病。
+    所以这一条断的是**等集**而不是"只有目标"：多一格少一格都会红。
 
     ⚠️ 这里刻意量**两次**：先量产地那两份名单常量，再量**模型自己**的字段集。
     只量常量的话，有人往 `Group` 里加第二格而**不**把它挂进
     `GROUP_CELLS`，判据照样绿 —— 新字段在界面上看不见、在 `edit_world_bible` 里却是合法字段，
     两边各说一套。
     """
-    assert GROUP_CELLS == (("goal", "目标"),)
+    assert GROUP_CELLS == (("goal", "目标"), ("bet", "押"))
     assert THREAD_NAME_CELL == ("name", "线名")
     assert EVENT_CELLS == (("happen", "写"), ("conflict_shape", "冲突形态"),
                           ("choice_cost", "选择代价"), ("info_gap", "信息差"),
@@ -476,8 +482,10 @@ def test_the_four_tables_are_what_the_author_settled():
     group_fields = set(Group.model_fields) - {"id", "name", "color"} - METADATA_CELLS
     assert group_fields == {k for k, _ in GROUP_CELLS}, (
         f"分组那一格的内容字段是 {sorted(group_fields)}，名单里却是 {sorted(dict(GROUP_CELLS))}"
-        " —— 有一边说了谎：作者定的只有「目标」这一格"
+        " —— 有一边说了谎：作者定的是「目标 ＋ 押」两格（spec §十三 本体总账）"
     )
+    # 「果」不许顺手补成第三格（§十三：先只加 1 格；将来加是"再挂一格"另立一口）
+    assert "payoff" not in group_fields and "result" not in group_fields, sorted(group_fields)
     thread_fields = set(Thread.model_fields) - {"id", "name", "color"} - METADATA_CELLS
     assert thread_fields == set(), "线不该有内容格：名字在身份格里，颜色是展示属性"
     event_fields = set(OutlineEvent.model_fields) - {"id", "groups", "threads", "chapters"} - METADATA_CELLS
@@ -521,14 +529,14 @@ def test_the_event_card_name_is_a_cell_on_the_screen_but_not_on_the_content_list
 
 
 def test_the_group_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
-    """分组名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容格」（只有 goal）。
+    """分组名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容格」（那是目标 ＋ 押）。
 
     后端把名字放在 `label` 里，而画布只认 `cells` ⇒ 名字要进投影的 cells 才改得动。
 
     三条一起钉（少一条都会退回去）：
     · 投影那一行的**第一格**是 `name`，值是 `label` 同一个字；
     · `cell_labels["groups"]` **也**以它开头（格名只有一个产地，画布照它渲染）；
-    · 它**不在** `GROUP_CELLS` 里 —— 那份名单仍然是作者的「内容格」（只有目标），
+    · 它**不在** `GROUP_CELLS` 里 —— 那份名单仍然是作者的「内容格」（目标、押），
       而 agent 面不重复念它（名字已经念在 `《》` 里）。
     """
     view = project_outline(MODEL_SHAPED)
@@ -542,7 +550,7 @@ def test_the_group_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
 
     labels = view.to_api()["cell_labels"]["groups"]
     # 正例锚：内容格还在（否则"第一格是 name"可以靠"只剩一格"通过）
-    assert [c["key"] for c in labels] == ["name", "goal"]
+    assert [c["key"] for c in labels] == ["name", "goal", "bet"]
     assert "分组名：" not in render_for_prompt(view), "agent 面把分组名念了两遍"
 
 
@@ -1255,3 +1263,80 @@ def test_the_folded_totals_still_add_up(budget):
     assert "7 场只有占位没写内容" in tight, tight
     assert "6 个分组只起了名" in tight, tight
 
+
+# ═════════════════ ⑫ 分组那一格「押」（spec §十三 本体总账 · 实施顺序 P3）═════════════════
+#
+# 六型拆完之后「押·爆·果」是全同的，唯一在盘上**没有家**的是「押」——
+# 目标说方向，`hook_out` 说单场的问号，没有任何一格说"这一段读者在等什么"。
+# 所以 P3 只加这一格，且三件事必须同时钉住：它写得进去（①）、它与 P1 的折叠判据不打架（②）、
+# 它没有长成第五张表、也没被搬去线（③）。§十三 那条红线是这口的**存在理由**，不只是注释。
+
+#: 「押」这一格的显示名（验收数：`cell_labels` 里念得出「押」）
+BET_LABEL = "押"
+
+
+def test_the_bet_is_writable_through_the_same_door_as_the_goal(work):
+    """`bet` 是分组的一格**内容**：作者面写得进去，投影念得回同一个字，且不进 `unknown_keys`。
+
+    ⚠️ 带一条反向自核：模型外那个键必须**仍然被拒** —— 否则"写得进去"这条绿
+    可能只是"这一层什么都不拦"，而那是 N55 那一族（画布上看得见却改不动）的反面。
+    """
+    assert "bet" in editable_fields("groups"), "作者面不认这一格：画布上它改不动"
+
+    wb = WorldBibleManager.get_instance(work)
+    apply_outline_edit(wb, "groups", "create",
+                       fields={"name": "长夜", "goal": "活着离开采季站", "bet": "读者等他当众说破"})
+    wb.save_module("outline")
+
+    view = read_outline_view(work)
+    row = view.groups[0]
+    cells = {key: (name, text) for key, name, text in row.cells}
+    assert cells["bet"] == (BET_LABEL, "读者等他当众说破"), row.cells
+    assert cells["goal"][1] == "活着离开采季站", row.cells
+    assert "bet" not in [k for k, _ in view.unknown_keys], view.unknown_keys
+    # 作者面：那一格带中文名交给前端，前端不许自己拼第二份（`GROUP_CELLS` 是唯一产地）
+    api = view.to_api()
+    assert {"key": "bet", "label": BET_LABEL} in [
+        {k: v for k, v in c.items() if k in ("key", "label")} for c in api["cell_labels"]["groups"]]
+
+    with pytest.raises(OutlineEditError):
+        apply_outline_edit(wb, "groups", "update", entry_id=row.id, fields={"doom": "模型外的一格"})
+
+
+def test_a_group_that_only_has_a_bet_is_not_an_empty_shell(work):
+    """P1 与 P3 的交界：目标还空着、**押已经写了** ⇒ 这一行有内容，不许被折成一个数。
+
+    折叠的判据是"内容格全空"，而内容格今天从一格变成两格 —— 这条判据钉的是
+    那次改口**没有顺手把折叠判据改成"目标没填就算空壳"**（那样一折，作者刚写下的
+    那句押就从每一轮的上下文里消失了，而这正是 P1 要避免的那种损失）。
+    """
+    _write(work, {"groups": [{"id": "g_001", "name": "长夜", "goal": "", "bet": "读者等他当众说破"}]})
+    view = read_outline_view(work)
+    assert not group_is_shell(view.groups[0]), "只填了押的分组被判成空壳，那句押就不进上下文了"
+
+    text = render_for_prompt(view)
+    assert "押：读者等他当众说破" in text, text
+    assert "目标：（还没填）" in text, f"空格子不许被折掉 —— 那是作者要补的下家\n{text}"
+    assert "个分组只起了名" not in text, text
+
+
+def test_the_debt_stays_a_projection_not_a_fifth_table():
+    """「债」不建实体、不搬去线：它只是 `Group.bet` ＋ 事件那两格 ＋ 账本的**一种读法**。
+
+    现跑三件：
+    · `models` 里没有 `Debt` / `Bet` 这种新条目类，圣经仍是那五格；
+    · `Thread` 身上没有 `bet` —— 押是**这一段自己的**属性，不是跨段轨迹（当初被搬走的是
+      核心矛盾/情绪弧线/人物弧线，那三样确实跨段；把押也搬走，段就没账可对，
+      P6 那三条对账边当场失去左边）；
+    · `Group` 的内容格仍是两格，没长出「爆」「果」。
+    """
+    invented = [n for n in vars(wb_models)
+                if n.lower() in ("debt", "bet", "obligation") or n == "Debt"]
+    assert not invented, f"「债」长成了一张新表：{invented}"
+    assert set(ASSET_MODULES) == {"characters", "conflicts", "worldbuilding",
+                                  "foreshadowing", "outline"}, ASSET_MODULES
+
+    assert "bet" not in Thread.model_fields, "押被搬去线了（§十三：它是这一段自己的属性）"
+    assert set(Group.model_fields) == {
+        "id", "name", "color", "goal", "bet",
+        "source", "adoption", "proposed_edit", "created_at", "updated_at"}, sorted(Group.model_fields)

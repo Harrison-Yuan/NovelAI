@@ -50,7 +50,7 @@ from .models import (
 )
 
 # ═══════════════════════════════════════════════════════════
-# 九格 + 分组一格 + 线：显示名的唯一产地
+# 九格 + 分组两格（目标 · 押）+ 线：显示名的唯一产地
 # ═══════════════════════════════════════════════════════════
 #
 # ⚠️ 中文名住在这儿、由后端随读数一起交出（每一格带 `label`），**前端不许再拼一份**——
@@ -79,10 +79,13 @@ EVENT_NAME_CELL: Tuple[str, str] = ("label", "卡片名")
 #: 投影交给前端的那一行事件：**身份格在前，九格内容在后**。
 EVENT_ROW_CELLS: Tuple[Tuple[str, str], ...] = (EVENT_NAME_CELL,) + EVENT_CELLS
 
-#: 分组的**内容格**：只有「目标」这一格（方向）。核心矛盾 / 情绪弧线 / 人物弧线
+#: 分组的**内容格**：目标（方向）＋ 押（这一段读者在等什么）。核心矛盾 / 情绪弧线 / 人物弧线
 #: 都搬去 `Thread`（线）了 —— 它们是跨节点的轨迹，不再是分组的格子。
+#: 「爆」「果」刻意不加格（能现算的都是投影，别当事实存）；理由写在 `models.Group` 的类注释里，
+#: 这一格名单与那份模型字段由 `test_the_four_tables_are_what_the_author_settled` 钉成**同一个集合**。
 GROUP_CELLS: Tuple[Tuple[str, str], ...] = (
     ("goal", "目标"),
+    ("bet", "押"),
 )
 
 #: 分组的**身份格**：名字既要显示、又要能改，所以投影里也得占一格。
@@ -372,7 +375,7 @@ def event_is_shell(row: OutlineRow) -> bool:
 
 
 def group_is_shell(row: OutlineRow) -> bool:
-    """一个分组是不是空壳：内容格（只有 `goal`）全空。"""
+    """一个分组是不是空壳：内容格（`goal`，P3 之后再加 `bet`）全空。"""
     return _content_is_blank(row, GROUP_NAME_CELL[0])
 
 

@@ -579,7 +579,7 @@ class OutlineEvent(AssetModel):
 
 
 class Group(AssetModel):
-    """一个**分组**（阶段 / 卷）：作者自定义的命名归类，带一个可选的目标。
+    """一个**分组**（阶段 / 卷）：作者自定义的命名归类，带一格方向（目标）与一格欠条（押）。
 
     「第一卷」「高潮部分」「主线」都是分组，作者自己起名 —— 卷只是分组的一种用法。
     分组**不改变事件的排布**（不是容器、不是泳道），只是贴在节点上的一个色签。
@@ -587,7 +587,20 @@ class Group(AssetModel):
     相比 v2 的卷，这里刻意**砍掉**了「核心矛盾 / 情绪弧线 / 人物弧线」三格 ——
     它们本质是「跨节点的轨迹」，v3 里是一等实体 `Thread`（线），不再是分组的格子。
 
-    · `goal` 目标 —— 这一卷/阶段要达成什么（分组层面唯一还留着的"方向"格）。
+    · `goal` 目标 —— 这一卷/阶段要达成什么（方向）。
+    · `bet` 押 —— 这一段**读者在等什么**（欠条的正面，spec §十三 业务单元的公因子）。
+
+    为什么是这两格而不是"押 / 爆 / 果"三格：六型（玄幻·悬疑·权谋·女频·无限流·都市）拆完
+    之后「押·爆·果」全同，但**「爆」与「果」能从成员场现算**（哪场标了爽感、那场的 `happen`
+    就是果），只有「押」是**这一段自己许下的诺**，盘上任何一处都没有它。所以 §十三 定形
+    「本体总账先只加 1 格」；将来真要加，是在这两格**旁边再挂一格**，不是推翻这套形状。
+    ⚠️ 「果」不许顺手补成第三格 —— 加了它就得维护它与成员场的一致性，那是把投影当事实存。
+
+    ⚠️ `bet` **不会被搬去线**（与当初被搬走的「核心矛盾 / 情绪弧线 / 人物弧线」不同）：
+    那三样是跨段的轨迹，而「押」是这一段自己的属性 —— 搬走它，段就没有账可对，
+    P6 那三条对账边（`emotion_beat`↔`core_emotion` 等）当场失去左边。
+    「债」因此**不建第五张表**：它是 `Group.bet` + 事件的 `hook_out`/`foreshadow` +
+    账本 `story_state.foreshadowing` 三处的**投影读法**（§十三 红线）。
 
     ⚠️ 分组**没有软上限**，也没有"必须恰好属于一个"的约束 —— 作者定形「不限制可能更好」。
     """
@@ -596,6 +609,7 @@ class Group(AssetModel):
     name: str = Field(..., description="分组名。这一格的条目身份认它 ⇒ 同名两个分组会被防撞名拒下")
     color: Optional[str] = Field(default=None, description="分组的颜色（画布色签；null = 自动分配）")
     goal: str = Field(default="", description="目标：这一卷/阶段要达成什么（方向）")
+    bet: str = Field(default="", description="押：这一段读者在等什么（欠条正面；「果」不加格，理由见类注释）")
     # 元数据
     source: DataSource = Field(default=DataSource.USER, description="数据来源")
     adoption: Optional[AdoptionState] = Field(default=None, description=_ADOPTION_DESC)
