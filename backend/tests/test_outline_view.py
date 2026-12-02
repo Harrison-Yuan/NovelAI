@@ -26,7 +26,7 @@ import ast
 import json
 import re
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 
 import pytest
 
@@ -471,16 +471,25 @@ def test_the_four_tables_are_what_the_author_settled():
     `GROUP_CELLS`，判据照样绿 —— 新字段在界面上看不见、在 `edit_world_bible` 里却是合法字段，
     两边各说一套。
     """
-    assert GROUP_CELLS == (("goal", "目标"), ("bet", "押"))
-    assert THREAD_NAME_CELL == ("name", "线名")
-    assert EVENT_CELLS == (("happen", "写"), ("conflict_shape", "冲突形态"),
-                          ("choice_cost", "选择代价"), ("info_gap", "信息差"),
-                          ("hook_in", "进钩"), ("hook_out", "出钩"),
-                          ("emotion_beat", "情绪落点"), ("setting_check", "设定校验"),
-                          ("foreshadow", "伏笔标记"))
+    assert GROUP_CELLS == (
+        ("goal", "目标", "这一段要把故事推到哪儿、这一卷凭什么存在"),
+        ("bet", "押", "这一段读者在等什么——你欠下的一次兑现；兑现它的那场就是「爆」"),
+    )
+    assert THREAD_NAME_CELL == ("name", "线名", "这条线跟踪的变化叫什么——人物弧 / 矛盾 / 伏笔")
+    assert EVENT_CELLS == (
+        ("happen", "写", "这一场实际发生了什么，一句话就够（唯一必填）"),
+        ("conflict_shape", "冲突形态", "什么在挡着他、怎么挡——阻力长在哪儿"),
+        ("choice_cost", "选择代价", "他为了往前走，交出了什么"),
+        ("info_gap", "信息差", "谁知道、谁不知道——读者手里比哪个角色多一张牌"),
+        ("hook_in", "进钩", "这一场凭什么把读者接住——接的是上一场留下的哪个问题"),
+        ("hook_out", "出钩", "读者带着哪个没答的问题离开这一场——他就是靠这个往下翻"),
+        ("emotion_beat", "情绪落点", "读完这一场读者该是什么感觉：爽 / 紧张 / 憋屈 / 期待，一个词"),
+        ("setting_check", "设定校验", "这一场用到或守住了哪条设定——有没有跟自己前面写的打架"),
+        ("foreshadow", "伏笔标记", "这一场挖的坑或填的坑——写明是哪一条，别只写「伏笔」"),
+    )
 
     group_fields = set(Group.model_fields) - {"id", "name", "color"} - METADATA_CELLS
-    assert group_fields == {k for k, _ in GROUP_CELLS}, (
+    assert group_fields == {k for k, _n, _h in GROUP_CELLS}, (
         f"分组那一格的内容字段是 {sorted(group_fields)}，名单里却是 {sorted(dict(GROUP_CELLS))}"
         " —— 有一边说了谎：作者定的是「目标 ＋ 押」两格（spec §十三 本体总账）"
     )
@@ -489,17 +498,18 @@ def test_the_four_tables_are_what_the_author_settled():
     thread_fields = set(Thread.model_fields) - {"id", "name", "color"} - METADATA_CELLS
     assert thread_fields == set(), "线不该有内容格：名字在身份格里，颜色是展示属性"
     event_fields = set(OutlineEvent.model_fields) - {"id", "groups", "threads", "chapters"} - METADATA_CELLS
-    assert event_fields == {k for k, _ in EVENT_ROW_CELLS}, (
+    assert event_fields == {k for k, _n, _h in EVENT_ROW_CELLS}, (
         f"事件那一格的字段是 {sorted(event_fields)}，名单里却是 {sorted(dict(EVENT_ROW_CELLS))}"
     )
     # 身份格（卡片名）在前、九格内容在后 —— 与分组同一条规矩
-    assert EVENT_ROW_CELLS[0] == EVENT_NAME_CELL == ("label", "卡片名")
+    assert EVENT_ROW_CELLS[0] == EVENT_NAME_CELL == (
+        "label", "卡片名", "这张卡在你自己眼里叫什么——空着界面上显示「未命名」")
     assert EVENT_ROW_CELLS[1:] == EVENT_CELLS, "身份格把「九格内容」挤掉了"
 
     # 九格的中文名只念在**当前章那一场**的详情里；索引行只念「写」。
     # 所以"九个名字都在产区里"量的是 `cell_labels`，不是默认渲染那一段。
     labels = project_outline(MODEL_SHAPED).to_api()["cell_labels"]["events"]
-    for _key, label in EVENT_CELLS:
+    for _key, label, _hint in EVENT_CELLS:
         assert label in {c["label"] for c in labels}
 
 
@@ -540,7 +550,7 @@ def test_the_group_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
       而 agent 面不重复念它（名字已经念在 `《》` 里）。
     """
     view = project_outline(MODEL_SHAPED)
-    assert GROUP_NAME_CELL == ("name", "分组名")
+    assert GROUP_NAME_CELL[0] == "name" and GROUP_NAME_CELL[1] == "分组名"
     assert GROUP_ROW_CELLS[0] == GROUP_NAME_CELL
     assert GROUP_ROW_CELLS[1:] == GROUP_CELLS, "身份格把「内容格」挤掉了"
 
@@ -1340,3 +1350,112 @@ def test_the_debt_stays_a_projection_not_a_fifth_table():
     assert set(Group.model_fields) == {
         "id", "name", "color", "goal", "bet",
         "source", "adoption", "proposed_edit", "created_at", "updated_at"}, sorted(Group.model_fields)
+
+
+# ═════════════════ ⑬ 每一格那句人话（2026-12-02：画布上「押」这类牌匾新人读不懂） ═════════════════
+#
+# 画布上那二十来个两三个字的格名（押 / 出钩 / 冲突形态 / 分组名…）说的是**这套本体的行话**，
+# 不是作者会说的话。新作者打开画布看见「押」那一格，不知道它跟「目标」差在哪儿 ——
+# 于是那一格恒空，而恒空的格子在 P1 那一口被折成一句申报，谁都看不见它欠着什么。
+#
+# 三条各防一种坏形状：
+# ① 每一格都得带一句人话（漏一格就是又一枚"看不懂的牌匾"，正是 P3 加 `bet` 时的形状）；
+# ② 那句人话与 guide §四 那张表**逐字**一致 —— 否则"文档讲一遍、界面讲一遍"就是两个产地，
+#    而本仓为这类账付过的钱已经写满整页（P2 那口刚收的也是同一个词）；
+# ③ hint **不进 agent 面**：模型那一侧已经付过两份学费（`models.py` 每格的中文说明 +
+#    `bible_edit_tool` 那九条），再念一遍就是每轮白涨料 —— 而这条最容易在"顺手统一"时被破。
+
+GUIDE_FILE = APP_ROOT.parent.parent / "docs" / "outline-canvas-guide.md"
+
+#: 界面上看得见、也能改的每一格（身份格也算：它同样要填，也同样只有一块牌匾）
+ALL_CELLS: List[Tuple[str, str, str]] = list(EVENT_ROW_CELLS) + list(GROUP_ROW_CELLS) + [THREAD_NAME_CELL]
+
+#: 版面预算：抽屉里一格一行小灰字，超过这个数会把"正在填的那一格"挤出屏幕
+HINT_MAX_CHARS = 40
+
+
+def _cells_without_hint(cells) -> List[str]:
+    return [f"{key}（{name}）" for key, name, hint in cells if not hint.strip()]
+
+
+def _guide_section4() -> dict:
+    """扫 guide §四 那张表：`key` → 「写什么」那一列（剥掉 markdown 的反引号与加粗）。"""
+    text = GUIDE_FILE.read_text(encoding="utf-8")
+    section = text.split("## 四、九格怎么写", 1)
+    assert len(section) == 2, "guide 里那一节改了标题：这条对账的锚没了"
+    body = section[1].split("\n## ", 1)[0]
+    rows = {}
+    for line in body.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 3 or not cells[0].startswith("`"):
+            continue
+        rows[cells[0].strip("`")] = cells[1].replace("*", "")
+    return rows
+
+
+def test_every_cell_carries_a_hint_in_plain_words():
+    """三类实体的每一格都带着一句"这格在填什么"，且短到不挤版面。
+
+    ⚠️ 带反向自核：把检查喂一份脏样本，它必须抓得到 —— 否则"零缺失"可能只是谓词写空了
+    （本仓那条「没测到 ≠ 测到 0」的同一族）。
+    """
+    assert _cells_without_hint(ALL_CELLS) == [], "这些格子只有一块牌匾、没说清该填什么"
+    # 身份格在前、内容格在后这条没被扩栏改坏（第三栏多了以后最容易在这里错位）
+    assert EVENT_ROW_CELLS[1:] == EVENT_CELLS and GROUP_ROW_CELLS[1:] == GROUP_CELLS
+
+    too_long = [(k, len(h)) for k, _n, h in ALL_CELLS if len(h) > HINT_MAX_CHARS]
+    assert not too_long, f"这些 hint 长过版面预算（>{HINT_MAX_CHARS} 字）：{too_long}"
+
+    # 反向自核：这一格漏了释义，上面那条就该抓
+    assert _cells_without_hint([("x", "某格", ""), ("y", "某格 ", "   "), ("z", "某格", "有一句")]) == [
+        "x（某格）", "y（某格 ）"], "检查本身写空了"
+
+
+def test_the_hint_says_word_for_word_what_the_guide_says():
+    """界面那句人话与 guide §四 那张表**逐字**相同 —— 一个概念不许有两个产地。
+
+    文档改一个字而代码没跟上，界面上就说的是上一版的话；这正是本仓点过名最多的那族病
+    （P2 那口收的「事件」也是同一个词在两处各有说法）。
+    """
+    table = _guide_section4()
+    assert len(table) >= len(EVENT_CELLS), (
+        f"只从 guide §四 扫到 {len(table)} 行：那张表改了形状，这条对账就成了空对空通过"
+    )
+    for key, name, hint in EVENT_CELLS:
+        assert key in table, f"guide §四 少了 `{key}`（{name}）那一行"
+        assert table[key] == hint, (
+            f"`{key}`（{name}）界面上念「{hint}」，guide 里写「{table[key]}」—— 两处各说一套"
+        )
+
+    # 分组那两格也照同一把尺子（§四 末尾那两行散文式说明，取子串而不是整句）
+    prose = GUIDE_FILE.read_text(encoding="utf-8").split("## 四、九格怎么写", 1)[1].split("\n## ", 1)[0]
+    for key, name, hint in GROUP_CELLS:
+        assert hint.split("——")[0].rstrip("；;") in prose or hint in prose, (
+            f"guide §四 不再说 `{key}`（{name}）那句人话：{hint}"
+        )
+
+
+def test_the_hints_never_reach_the_model():
+    """hint 只给作者看：注入段一个字都不念它 —— 模型那两份学费已经付过了。
+
+    ⚠️ 这条的正例锚是"九格确实被念出来了"：夹具若整段没渲染，"文本里没有 hint"会以假绿通过
+    （本仓那族「看不见 ≠ 没发生」的反面：**没渲染 ≠ 不需要**）。
+    """
+    view = project_outline({**MODEL_SHAPED, "events": [
+        # 把那一场标上章：只有**当前章那一场**才九格全念，索引行只念「写」 ——
+        # 拿默认那份去比，"没念 hint"会因为"整段九格都没念"而假绿。
+        {**MODEL_SHAPED["events"][0], "chapters": ["chapter_00012"]},
+        *MODEL_SHAPED["events"][1:],
+    ]})
+    text = render_for_prompt(view, current_chapter="chapter_00012")
+    for name in ("冲突形态", "选择代价", "出钩", "情绪落点", "伏笔标记"):
+        assert f"{name}：" in text, f"九格没被整段念出来（{name}）：下面的漏检断言就成了空对空"
+    assert "目标：" in render_for_prompt(view), "分组那格连名字都不念，同上"
+    leaked = [hint for _k, _n, hint in ALL_CELLS if hint in text]
+    assert not leaked, f"hint 进了模型那一份（每轮白涨料）：{leaked}"
+
+    api = view.to_api()
+    for face in ("events", "groups", "threads"):
+        assert all(set(c) == {"key", "label", "hint"} for c in api["cell_labels"][face]), (
+            f"cell_labels[{face}] 的形状变了：界面拿不到 hint，或 hint 从第二条路进来"
+        )

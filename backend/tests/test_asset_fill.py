@@ -562,7 +562,7 @@ def test_the_tool_description_names_every_writable_module():
 
     # 大纲那五格的名字必须一起交出去：这是本刀新教给模型的东西，
     # 只说"能写 outline"不够 —— 它会继续编 `he_wants` / `reveal_ladder`。
-    for field, label in EVENT_CELLS:
+    for field, label, _hint in EVENT_CELLS:
         assert field in said, f"工具说明没提 `{field}`（{label}）那一格：五格口径断了"
 
     # 反向那一半（说了不能干的事，比少说一格更疼）：射程外的那一格不许出现在说明里。

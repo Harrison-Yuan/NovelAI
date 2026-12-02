@@ -57,46 +57,53 @@ from .models import (
 # 那等于给同一个名字两个家，改一处忘一处，作者看到的和模型看到的早晚分叉。
 # 顺序就是这一行的阅读顺序：写 → 冲突形态 → 选择代价 → 信息差 → 进钩 → 出钩 → 情绪落点
 # → 设定校验 → 伏笔标记（写是唯一必填，其余七样围绕它）。
+#
+# 第三栏 `hint` 是**这一格在填什么**的一句人话（2026-12-02：画布上「押」「出钩」这种两三个字的
+# 牌匾新人读不出是什么意思）。它只有两个读者：抽屉里格名下面那一行小字、卡上格名的悬停提示。
+# ⚠️ 它**不进 agent 面**（`render_for_prompt` 一个字的 hint 都不念）：模型已经付过两份学费
+# ——`models.py` 每格自带的中文说明 + `bible_edit_tool` 那九条 —— 再念一遍就是每轮白涨料。
+# 那句人话的**口径**在 [docs/outline-canvas-guide.md](../../../docs/outline-canvas-guide.md) §四/§五，
+# 由 `test_a_hint_exists_for_every_cell_and_says_what_the_guide_says` 逐格对账（漂了当场红）。
 
-#: 一条事件的九格：(模型字段, 对作者说话的名字)。「写」+ 七样（进/出钩拆两格）。
-EVENT_CELLS: Tuple[Tuple[str, str], ...] = (
-    ("happen", "写"),
-    ("conflict_shape", "冲突形态"),
-    ("choice_cost", "选择代价"),
-    ("info_gap", "信息差"),
-    ("hook_in", "进钩"),
-    ("hook_out", "出钩"),
-    ("emotion_beat", "情绪落点"),
-    ("setting_check", "设定校验"),
-    ("foreshadow", "伏笔标记"),
+#: 一条事件的九格：(模型字段, 对作者说话的名字, 这一格在填什么)。
+EVENT_CELLS: Tuple[Tuple[str, str, str], ...] = (
+    ("happen", "写", "这一场实际发生了什么，一句话就够（唯一必填）"),
+    ("conflict_shape", "冲突形态", "什么在挡着他、怎么挡——阻力长在哪儿"),
+    ("choice_cost", "选择代价", "他为了往前走，交出了什么"),
+    ("info_gap", "信息差", "谁知道、谁不知道——读者手里比哪个角色多一张牌"),
+    ("hook_in", "进钩", "这一场凭什么把读者接住——接的是上一场留下的哪个问题"),
+    ("hook_out", "出钩", "读者带着哪个没答的问题离开这一场——他就是靠这个往下翻"),
+    ("emotion_beat", "情绪落点", "读完这一场读者该是什么感觉：爽 / 紧张 / 憋屈 / 期待，一个词"),
+    ("setting_check", "设定校验", "这一场用到或守住了哪条设定——有没有跟自己前面写的打架"),
+    ("foreshadow", "伏笔标记", "这一场挖的坑或填的坑——写明是哪一条，别只写「伏笔」"),
 )
 
 #: 一条事件的**身份格**：卡片名。作者可以改；空着就是空着（界面给"未命名"占位，不拿 id 顶替）。
 #: ⚠️ 它**不进** `EVENT_CELLS` —— 那份名单是「九格内容」，名字是身份，不是内容。
 #: 与分组的 `GROUP_NAME_CELL` 同一个道理（名字要能显示、也能改，所以也得占一格）。
-EVENT_NAME_CELL: Tuple[str, str] = ("label", "卡片名")
+EVENT_NAME_CELL: Tuple[str, str, str] = ("label", "卡片名", "这张卡在你自己眼里叫什么——空着界面上显示「未命名」")
 
 #: 投影交给前端的那一行事件：**身份格在前，九格内容在后**。
-EVENT_ROW_CELLS: Tuple[Tuple[str, str], ...] = (EVENT_NAME_CELL,) + EVENT_CELLS
+EVENT_ROW_CELLS: Tuple[Tuple[str, str, str], ...] = (EVENT_NAME_CELL,) + EVENT_CELLS
 
 #: 分组的**内容格**：目标（方向）＋ 押（这一段读者在等什么）。核心矛盾 / 情绪弧线 / 人物弧线
 #: 都搬去 `Thread`（线）了 —— 它们是跨节点的轨迹，不再是分组的格子。
 #: 「爆」「果」刻意不加格（能现算的都是投影，别当事实存）；理由写在 `models.Group` 的类注释里，
 #: 这一格名单与那份模型字段由 `test_the_four_tables_are_what_the_author_settled` 钉成**同一个集合**。
-GROUP_CELLS: Tuple[Tuple[str, str], ...] = (
-    ("goal", "目标"),
-    ("bet", "押"),
+GROUP_CELLS: Tuple[Tuple[str, str, str], ...] = (
+    ("goal", "目标", "这一段要把故事推到哪儿、这一卷凭什么存在"),
+    ("bet", "押", "这一段读者在等什么——你欠下的一次兑现；兑现它的那场就是「爆」"),
 )
 
 #: 分组的**身份格**：名字既要显示、又要能改，所以投影里也得占一格。
 #: ⚠️ 它**不进** `GROUP_CELLS` —— `name` 是身份，`goal` 才是内容。
-GROUP_NAME_CELL: Tuple[str, str] = ("name", "分组名")
+GROUP_NAME_CELL: Tuple[str, str, str] = ("name", "分组名", "这一卷 / 这一段叫什么——你自己认得出的那个名字")
 
 #: 投影交给前端的那一行：**身份格在前，内容格在后**。
-GROUP_ROW_CELLS: Tuple[Tuple[str, str], ...] = (GROUP_NAME_CELL,) + GROUP_CELLS
+GROUP_ROW_CELLS: Tuple[Tuple[str, str, str], ...] = (GROUP_NAME_CELL,) + GROUP_CELLS
 
 #: 线的**身份格**（线只有名字 + 颜色，没有内容格）。
-THREAD_NAME_CELL: Tuple[str, str] = ("name", "线名")
+THREAD_NAME_CELL: Tuple[str, str, str] = ("name", "线名", "这条线跟踪的变化叫什么——人物弧 / 矛盾 / 伏笔")
 
 
 def _text(value: Any) -> str:
@@ -306,9 +313,9 @@ class OutlineView:
             "pending_count": len(self.pending_rows),
             "proposal_count": len(self.proposal_rows),
             "cell_labels": {
-                "events": [{"key": k, "label": n} for k, n in EVENT_ROW_CELLS],
-                "groups": [{"key": k, "label": n} for k, n in GROUP_ROW_CELLS],
-                "threads": [{"key": k, "label": n} for k, n in (THREAD_NAME_CELL,)],
+                "events": [{"key": k, "label": n, "hint": h} for k, n, h in EVENT_ROW_CELLS],
+                "groups": [{"key": k, "label": n, "hint": h} for k, n, h in GROUP_ROW_CELLS],
+                "threads": [{"key": k, "label": n, "hint": h} for k, n, h in (THREAD_NAME_CELL,)],
             },
         }
 
@@ -346,8 +353,10 @@ def _collect_unknown(extra: Dict[str, Any], prefix: str,
         out.append((f"{prefix} › {key}", _shape(value)))
 
 
-def _cells_of(entry: Any, spec: Tuple[Tuple[str, str], ...]) -> Tuple[Tuple[str, str, str], ...]:
-    return tuple((key, name, _text(getattr(entry, key, ""))) for key, name in spec)
+def _cells_of(entry: Any, spec: Tuple[Tuple[str, str, str], ...]) -> Tuple[Tuple[str, str, str], ...]:
+    # 第三栏 hint 不进 `OutlineRow.cells`：那一份是**这一行的数据**（键、名、值），
+    # 而 hint 是格子的静态说明，随 `cell_labels` 交一次就够（两处各带一份就会漂）。
+    return tuple((key, name, _text(getattr(entry, key, ""))) for key, name, _hint in spec)
 
 
 # ═══════════════════════════════════════════════════════════
@@ -536,8 +545,8 @@ def render_for_prompt(
 
     readable_events = view.visible_events
     by_id = {r.id: r for r in readable_events}
-    _HOOK_IN = next(key for key, name in EVENT_CELLS if name == "进钩")
-    _HOOK_OUT = next(key for key, name in EVENT_CELLS if name == "出钩")
+    _HOOK_IN = next(key for key, _name, _hint in EVENT_CELLS if _name == "进钩")
+    _HOOK_OUT = next(key for key, _name, _hint in EVENT_CELLS if _name == "出钩")
 
     def name_of(row: OutlineRow) -> str:
         return f"《{row.label}》" if row.label else "（未命名）"

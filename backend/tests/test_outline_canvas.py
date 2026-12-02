@@ -184,6 +184,61 @@ def test_the_canvas_cell_names_come_from_the_backend_projection():
         assert f"'{key}'" not in bridge, f"胶水自己点名的 {key}：那份名单的家在后端投影里"
 
 
+def test_the_cell_hints_have_exactly_one_home_and_reach_the_screen():
+    """每一格那句人话（「这一段读者在等什么」）**只有一个产地**，而它真到了作者眼前。
+
+    2026-12-02 那一口给格名单加了第三栏 `hint`。加一栏最容易长的不是 bug，是**第二个产地**：
+    组件里"顺手"写一句解释、胶水里写一句、面板再写一句 —— 三句迟早分叉，而画布上说的
+    就不再是 guide §四 那句。所以两头钉：
+
+    · **不许有第二个产地**：组件目录与胶水里都不许出现任何一句 hint 原文（逐字比对产地）；
+    · **不许停在类型里**：`hint` 必须真被传下去并被画出来 —— 认的是**调用与渲染那两处形状**，
+      不是文件里出现过 `hint` 这个字样（props 声明里天然就有它，那种断言把接线删掉照样绿）。
+
+    ⚠️ 反向自核带在开头：产地那份若非空而扫描落空（目录被搬走），这条会以"零命中"假绿。
+    """
+    from app.services.world_bible.outline_view import (
+        EVENT_ROW_CELLS,
+        GROUP_ROW_CELLS,
+        THREAD_NAME_CELL,
+    )
+
+    hints = [h for _k, _n, h in list(EVENT_ROW_CELLS) + list(GROUP_ROW_CELLS) + [THREAD_NAME_CELL] if h]
+    assert len(hints) >= 12, f"产地只扫到 {len(hints)} 句释义：那张表改了形状，这条就是空对空通过"
+
+    for label, path in [("胶水", OUTLINE / "outlineCanvasBridge.ts"), ("面板", OUTLINE / "OutlinePanel.tsx")]:
+        code = _read(path)
+        leaked = [h for h in hints if h in code]
+        assert not leaked, f"{label} 里硬写了释义：{leaked} —— 产地在后端那张格名单里"
+    for path in _canvas_sources():
+        code = _code_only(path.read_text(encoding="utf-8"))
+        leaked = [h for h in hints if h in code]
+        assert not leaked, (
+            f"{path.relative_to(CANVAS).as_posix()} 里出现了释义原文：组件从此只认本项目"
+        )
+
+    # 正面：一路接到屏幕上（三处各认一个形状）
+    drawer = _canvas_code("nodes/NodeDrawer.tsx")
+    assert drawer.count("hint={cell.hint}") == 1 and "hint={nameCell?.hint}" in drawer, (
+        "抽屉不再把释义传给那一格：扩了第三栏而屏幕上仍然只有那块牌匾"
+    )
+    lane = _canvas_code("chrome/LanePanel.tsx")
+    assert "hint={cell.hint}" in lane, "分组与线那一栏没传：「押」那一格仍然只写着「押」"
+    field = _canvas_code("nodes/NodeField.tsx")
+    assert re.search(r"\{hint && !collapsed && <span className=\"oc-cell-hint\">\{hint\}</span>\}", field), (
+        "那一行小字没画（或画成了无条件的一行）：无释义的嵌入方会看到一行空灰字"
+    )
+    card = _canvas_code("nodes/NodeCard.tsx")
+    assert "title={lead.hint || undefined}" in card, "卡上那句悬停没了：扫图时看不见格名是什么意思"
+
+    css = require_frontend_text(CANVAS / "styles" / "outline-canvas.css", "画布组件那份 CSS")
+    # ⚠️ 认的是**行首那条独立选择器**，不是子串：上一版写 `".oc-cell-hint" in css`，
+    # 变异把那条规则改名成 `.oc-cell-hint-x {` 之后判据照样绿（子串还在）—— 那是自己给自己作证。
+    assert re.search(r"^\.oc-cell-hint \{", css, re.M), (
+        "那一行被画出来却没有它的样式：它会跟着正文的字号抢版面（改名或删掉都算没了）"
+    )
+
+
 # ═════════════ ③ 不许拼整份文档、不许绕过 api 层 ═════════════
 
 

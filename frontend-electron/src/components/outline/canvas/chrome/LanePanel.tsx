@@ -228,6 +228,7 @@ export function LanePanel(props: LanePanelProps) {
                             key={cell.key}
                             cellKey={cell.key}
                             label={cell.label}
+                            hint={cell.hint}
                             text={row.cells[cell.key] ?? ''}
                             collapsed={false}
                             readOnly={readOnly}

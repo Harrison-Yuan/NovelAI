@@ -105,17 +105,23 @@ const VIEW: OutlineView = {
   proposal_count: 1,
   cell_labels: {
     events: [
-      { key: 'label', label: '卡片名' },
-      { key: 'happen', label: '写' }, { key: 'conflict_shape', label: '冲突形态' },
-      { key: 'choice_cost', label: '选择代价' }, { key: 'info_gap', label: '信息差' },
-      { key: 'hook_in', label: '进钩' }, { key: 'hook_out', label: '出钩' },
-      { key: 'emotion_beat', label: '情绪落点' }, { key: 'setting_check', label: '设定校验' },
-      { key: 'foreshadow', label: '伏笔标记' },
+      { key: 'label', label: '卡片名', hint: '这张卡在你自己眼里叫什么——空着界面上显示「未命名」' },
+      { key: 'happen', label: '写', hint: '这一场实际发生了什么，一句话就够（唯一必填）' },
+      { key: 'conflict_shape', label: '冲突形态', hint: '什么在挡着他、怎么挡——阻力长在哪儿' },
+      { key: 'choice_cost', label: '选择代价', hint: '他为了往前走，交出了什么' },
+      { key: 'info_gap', label: '信息差', hint: '谁知道、谁不知道——读者手里比哪个角色多一张牌' },
+      { key: 'hook_in', label: '进钩', hint: '这一场凭什么把读者接住——接的是上一场留下的哪个问题' },
+      { key: 'hook_out', label: '出钩', hint: '读者带着哪个没答的问题离开这一场——他就是靠这个往下翻' },
+      { key: 'emotion_beat', label: '情绪落点', hint: '读完这一场读者该是什么感觉：爽 / 紧张 / 憋屈 / 期待，一个词' },
+      { key: 'setting_check', label: '设定校验', hint: '这一场用到或守住了哪条设定——有没有跟自己前面写的打架' },
+      { key: 'foreshadow', label: '伏笔标记', hint: '这一场挖的坑或填的坑——写明是哪一条，别只写「伏笔」' },
     ],
     groups: [
-      { key: 'name', label: '分组名' }, { key: 'goal', label: '目标' },
+      { key: 'name', label: '分组名', hint: '这一卷 / 这一段叫什么——你自己认得出的那个名字' },
+      { key: 'goal', label: '目标', hint: '这一段要把故事推到哪儿、这一卷凭什么存在' },
+      { key: 'bet', label: '押', hint: '这一段读者在等什么——你欠下的一次兑现；兑现它的那场就是「爆」' },
     ],
-    threads: [{ key: 'name', label: '线名' }],
+    threads: [{ key: 'name', label: '线名', hint: '这条线跟踪的变化叫什么——人物弧 / 矛盾 / 伏笔' }],
   },
   chapter_labels: { chapter_00003: '第3章「清场夜」' },
 }
@@ -342,7 +348,7 @@ describe('措辞的产地在本项目这一头', () => {
     }
   })
 
-  test('`schema` 那份措辞材料交给组件（`noun` / `unit`），组件不许自己拼', () => {
+  test('`schema` 那份措辞材料交给组件（`noun` / `unit` / `hint`），组件不许自己拼', () => {
     const schema = outlineCanvasSchema(VIEW.cell_labels)
     assert.equal(schema.event.noun, '一场戏')
     assert.equal(schema.group.unit, '组')
@@ -350,6 +356,16 @@ describe('措辞的产地在本项目这一头', () => {
     assert.equal(schema.event.collection, 'events')
     assert.equal(schema.group.collection, 'groups')
     assert.equal(schema.thread.collection, 'threads')
+
+    // 「押」这一格那句人话必须**原样透传**：它一旦在胶水或组件里被重写一遍，
+    // 界面上说的就和 guide §四 不是同一句了（本口新加的那族判据管的就是这个）。
+    const bet = schema.group.cells.find((cell) => cell.key === 'bet')
+    assert.equal(bet?.hint, '这一段读者在等什么——你欠下的一次兑现；兑现它的那场就是「爆」')
+    assert.deepEqual(
+      schema.event.cells.map((cell) => cell.hint),
+      VIEW.cell_labels.events.map((cell) => cell.hint),
+      '事件那九格的 hint 不是照投影交的那份：胶水自己拼了一份解释'
+    )
   })
 })
 

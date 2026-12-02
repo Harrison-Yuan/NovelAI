@@ -148,6 +148,8 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
   // （号只有代码用，作者拿它做不了任何事）。
   const groupNames = new Map(view.groups.map((g) => [g.id, g.label || UNNAMED]))
   const threadNames = new Map(view.threads.map((t) => [t.id, t.label || UNNAMED]))
+  // 格名 → 那句人话（悬停）：从后端那份 `cell_labels` 现算，这里不写第二份
+  const cellHints = hintsOf(view.cell_labels)
   // 折叠用到的键：与 React 的 `key` 同形（`g-` / `t-` / `e-` 前缀），一处改两处都跟着变
   const groupKeys = view.groups.map((row) => `g-${row.id}`)
   const threadKeys = view.threads.map((row) => `t-${row.id}`)
@@ -247,6 +249,7 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
                 heading={row.label || UNNAMED}
                 groupNames={groupNames}
                 threadNames={threadNames}
+                cellHints={cellHints}
                 folded={!expandedRows.has(`g-${row.id}`)}
                 onToggleFold={() => setExpandedRows((prev) => toggleIn(prev, `g-${row.id}`))}
               />
@@ -271,6 +274,7 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
                 heading={row.label || UNNAMED}
                 groupNames={groupNames}
                 threadNames={threadNames}
+                cellHints={cellHints}
                 folded={!expandedRows.has(`t-${row.id}`)}
                 onToggleFold={() => setExpandedRows((prev) => toggleIn(prev, `t-${row.id}`))}
               />
@@ -294,6 +298,7 @@ export function OutlinePanel({ projectPath, onOpenCanvas }: OutlinePanelProps) {
                 heading={row.label || UNNAMED}
                 groupNames={groupNames}
                 threadNames={threadNames}
+                cellHints={cellHints}
                 chapters={(row.chapters ?? []).map(
                   (id) => view.chapter_labels[id] ?? `${id}（已不在书里）`
                 )}
@@ -419,12 +424,14 @@ function Event(props: {
   /** 归属那一串写名字，不写 `g_001` / `t_001` 这种号。 */
   groupNames: Map<string, string>
   threadNames: Map<string, string>
+  /** 格名 → 那句人话（悬停）。产地是后端随读数交的 `cell_labels`。 */
+  cellHints: Map<string, string>
   /** 写进哪几章（显示名，后端随读数交；空 = 老书没标过，不是"还没写"）。 */
   chapters?: string[]
   folded: boolean
   onToggleFold: () => void
 }) {
-  const { row, heading, groupNames, threadNames, chapters, folded, onToggleFold } = props
+  const { row, heading, groupNames, threadNames, cellHints, chapters, folded, onToggleFold } = props
   const badge = adoptionBadge(row.adoption)
   return (
     // 面板里的子块：比面板亮一档（raised），同档就没有"浮着"这层意思
@@ -473,22 +480,44 @@ function Event(props: {
       {!folded &&
         row.cells.map((cell, index) =>
           // 第一格是**身份格**（事件 = 卡片名、分组 = 分组名），上面已经念过一次，正文里不再重复
-          index === 0 ? null : <Cell key={cell.key} cell={cell} />
+          index === 0 ? null : <Cell key={cell.key} cell={cell} hint={cellHints.get(cell.key)} />
         )}
     </div>
   )
 }
 
-function Cell({ cell }: { cell: OutlineCell }) {
+function Cell({ cell, hint }: { cell: OutlineCell; hint?: string }) {
   return (
     <p className="text-[11px] leading-relaxed pl-3.5 text-ink-secondary">
-      <span className="text-ink-tertiary">{cell.label}：</span>
+      {/* 这块面板是只读的（改在画布），所以那句人话**挂悬停**而不常驻：
+          一行一格都压上灰字，这一屏就没人能扫读完（九格 × 几百行）。
+          真正下笔的那一屏（画布抽屉）里它是常驻的一行小字。 */}
+      <span className="text-ink-tertiary" title={hint || undefined}>
+        {cell.label}：
+      </span>
       {cell.blank ? <span className="text-ink-tertiary italic">还没填</span> : cell.text}
     </p>
   )
 }
 
-/** 格子名只有一个产地：后端随读数交出 `cell_labels`，这里只念，不另拼一份。 */
+/**
+ * 格名 → 那句人话（「这一段读者在等什么」）。
+ *
+ * ⚠️ 只从后端随读数交的那份 `cell_labels` **现算**：面板不许自己写一句解释，
+ * 也不许后端在每一行数据里重复带一遍（372 场 × 九格就是白占一份响应）。
+ * 身份格那两栏（`name` / `label`）在两列里各有说法，取先见到的那一份 —— 它们都不进正文。
+ */
+function hintsOf(labels: OutlineView['cell_labels']): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const face of [labels.events, labels.groups, labels.threads]) {
+    for (const cell of face) {
+      if (cell.hint && !found.has(cell.key)) found.set(cell.key, cell.hint)
+    }
+  }
+  return found
+}
+
+/** 格子名与那句人话只有一个产地：后端随读数交出 `cell_labels`，这里只念，不另拼一份。 */
 function Legend({ labels }: { labels: OutlineView['cell_labels'] }) {
   return (
     <div className="space-y-0.5">
@@ -500,7 +529,12 @@ function Legend({ labels }: { labels: OutlineView['cell_labels'] }) {
               : kind === 'threads'
                 ? '一条线要定的是：'
                 : '一场戏要定的是：'}
-            {labels[kind].map((l) => l.label).join(' ／ ')}
+            {labels[kind].map((l, i) => (
+              <span key={l.key} title={l.hint || undefined}>
+                {i > 0 && ' ／ '}
+                {l.label}
+              </span>
+            ))}
           </p>
         ) : null
       )}
