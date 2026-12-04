@@ -2,6 +2,7 @@
 统一支付服务
 使用统一支付模块提供支付服务
 """
+import calendar
 import re
 from datetime import datetime
 from typing import Dict, Any, Optional, Union
@@ -22,6 +23,37 @@ logger = get_logger(__name__)
 #: 上限 32（而不是 64）是给 `AINovel_` + user_id 留位置——溢出会被数据库静默截断或报错，
 #: 两种都不是"下单"这条链该有的失败方式。
 IDEMPOTENCY_KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,32}")
+
+
+def add_calendar_months(moment: datetime, months: int) -> datetime:
+    """自然月加法：**同日优先，那个月没有那一天就夹到月末**（作者 2026-12-04 定形）。
+
+    这一格存在的全部理由是它替换掉的那两行（旧账 N63，2026-12-04 当天引爆）：
+
+    ```
+    return now.replace(year=now.year + 1)      # 闰日的年费炸
+    return now.replace(month=now.month + 1)    # 12 月炸；每月"月底溢出日"也炸
+    ```
+
+    `datetime.replace` 既不做进位也不做夹取，它只做**校验**：算出来的字段越界就抛
+    `ValueError: month must be in 1..12`。所以故障面比"12 月"宽得多——每个 12 月、
+    1/3/5/8/10 月的 31 号、以及闰年 2 月 29 日的年费。而抛点下游是**支付下单端点**，
+    作者看到的是一句 `500: 保存订单失败`（那里有个 `except Exception` 把真异常兜成了普通话）。
+
+    ⚠️ 反过来有一条要记住的好消息，它决定了"要不要修历史数据"这个问题不存在：
+    `replace` 只有两种下场——算对，或者抛异常，**它从不写进一个错日期**。
+    所以这条雷从来没有产生过脏数据，只是拒绝产生数据。现跑 `~/.novelai/novelai.db`
+    里 `subscriptions` 与 `payments` 两张表都是空的，那是旁证，不是依据
+    （依据是上面那半句：抛异常的那一发根本没落库）。
+
+    为什么"夹到月末"而不是"固定 30 天"：用户买一个月，直觉是"下个月的同一天到期"，
+    而 1 月 31 日买的东西 3 月 2 日到期是假话。夹取让每一期都落在**该月的最后一天**，
+    与银行、与几乎所有订阅制产品同一口径。
+    """
+    year, month = divmod(moment.year * 12 + (moment.month - 1) + months, 12)
+    month += 1
+    day = min(moment.day, calendar.monthrange(year, month)[1])
+    return moment.replace(year=year, month=month, day=day)
 
 
 def plan_prices() -> Dict[str, Dict[str, float]]:
@@ -54,11 +86,17 @@ class UnifiedPaymentService:
         self.db = db
     
     def _calculate_subscription_end_date(self, billing_cycle: payment_schemas.BillingCycle) -> datetime:
-        """根据计费周期计算订阅结束日期"""
+        """根据计费周期计算订阅结束日期（口径见 `add_calendar_months` 的说明）。
+
+        ⚠️ 这里的算法**只能有一个出处**：`add_calendar_months`。别在别处再写一遍
+        `replace(month=…+1)`——旧账 N63 那枚雷能活到 2026-12-04，一半原因是"按月"这件事
+        全仓只有这一处这么算，所以没人对账过它。判据是逐日扫，见
+        `tests/test_subscription_end_date.py`。
+        """
         now = datetime.now()
         if billing_cycle == payment_schemas.BillingCycle.YEARLY:
-            return now.replace(year=now.year + 1)
-        return now.replace(month=now.month + 1)  # 默认按月
+            return add_calendar_months(now, 12)
+        return add_calendar_months(now, 1)  # 默认按月
     
     def _get_plan_amount(self, plan: payment_schemas.SubscriptionPlan,
                          billing_cycle: payment_schemas.BillingCycle) -> float:
