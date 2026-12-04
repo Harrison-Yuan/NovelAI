@@ -23,6 +23,14 @@
 # 需要的 env（只有 --push 才要）：
 #   R2_BUCKET、AWS_ACCESS_KEY_ID、AWS_SECRET_ACCESS_KEY、AWS_ENDPOINT_URL
 #   —— 名字与 release.yml 里映射的是**同一批**，别再起第二套命名。
+#
+# ⚠️ 这一条**跑不完 agent 的终端**（2026-12-04 三次现跑同一处红，凭据见 ARCHITECTURE.md N74
+#   的「同日续 2」）：electron-builder 往挂载卷根写东西时被判
+#   `Not allow operate files: /Volumes/NovelAI …`，DMG 那一发死 ⇒ **整发失败 ⇒ `latest*.yml`
+#   一个都不生成**（zip 反而是好的，178 MB 躺在那儿）。第 6 步那道「索引必须实到」第一次兑现
+#   就是红在这里，而它拦的是"传上去一堆装得上、更不动的东西"——**别为此放松那道判据**。
+#   它是环境事实不是代码事实，所以判据不写它，写在这里：
+#   **要出可交付的一发，请在自己的终端跑这条命令**（凭据同理，agent 读不到你的 export）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
