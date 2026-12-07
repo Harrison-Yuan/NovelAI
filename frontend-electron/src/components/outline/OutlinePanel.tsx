@@ -504,7 +504,7 @@ function Cell({ cell, hint }: { cell: OutlineCell; hint?: string }) {
  * 格名 → 那句人话（「这一段读者在等什么」）。
  *
  * ⚠️ 只从后端随读数交的那份 `cell_labels` **现算**：面板不许自己写一句解释，
- * 也不许后端在每一行数据里重复带一遍（372 场 × 九格就是白占一份响应）。
+ * 也不许后端在每一行数据里重复带一遍（那是静态说明，每行再走一遍就是成片复读）。
  * 身份格那两栏（`name` / `label`）在两列里各有说法，取先见到的那一份 —— 它们都不进正文。
  */
 function hintsOf(labels: OutlineView['cell_labels']): Map<string, string> {
