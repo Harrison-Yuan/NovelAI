@@ -317,8 +317,13 @@ for (const local of outgoing) {
 // 所以这一眼**不带任何凭据**，与旧预检 2b 那条「不许带 token」同一个道理。
 // ⚠️ 红了不要去改成"重试到 200 为止"：那会把"这一发没交出去"改写成"过一会儿大概会好"。
 // （实测 R2 的自定义域默认不缓存：cf-cache-status 是 DYNAMIC，所以传完立刻读得到就是真读到。）
-for (const probe of ['manifest.json', 'latest.yml']) {
-  if (!outgoing.some((local) => basename(local) === probe)) continue
+// 探针名单的产地是**这一发真交出去的索引**，不是写死的 `latest.yml`：
+// 2026-12-04 那条写死的读法是四平台时代的形状，而本机发布只出 mac 一族 ⇒ 盘上根本没有
+// `latest.yml`，那一格被 `continue` 跳过，于是**"桌面端能不能读到更新数据"这件事一次匿名
+// 读数都没有**——恰好是本机方案唯一要保的那件事。索引本身才是更新通路的入口，逐个核。
+const shipped = new Set(outgoing.map((local) => basename(local)))
+const probes = ['manifest.json', ...indices.map((item) => item.name)].filter((name) => shipped.has(name))
+for (const probe of probes) {
   const url = `${BASE}/${probe}`
   let status = 0
   try {

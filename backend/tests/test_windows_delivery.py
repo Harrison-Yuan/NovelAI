@@ -3857,3 +3857,188 @@ def test_the_delivery_never_reads_a_verdict_from_a_job_output() -> None:
     for name in ("WIN_SIGNING", "MAC_SIGNING", "LINUX_SIGNING"):
         assert name not in script, f"接线撤了而脚本还在读 {name}：留着一条随时能被重新接上的后门（死码）"
     assert "SIGNING.json" in script, "交付那一格不再扫 SIGNING.json ⇒ 判据的对象已经不存在，去查接线是不是回来了"
+
+
+# ══════════════════════ S 组（2026-12-04：本机发布那一条通路）══════════════════════
+#
+# 起因是定形「甲」：本机是什么环境就交什么架构，打完自动传 R2，而 CI 的 `交付` 那一格默认关。
+# 这一组钉的是四件会静默的事：
+#   · **包内架构与包名不一致** —— 2026-12-04 在 `frontend-electron/dist-electron/` 里当场抓到一份
+#     `AINovel Editor-1.0.0-arm64-mac.zip`（2026-10-15 产的）：顶层主程序与 helper 的 Mach-O 是
+#     `arm64`（cputype `0x0100000c`），而 `Contents/Resources/backend/novelai-backend` 是
+#     `x86_64`（`0x01000007`）。electron-builder 当时**退出码 0**。这就是 workflow 注释①
+#     那句话换了个形状重演（不是 mac 打 `.exe`，而是同族机器跨架构）：装得上、界面能开，
+#     后端在未装 Rosetta 的 Apple 芯片上起不动。⇒ 判 Mach-O，不判文件名。
+#   · **交出去的那一份必须是判过的那一份** —— `clean_build` 不清 `dist-electron`（那脚本自己的
+#     注释就写着），所以 glob 一次目录收进去的是**历次残留**，上面那份坏包正是这么差点上车的。
+#   · **认不出的参数不许被咽下** —— 一条会往外发的命令，多打一个 flag 必须红，不能"忽略它继续发"。
+#   · **给 mjs 传值必须用等号形式** —— 它的 `opt()` 只认 `--name=value`；用空格形式时
+#     `--merged-mac` 读成 null，于是"两份索引要先合并"这件事根本没发生，那一格**遇到真 tag 必红**。
+#     这条不是推演：2026-12-04 拿夹具两种形状各跑了一次，读数写在下面那条判据里。
+
+LOCAL_SCRIPT = ROOT / "scripts" / "publish-local.sh"
+
+_MACHO = {"arm64": "cffaedfe0c000001", "x64": "cffaedfe07000001", "fat": "cafebabe00000000"}
+
+
+def _fake_mac_zip(path: Path, main_arch: str, backend_arch: str | None) -> None:
+    """造一个只装了 Mach-O 头八字节的假 mac 包（条目名与真包同形状，含 Frameworks 里的 helper）。"""
+    import zipfile
+
+    entries = {
+        "NovelAI.app/Contents/MacOS/NovelAI": main_arch,
+        "NovelAI.app/Contents/Frameworks/NovelAI Helper (GPU).app/Contents/MacOS/NovelAI Helper (GPU)": "arm64",
+    }
+    if backend_arch is not None:
+        entries["NovelAI.app/Contents/Resources/backend/novelai-backend"] = backend_arch
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, arch in entries.items():
+            zf.writestr(name, bytes.fromhex(_MACHO[arch]))
+
+
+def _run_check_zip_arch(tmp_path: Path, zip_path: Path, want: str, backend: str) -> subprocess.CompletedProcess:
+    """从 `publish-local.sh` 里**切出那两个函数**真跑一遍（照 `_shell_function` 那条律：
+    照抄一份进判据 = 判据从此只替旧版本作证）。"""
+    text = LOCAL_SCRIPT.read_text(encoding="utf-8")
+    lines = text.splitlines()
+
+    def cut(name: str) -> str:
+        start = next((i for i, ln in enumerate(lines) if ln.startswith(f"{name}() {{")), None)
+        assert start is not None, f"publish-local.sh 里没有 {name}()：判据的口径要跟着改"
+        body = [lines[start]]
+        for ln in lines[start + 1:]:
+            body.append(ln)
+            if ln == "}":
+                return "\n".join(body)
+        raise AssertionError(f"{name}() 没有收口的花括号")
+
+    for fn in ("arch_from_macho", "check_zip_arch"):
+        assert fn in text, f"publish-local.sh 里没有 {fn}()：判据的口径要跟着改"
+
+    harness = tmp_path / "harness.sh"
+    harness.write_text("set -u\n" + cut("arch_from_macho") + "\n" + cut("check_zip_arch") + "\n"
+                       'check_zip_arch "$1" "$2" "$3"\n', encoding="utf-8")
+    return subprocess.run([_bash_or_skip(), str(harness), str(zip_path), want, backend],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def test_the_arch_assertion_judges_macho_not_the_file_name(tmp_path: Path) -> None:
+    """包名写着 arm64 而里面装着 x64 后端 —— 这一发必须红，且红话点名到那一件东西。"""
+    bad = tmp_path / "NovelAI-1.2.1-mac-arm64.zip"
+    _fake_mac_zip(bad, main_arch="arm64", backend_arch="x64")
+    r = _run_check_zip_arch(tmp_path, bad, "arm64", "novelai-backend")
+    assert "novelai-backend" in r.stdout, f"后端架构不对却没念出来：{r.stdout!r}"
+    assert "→ x64" in r.stdout, r.stdout
+    assert "Frameworks" not in r.stdout, "helper 被算进射程了（那里归 electron 的 prebuild 管）"
+
+    good = tmp_path / "NovelAI-1.2.1-mac-arm64-ok.zip"
+    _fake_mac_zip(good, main_arch="arm64", backend_arch="arm64")
+    clean = _run_check_zip_arch(tmp_path, good, "arm64", "novelai-backend")
+    assert clean.stdout.strip() == "", f"两个 Mach-O 都是 arm64，却被判了违规：{clean.stdout!r}"
+
+    both = tmp_path / "NovelAI-1.2.1-mac-universal.zip"
+    _fake_mac_zip(both, main_arch="fat", backend_arch="fat")
+    uni = _run_check_zip_arch(tmp_path, both, "arm64", "novelai-backend")
+    assert uni.stdout.strip() == "", "universal（fat）包里两个架构都在，不该算错：\n" + uni.stdout
+
+    hollow = tmp_path / "NovelAI-1.2.1-mac-arm64-hollow.zip"
+    _fake_mac_zip(hollow, main_arch="arm64", backend_arch=None)
+    empty = _run_check_zip_arch(tmp_path, hollow, "arm64", "novelai-backend")
+    assert "包里没有" in empty.stdout, f"后端根本没进包，却一句话都没念：{empty.stdout!r}"
+
+
+def test_the_local_publisher_ships_the_judged_listing_not_a_glob() -> None:
+    """本机通路交出去的文件名单必须来自 `ARTIFACTS.txt`（调现成的收集脚本），不是 glob 目录。"""
+    text = LOCAL_SCRIPT.read_text(encoding="utf-8")
+    assert "ci-collect-artifacts.sh" in text, \
+        "本机通路自己搬文件 ⇒ 清单就有了第二个产地（而旧产地的注释明写 clean_build 不清产物目录）"
+    for glob_shape in ('cp "$pkg_dir/$out_dir"/', "cp -r " + '"$pkg_dir/$out_dir"', "dist-electron/*"):
+        assert glob_shape not in text, f"本机通路里出现了按目录倒东西的写法：{glob_shape}"
+
+
+def test_a_stray_flag_on_the_publisher_is_refused_before_anything_heavy() -> None:
+    """一条会往外发的命令，认不出的参数必须**立刻**红——不许"忽略它继续打包"。"""
+    if not LOCAL_SCRIPT.exists():
+        raise AssertionError("scripts/publish-local.sh 不在了")
+    r = subprocess.run([_bash_or_skip(), str(LOCAL_SCRIPT), "--push-instead"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    assert r.returncode == 2, f"多打一个 flag 被咽下了（退出码 {r.returncode}）⇒ 它会带着错参数往下走\n{r.stdout}"
+    assert "不认识的参数" in r.stdout, r.stdout
+    assert "打包" not in r.stdout, f"红之前已经开始干活了（参数解析必须排在最前）：\n{r.stdout}"
+
+
+def test_a_value_needs_an_equals_sign_or_the_merged_index_is_silently_dropped(tmp_path: Path) -> None:
+    """两种传参形状各跑一次 `ci-r2-publish.mjs`：空格形式**根本没用到合并结果**。
+
+    这不是推演。夹具：`dl/` 下两份内容不同的 `latest-mac.yml`（就是两台 mac runner 各交一份的
+    形状）+ 一份合并好的 `merged/latest-mac.yml`。
+    """
+    tree = tmp_path
+    for job, url in (("j1", "NovelAI-1.2.1-mac-arm64.zip"), ("j2", "NovelAI-1.2.1-mac-x64.zip")):
+        d = tree / "dl" / job
+        d.mkdir(parents=True)
+        (d / "latest-mac.yml").write_text(
+            f"version: 1.2.1\nfiles:\n  - url: {url}\n    sha512: a\n    size: 1\n", encoding="utf-8")
+    merged = tree / "merged" / "latest-mac.yml"
+    merged.parent.mkdir()
+    merged.write_text("version: 1.2.1\nfiles:\n"
+                      "  - url: NovelAI-1.2.1-mac-arm64.zip\n    sha512: a\n    size: 1\n"
+                      "  - url: NovelAI-1.2.1-mac-x64.zip\n    sha512: b\n    size: 1\n", encoding="utf-8")
+    pkg = tree / "frontend-electron"
+    pkg.mkdir()
+    (pkg / "package.json").write_text(json.dumps(
+        {"version": "1.2.1", "build": {"publish": FEED}}), encoding="utf-8")
+
+    def run(*extra: str) -> str:
+        r = subprocess.run(["node", str(PUBLISH_SCRIPT), *extra],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           cwd=str(tree), timeout=120)
+        return r.stdout + r.stderr
+
+    spaced = run("--dl=dl", "--merged-mac", str(merged), "--out=out", "--tag=v1.2.1")
+    assert "有 2 份而内容不一致" in spaced, \
+        f"空格形式的 --merged-mac 本该让脚本以为没给合并结果：\n{spaced}"
+
+    equaled = run("--dl=dl", f"--merged-mac={merged}", "--out=out", "--tag=v1.2.1")
+    assert "有 2 份而内容不一致" not in equaled, \
+        f"等号形式却还红在那一句 ⇒ 合并结果仍然没被用上：\n{equaled}"
+    # 下一道门（索引点名的包不在夹具里）——到这儿才算真的用上了那份合并结果
+    assert "必须交出去的文件" in equaled, \
+        "过了合并那道门之后应当红在下一道（夹具里确实没有包）：\n" + equaled
+
+
+def test_every_value_handed_to_the_publisher_uses_the_equals_form() -> None:
+    """两支调用 `ci-r2-publish.mjs` 的通路（本机与 CI）都必须用等号形式传值。
+
+    钉这一条而不是钉"脚本能跑"：`opt()` 读不到值时**回落默认值**，`--dl dl` 恰好撞对，
+    于是那一格看起来完全正常，只有 `--merged-mac` 露馅——正是最坏的那种错（一半对一半错）。
+    """
+    for src, label in ((LOCAL_SCRIPT, "scripts/publish-local.sh"),
+                       (DESKTOP_WORKFLOW, ".github/workflows/release.yml")):
+        text = src.read_text(encoding="utf-8")
+        for ln in text.splitlines():
+            if "--dl" not in ln or ln.strip().startswith("#"):
+                continue
+            for needle in ("--dl ", "--out ", "--tag ", "--merged-mac "):
+                assert needle not in ln, f"{label} 里用空格给 mjs 传值（{needle}…）：那一格会被读成没给\n{ln}"
+
+
+def test_the_ci_delivery_is_gated_off_while_local_is_the_only_writer() -> None:
+    """「甲」的落地：下载源那个前缀今天只有一个写者，CI 那一格默认不跑。"""
+    text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
+    assert "if: vars.CI_R2_WRITER == 'on'" in text, \
+        "CI 的 交付 那一格没有门 ⇒ 它一跑就把本机那份 latest-mac.yml 覆盖掉（同一个地址两个写者）"
+    assert "publish-local.sh" in text, "yml 里没指路本机那条通路 ⇒ 下一个人不知道今天的写者是谁"
+    assert "gh variable set CI_R2_WRITER" in text, "没写下一个人怎么切回乙（这不该靠记忆）"
+
+
+def test_the_anonymous_readback_probes_the_indexes_this_run_actually_shipped() -> None:
+    """探针名单的产地是"这一发交了的索引"，不是写死的 `latest.yml`。
+
+    本机只出 mac 一族 ⇒ 盘上没有 `latest.yml`；按旧写法那一格被 `continue` 跳过，
+    于是"桌面端读得到更新数据吗"这个本案唯一要保的问题，一次匿名读数都没有。
+    """
+    text = PUBLISH_SCRIPT.read_text(encoding="utf-8")
+    assert "['manifest.json', 'latest.yml']" not in text, \
+        "探针名单写死回四平台时代的形状了：mac-only 那一发将没有任何索引被匿名回读"
+    assert "indices.map((item) => item.name)" in text, "探针名单不再从真交出去的索引取（第二个家）"
