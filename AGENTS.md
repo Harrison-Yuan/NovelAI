@@ -54,6 +54,9 @@ python scripts/release_gate.py
 
 # 本机打包交付（默认 dry-run，一个字节都不发；--push 才真传，且要在作者自己的终端跑）
 bash scripts/publish-local.sh
+
+# 界面快照（离屏渲染成 PNG，不碰作者的书；有 Electron 的机器都能跑，CI 上只要一块软件光栅）
+cd frontend-electron && pnpm build && pnpm snapshot /tmp/novelai-shots --demo
 ```
 
 ## 改文档时
