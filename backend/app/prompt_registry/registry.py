@@ -285,6 +285,29 @@ class PromptRegistry:
             if text
         ]
 
+    def bodies_in_view(self, active_ids: Optional[List[str]] = None) -> List[str]:
+        """这一轮**正文真的进了模型视野**的能力，形如 `chapter-dialogue@v1`。
+
+        存在的理由只有一件：改动 prompt 之后要说"变好了还是变坏了"，前提是每一次请求
+        都留下了"它是哪版 prompt 打的"。这里挑能力走的是与 `render` / `continuation_bodies`
+        **同一张编译出来的能力表**，不是第三份清单——`resident` 那半在 system 里，
+        已激活那半由动态上下文续上，两者之外只有目录里那一行，正文没进来就不算。
+
+        ⚠️ 它不渲染任何东西（渲染会走 Jinja，而渲染结果必须逐字节不变才是前缀缓存的前提）。
+        读不到版本的资产念成 `@no-version`，不是悄悄省掉那一行：省掉的后果是
+        "这份能力从没进过视野"与"进了但我不知道它是哪版"读起来一模一样。
+        """
+        _catalog, caps = self._assemble_capabilities()
+        wanted = [c for c in caps if c.resident]
+        continued = set(context_capability_ids(caps, list(active_ids or [])))
+        wanted += [c for c in caps if c.capability_id in continued]
+        stamps: List[str] = []
+        for cap in wanted:
+            asset = self._assets.get(cap.asset_id)
+            version = (getattr(asset, "version", None) or "no-version") if asset else "no-asset"
+            stamps.append(f"{cap.capability_id}@{version}")
+        return stamps
+
     def _render_asset_text(self, asset_id: str, template_vars: TemplateContext) -> str:
         """渲染单份资产的正文（用给定的变量集，不再叠加能力装配）。
 

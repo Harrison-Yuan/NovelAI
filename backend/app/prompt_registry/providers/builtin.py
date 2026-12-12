@@ -673,6 +673,199 @@ def style_baseline_section(state: dict) -> str:
         return ""
 
 
+#: 跨章退回台账的预算。这段挂在**常驻**能力上（每一轮都在），所以稳态必须零 token：
+#: 确实没有一笔活账就一个字都不占。
+#: 窗口只盖最近这么多章：一笔退回的账几乎总在刚写的那几章里还热着，而更早的章真要改，
+#: `rejected_review_note` 会在读到那一章时当场说。代价是这段**不是全书台账**，
+#: 所以它得把自己没盖到的那部分说出来（见下面 `outside` 那一句）。
+REJECTION_LEDGER_WINDOW = 40
+REJECTION_LEDGER_CHAPTERS = 5
+
+#: 措辞说的是**当时 AI 干了什么**（对调只发生在 `author_facing_kind` 那一层）。
+REJECTION_KIND_WORDS = {
+    "insert": "AI 新加的段落被删掉",
+    "delete": "AI 删掉的段落被要回",
+    "replace": "AI 改写的段落被改回",
+}
+
+
+def rejection_ledger_section(state: dict) -> str:
+    """作者否掉过哪些 AI 改法（跨章聚合、现算、不落盘；确实无事可说才一个字都不占）。
+
+    补的是 `rejected_review_note` 剩下那半边：那一句挂在**读某一章**的工具回执上，
+    于是模型只有去读那一章时才知道"这一处作者撤过"。可它改写前往往并不读那一章 ——
+    它按前情摘要与账本动手，而那两样里没有退回的痕迹。跨章台账就是把这件事
+    提前到每轮都在的地方。
+
+    两类原料（2026-12-01 起第二类才存在，见 `ARCHITECTURE.md` N62）：
+    · **撤销**（`rej_`，作者点了退回）—— 归属确定，要的反应是"别把这些改回去"；
+    · **被改走的 AI 稿**（`inv_`，落盘那一处后来在盘上找不到了）—— 要的反应是
+      "先读现文"。**这两句不许合并**：合并之后模型拿到的是同一个动词
+      （"别再改"），而真相是它记着的那一版已经不在稿子里了 —— 那正是它整段替换掉
+      作者手稿的那次事故的形状。
+      ⚠️ 第二类的**归属说不出口**：留痕只到"这次写入之前它就不在盘上了"，最常见的原因是
+      作者懒得点按钮、直接在编辑器里把那段换成他自己的话，但另一轮任务或一次导入同样
+      会留下这一档。⇒ 措辞只报"被改走了"＋动作，**不替作者编一句他没表过的态**。
+      ⚠️ 第二类只数 `invalidated_by == before_this_write`（作者或别的任务动过手）那一档；
+      `this_write`（这次 AI 写入自己盖的）与无归因（没对照）都不是作者的表态，
+      把它们算进来 = 对模型谎称作者否过这一版，而那正是本仓反复罚过的那类错。
+
+    五条纪律：
+    · **只报处数与改法类型，不寄被退回的文字**（与 `rejected_review_note` 同一条）：
+      那些措辞是 AI 写的、作者明确不要的东西，原样送回上下文等于再递一次。
+    · 判"这笔账今天还算不算"只经 `reverted_change_is_live`：作者后来把那段整个重写掉，
+      账就自动作废 ⇒ 不需要 TTL，也不需要谁销账（与读侧注解同一个定义处）。
+    · 正文读不到的那一章**单列一句**："没核对"不是"没有退回"。
+    · 只看了最近 N 章 ⇒ 没盖到的那部分必须说出来（两类各自说，不许互相顶数）。
+    · 空串 = "这本书没人否过 AI 的稿子"，所以任何一类还有账没列出来时都不许返回空串。
+    """
+    try:
+        from app.novel_services import chapter_utils
+        from app.services.chapter.chapter_proposal import (
+            INVALIDATED_BEFORE,
+            ChapterProposalStore,
+            author_facing_kind,
+            reverted_change_is_live,
+        )
+        from app.services.chapter.chapter_text import body_of
+        from app.services.summary.l1_coverage import list_chapter_files
+
+        project_path = _run_project_path()
+        if not project_path:
+            return ""
+
+        store = ChapterProposalStore(project_path)
+        by_chapter = dict(store.iter_rejected())
+        # 第二份原料：作者**没点撤销、自己动手重写过**的那些处（`inv_` 留痕，N62）。
+        # 它比撤销更值钱，也更早：撤销要作者看见工具条并且愿意点，而重写只是他在编辑器里
+        # 把那句话换成自己的话——绝大多数否决其实走的是这条路，此前它一条痕都不留。
+        # ⚠️ 只数 `before_this_write` 那一档（N62 (a) 立的三档归因）。另两档都不是作者的
+        # 表态：`this_write` 是**这次 AI 写入自己盖掉的**，无归因是"没对照，不知道"。
+        # 连它们一起念，模型连着改写同一章就会被整批数成"作者否掉了这一版" —— 而这段的
+        # 措辞会把那个假信号送回每一轮，比工程读数念错严重得多（读数没人照着它动手）。
+        inv_by_chapter = {
+            no: sum(1 for r in recs if r.invalidated_by == INVALIDATED_BEFORE)
+            for no, recs in store.iter_invalidated()
+        }
+        inv_by_chapter = {no: n for no, n in inv_by_chapter.items() if n}
+        if not by_chapter and not inv_by_chapter:
+            return ""
+
+        chapters = list_chapter_files(project_path)
+        window = chapters[-REJECTION_LEDGER_WINDOW:]
+        in_window = {c["chapter_no"] for c in window}
+        # 窗口外那些账也算进来（已删章的残留仍在盘上，见 `iter_rejected` 那条律）：
+        # 它们不需要模型去动，但需要它知道"这里没查完"。
+        outside = len([n for n in by_chapter if n not in in_window])
+        outside_inv = len([n for n in inv_by_chapter if n not in in_window])
+
+        lines = []
+        unreadable = []
+        deferred = 0
+        for chapter in reversed(window):               # 最近的先说
+            records = by_chapter.get(chapter["chapter_no"])
+            if not records:
+                continue
+            if len(lines) >= REJECTION_LEDGER_CHAPTERS:
+                deferred += 1
+                continue
+            raw = chapter_utils.read_chapter(project_path, chapter["chapter_no"])
+            if raw is None:
+                unreadable.append(chapter)
+                continue
+            current = body_of(raw)
+            # 按 hunk id 去重：同一处退两遍是台账上两条记录，盘上仍只有一处别去动它
+            live = {
+                h.id: author_facing_kind(h)
+                for r in records
+                for h in r.hunks
+                if reverted_change_is_live(h, current)
+            }
+            if not live:
+                continue
+            tally = {}
+            for word in live.values():
+                tally[word] = tally.get(word, 0) + 1
+            detail = "、".join(
+                f"{REJECTION_KIND_WORDS.get(k, k)} {v} 处"
+                for k, v in sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))
+            )
+            lines.append(
+                f"- 第{chapter['order']}章（{chapter['id']}）：{len(live)} 处仍然生效——{detail}"
+            )
+
+        # 重写这一族单独成组，**不与撤销混进同一句**：两者的正确反应恰好相反 ——
+        # 撤销是"别把这些改回去"，重写是"先读现文"（模型记着的那一版已经不在稿子里了）。
+        # 它也不需要读正文：留痕的那一刻已经判过定位，这里只数账。
+        rewritten = [
+            (chapter, inv_by_chapter[chapter["chapter_no"]])
+            for chapter in reversed(window)
+            if inv_by_chapter.get(chapter["chapter_no"])
+        ]
+
+        if not lines and not unreadable and not rewritten and not outside and not outside_inv:
+            return ""
+
+        parts = ["## 作者退回过的改法 / 被改走的 AI 稿"]
+        parts.extend(lines)
+        if lines:
+            parts.append(
+                "- 上面这些位置作者已经用一次撤销表过态：**不要再把它们改回去**。"
+                "确实认为该改，就在回答里说明理由并直接问他，别提交。"
+            )
+        if rewritten:
+            named = "、".join(
+                f"第{chapter['order']}章（{chapter['id']}）" for chapter, _n in rewritten[:3]
+            )
+            # ⚠️ 措辞**不断言是作者动的手**：`before_this_write` 那一档的原文是
+            # "这次写入之前就已经不在盘上了"，作者自己重写只是最常见的一种可能，
+            # 另一轮任务/一次导入同样会留下这一档。要的动作（先读现文）不依赖是谁动的，
+            # 所以这里少说一句归属、一句都不少地给出动作。
+            parts.append(
+                f"- {named}：合计 {sum(n for _c, n in rewritten)} 处 AI 写过的段落"
+                "**后来被改走了**（没点撤销，是有人直接改了那段字 —— 可能是作者重写，"
+                "也可能是另一轮改动）。你记着的那一版已经不在这份稿子里 —— "
+                "**动这几章之前先读现文**，别照记忆续写，更别整段替换。"
+            )
+            if len(rewritten) > 3:
+                parts.append(f"- 另有 {len(rewritten) - 3} 章同样有被改走的段落。")
+        for chapter in unreadable[:3]:
+            parts.append(
+                f"- 第{chapter['order']}章（{chapter['id']}）的正文这次没读到：它那几处退回"
+                "**没核对过**，按\"不知道\"处理——既别当成已撤销，也别当成没撤销。"
+            )
+        if len(unreadable) > 3:
+            parts.append(f"- 另有 {len(unreadable) - 3} 章同样没读到正文、没核对。")
+        if deferred:
+            parts.append(
+                f"- 另有 {deferred} 章（比上面这些更早）也有退回记录，"
+                "这次为控制篇幅没逐条核对——读到那一章时工具会当场说。"
+            )
+        if outside or outside_inv:
+            # 只念真有数的那一类：一句"0 章压着退回记录"会让人以为系统在凑篇幅，
+            # 而这一段的每一条都要能指挥一个动作。
+            kinds = []
+            if outside:
+                kinds.append(f"{outside} 章退回记录")
+            if outside_inv:
+                kinds.append(f"{outside_inv} 章 AI 稿被改走的记录")
+            listed = "、".join(kinds)
+            if not window:
+                # 册子被删空了还留着账：这时念"核对了最近 40 章"是假话（一章都没得核对）。
+                parts.append(
+                    f"- ⚠️ 这本书当前没有在册章节可核对；台账里 {listed}"
+                    "都落在已删或没登记的章上。别据此说\"这本书没人否过 AI 的稿子\"。"
+                )
+            else:
+                parts.append(
+                    f"- ⚠️ 这里只核对了最近 {REJECTION_LEDGER_WINDOW} 章；那之外还有 "
+                    f"{listed}（含已删章的残留）。动手改**更早**的章之前，先读那一章。"
+                )
+        return "\n".join(parts) + "\n"
+    except Exception:
+        return ""
+
+
 def index_coverage_section(state: dict) -> str:
     """索引缺口（L1 + 全书骨架）：仅在真有缺口时注入（稳态零 token 成本）
 

@@ -344,8 +344,13 @@ def _note_chapter_change(
     old_content: str,
     new_content: str,
     source_tool: str,
-) -> None:
+) -> str:
     """**落盘成功之后**记一笔「AI 把这一章的正文改成了现在这样」——改动账本唯一的数据源。
+
+    返回该追加到**写正文回执尾部**的那句话（无事可说时是空串）：这一轮写进去的改动里
+    有几句正是作者退回过的那一处（`revert_recurrence_note`）。为什么这句必须挂在写这一侧
+    而不是只住在每轮都在的台账段里，写在 `chapter_proposal.py` 那段的开头 —— 一句话:
+    **重提的那一刻，读侧那三处信号恰好全部静音**。
 
     这里原先是一道**拦截**的闸门：改动登记成提案、磁盘一字不动，返回 ToolResult 让调用方
     原地退出。2026-11-10 翻面 —— 改动照常落盘，本函数只记账。翻的理由，以及"账上的 hunk
@@ -370,18 +375,21 @@ def _note_chapter_change(
     少一条账的代价只是"作者少看一处可退回的提示"，多一次覆盖写的代价是盖掉作者刚敲的字。
     """
     if chapter_no is None or not existed:
-        return
+        return ""
 
-    from app.services.chapter.chapter_proposal import ChapterProposalStore
+    from app.services.chapter.chapter_proposal import (
+        ChapterProposalStore,
+        revert_recurrence_note,
+    )
     from app.services.chapter.chapter_text import body_of
 
     old_body, new_body = body_of(old_content), body_of(new_content)
     if old_body == new_body:
-        return
+        return ""
 
     session_id, turn_seq = _current_attribution()
     try:
-        ChapterProposalStore(project_path).record_landed_change(
+        proposal = ChapterProposalStore(project_path).record_landed_change(
             chapter_no,
             prev_body=old_body,
             landed_body=new_body,
@@ -389,8 +397,13 @@ def _note_chapter_change(
             session_id=session_id,
             turn_seq=turn_seq,
         )
+        # 那句话跟记账同一条 try：它是这次写入的**附言**，不是第二道闸门。
+        # 算不出来就安静地过去 —— 一次失败的附言把已经落盘的整章改写翻成"写入失败"，
+        # 代价是模型去重试一次根本没必要的整章覆盖（上面那条纪律同一个理由）。
+        return revert_recurrence_note(project_path, chapter_no, proposal)
     except Exception as e:  # noqa: BLE001 — 既成事实不许被一次记账失败推翻
         logger.warning(f"⚠️ 章节改动记账失败（正文已落盘，不受影响）: {chapter_no} ({e})")
+        return ""
 
 def _get_project_path() -> Optional[Path]:
     """本次工具调用所属作品的路径（运行中取 RunContext，否则取当前打开的项目）"""
@@ -1072,7 +1085,9 @@ async def _read_file_fn(
                         l1_lines.append(f"概要: {summary}")
                     events = tree.get("events", parsed.get("events", parsed.get("plot_points", [])))
                     if events:
-                        l1_lines.append(f"事件数: {len(events)}")
+                        # 这个数对模型念「动作数」，不念「事件数」：大纲里的「一场戏」在 agent 面
+                        # 曾被叫作事件，而每章 L1 还有一堆更小的东西（口径见 docs/outline-canvas-guide.md §〇）。
+                        l1_lines.append(f"动作数: {len(events)}")
                         for ev in (events if isinstance(events, list) else [])[:5]:
                             if isinstance(ev, dict):
                                 l1_lines.append(f"  • {ev.get('description', ev.get('desc', str(ev)))}")
@@ -1217,7 +1232,7 @@ async def _write_file_fn(
 
         # 落盘成功之后才记账。两本账按对象分叉，判据同源，都收在这对函数里：
         # 章节正文进改动账本（作者逐处可退回），非章节的记账文件进事件流。
-        _note_chapter_change(
+        recurrence_note = _note_chapter_change(
             project_path, chapter_no, existed, old_content, content, "write_file"
         )
         _note_nonchapter_change(
@@ -1254,6 +1269,10 @@ async def _write_file_fn(
             },
             message=(
                 f"✅ 已写入 {file_path}（{len(content)}字，{mode}模式）"
+                # 重提那句排在装载提醒**之前**：装载提醒的契约是"只许尾部追加"
+                # （`test_craft_loading_reminder` 那组钉的就是它一直在那条回执的尾巴上），
+                # 新句子往它后面插就等于改了那条契约的形状。
+                + recurrence_note
                 + _craft_loading_reminder(
                     chapter_no, writing_chapter=chapter_no is not None
                 )
@@ -1583,7 +1602,7 @@ async def _apply_edit(
 
     # 落盘成功之后才记账（这里改的都是已存在的文件，内容没变就不算一次改动）。
     # 两本账的分叉与 `write_file` 完全一致：正文进账本，其余进事件流。
-    _note_chapter_change(
+    recurrence_note = _note_chapter_change(
         project_path, chapter_no, True, original_content, new_content, "edit_file"
     )
     _note_nonchapter_change(
@@ -1600,6 +1619,7 @@ async def _apply_edit(
     msg += f"\n   文件大小: {len(original_content)} → {len(new_content)} 字"
     if context_line:
         msg += f"\n   位置: ...{context_line.strip()[:80]}..."
+    msg += recurrence_note
     msg += _craft_loading_reminder(chapter_no, writing_chapter=chapter_no is not None)
 
     # 🔥 章节编辑后调度一次 L1 刷新（fire-and-forget，不阻塞编辑）

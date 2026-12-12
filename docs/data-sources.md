@@ -439,18 +439,37 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 > 60057 字符 → 收口后 19630，落盘 106761 字节与原文逐字相等，`read_file` 从第 21 行读回被截掉的记号，
 > `glob **/*` 7 个可见文件里不含它，`grep` 拿它独有的句子搜是 0 命中而拿正文里的句子搜是 2 命中。
 
-### `.novelai/proposals/` —— 未生效的改动与拒绝台账
+### `.novelai/proposals/` —— 已落盘待处置的改动、退回台账与失效留痕
 
 ```
 {project_path}/.novelai/proposals/{chapter_id}/
-    prop_<提案id>.json   # 待审：AI 想改哪里、改成什么（作者点头前磁盘一字不动）
+    prop_<提案id>.json   # 待处置：AI 改了哪里、退回会变回什么（改动已落盘，作者还没逐处处置）
     rej_<提案id>_<处>.json # 被拒：作者已经说过不要的那几处，只用于回告
+    inv_<提案id>_<处id>.json # 已失效：AI 那一版已不在现文里，这一处再也退不回去了
 ```
 
-**两类记录同住一个章目录，靠文件名前缀分家**（不是两个子目录）：
+**三类记录同住一个章目录，靠文件名前缀分家**（不是三个子目录）：
 "某一章的全部提案记录"因此仍然是一个目录一件事 —— 删章清理、按章统计都不用两处跑。
-所有列举与计数都按前缀过滤，所以任何一侧漏了过滤就是把拒掉的当成还等人点头
-（守卫：`tests/test_rejection_ledger.py::test_pending_and_rejected_do_not_bleed_into_each_other`）。
+所有列举与计数都按前缀过滤，所以任何一侧漏了过滤就是把拒掉的当成还等人点头，
+或者把再也退不回去的当成还挂着角标
+（守卫：`tests/test_rejection_ledger.py::test_pending_and_rejected_do_not_bleed_into_each_other`
+—— 2026-12-01 起这条盖满三类）。
+
+⚠️ 本节原先写的是「未生效的改动」与「作者点头前磁盘一字不动」—— 那是 2026-11-10
+语义翻面**之前**的形状，一直没跟着改口（同一句谎在 `storage_config.get_proposals_dir`
+里也留着，两处都已订正）。今天：改动**照常落盘**，这份账记的是"已生效但尚未处置"。
+
+`inv_` 那一族是 2026-12-01 补的，补的正是"证据在读路径上被销毁"那个洞：
+`prune_unapplicable` 摘掉一处退不回去的改动时，原先只 `logger.info` 一句就把它抹了，
+而那恰恰是"作者自己动手改了 AI 那段"在盘上唯一的表征。现在摘之前先留一条记录，
+**且不存正文**（身份用 `Hunk.id` 这个内容哈希），存的是那一刻之后再也算不回来的量
+（`ai_chars` / `base_chars`）与三档归因：
+
+| `invalidated_by` | 含义 | 读数怎么用它 |
+|---|---|---|
+| `before_this_write` | 这次写入之前它就不在盘上了 | 作者（或另一个任务）动过那一段 —— 扣掉同键已有 `rej_` 的那些才是"直接编辑" |
+| `this_write` | 是**这次 AI 写入**把它盖掉的 | 一条作者表态都不算；混进去就是拿系统自己的动作冒充作者的否决 |
+| `""`（无对照） | 调用方没给 `previous_body` | 只申报，不许归进上面任何一档 |
 
 - 门面：`app/services/chapter/chapter_proposal.py::ChapterProposalStore`
 - HTTP（四个"拒绝"入口，**全部**走 `store.reject*` + `note_rejection`，不各写一份收尾）：
@@ -469,6 +488,15 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
   **只销账、不写盘、也不记被拒台账**。最后那半句是翻面时才补上的：旧实现里 drop 顺手
   `record_rejection`，而收下是作者**反面**的表态，记成被拒会让模型下一轮读到
   "这处作者不要"，于是它主动去把作者刚收下的文字再改一遍。
+  ⚠️ 代价要说清：也正因为这一次表态**零留痕**，"作者明确收下了"这一档今天没有产地 ——
+  "收下了"与"还没看到"在盘上完全同形。所以 `services/analytics/decisions.py` 那一格
+  念的是"算不出来"，不是一个 0%。它上一版拿 `pre_accept` 快照当采纳数，而那个来源名
+  今天装的是"**退回之前**那一版"（`proposal_landing.py` 自己登记了这笔命名债），
+  同一次退回又**另外**留下一条 `rej_` ⇒ 那个"拒绝率"的分子与分母数的是同一族动作的
+  两个面。2026-12-01 删（`decisions.py` 文件头记着全过程）。
+- `inv_` 那一族**不设条数上限**（与 `rej_` 相反）：它唯一的用途就是被数成一个数，
+  一裁剪分母就永久偏小，而"分母偏小"正是这条读数要去修的病。一条只有两百来字节，
+  量级是"被盖掉的处数"而不是"落盘次数"。
 - ~~`land_pending_proposals` 工具 + `approve_land_pending` 请求字段 + `pending_approval.py`
   那枚一次性授权凭据~~ **整块删除**（v1.25）：改动既已落盘，就没有"未落地的改动"需要授权去
   落地；而"勾一下就把 N 处写进正文"反而是一条作者没看过逐处 diff 的静默改写入口。
@@ -488,6 +516,22 @@ HTTP 出口都在 `app/api/endpoints/ws_agent_sessions.py`（前缀 `/api/ws-age
 - **删章时由 `ChapterStore.delete` 连带清掉整个章目录**（`purge_chapter`）。
   幽灵计数的正解在写入侧，不在读侧：给计数加"这一章还在不在"的过滤，
   会让临时读不到的章的未处置计数凭空消失（作者的改动看不见 = 更坏的故障）。
+- **读侧共四类消费者**（`docs/creation-scenarios.md` §6.4 的三条通路 + R3 第二口）：
+  当场打断（`task_change_detail`）· 逐章读侧注解（`rejected_review_note`，挂在 `read_file`
+  与 `deslop_chapter` 回执尾部）· notice（`note_rejection`）· **跨章台账段**
+  （`providers/builtin.py::rejection_ledger_section`，每一轮都在）。
+  台账段自 2026-12-01 起读**两类**原料：`iter_rejected()`（作者点了退回）与
+  `iter_invalidated()` 里 **`invalidated_by == before_this_write` 那一档**
+  （AI 稿在下次写入之前就已不在盘上）。另两档刻意不进：`this_write` 是这次 AI 写入自己盖的、
+  空串是没对照 —— 都不是作者的表态（N65）。且即使落在作者档，段也只报"后来被改走了"，
+  **不替作者编一句他没表过的态**（对照物是调用方手里那一版正文，不是重读磁盘）。
+  `iter_rejected` 与 `list_all_pending` 同一条律：**遍历盘上的章目录，不遍历章节清单**，
+  所以从外部编辑器删掉的章（没走 `ChapterStore.delete`）那笔账仍数得出 —— 台账段不列它，
+  但会念一句"那之外还有 N 章退回记录 / N 章 AI 稿被改走的记录"（只念非零那一类），不悄悄归零。
+- **第五类消费者是它自己的疗效读数**（2026-12-01，N66）：`services/analytics/ledger_followthrough.py`
+  拿同一批作者档（同一条 `INVALIDATED_BEFORE` 判据）× 事件流的动笔与读章 × `llm/request` 的
+  prompt 指纹，算"段在场时动有账的章之前读没读现文"；入口 `backend/scripts/report_ledger_followthrough.py`
+  （现算不落盘 ⇒ 这里没有它的存储格）。**它不改任何行为**，只是那把尺子。
 - 它在 `.novelai/` 下 ⇒ `glob` / `grep` 检索不到（有意：那是账本不是内容）。
   ~~旧 `unmerged_review_note` 会在检索零命中时补一句"待审队列覆盖不到"~~ —— 那句话随翻面
   **删除**：改动已经在正文里，检索天然覆盖得到，留着只会让模型凭空怀疑一次干净的否定结论。

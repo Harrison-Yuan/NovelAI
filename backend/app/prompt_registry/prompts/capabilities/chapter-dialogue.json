@@ -19,7 +19,7 @@
     "context_sections": [
       "current_time", "chapter_context", "current_context", "story_so_far", "recent_summaries",
       "character_state", "outline_context", "index_coverage", "quality_debt",
-      "style_baseline", "foundation"
+      "style_baseline", "foundation", "rejection_ledger"
     ]
   }
 }

@@ -86,11 +86,11 @@ export interface OutlineView {
   pending_count: number
   /** 这一屏里挂着待采纳改法的条数（后端 `to_api()` 随读数交，界面上的数只照它念）。 */
   proposal_count: number
-  /** 格子名的产地：后端随读数一起交，界面照着念。 */
+  /** 格子名与那句"这格在填什么"的产地：后端随读数一起交，界面照着念，不许在这里再拼一份。 */
   cell_labels: {
-    events: { key: string; label: string }[]
-    groups: { key: string; label: string }[]
-    threads: { key: string; label: string }[]
+    events: { key: string; label: string; hint: string }[]
+    groups: { key: string; label: string; hint: string }[]
+    threads: { key: string; label: string; hint: string }[]
   }
   /** 章身份 → 显示名（`第3章「清场夜」`）。显示名只有一个产地，界面不自己拼「第N章」。 */
   chapter_labels: Record<string, string>

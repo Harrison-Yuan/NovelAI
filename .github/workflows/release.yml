@@ -57,10 +57,16 @@ name: 桌面端交付（Windows + macOS×2 + Linux，一次跑出可下载的产
 #     `https://<账号>.r2.cloudflarestorage.com`），外加签名那一族
 #     （`WIN_CSC_LINK` / `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` / `MAC_APPLE_*` …）；
 #   · vars：`R2_BUCKET`（桶名——它必须与 `build.publish.url` 指的是同一个桶，
-#     而这条对账只有 runner 上那次匿名回读兜得住，所以别把它当注释看）。
+#     而这条对账只有 runner 上那次匿名回读兜得住，所以别把它当注释看）；
+#     `CI_R2_WRITER`（2026-12-04 起默认**不设** ⇒ `交付` 那一格不跑，见那一格的注释与 N74：
+#     那天定形「甲」——本机通路是下载源那个前缀唯一的写者）；
 #   旧的 `RELEASE_PAT` 不再需要：这条通路一个字节都不往 GitHub 上写。
 #
-# 封条：`backend/tests/test_windows_delivery.py`（W 组 + R 组）。
+# 本机那一条（甲）：`bash scripts/publish-local.sh` —— 本机什么架构就交什么架构，
+#   默认只核对不外发，加 `--push` 才真传；它复用的仍是下面这几支脚本（同一份清单产地、
+#   同一批凭据名、同一次匿名回读），**没有第二套口径**。
+#
+# 封条：`backend/tests/test_windows_delivery.py`（W 组 + R 组 + S 组：S 组管本机那一条）。
 
 on:
   push:
@@ -347,6 +353,13 @@ jobs:
   delivery:
     name: 交付（合并索引、生成清单、传到下载源）
     needs: [windows, macos, linux]
+    # ⚠️ 2026-12-04 定形「甲」：**默认关**。`build.publish.url` 那个前缀今天唯一的写者是
+    # 本机通路（`scripts/publish-local.sh`）。两个写者各写一份 `latest-mac.yml` 到同一个地址
+    # = 后落的覆盖前落的，而用户看见的是"有更新、点下去 404"——比不发坏得多（本文件头第 ③ 条
+    # 立的就是这条律）。要切回「乙」（CI 当写者）只要设这个 var，不用改代码：
+    #   gh variable set CI_R2_WRITER --body on
+    # 切之前先把上面那格等号形式的修合上，否则它必红（见那一格的注释与 N74）。
+    if: vars.CI_R2_WRITER == 'on'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -405,7 +418,14 @@ jobs:
           AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
         run: |
           set -euo pipefail
-          args=(--dl dl --merged-mac merged/latest-mac.yml --out out --tag "$TAG")
+          # ⚠️ 值必须用**等号形式**传（2026-12-04 修，账记 N74）：`ci-r2-publish.mjs` 的 `opt()`
+          # 只认 `--name=value`（`argv.find((item) => item.startsWith(name + '='))`）。
+          # 之前这里写的是空格形式 ⇒ `--dl` / `--out` 靠"默认值恰好等于那个相对名"侥幸命中，
+          # 而 `--merged-mac` **读成 null** ⇒ 上面刚合并出来的那份根本没被用，脚本走到
+          # 「latest-mac.yml 有 2 份而内容不一致」那一支。用夹具实测过：空格形式红在那一句，
+          # 等号形式才过那道门。**⇒ 这一格在被这样修之前，遇到真 tag 是必红的**
+          # （两台 mac runner 各交一份不同内容的索引，那是事实，不是巧合）。
+          args=(--dl=dl --merged-mac=merged/latest-mac.yml --out=out --tag="$TAG")
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             args+=(--push)
             echo "▶️ tag 触发：核对之后真传"

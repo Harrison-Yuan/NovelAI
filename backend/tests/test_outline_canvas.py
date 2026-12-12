@@ -184,6 +184,61 @@ def test_the_canvas_cell_names_come_from_the_backend_projection():
         assert f"'{key}'" not in bridge, f"胶水自己点名的 {key}：那份名单的家在后端投影里"
 
 
+def test_the_cell_hints_have_exactly_one_home_and_reach_the_screen():
+    """每一格那句人话（「这一段读者在等什么」）**只有一个产地**，而它真到了作者眼前。
+
+    2026-12-02 那一口给格名单加了第三栏 `hint`。加一栏最容易长的不是 bug，是**第二个产地**：
+    组件里"顺手"写一句解释、胶水里写一句、面板再写一句 —— 三句迟早分叉，而画布上说的
+    就不再是 guide §四 那句。所以两头钉：
+
+    · **不许有第二个产地**：组件目录与胶水里都不许出现任何一句 hint 原文（逐字比对产地）；
+    · **不许停在类型里**：`hint` 必须真被传下去并被画出来 —— 认的是**调用与渲染那两处形状**，
+      不是文件里出现过 `hint` 这个字样（props 声明里天然就有它，那种断言把接线删掉照样绿）。
+
+    ⚠️ 反向自核带在开头：产地那份若非空而扫描落空（目录被搬走），这条会以"零命中"假绿。
+    """
+    from app.services.world_bible.outline_view import (
+        EVENT_ROW_CELLS,
+        GROUP_ROW_CELLS,
+        THREAD_NAME_CELL,
+    )
+
+    hints = [h for _k, _n, h in list(EVENT_ROW_CELLS) + list(GROUP_ROW_CELLS) + [THREAD_NAME_CELL] if h]
+    assert len(hints) >= 12, f"产地只扫到 {len(hints)} 句释义：那张表改了形状，这条就是空对空通过"
+
+    for label, path in [("胶水", OUTLINE / "outlineCanvasBridge.ts"), ("面板", OUTLINE / "OutlinePanel.tsx")]:
+        code = _read(path)
+        leaked = [h for h in hints if h in code]
+        assert not leaked, f"{label} 里硬写了释义：{leaked} —— 产地在后端那张格名单里"
+    for path in _canvas_sources():
+        code = _code_only(path.read_text(encoding="utf-8"))
+        leaked = [h for h in hints if h in code]
+        assert not leaked, (
+            f"{path.relative_to(CANVAS).as_posix()} 里出现了释义原文：组件从此只认本项目"
+        )
+
+    # 正面：一路接到屏幕上（三处各认一个形状）
+    drawer = _canvas_code("nodes/NodeDrawer.tsx")
+    assert drawer.count("hint={cell.hint}") == 1 and "hint={nameCell?.hint}" in drawer, (
+        "抽屉不再把释义传给那一格：扩了第三栏而屏幕上仍然只有那块牌匾"
+    )
+    lane = _canvas_code("chrome/LanePanel.tsx")
+    assert "hint={cell.hint}" in lane, "分组与线那一栏没传：「押」那一格仍然只写着「押」"
+    field = _canvas_code("nodes/NodeField.tsx")
+    assert re.search(r"\{hint && !collapsed && <span className=\"oc-cell-hint\">\{hint\}</span>\}", field), (
+        "那一行小字没画（或画成了无条件的一行）：无释义的嵌入方会看到一行空灰字"
+    )
+    card = _canvas_code("nodes/NodeCard.tsx")
+    assert "title={lead.hint || undefined}" in card, "卡上那句悬停没了：扫图时看不见格名是什么意思"
+
+    css = require_frontend_text(CANVAS / "styles" / "outline-canvas.css", "画布组件那份 CSS")
+    # ⚠️ 认的是**行首那条独立选择器**，不是子串：上一版写 `".oc-cell-hint" in css`，
+    # 变异把那条规则改名成 `.oc-cell-hint-x {` 之后判据照样绿（子串还在）—— 那是自己给自己作证。
+    assert re.search(r"^\.oc-cell-hint \{", css, re.M), (
+        "那一行被画出来却没有它的样式：它会跟着正文的字号抢版面（改名或删掉都算没了）"
+    )
+
+
 # ═════════════ ③ 不许拼整份文档、不许绕过 api 层 ═════════════
 
 
@@ -910,4 +965,109 @@ def test_a_drag_does_not_paint_the_other_cards_text():
     assert "requestAnimationFrame(" in drag, "移动又变成每一笔都改一次状态：高回报率鼠标下会一顿一顿"
     up = drag.split("const onPointerUp = useCallback(")[1].split("const session = sessionRef.current")[0]
     assert "flushMove()" in up, "松手前没补最后一帧：落点会差一小段，而那一小段正是松手的那一格"
+
+
+# ═════════════ ⑧ 对作者只有一个词：场（2026-12-02 P2 术语收口） ═════════════
+#
+# 「事件」在这里是一个词两个所指：大纲里的一场戏（`OutlineEvent`），和每章 L1 里那几十个
+# 更小的动作（真书实测每章约 5.6 个）。两个数不同单位、不同粒度，共用一个名字，
+# 后面每一句口径（"几章一还""一段铺几场"）都得先解释一遍那个词指的是哪一个。
+# 所以：画布对作者一律说**场 / 一场戏**，L1 那个数对模型改口念**动作数**，且不进画布。
+# 口径的产地是 `docs/outline-canvas-guide.md` §〇；两张话术表（`zhCN` 与项目那份覆盖）
+# 由前端化身测试 `outlineCanvasBridge.test.ts` 钉**值**，这里钉的是**表之外**那几处：
+# 面板、窗口、标章插槽里就地的字面，与后端念回给作者的那两句拒绝话。
+
+
+def _py_code(path: Path) -> str:
+    """后端那几只文件：只剥**整行** `#` 注释（`_code_only` 是 JS 那套，
+    拿它扫 Python 会把 SQL / 正则里的 `/* … */` 当成块注释，一口气吃掉两万字 —— 判据就此失明）。"""
+    return re.sub(r"^\s*#.*$", "", path.read_text(encoding="utf-8"), flags=re.M)
+
+
+def test_the_canvas_family_never_says_event_to_the_author():
+    """画布那一族（措辞两张表之外）对作者的话里不许出现「事件」，也不许出现「动作数」。
+
+    ⚠️ 认的是**代码里的字面**（`_read` 剥注释）：DOM 那一族「吞事件 / 指针事件」全写在注释与
+    标识符里，把注释留着一起扫，这条会在没人说话的时候误红 —— 而误红的下家照例是"删掉那句
+    话"（本仓"判据认错对象比不判更糟"那一条）。
+    """
+    files = {
+        "只读面板": (OUTLINE / "OutlinePanel.tsx", ("一场戏", "${view.event_count} 场）")),
+        "画布窗口": (CANVAS_WINDOW, ("场戏", "{view.event_count} 场戏")),
+        "标章与打标插槽": (OUTLINE / "OutlineCanvasAdoption.tsx", ("一场戏可以对应多章",)),
+    }
+    for label, (path, anchors) in files.items():
+        code = _read(path)
+        # 扫描根得有料：读到空文件 / 目录搬走，"零命中"是空对空通过，不是通过
+        assert len(code) > 2000, f"{label} 只读到 {len(code)} 字符：文件被搬空或扫描根错了"
+        # 正面参照物：收口是把词换成「场」并**仍把那个数念给作者**，不是把那几句删掉（删了同样"零命中"）
+        for anchor in anchors:
+            assert anchor in code, f"{label} 里『{anchor}』不见了：那句话是被换了词，还是被整句删掉？"
+        for word in ("事件", "动作数"):
+            hits = [ln.strip()[:90] for ln in code.splitlines() if word in ln]
+            assert not hits, f"{label} 在说『{word}』（P2 已收口成「场」）：{hits}"
+
+    # 谓词的反面自核：同一把尺子量一份脏样本必须量得出东西
+    assert "事件" in _code_only('const a = "这本书还有 12 场事件"'), "谓词抓不住字面，上面那几条是假的"
+
+
+def test_the_refusal_the_endpoint_reads_back_to_the_author_says_scene():
+    """模板套用被拒时，作者在那扇窗里看到的**后端原话**也说「场戏」。
+
+    `OutlineCanvasWindow` 直接把 `detail` 念出来（`setPreviewError(e?.backendMessage)`），
+    所以这两句的家在后端，射程却在画布上 —— 只收前端文案等于漏了拒绝那条路径。
+    """
+    src = (Path(__file__).resolve().parents[1] / "app" / "api" / "endpoints" / "outline.py").read_text(
+        encoding="utf-8"
+    )
+    start = src.index("async def apply_outline_template")
+    nxt = re.search(r"^@router", src[start + 10:], re.M)
+    body = src[start:start + 10 + (nxt.start() if nxt else len(src) - start)]
+    doc = re.search(r'"""[\s\S]*?"""', body)
+    body = body[:doc.start()] + body[doc.end():] if doc else body
+    body = re.sub(r"^\s*#.*$", "", body, flags=re.M)
+    # `description=` 是请求模型的字段说明（OpenAPI / 模型那一面），不在这口的射程里
+    spoken = "\n".join(ln for ln in body.splitlines() if "description=" not in ln)
+    assert "事件" not in spoken, f"那两句拒绝话里还有「事件」：{[ln.strip()[:80] for ln in spoken.splitlines() if '事件' in ln]}"
+    assert "场戏" in spoken, "改口没落到端点上：这一句现在说的是别的词"
+
+
+def test_the_l1_count_is_named_after_actions_and_never_enters_the_canvas():
+    """L1 那个数在模型耳朵里只有一个名字：**动作数**；而这个名字不许出现在画布那一族里。
+
+    两头一起钉才成立：只钉"端点改口"，画布上随时能长出第二句「动作数」，
+    作者就会拿一章里的动作数去数大纲的场 —— 那正是本口要拆掉的歧义。
+    ⚠️ 禁的字面列**三种**写法（`事件数` / `- 事件:` / `无高强度事件`）：
+    只禁第一种的话，把那句改回 `- 事件: 12 条` 一样悄悄回来（变异 M7 抓到的就是这个洞）。
+    """
+    backend = Path(__file__).resolve().parents[1]
+    for relative in (
+        "app/tools/atomic/file_tools.py",
+        "app/tools/knowledge/l1_tools.py",
+        "app/tools/knowledge/structure_analysis_tool.py",
+    ):
+        code = _py_code(backend / relative)
+        assert "动作数" in code, f"{relative} 不再念「动作数」了：那个数的名字没有产地"
+        for banned in ("事件数", "- 事件:", "无高强度事件"):
+            assert banned not in code, f"{relative} 又把 L1 那个数念成 {banned}：一个词两个所指回来了"
+    # 画布那一族（含两张话术表）不许出现 L1 的名字
+    for label, path in (
+        ("只读面板", OUTLINE / "OutlinePanel.tsx"),
+        ("画布窗口", CANVAS_WINDOW),
+        ("胶水（措辞产地）", OUTLINE / "outlineCanvasBridge.ts"),
+        ("组件缺省表", CANVAS / "messages.ts"),
+    ):
+        assert "动作数" not in _read(path), f"{label} 里冒出了「动作数」：L1 那个数进了画布"
+
+
+def test_the_refusal_the_canvas_shows_about_a_dangling_edge_says_scene():
+    """连边被拒时那句理由也说「场」——它是画布横幅直接念出来的原话。
+
+    `graph_rules.edge_problem` 交回的句子走 `notice.detail` 上屏（后端是唯一产地，
+    组件只是复述），所以收口收到这里；模块 docstring 里那句"每个事件至多一个主线后继"
+    是工程侧说法，不在射程（判据只认代码里的字面）。
+    """
+    code = _py_code(Path(__file__).resolve().parents[1] / "app" / "services" / "world_bible" / "graph_rules.py")
+    assert "已存在的事件" not in code, "那句拒绝话又回到「已存在的事件」：作者会拿它去数 L1 的动作"
+    assert "一场戏" in code, "那句拒绝话不再谈「场」了：改口没落到端点这一侧"
 

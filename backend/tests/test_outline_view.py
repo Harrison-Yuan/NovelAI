@@ -26,14 +26,16 @@ import ast
 import json
 import re
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 
 import pytest
 
 from app.api.endpoints.outline import get_outline
 from app.services.world_bible.assets import ASSET_MODULES
+from app.services.world_bible import models as wb_models
 from app.services.world_bible.fill import entry_collections, identity_field
 from app.services.world_bible.manager import WorldBibleManager
+from app.services.world_bible.outline_edit import OutlineEditError, apply_outline_edit, editable_fields
 from app.services.world_bible.models import (
     AdoptionState,
     Group,
@@ -52,6 +54,8 @@ from app.services.world_bible.outline_view import (
     OutlineRow,
     OutlineView,
     THREAD_NAME_CELL,
+    event_is_shell,
+    group_is_shell,
     project_outline,
     read_outline_view,
     render_for_prompt,
@@ -144,6 +148,37 @@ BIG_OUTLINE = {
          "emotion_beat": f"读完之后停下的情绪{i}"}
         for i in range(1, 31)
     ],
+}
+
+#: **真书 `372bf698` 那一刻的形状**（2026-12-01 现量：注入段 316 字、0 字剧情信息）。
+#: 判据不拿作者的书做夹具（要能自己跑），复刻的是那条读数的**结构**：
+#: 5 张没名字也没内容的卡（一张都没标章）+ 4 个只起了名的分组 + 2 条没有一场挂上的线。
+#: P1（空壳折叠）整族判据都跑这一份 —— 它不是编的极端形状，是作者此刻每天在付的那一份。
+REAL_BOOK_SHAPE = {
+    "version": "3.0.0",
+    "events": [{"id": f"ev_{i:03d}", "happen": ""} for i in range(1, 6)],
+    "edges": [],
+    "groups": [{"id": f"g_{i:03d}", "name": n, "goal": ""}
+               for i, n in enumerate(["开局", "第一卷", "转折", "收尾"], start=1)],
+    "threads": [{"id": "t_001", "name": "主角弧线"}, {"id": "t_002", "name": "核心矛盾"}],
+}
+
+#: 折叠最容易犯的错不是折多了，是**顺手把写过字的行也折了**。这一份一半有内容一半是空壳，
+#: 还有"名字起了但内容一格没填"那种（作者的正常动作：先占位），专门量边界。
+HALF_FILLED_SHAPE = {
+    "version": "3.0.0",
+    "events": [
+        {"id": "ev_001", "label": "清场夜", "happen": "他当着全栈的面把名字划掉",
+         "hook_out": "为什么是他", "chapters": ["chapter_00008"], "threads": ["t_001"]},
+        {"id": "ev_002", "happen": ""},
+        {"id": "ev_003", "label": "先建后补", "happen": "   "},
+    ],
+    "edges": [{"id": "e_001", "from_id": "ev_001", "to_id": "ev_002", "main": True}],
+    "groups": [
+        {"id": "g_001", "name": "第一卷", "goal": "活着离开采季站"},
+        {"id": "g_002", "name": "第二卷", "goal": ""},
+    ],
+    "threads": [{"id": "t_001", "name": "主角弧线"}, {"id": "t_002", "name": "空线"}],
 }
 
 #: 三种形状各代表一种来路：证物那份读不懂、新本体那份读得懂、能读出来的最小一份。
@@ -421,43 +456,60 @@ METADATA_CELLS = {"source", "adoption", "created_at", "updated_at", "proposed_ed
 
 
 def test_the_four_tables_are_what_the_author_settled():
-    """作者定形 v3：事件九格不变；分组内容格只有「目标」；线只有名字；边只有 from/to/main。
+    """作者定形 v3：事件九格不变；分组内容格 = 目标 ＋ 押；线只有名字；边只有 from/to/main。
 
     这一条是那句决定的落点。软上限"不要"也在这里 —— 表里不许长出 `max_events` 之类
     由系统替作者判断"这一卷拖不拖"的格子。
+
+    ⚠️ 分组那一格 2026-12-01 由 **1 格改口成 2 格**（spec §十三 本体总账，实施顺序 P3）：
+    `goal`（方向）＋ `bet`（押：这一段读者在等什么）。同一口刻意**没有**加「爆」「果」——
+    那两样能从成员场现算，能现算的就是投影，把投影当事实存是本仓点过名最多的那族病。
+    所以这一条断的是**等集**而不是"只有目标"：多一格少一格都会红。
 
     ⚠️ 这里刻意量**两次**：先量产地那两份名单常量，再量**模型自己**的字段集。
     只量常量的话，有人往 `Group` 里加第二格而**不**把它挂进
     `GROUP_CELLS`，判据照样绿 —— 新字段在界面上看不见、在 `edit_world_bible` 里却是合法字段，
     两边各说一套。
     """
-    assert GROUP_CELLS == (("goal", "目标"),)
-    assert THREAD_NAME_CELL == ("name", "线名")
-    assert EVENT_CELLS == (("happen", "写"), ("conflict_shape", "冲突形态"),
-                          ("choice_cost", "选择代价"), ("info_gap", "信息差"),
-                          ("hook_in", "进钩"), ("hook_out", "出钩"),
-                          ("emotion_beat", "情绪落点"), ("setting_check", "设定校验"),
-                          ("foreshadow", "伏笔标记"))
+    assert GROUP_CELLS == (
+        ("goal", "目标", "这一段要把故事推到哪儿、这一卷凭什么存在"),
+        ("bet", "押", "这一段读者在等什么——你欠下的一次兑现；兑现它的那场就是「爆」"),
+    )
+    assert THREAD_NAME_CELL == ("name", "线名", "这条线跟踪的变化叫什么——人物弧 / 矛盾 / 伏笔")
+    assert EVENT_CELLS == (
+        ("happen", "写", "这一场实际发生了什么，一句话就够（唯一必填）"),
+        ("conflict_shape", "冲突形态", "什么在挡着他、怎么挡——阻力长在哪儿"),
+        ("choice_cost", "选择代价", "他为了往前走，交出了什么"),
+        ("info_gap", "信息差", "谁知道、谁不知道——读者手里比哪个角色多一张牌"),
+        ("hook_in", "进钩", "这一场凭什么把读者接住——接的是上一场留下的哪个问题"),
+        ("hook_out", "出钩", "读者带着哪个没答的问题离开这一场——他就是靠这个往下翻"),
+        ("emotion_beat", "情绪落点", "读完这一场读者该是什么感觉：爽 / 紧张 / 憋屈 / 期待，一个词"),
+        ("setting_check", "设定校验", "这一场用到或守住了哪条设定——有没有跟自己前面写的打架"),
+        ("foreshadow", "伏笔标记", "这一场挖的坑或填的坑——写明是哪一条，别只写「伏笔」"),
+    )
 
     group_fields = set(Group.model_fields) - {"id", "name", "color"} - METADATA_CELLS
-    assert group_fields == {k for k, _ in GROUP_CELLS}, (
+    assert group_fields == {k for k, _n, _h in GROUP_CELLS}, (
         f"分组那一格的内容字段是 {sorted(group_fields)}，名单里却是 {sorted(dict(GROUP_CELLS))}"
-        " —— 有一边说了谎：作者定的只有「目标」这一格"
+        " —— 有一边说了谎：作者定的是「目标 ＋ 押」两格（spec §十三 本体总账）"
     )
+    # 「果」不许顺手补成第三格（§十三：先只加 1 格；将来加是"再挂一格"另立一口）
+    assert "payoff" not in group_fields and "result" not in group_fields, sorted(group_fields)
     thread_fields = set(Thread.model_fields) - {"id", "name", "color"} - METADATA_CELLS
     assert thread_fields == set(), "线不该有内容格：名字在身份格里，颜色是展示属性"
     event_fields = set(OutlineEvent.model_fields) - {"id", "groups", "threads", "chapters"} - METADATA_CELLS
-    assert event_fields == {k for k, _ in EVENT_ROW_CELLS}, (
+    assert event_fields == {k for k, _n, _h in EVENT_ROW_CELLS}, (
         f"事件那一格的字段是 {sorted(event_fields)}，名单里却是 {sorted(dict(EVENT_ROW_CELLS))}"
     )
     # 身份格（卡片名）在前、九格内容在后 —— 与分组同一条规矩
-    assert EVENT_ROW_CELLS[0] == EVENT_NAME_CELL == ("label", "卡片名")
+    assert EVENT_ROW_CELLS[0] == EVENT_NAME_CELL == (
+        "label", "卡片名", "这张卡在你自己眼里叫什么——空着界面上显示「未命名」")
     assert EVENT_ROW_CELLS[1:] == EVENT_CELLS, "身份格把「九格内容」挤掉了"
 
     # 九格的中文名只念在**当前章那一场**的详情里；索引行只念「写」。
     # 所以"九个名字都在产区里"量的是 `cell_labels`，不是默认渲染那一段。
     labels = project_outline(MODEL_SHAPED).to_api()["cell_labels"]["events"]
-    for _key, label in EVENT_CELLS:
+    for _key, label, _hint in EVENT_CELLS:
         assert label in {c["label"] for c in labels}
 
 
@@ -487,18 +539,18 @@ def test_the_event_card_name_is_a_cell_on_the_screen_but_not_on_the_content_list
 
 
 def test_the_group_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
-    """分组名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容格」（只有 goal）。
+    """分组名必须**能显示、也能改** —— 它进 `cells`，但**不进**「内容格」（那是目标 ＋ 押）。
 
     后端把名字放在 `label` 里，而画布只认 `cells` ⇒ 名字要进投影的 cells 才改得动。
 
     三条一起钉（少一条都会退回去）：
     · 投影那一行的**第一格**是 `name`，值是 `label` 同一个字；
     · `cell_labels["groups"]` **也**以它开头（格名只有一个产地，画布照它渲染）；
-    · 它**不在** `GROUP_CELLS` 里 —— 那份名单仍然是作者的「内容格」（只有目标），
+    · 它**不在** `GROUP_CELLS` 里 —— 那份名单仍然是作者的「内容格」（目标、押），
       而 agent 面不重复念它（名字已经念在 `《》` 里）。
     """
     view = project_outline(MODEL_SHAPED)
-    assert GROUP_NAME_CELL == ("name", "分组名")
+    assert GROUP_NAME_CELL[0] == "name" and GROUP_NAME_CELL[1] == "分组名"
     assert GROUP_ROW_CELLS[0] == GROUP_NAME_CELL
     assert GROUP_ROW_CELLS[1:] == GROUP_CELLS, "身份格把「内容格」挤掉了"
 
@@ -508,7 +560,7 @@ def test_the_group_name_is_a_cell_on_the_screen_but_not_on_the_content_list():
 
     labels = view.to_api()["cell_labels"]["groups"]
     # 正例锚：内容格还在（否则"第一格是 name"可以靠"只剩一格"通过）
-    assert [c["key"] for c in labels] == ["name", "goal"]
+    assert [c["key"] for c in labels] == ["name", "goal", "bet"]
     assert "分组名：" not in render_for_prompt(view), "agent 面把分组名念了两遍"
 
 
@@ -1043,3 +1095,367 @@ def test_the_api_carries_chapters_and_display_names():
     api = project_outline(raw, {"chapter_00003": "第3章「清场夜」"}).to_api()
     assert api["events"][0]["chapters"] == ["chapter_00003"]
     assert api["chapter_labels"] == {"chapter_00003": "第3章「清场夜」"}
+
+
+# ═════════════════ ⑪ 空壳折叠（spec §十二 缺 2 · 实施顺序 P1）═════════════════
+#
+# 起点不是"段太长"，是**长的那一段里没有一句剧情**：作者那本真书 8 章正文、32 条未回收
+# 伏笔，而大纲常驻段 316 字全是「这一格还空着」——每轮都付，按 518 发请求摊出去是 16.4 万字。
+# 治法只在注入侧（§十二 那张表的第二行）：**折的是空壳的数量，不是空壳的内容**。
+# 于是这一族判据两半都得钉：折得掉（下面 ①②③），且折不错（④⑤⑥⑦）。
+# 写侧一格都不拦 —— 「先占个位、回头再补」是正当意图，拦 `happen=""` 是惩罚作者的正常动作。
+
+#: P1 的验收数（spec §十五 2）：316 → **≤ 120 字**，且「未标章」那一行**原样保留**。
+P1_TARGET_CHARS = 120
+
+
+def _bullet_rows(text: str) -> List[str]:
+    return [ln for ln in text.splitlines() if ln.lstrip().startswith("·")]
+
+
+def test_the_shell_criterion_is_content_cells_not_the_name():
+    """空壳 = **内容格全空**，与"名字起没起"无关（名字是身份格，不是内容）。
+
+    这条判的是折叠的**边界**，不是文案：`《先建后补》` 那张卡一格内容都没写，
+    它就是空壳；反过来只要有一格写过字（哪怕只有 `hook_out`），它就不许被折掉。
+    ⚠️ 只认真实存在的空白形态：`""` 与 `"   "` 都算没写（作者面写路守的是键存在，
+    实测 `{"happen": "   "}` 照样落盘，见 spec §十五 4·B）。
+    """
+    view = project_outline(HALF_FILLED_SHAPE)
+    by_id = {r.id: r for r in view.events}
+    assert not event_is_shell(by_id["ev_001"]), "写过字的那场被判成空壳了"
+    assert event_is_shell(by_id["ev_002"]), "没名字没内容的卡没被认成空壳"
+    assert event_is_shell(by_id["ev_003"]), "起了名但内容格全空（含只填空白字符）也是空壳"
+
+    groups = {r.label: r for r in view.groups}
+    assert not group_is_shell(groups["第一卷"]), "填了目标的分组不许折"
+    assert group_is_shell(groups["第二卷"]), "只起了名的分组没被认成空壳"
+
+
+def test_the_real_book_shape_folds_into_one_line(work):
+    """真书那份形状折完：字数达标、逐行 id 不念、三个数都还在。"""
+    _write(work, REAL_BOOK_SHAPE)
+    view = read_outline_view(work)
+    text = render_for_prompt(view)
+
+    assert "还空着" not in text, f"空壳还在逐行占行：{text}"
+    assert "还没填" not in text, f"空目标还在逐行占行：{text}"
+    assert "【空壳】" in text, text
+    for claim in ("5 场", "4 个分组", "2 条线"):
+        assert claim in text, f"汇总里没报出 {claim}：{text}"
+    for shell_id in ("ev_001", "ev_005", "g_004", "t_002"):
+        assert shell_id not in text, f"{shell_id} 还在逐行列 id"
+    assert len(text) <= P1_TARGET_CHARS, f"P1 验收没过：{len(text)} 字 > {P1_TARGET_CHARS}\n{text}"
+
+
+def test_the_unbound_declaration_survives_the_fold(work):
+    """「未标章 5 场」那一行**必须原样留着**（spec §十五 2 的 P1 验收后半句）。
+
+    折叠管的是"重复的行"，不是"申报"。把未标章一起折掉，模型就再也问不出
+    "这五场还没落到章上"——那是 T6（写完对齐）唯一的落点。
+    """
+    _write(work, REAL_BOOK_SHAPE)
+    text = render_for_prompt(read_outline_view(work))
+    assert "【未标章】5 场（空 = 没有记录，**不等于还没写**）" in text, text
+
+
+def test_the_fold_never_eats_a_cell_that_has_words(work):
+    """反面对照（这一族最容易自我误伤）：**写过字的行一个字都不许少**。
+
+    没有这一条，"折叠"就退化成"少说话"——产地可以靠把有内容的场也折掉来达成字数目标，
+    而字数判据照样绿。所以这里断的是内容，不只是长度：当前章那场**九格里填过的每一格**
+    都得还在，而三样空壳各自只留一个数。
+    """
+    _write(work, HALF_FILLED_SHAPE)
+    view = read_outline_view(work)
+    text = render_for_prompt(view, current_chapter="chapter_00008")
+
+    assert "写：他当着全栈的面把名字划掉" in text, "有内容的场被折掉了"
+    assert "出钩：为什么是他" in text, "填过的 hook_out 没了"
+    assert "活着离开采季站" in text, "填了目标的分组被折掉了"
+    assert "《主角弧线》｜t_001" in text, "挂了场的线被折掉了"
+    # 断的是**行**：`· ` 那些是逐条念的条目。空壳可以在别人的"下一场"里被指到
+    # （那是引用，不是占行），但不许自己占一行。
+    rows = "\n".join(_bullet_rows(text))
+    for folded in ("《第二卷》", "《空线》", "《先建后补》"):
+        assert folded not in rows, f"{folded} 还逐行念着\n{rows}"
+    assert not any(ln.lstrip().startswith(("· ev_002", "· ev_003"))
+                   for ln in _bullet_rows(text)), rows
+    assert "2 场只有占位没写内容" in text, text
+    assert "1 个分组只起了名" in text, text
+    assert "1 条线没有一场挂上" in text, text
+
+
+def test_a_thread_is_judged_by_the_cards_on_it_not_by_its_name():
+    """线的空壳判据是**有没有一场挂在它上面**——`Thread` 只有名字和颜色，内容在别的表里。
+
+    这条同时钉住一个反例：作者新建一条线想接下来排场（正当动作），今天它一个字都不该念；
+    而一旦有场挂上，它的名字就得回来（那是"这本书有几条线在跑"的唯一读数）。
+    """
+    bare = project_outline({"threads": [{"id": "t_001", "name": "主角弧线"}]})
+    assert "1 条线没有一场挂上" in render_for_prompt(bare)
+    assert "《主角弧线》" not in render_for_prompt(bare)
+
+    attached = project_outline({
+        "events": [{"id": "ev_001", "happen": "他登船", "threads": ["t_001"]}],
+        "threads": [{"id": "t_001", "name": "主角弧线"}],
+    })
+    text = render_for_prompt(attached)
+    assert "《主角弧线》｜t_001" in text, text
+    assert "没有一场挂上" not in text, text
+
+
+def test_all_shells_never_become_no_outline(work):
+    """整份大纲都是空壳 ≠ 这本书没有大纲：数量要说，`has_content` 也不许翻。
+
+    这一条与 ⑥ 那两条（`test_an_empty_outline_does_not_leave_a_dangling_heading`）是一对：
+    真空大纲整段不出，**有壳有名字**的这份必须出、且必须说得出它有几场。
+    """
+    _write(work, REAL_BOOK_SHAPE)
+    view = read_outline_view(work)
+    assert view.has_content, "五张卡被折叠判成了没有内容"
+
+    text = render_for_prompt(view)
+    assert "已采纳 5 场" in text, text
+    assert "这本书还没有" not in text and "没有大纲" not in text, text
+
+
+def test_a_chapter_whose_cards_are_all_shells_says_so():
+    """当前章标了场、但那些场全是空壳 ⇒ 说一句"还是空壳"，既不念九行空白，也不说"没排进大纲"。"""
+    raw = {"events": [{"id": "ev_001", "happen": "", "chapters": ["chapter_00008"]},
+                      {"id": "ev_002", "label": "占位", "happen": "",
+                       "chapters": ["chapter_00008"]}]}
+    view = project_outline(raw, {"chapter_00008": "第8章「清场夜」"})
+    text = render_for_prompt(view, current_chapter="chapter_00008")
+
+    assert "还是空壳" in text, text
+    assert "还没有哪一场标了它" not in text, f"说了假话：这一章明明标了场\n{text}"
+    assert "【当前章这一场】" not in text, f"空壳也念了九格：{text}"
+    assert text.count("还缺：") == 0, text
+
+
+#: 一份**空壳与内容混在一起、且长到必被切**的大纲：12 场有内容 + 7 场空壳 + 6 个只起名的分组。
+#: 只跑纯空壳那份量不出这条（整段三行，永远切不到），只跑 `BIG_OUTLINE` 也量不出（它没有空壳）。
+SHELLY_BIG = {
+    "version": "3.0.0",
+    "events": [
+        {"id": f"ev_{i:03d}", "label": f"第{i}场", "groups": [f"g_{(i % 6) + 1:03d}"],
+         "happen": f"这一场真的写了东西{i}",
+         "hook_out": f"这一场留下的问号{i}"}
+        for i in range(1, 13)
+    ] + [{"id": f"ev_{i:03d}", "happen": ""} for i in range(13, 20)],
+    "edges": [{"id": f"e_{i:03d}", "from_id": f"ev_{i:03d}", "to_id": f"ev_{i + 1:03d}",
+               "main": True} for i in range(1, 12)],
+    "groups": [{"id": f"g_{i:03d}", "name": f"第{i}卷", "goal": ""} for i in range(1, 7)],
+    "threads": [{"id": "t_001", "name": "一条空线"}],
+}
+
+
+@pytest.mark.parametrize("budget", [150, 230, 320])
+def test_the_folded_totals_still_add_up(budget):
+    """**有空壳的大纲**也必须过那两条自洽判据：三个数对得上，且念到的行数与申报一致。
+
+    分母若还按 `readable_*` 全量算，折掉的那几行就变成一句永远对不上的"还差 N 条"——
+    模型据此以为剩下 N 条有内容，而它们其实只是占位。取样点跑三个，理由与
+    `test_the_clipped_count_is_not_hand_written` 相同（单一取样点等于赌那一刀正好落在这里）。
+    """
+    view = project_outline(SHELLY_BIG)
+    tight = render_for_prompt(view, budget=budget)
+    claim = _CLAIM.search(tight)
+    assert claim, f"预算 {budget}：切掉了却没有那句申报\n{tight[-240:]}"
+    total, listed, skipped = (int(g) for g in claim.groups())
+    assert listed + skipped == total, f"{listed}+{skipped}≠{total}"
+
+    rows = _bullet_rows(tight)
+    assert listed == len(rows), f"报念到 {listed} 条，段落里出现 {len(rows)} 行"
+    # 空壳既不在分母里，也不该在行里冒出来
+    assert not any("ev_01" in ln and "还空着" in ln for ln in rows), rows
+    assert "7 场只有占位没写内容" in tight, tight
+    assert "6 个分组只起了名" in tight, tight
+
+
+# ═════════════════ ⑫ 分组那一格「押」（spec §十三 本体总账 · 实施顺序 P3）═════════════════
+#
+# 六型拆完之后「押·爆·果」是全同的，唯一在盘上**没有家**的是「押」——
+# 目标说方向，`hook_out` 说单场的问号，没有任何一格说"这一段读者在等什么"。
+# 所以 P3 只加这一格，且三件事必须同时钉住：它写得进去（①）、它与 P1 的折叠判据不打架（②）、
+# 它没有长成第五张表、也没被搬去线（③）。§十三 那条红线是这口的**存在理由**，不只是注释。
+
+#: 「押」这一格的显示名（验收数：`cell_labels` 里念得出「押」）
+BET_LABEL = "押"
+
+
+def test_the_bet_is_writable_through_the_same_door_as_the_goal(work):
+    """`bet` 是分组的一格**内容**：作者面写得进去，投影念得回同一个字，且不进 `unknown_keys`。
+
+    ⚠️ 带一条反向自核：模型外那个键必须**仍然被拒** —— 否则"写得进去"这条绿
+    可能只是"这一层什么都不拦"，而那是 N55 那一族（画布上看得见却改不动）的反面。
+    """
+    assert "bet" in editable_fields("groups"), "作者面不认这一格：画布上它改不动"
+
+    wb = WorldBibleManager.get_instance(work)
+    apply_outline_edit(wb, "groups", "create",
+                       fields={"name": "长夜", "goal": "活着离开采季站", "bet": "读者等他当众说破"})
+    wb.save_module("outline")
+
+    view = read_outline_view(work)
+    row = view.groups[0]
+    cells = {key: (name, text) for key, name, text in row.cells}
+    assert cells["bet"] == (BET_LABEL, "读者等他当众说破"), row.cells
+    assert cells["goal"][1] == "活着离开采季站", row.cells
+    assert "bet" not in [k for k, _ in view.unknown_keys], view.unknown_keys
+    # 作者面：那一格带中文名交给前端，前端不许自己拼第二份（`GROUP_CELLS` 是唯一产地）
+    api = view.to_api()
+    assert {"key": "bet", "label": BET_LABEL} in [
+        {k: v for k, v in c.items() if k in ("key", "label")} for c in api["cell_labels"]["groups"]]
+
+    with pytest.raises(OutlineEditError):
+        apply_outline_edit(wb, "groups", "update", entry_id=row.id, fields={"doom": "模型外的一格"})
+
+
+def test_a_group_that_only_has_a_bet_is_not_an_empty_shell(work):
+    """P1 与 P3 的交界：目标还空着、**押已经写了** ⇒ 这一行有内容，不许被折成一个数。
+
+    折叠的判据是"内容格全空"，而内容格今天从一格变成两格 —— 这条判据钉的是
+    那次改口**没有顺手把折叠判据改成"目标没填就算空壳"**（那样一折，作者刚写下的
+    那句押就从每一轮的上下文里消失了，而这正是 P1 要避免的那种损失）。
+    """
+    _write(work, {"groups": [{"id": "g_001", "name": "长夜", "goal": "", "bet": "读者等他当众说破"}]})
+    view = read_outline_view(work)
+    assert not group_is_shell(view.groups[0]), "只填了押的分组被判成空壳，那句押就不进上下文了"
+
+    text = render_for_prompt(view)
+    assert "押：读者等他当众说破" in text, text
+    assert "目标：（还没填）" in text, f"空格子不许被折掉 —— 那是作者要补的下家\n{text}"
+    assert "个分组只起了名" not in text, text
+
+
+def test_the_debt_stays_a_projection_not_a_fifth_table():
+    """「债」不建实体、不搬去线：它只是 `Group.bet` ＋ 事件那两格 ＋ 账本的**一种读法**。
+
+    现跑三件：
+    · `models` 里没有 `Debt` / `Bet` 这种新条目类，圣经仍是那五格；
+    · `Thread` 身上没有 `bet` —— 押是**这一段自己的**属性，不是跨段轨迹（当初被搬走的是
+      核心矛盾/情绪弧线/人物弧线，那三样确实跨段；把押也搬走，段就没账可对，
+      P6 那三条对账边当场失去左边）；
+    · `Group` 的内容格仍是两格，没长出「爆」「果」。
+    """
+    invented = [n for n in vars(wb_models)
+                if n.lower() in ("debt", "bet", "obligation") or n == "Debt"]
+    assert not invented, f"「债」长成了一张新表：{invented}"
+    assert set(ASSET_MODULES) == {"characters", "conflicts", "worldbuilding",
+                                  "foreshadowing", "outline"}, ASSET_MODULES
+
+    assert "bet" not in Thread.model_fields, "押被搬去线了（§十三：它是这一段自己的属性）"
+    assert set(Group.model_fields) == {
+        "id", "name", "color", "goal", "bet",
+        "source", "adoption", "proposed_edit", "created_at", "updated_at"}, sorted(Group.model_fields)
+
+
+# ═════════════════ ⑬ 每一格那句人话（2026-12-02：画布上「押」这类牌匾新人读不懂） ═════════════════
+#
+# 画布上那二十来个两三个字的格名（押 / 出钩 / 冲突形态 / 分组名…）说的是**这套本体的行话**，
+# 不是作者会说的话。新作者打开画布看见「押」那一格，不知道它跟「目标」差在哪儿 ——
+# 于是那一格恒空，而恒空的格子在 P1 那一口被折成一句申报，谁都看不见它欠着什么。
+#
+# 三条各防一种坏形状：
+# ① 每一格都得带一句人话（漏一格就是又一枚"看不懂的牌匾"，正是 P3 加 `bet` 时的形状）；
+# ② 那句人话与 guide §四 那张表**逐字**一致 —— 否则"文档讲一遍、界面讲一遍"就是两个产地，
+#    而本仓为这类账付过的钱已经写满整页（P2 那口刚收的也是同一个词）；
+# ③ hint **不进 agent 面**：模型那一侧已经付过两份学费（`models.py` 每格的中文说明 +
+#    `bible_edit_tool` 那九条），再念一遍就是每轮白涨料 —— 而这条最容易在"顺手统一"时被破。
+
+GUIDE_FILE = APP_ROOT.parent.parent / "docs" / "outline-canvas-guide.md"
+
+#: 界面上看得见、也能改的每一格（身份格也算：它同样要填，也同样只有一块牌匾）
+ALL_CELLS: List[Tuple[str, str, str]] = list(EVENT_ROW_CELLS) + list(GROUP_ROW_CELLS) + [THREAD_NAME_CELL]
+
+#: 版面预算：抽屉里一格一行小灰字，超过这个数会把"正在填的那一格"挤出屏幕
+HINT_MAX_CHARS = 40
+
+
+def _cells_without_hint(cells) -> List[str]:
+    return [f"{key}（{name}）" for key, name, hint in cells if not hint.strip()]
+
+
+def _guide_section4() -> dict:
+    """扫 guide §四 那张表：`key` → 「写什么」那一列（剥掉 markdown 的反引号与加粗）。"""
+    text = GUIDE_FILE.read_text(encoding="utf-8")
+    section = text.split("## 四、九格怎么写", 1)
+    assert len(section) == 2, "guide 里那一节改了标题：这条对账的锚没了"
+    body = section[1].split("\n## ", 1)[0]
+    rows = {}
+    for line in body.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 3 or not cells[0].startswith("`"):
+            continue
+        rows[cells[0].strip("`")] = cells[1].replace("*", "")
+    return rows
+
+
+def test_every_cell_carries_a_hint_in_plain_words():
+    """三类实体的每一格都带着一句"这格在填什么"，且短到不挤版面。
+
+    ⚠️ 带反向自核：把检查喂一份脏样本，它必须抓得到 —— 否则"零缺失"可能只是谓词写空了
+    （本仓那条「没测到 ≠ 测到 0」的同一族）。
+    """
+    assert _cells_without_hint(ALL_CELLS) == [], "这些格子只有一块牌匾、没说清该填什么"
+    # 身份格在前、内容格在后这条没被扩栏改坏（第三栏多了以后最容易在这里错位）
+    assert EVENT_ROW_CELLS[1:] == EVENT_CELLS and GROUP_ROW_CELLS[1:] == GROUP_CELLS
+
+    too_long = [(k, len(h)) for k, _n, h in ALL_CELLS if len(h) > HINT_MAX_CHARS]
+    assert not too_long, f"这些 hint 长过版面预算（>{HINT_MAX_CHARS} 字）：{too_long}"
+
+    # 反向自核：这一格漏了释义，上面那条就该抓
+    assert _cells_without_hint([("x", "某格", ""), ("y", "某格 ", "   "), ("z", "某格", "有一句")]) == [
+        "x（某格）", "y（某格 ）"], "检查本身写空了"
+
+
+def test_the_hint_says_word_for_word_what_the_guide_says():
+    """界面那句人话与 guide §四 那张表**逐字**相同 —— 一个概念不许有两个产地。
+
+    文档改一个字而代码没跟上，界面上就说的是上一版的话；这正是本仓点过名最多的那族病
+    （P2 那口收的「事件」也是同一个词在两处各有说法）。
+    """
+    table = _guide_section4()
+    assert len(table) >= len(EVENT_CELLS), (
+        f"只从 guide §四 扫到 {len(table)} 行：那张表改了形状，这条对账就成了空对空通过"
+    )
+    for key, name, hint in EVENT_CELLS:
+        assert key in table, f"guide §四 少了 `{key}`（{name}）那一行"
+        assert table[key] == hint, (
+            f"`{key}`（{name}）界面上念「{hint}」，guide 里写「{table[key]}」—— 两处各说一套"
+        )
+
+    # 分组那两格也照同一把尺子（§四 末尾那两行散文式说明，取子串而不是整句）
+    prose = GUIDE_FILE.read_text(encoding="utf-8").split("## 四、九格怎么写", 1)[1].split("\n## ", 1)[0]
+    for key, name, hint in GROUP_CELLS:
+        assert hint.split("——")[0].rstrip("；;") in prose or hint in prose, (
+            f"guide §四 不再说 `{key}`（{name}）那句人话：{hint}"
+        )
+
+
+def test_the_hints_never_reach_the_model():
+    """hint 只给作者看：注入段一个字都不念它 —— 模型那两份学费已经付过了。
+
+    ⚠️ 这条的正例锚是"九格确实被念出来了"：夹具若整段没渲染，"文本里没有 hint"会以假绿通过
+    （本仓那族「看不见 ≠ 没发生」的反面：**没渲染 ≠ 不需要**）。
+    """
+    view = project_outline({**MODEL_SHAPED, "events": [
+        # 把那一场标上章：只有**当前章那一场**才九格全念，索引行只念「写」 ——
+        # 拿默认那份去比，"没念 hint"会因为"整段九格都没念"而假绿。
+        {**MODEL_SHAPED["events"][0], "chapters": ["chapter_00012"]},
+        *MODEL_SHAPED["events"][1:],
+    ]})
+    text = render_for_prompt(view, current_chapter="chapter_00012")
+    for name in ("冲突形态", "选择代价", "出钩", "情绪落点", "伏笔标记"):
+        assert f"{name}：" in text, f"九格没被整段念出来（{name}）：下面的漏检断言就成了空对空"
+    assert "目标：" in render_for_prompt(view), "分组那格连名字都不念，同上"
+    leaked = [hint for _k, _n, hint in ALL_CELLS if hint in text]
+    assert not leaked, f"hint 进了模型那一份（每轮白涨料）：{leaked}"
+
+    api = view.to_api()
+    for face in ("events", "groups", "threads"):
+        assert all(set(c) == {"key", "label", "hint"} for c in api["cell_labels"][face]), (
+            f"cell_labels[{face}] 的形状变了：界面拿不到 hint，或 hint 从第二条路进来"
+        )

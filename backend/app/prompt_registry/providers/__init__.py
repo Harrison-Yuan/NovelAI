@@ -13,6 +13,7 @@ from app.prompt_registry.providers.builtin import (
     recent_summaries_section,
     outline_context_section,
     current_context_section,
+    rejection_ledger_section,
     quality_debt_section,
     style_baseline_section,
     index_coverage_section,
@@ -31,6 +32,9 @@ BUILTIN_SECTIONS: list[tuple[str, callable]] = [
     ("recent_summaries", recent_summaries_section),
     ("outline_context", outline_context_section),
     ("current_context", current_context_section),
+    # 退回台账是"现稿投影"那一族的第三条（另两条是 quality_debt / style_baseline）：
+    # 作者把那段整个重写掉，这笔账就自动作废，所以不需要 TTL、不需要谁销账。
+    ("rejection_ledger", rejection_ledger_section),
     ("quality_debt", quality_debt_section),
     ("style_baseline", style_baseline_section),
     ("index_coverage", index_coverage_section),

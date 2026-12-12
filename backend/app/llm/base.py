@@ -315,9 +315,12 @@ class LLMProvider(ABC):
         # 3. 事件流埋点（唯一事实源）
         try:
             from app.langgraph_agent.event_log import get_current_event_log
+            from app.langgraph_agent.run_context import current_prompt_stamp
             event_log = get_current_event_log()
             if event_log:
-                event_log.record_llm_request(messages, tools, model=self.model)
+                event_log.record_llm_request(
+                    messages, tools, model=self.model, prompt=current_prompt_stamp()
+                )
                 event_log.record_llm_response(response)
         except Exception:
             pass

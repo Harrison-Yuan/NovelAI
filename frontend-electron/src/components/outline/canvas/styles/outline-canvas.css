@@ -1653,6 +1653,17 @@
   color: var(--oc-ink-3);
 }
 
+/* 抽屉里格名下面那一行人话（「这一段读者在等什么」）。
+   比格名低一档、不加粗：它是提示，不是这一块的标题，也不许和作者写的内容抢眼神。
+   颜色走 `--oc-ink-3` 的现有一档 —— 不新造一档灰，那会让暗色主题少一处接线。 */
+.oc-cell-hint {
+  display: block;
+  margin: -2px 0 4px;
+  font-size: var(--oc-fs-aux);
+  line-height: 1.45;
+  color: var(--oc-ink-3);
+}
+
 .oc-cell-text {
   display: inline-block;
   width: 100%;

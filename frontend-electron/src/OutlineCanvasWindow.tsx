@@ -269,7 +269,7 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
   const applyPreview = async () => {
     if (!preview?.id) return
     if (hasEvents) {
-      toast.warning(`这本书还有 ${view.event_count} 场事件，模板不会覆盖已有故事内容`)
+      toast.warning(`这本书还有 ${view.event_count} 场戏，模板不会覆盖已有故事内容`)
       return
     }
     if (hasStructure) {
@@ -290,7 +290,7 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
       const ok = await confirmDialog({
         title: '替换现有的大纲骨架？',
         message:
-          `这本书已经没有事件，但还留着 ${left.join('、')}。` +
+          `这本书已经没有场戏，但还留着 ${left.join('、')}。` +
           '套用模板会把这些整份替换掉，不能撤销。',
         confirmText: '替换并套用',
         danger: true,
@@ -346,7 +346,7 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
         hint={
           previewId
             ? '这是模板的画布预览（只读）。点「套用此模板」才会写进这本书；后端只允许写空大纲，已有内容时会被拒绝。'
-            : '主线从左到右是叙事顺序；事件能分叉、合入，分组与线是标签，不占排布。' +
+            : '主线从左到右是叙事顺序；场戏能分叉、合入，分组与线是标签，不占排布。' +
               '改动逐条落盘，坐标与视角只留在这台机器上。' +
               '关掉这扇窗之后，⌘Z 撤不到关窗之前的动作（内容不受影响，都已落盘）。'
         }
@@ -362,9 +362,9 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
                   disabled={applying || !preview || loading || hasEvents}
                   title={
                     hasEvents
-                      ? `这本书还有 ${view.event_count} 场事件；模板不会覆盖已有故事内容`
+                      ? `这本书还有 ${view.event_count} 场戏；模板不会覆盖已有故事内容`
                       : hasStructure
-                        ? '这本书没有事件，但套用会替换现有的分组与线（点击后会再确认）'
+                        ? '这本书没有场戏，但套用会替换现有的分组与线（点击后会再确认）'
                         : '把这份结构写进这本书'
                   }
                 >
@@ -451,7 +451,7 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
           <p className="font-medium text-ink-primary">四层各管什么</p>
           <ul className="mt-1 space-y-1">
             <li>
-              <b>事件</b>：一次状态变化——谁做了什么，局面因此变成什么。设定、阵容、目的不是事件。
+              <b>一场戏</b>：一次状态变化——谁做了什么，局面因此变成什么。设定、阵容、目的不算一场戏。
             </li>
             <li>
               <b>边</b>：因果。主线边连读者顺序；并列、支线、设定挂靠走虚线分支。
@@ -460,17 +460,17 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
               <b>分组</b>：阶段/卷，带一个 goal；它只是标签，不改变排布。
             </li>
             <li>
-              <b>线</b>：跨事件的变化轨迹（人物弧/矛盾/伏笔），把事件勾进线里。
+              <b>线</b>：跨多场戏的变化轨迹（人物弧/矛盾/伏笔），把场戏勾进线里。
             </li>
           </ul>
           <p className="mt-2 font-medium text-ink-primary">三种基本操作</p>
           <ul className="mt-1 space-y-1">
             <li>
-              ① 摆事件：先写「这一场发生什么」；② 连因果：从一张卡拖到另一张；③
+              ① 摆场戏：先写「这一场发生什么」；② 连因果：从一张卡拖到另一张；③
               打标签：在「分组与线」里建标签并勾成员。
             </li>
             <li>
-              建议顺序：列事件 → 串唯一主线 → 补分支 → 建分组/线 →
+              建议顺序：先摆场戏 → 串唯一主线 → 补分支 → 建分组/线 →
               填九格。空格就留空，不要复述「写」。
             </li>
           </ul>
@@ -511,19 +511,19 @@ export function OutlineCanvasWindow({ workId, templateId }: OutlineCanvasWindowP
               </div>
               {preview && preview.view.event_count === 0 && (
                 <div className="border-b border-line-1 bg-brand-500/5 px-3 py-1.5 text-[11px] leading-relaxed text-ink-secondary">
-                  这是<b>结构模板</b>：套用后只有分组与线（骨架），不会自动生成事件 ——
-                  事件需要你自己摆。
+                  这是<b>结构模板</b>：套用后只有分组与线（骨架），不会自动生出场戏 ——
+                  那几场要你自己摆。
                 </div>
               )}
               {hasEvents && (
                 <div className="border-b border-line-1 bg-warning/10 px-3 py-1.5 text-[11px] leading-relaxed text-warning">
-                  这本书还有 {view.event_count} 场事件，「套用此模板」已停用 ——
-                  模板不会覆盖已有故事内容。先在画布上删空事件，或换一本空作品。
+                  这本书还有 {view.event_count} 场戏，「套用此模板」已停用 ——
+                  模板不会覆盖已有故事内容。先在画布上把场戏删空，或换一本空作品。
                 </div>
               )}
               {hasStructure && (
                 <div className="border-b border-line-1 bg-brand-500/5 px-3 py-1.5 text-[11px] leading-relaxed text-ink-secondary">
-                  这本书已经没有事件，但还留着 {view.group_count} 个分组、{view.thread_count} 条线。
+                  这本书已经没有场戏，但还留着 {view.group_count} 个分组、{view.thread_count} 条线。
                   套用会把这套骨架整份替换掉，点击「套用此模板」后会再确认。
                 </div>
               )}

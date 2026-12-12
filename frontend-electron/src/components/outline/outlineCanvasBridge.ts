@@ -192,7 +192,12 @@ export function toCanvasReceipt(receipt: OutlineEntryReceipt): CanvasReceipt {
  * 这个项目里对作者说的那些话（措辞的**产地**，不在组件里）。
  *
  * 组件那份缺省话是通用形状（「新建{noun}」「已写入」），而"大纲"这一格有它自己的说法：
- * 「新的事件」「新建一条线」「已写进大纲」。这些字一律不许长在 `canvas/` 目录里。
+ * 「新建一场」「新建一条线」「已写进大纲」。这些字一律不许长在 `canvas/` 目录里。
+ *
+ * ⚠️ 对作者的话术里**不许出现「事件」那个词**（2026-12-02 P2 术语收口）：
+ * 本体那一层它叫 `OutlineEvent`，而 L1 每章还有一堆更小的"事件"（那两个数不同单位、不同粒度），
+ * 同一个词在作者眼前有两个所指 = 后面每一句口径都要重解释一遍。画布只谈**一场戏 / 场**，
+ * 口径的产地在 `docs/outline-canvas-guide.md` §〇（判据：`test_the_canvas_never_says_event_to_the_author`）。
  */
 export const OUTLINE_CANVAS_MESSAGES: CanvasMessages = {
   'cmd.setLanes': '改落在哪几卷',
@@ -203,19 +208,19 @@ export const OUTLINE_CANVAS_MESSAGES: CanvasMessages = {
   'notice.saved': '{label}：已写进大纲',
   'notice.noReply': '这一次没写进去：后端没答上来。画布上看到的还不算数。',
   'toolbar.newLane': '新建{noun}',
-  'toolbar.newLaneTitle': '新建{noun}：分组与线都是贴在事件上的标签，不占排布',
-  'toolbar.newSequence': '新的事件',
+  'toolbar.newLaneTitle': '新建{noun}：分组与线都是贴在场戏上的标签，不占排布',
+  'toolbar.newSequence': '新建一场',
   'toolbar.newSequenceTitle': '新建一场戏（Tab）：选中了哪一张就落在它右边，否则接到最右那一张之后',
-  'context.newSequenceAfter': '在这条之后新建事件',
+  'context.newSequenceAfter': '在这条之后新建一场',
   'toolbar.search': '在大纲里找（⌘F）',
-  'toolbar.counts': '{sequence} 条 · {lane} 卷',
+  'toolbar.counts': '{sequence} 场 · {lane} 卷',
   'toolbar.saving': '正在写盘…',
   'toolbar.fitView': '适应视图',
   'toolbar.fitViewTitle': '把整张大纲装进这一屏（⌘2；只缩小、不放大）',
   'toolbar.gridTitle': '显示 4px 网格底纹（只是参考，不吸附；缩小后自动变疏）',
   'selection.many': '已选 {n} 条',
   'selection.clear': '取消选择',
-  'node.detachLaneTitle': '把这条事件从「{lane}」里摘掉（它在画布上的位置不动）',
+  'node.detachLaneTitle': '把这场从「{lane}」里摘掉（它在画布上的位置不动）',
   'node.pinLaneTitle': '只看挂了这一条的场戏（再点一次取消）',
   'node.openEditorTitle': '点开在右侧逐格改这一场戏',
   // 卡底那两枚现在带字了（只有图标时，四十岁上下的作者要先把鼠标移上去才知道那是什么）
@@ -251,7 +256,7 @@ export const OUTLINE_CANVAS_MESSAGES: CanvasMessages = {
   'selection.deleteMany': '删掉这 {n} 条',
   'selection.deleteManyTitle': '删掉选中的 {n} 场戏（连着它们的 {edges} 条因果边一起删；撤销会把边一起建回来，编号会变）',
   'selection.moveBack': '往前挪一拍（v3 的叙事顺序由因果边决定，不再改列表位置）',
-  'node.insertAfterTitle': '在这条之后插一条事件',
+  'node.insertAfterTitle': '在这条之后插一场',
   'node.deleteTitle': '删掉{noun}（可撤销：撤销会建一条新号的回来，内容一样）',
   'node.deleteEventTitle': '删掉这场戏（连着它的 {edges} 条因果边一起删；撤销会把边一起建回来，编号会变）',
   'search.placeholder': '输入要找的那几个字',

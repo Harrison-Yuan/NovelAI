@@ -1009,3 +1009,29 @@ def test_dead_tables_are_not_built_by_any_sql_in_the_repo():
             if set(re.findall(r"[a-z_]+", stmt.lower())) & dead:
                 caught.append(node.lineno)
     assert caught, "扫描器抓不到刚删掉的那句 `CREATE TABLE task_lists` —— 这条判据是空转的"
+
+
+def test_novel_context_keeps_only_the_field_anyone_reads():
+    """`NovelContext` 不许再长出"每轮搬运一个没人读的字段"。
+
+    摘掉的八个（`current_position` / `selected_text` / `characters` / `outline` /
+    `worldbuilding` / `writing_style` / `novel_genre` / `model`）曾经由 `runtime.py`
+    从 `context_data` 逐轮赋值，看上去像一条通着的通路，而两头都是空的：
+    · 读者：`novel_context` 全仓只在 `providers/builtin.py` 被取过两次，取的都是
+      `current_chapter`；模型选择走 `get_worker_model()`，不是这条链。
+    · 产地：前端每轮只发 `session_id` / `work_id` / `current_chapter` / `model`；
+      `writing_style` 那一族住在 `Work` SQL 表上，而 `api/router.py` 从没挂过 works
+      路由，`WorkCreate` / `WorkResponse` 在 `app/` 内零 import ⇒ 作者没有任何地方能填。
+    ⇒ 与已删的 `plot_phase` 段同族（挂载等于每轮对每本书宣称一件没有产地的事）。
+
+    这条断言故意写成**等集**而不是"这几个不许回来"：新增一个字段必须当场回答
+    "谁读它、它从哪来"，否则它一个月后就是第九个死人。
+    ⚠️ 本条只管 agent 侧那条链。`Work.writing_style` 那列与 `schemas/work.py` 整族
+    schema 仍在库里（拆它们要过 SQL 迁移那道判断），账见 `ARCHITECTURE.md` N61。
+    """
+    from app.langgraph_agent.state import NovelContext
+
+    assert set(NovelContext.model_fields) == {"user_id", "current_chapter"}, (
+        f"上下文层又长字段了：{sorted(NovelContext.model_fields)} —— "
+        "先答得出谁读它、它从哪盘上产地来，再把它加进来"
+    )

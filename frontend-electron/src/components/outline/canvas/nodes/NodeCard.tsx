@@ -265,6 +265,9 @@ export function NodeCard(props: NodeCardProps) {
         <div className="oc-node-body">
           <p className="oc-cell oc-cell-lead">
             <span
+              // 卡上不摆那行灰字（版面），但把人话挂成悬停：扫图时停一下就知道这一格在填什么。
+              // ⚠️ 这里是 `hint` 而不是键名 —— 键名绝不上屏（见 NodeField 同一条注释）。
+              title={lead.hint || undefined}
               className={
                 ['oc-cell-preview', node.cells[lead.key] ? '' : 'oc-cell-blank']
                   .filter(Boolean)

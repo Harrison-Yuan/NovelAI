@@ -13,6 +13,7 @@
 2. 步骤时间线：LLM 决策链 + 工具执行交错，带规则语义标签
 3. 工具统计：调用次数 / 失败清单 / 耗时 TOP
 4. Token 统计：总消耗 / 缓存命中率
+5. prompt 指纹：每一发是哪版 system / 哪几段进了视野（改动前后能不能对比，看这一栏）
 
 语义标签用规则映射（零 LLM 成本、确定性）——trae 用独立 LLM 打标签，
 此处以工具名映射等价标签，避免每次分析产生额外 API 成本。
@@ -173,6 +174,73 @@ def print_token_stats(data: dict) -> None:
         print(f"  缓存命中: {hit:,} / {hit + miss:,}（{rate:.1f}%）")
 
 
+def print_prompt_stamps(data: dict) -> None:
+    """prompt 指纹分布：这一会话里的每一发请求分别是**哪版 prompt** 打的。
+
+    为什么需要这个读者：`prompt` 进了事件流之后，如果没有一处把它念出来，
+    那这一格就又变成"有产地、零消费者"——本仓点过名的那族病。有了这一栏，
+    改一句 prompt 之后"作者体感变好了吗"第一次可以按版本切分，而不是拿
+    一整段会话（前后混着两版 system）说"上线了，感觉更顺"。
+
+    四档 origin 各自分开数，**不许合并成"未知"**：
+    · `registry` — 正常渲染的主 Agent 那一支
+    · `delegated` — 子运行那一支（面向作者的对话准则对它全是误导，所以是另一版模板）
+    · `fallback` — 渲染失败发了硬编码回退（这是事故，不是"版本未知"）
+    · `unrecorded` — 埋点之前的旧会话，或压根不在 agent 运行内
+
+    ⚠️ 射程边界（真数据跑出来才发现的，别把它读成"这次会话没发请求"）：这里数的是
+    `trajectory()["llm_interactions"]`，而那条视图**只收配上响应的请求**。
+    取消、超窗重试那类"发出去没回话"的请求带着号，却不在这份视图里 ——
+    它们没产生任何行为，按"改动前后对比"算本来就该排除；但要说清楚，
+    不然零交互时念出来的"没有 LLM 请求记录"是一句假话。
+    """
+    print("\n" + "-" * 70)
+    print("prompt 指纹")
+    print("-" * 70)
+    interactions = data.get("llm_interactions", []) or []
+    origins: Counter = Counter()
+    systems: Counter = Counter()
+    bodies: Counter = Counter()
+    sections: Counter = Counter()
+    dropped: Counter = Counter()
+    for it in interactions:
+        stamp = it.get("prompt") or {}
+        origin = str(stamp.get("origin") or "unrecorded")
+        origins[origin] += 1
+        if origin == "unrecorded":
+            continue
+        systems[str(stamp.get("system") or "?")] += 1
+        for name in stamp.get("bodies") or []:
+            bodies[str(name)] += 1
+        for name in stamp.get("sections") or []:
+            sections[str(name)] += 1
+        for name in stamp.get("dropped") or []:
+            dropped[str(name)] += 1
+
+    if not interactions:
+        print("  （这一份折叠视图里没有一条「配上响应的」LLM 请求，见上面那段射程边界）")
+        return
+    for origin, count in origins.most_common():
+        note = {
+            "registry": "正常渲染",
+            "delegated": "子运行那一支模板",
+            "fallback": "❌ 渲染失败，发的是硬编码回退",
+            "unrecorded": "埋点之前的旧会话 / 不在 agent 运行内",
+        }.get(origin, "")
+        print(f"  {origin:<11} ×{count:<4} {note}")
+    for system, count in systems.most_common():
+        print(f"  system    {system:<28} ×{count}")
+    if bodies:
+        print("  能力正文  " + "、".join(f"{k}×{v}" for k, v in bodies.most_common()))
+    if sections:
+        print("  注入段    " + "、".join(f"{k}×{v}" for k, v in sections.most_common()))
+    if dropped:
+        print("  声明了却没渲染出来：" + "、".join(f"{k}×{v}" for k, v in dropped.most_common()))
+    if origins.get("unrecorded"):
+        print(f"  ⚠️ 其中 {origins['unrecorded']} 发没有指纹——它们不能参与"
+              "「改动前后对比」，把它们算进任何一侧都会把结论稀释成猜测。")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="轨迹分析脚本（Lakeview 轻量版）")
     parser.add_argument("file", help="轨迹 JSON 文件路径")
@@ -189,6 +257,7 @@ def main() -> None:
     print_timeline(data, args.timeline)
     print_tool_stats(data)
     print_token_stats(data)
+    print_prompt_stamps(data)
     print("\n" + "=" * 70)
 
 

@@ -65,6 +65,15 @@ interface NodeFieldProps {
    */
   showCount?: boolean
   /**
+   * 这一格在填什么（一句人话，**来自调用方那份 schema**，不是这里编的）。
+   *
+   * 为什么值得占一行：界面上那些牌匾（「押」「出钩」「冲突形态」）说的是这套本体的行话，
+   * 新作者看不出该往里填什么，那一格就恒空。作者定形是"编辑处常驻、卡上悬停"——
+   * 常驻在这一只文件里（逐格改稿的那一屏），悬停在 `NodeCard` 那一侧。
+   * 不传就一行都不画（不许留一行空灰字，那看起来像坏了）。
+   */
+  hint?: string
+  /**
    * 查找命中：`'other'` = 这一格写着那几个字，`'current'` = 作者此刻停在这一处。
    * 不传就什么都不加。**高亮不许由视图层再猜一次"哪一格是标题"**（猜 = 第二个家）。
    */
@@ -84,6 +93,7 @@ export function NodeField(props: NodeFieldProps) {
     variant = 'cell',
     focused,
     showCount,
+    hint,
     hit,
     messages,
     onEditStart,
@@ -141,6 +151,9 @@ export function NodeField(props: NodeFieldProps) {
         {!text && !collapsed && (
           <span className="oc-sr-only">{t('node.blankCell', undefined, messages)}</span>
         )}
+        {/* 头部那一格也把人话带上，但**只挂悬停**：这一处摆的是标题，
+            再压一行灰字会把卡片名与正文之间的距离拆开（版面是一件事，不是第二处解释）。 */}
+        {hint && <span className="oc-sr-only">{hint}</span>}
       </p>
     )
   }
@@ -150,13 +163,21 @@ export function NodeField(props: NodeFieldProps) {
   return (
     <p className="oc-cell oc-cell-field">
       <span className="oc-cell-head">
-        {label && <span className="oc-cell-label">{label}</span>}
+        {label && (
+          <span className="oc-cell-label" title={hint || undefined}>
+            {label}
+          </span>
+        )}
         {showCount && (
           <span className="oc-cell-count">
             {t('node.charCount', { n: charCount(text) }, messages)}
           </span>
         )}
       </span>
+      {/* 格名下面那一行**常驻**的人话：作者定形「类似『押』这种文案要写清楚具体概念，
+          对新人友好点」。常驻而不是悬停，是因为不知道那个词的人**不会想到去悬停**
+          （与卡底那两枚"改成带字"同一个理由）。收起那一侧不画，交给卡上的悬停。 */}
+      {hint && !collapsed && <span className="oc-cell-hint">{hint}</span>}
       {editable}
       {!text && !collapsed && (
         <span className="oc-sr-only">{t('node.blankCell', undefined, messages)}</span>

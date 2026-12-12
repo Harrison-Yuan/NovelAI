@@ -384,8 +384,8 @@ L2 这条路的两处时机是**互斥**的，不是重复：`_build_dynamic_con
 
 当前五条：`chapter-dialogue`(resident) / `market-scan` / `short-story` /
 `cross-chapter-audit` / `reverse-import`。上下文段与挂载项已**等集**（P3）：
-`BUILTIN_SECTIONS` 的 11 段全部被某条能力认领，"注册了没挂载"的已知欠账集合被钉成空集。
-其中第 11 段 `current_time` 是 v2.7 为「几点啦」那条加的（`ARCHITECTURE.md` N25）：它是其余各段
+`BUILTIN_SECTIONS` 的 12 段全部被某条能力认领，"注册了没挂载"的已知欠账集合被钉成空集。
+其中 `current_time` 是 v2.7 为「几点啦」那条加的第 11 段（`ARCHITECTURE.md` N25）：它是其余各段
 的公共坐标系，**必须排注册表首位、且只能待在动态上下文** —— 一个每轮都变的值漏进 system，
 DeepSeek 那条按请求前缀字节匹配的缓存当场整段作废（0.02 → 1.0 元/M）。
 这条红线不是自然规律会自动维持，所以钉在

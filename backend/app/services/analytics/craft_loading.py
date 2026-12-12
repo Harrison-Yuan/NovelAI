@@ -174,12 +174,15 @@ class CraftLoading:
 # ═══════════════════════════════════════════════
 
 
-def _args_dict(raw: Any) -> Dict[str, Any]:
+def args_dict(raw: Any) -> Dict[str, Any]:
     """`arguments` 实测是 dict，但流上没有 schema 保证它是 —— 读成字符串时解一遍再判。
 
     为什么本地重写而不复用 `craft.loading._paths_in_read_calls`：那边是**运行期热路径**
     上的折叠（每次写正文都要问一遍），这里是离线读数，两者的取法不同（那边只取
     `read_file`，这边要取三种写章工具的入参与出参）。
+
+    为什么它是公开的（原名 `_args_dict`）：`ledger_followthrough` 折的是同一批工具节点，
+    再写一份"dict 还是 JSON 字符串"的解析就是第二把尺子。
     """
     if isinstance(raw, dict):
         return raw
@@ -259,7 +262,7 @@ def fold_turn(
     for node in nodes:
         name = getattr(node, "name", "")
         state = getattr(node, "state", "")
-        args = _args_dict(getattr(node, "args", None))
+        args = args_dict(getattr(node, "args", None))
         result = str(getattr(node, "result", "") or "")
         p = _call_path(args)
 

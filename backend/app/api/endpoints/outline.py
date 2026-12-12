@@ -364,7 +364,7 @@ async def apply_outline_template(
             raise HTTPException(
                 status_code=409,
                 detail=f"《{template.get('title', '')}》没有套用：这本书还有 "
-                       f"{len(current.events)} 场事件。模板只会用在一份还没有事件的大纲上，"
+                       f"{len(current.events)} 场戏。模板只会用在一份还没有场戏的大纲上，"
                        "已有故事内容不会被覆盖。",
             )
 
@@ -378,7 +378,7 @@ async def apply_outline_template(
         if view.has_anything and not replace_structure:
             raise HTTPException(
                 status_code=409,
-                detail=f"《{template.get('title', '')}》没有套用：这本书已经没有事件，"
+                detail=f"《{template.get('title', '')}》没有套用：这本书已经没有场戏，"
                        f"但还留着 {leftover}。套用模板会把这套骨架整份替换掉；"
                        "确认要替换就重试（replace_structure=true）。",
             )

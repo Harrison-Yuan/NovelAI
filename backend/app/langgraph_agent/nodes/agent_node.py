@@ -23,7 +23,11 @@ from app.langgraph_agent.message_compactor import (
 )
 from app.langgraph_agent.cancellation_manager import get_cancellation_manager
 from app.langgraph_agent.event_log import set_current_event_log
-from app.langgraph_agent.run_context import current_project_path, get_run_context
+from app.langgraph_agent.run_context import (
+    current_project_path,
+    current_prompt_stamp,
+    get_run_context,
+)
 from app.tools.loop_guard import set_current_guard, LoopGuardState
 from app.langgraph_agent.tool_schemas import get_tool_schemas
 from app.langgraph_agent.tool_runner import sanitize_messages_for_api
@@ -160,11 +164,29 @@ async def _build_dynamic_context(state: AgentState) -> str:
     active = _fold_active_capabilities()
     optional = registry.mounted_context_sections(active)
 
-    context_text, _section_map, _dropped = build_context_sections(
+    context_text, section_map, dropped = build_context_sections(
         state=state,
         optional_sections=optional,
     )
     context_text = context_text or ""
+
+    # 📌 补全本轮的 prompt 指纹（`_build_system_prompt` 起了头）：注入了哪几段、
+    # 哪几段声明了却没渲染出来、哪几份能力正文真的进了视野。
+    # 记"非空的那些段"而不是"声明要注入的那些"：一个空段模型一个字都没收到，
+    # 把它算进注入面就是让读数谎报覆盖面（`quality_debt` / `index_coverage`
+    # 无债无缺口时是零 token 的，见上面那段）。
+    try:
+        from app.langgraph_agent.run_context import set_prompt_stamp
+
+        stamp = dict(current_prompt_stamp() or {"origin": "unrecorded", "system": "unknown"})
+        stamp["sections"] = [name for name, text in section_map.items() if (text or "").strip()]
+        stamp["dropped"] = list(dropped)
+        stamp["bodies"] = registry.bodies_in_view(active)
+        set_prompt_stamp(stamp)
+    except Exception as e:  # noqa: BLE001
+        # 指纹少了不影响这一轮干活，但必须留下声音：静默丢号的下场是
+        # "这次改动到底进没进模型视野"重新变成只能靠猜。
+        logger.debug(f"prompt 指纹补全失败（不影响本轮请求）: {e}")
 
     # 📌 外部环境变化（对齐 harness file-change notice）：WatchService 检测到的
     # 章节/追踪/世界观变化注入下一轮上下文，让 agent 主动感知外部修改。
@@ -255,7 +277,14 @@ def _build_system_prompt(state: AgentState) -> str:
 
     🔥 缓存策略：agent_system.yaml 不含动态上下文段，
     因此 rendered.content 在相同条件下可命中 DeepSeek 前缀缓存。
+
+    📌 顺手把"这一发是哪版 prompt 打的"挂到本次运行上（`llm/request` 埋点读它）。
+    没有这份指纹，改一句 prompt 之后"作者体感变好了吗"就永远只是嘴说的：
+    同一个会话里前后两半请求混着两版 system，任何按时间的对比都被污染。
+    ⚠️ 三条出口**都要落号**，包括走回退那两条 —— 留上一轮的号在挂着，
+    比不落号更坏（那会把"渲染失败、发的是硬编码回退"读成"发的是 v3"）。
     """
+    from app.langgraph_agent.run_context import set_prompt_stamp
     from app.prompt_registry import get_prompt_registry
 
     # 子运行（被 spawn_subagent 派出去的那一轮）换模板的另一支：面向作者的对话准则
@@ -269,12 +298,20 @@ def _build_system_prompt(state: AgentState) -> str:
         result = registry.render("agent.system", state, extra_vars={"delegated": delegated})
         if result.warnings:
             logger.debug(f"System Prompt 渲染警告: {result.warnings}")
+        set_prompt_stamp({
+            "origin": "delegated" if delegated else "registry",
+            "system": f"{result.prompt_id}@{result.prompt_version}",
+            # 这里只拿得到 resident 的那几条；已激活的由 `_build_dynamic_context` 补齐
+            "bodies": registry.bodies_in_view(),
+        })
         return result.content
     except KeyError as e:
         logger.warning(f"PromptAsset 未注册，使用回退 prompt: {e}")
+        set_prompt_stamp({"origin": "fallback", "system": "unrendered", "bodies": []})
         return _fallback_system_prompt(state)
     except Exception as e:
         logger.error(f"System Prompt 渲染失败: {e}")
+        set_prompt_stamp({"origin": "fallback", "system": "unrendered", "bodies": []})
         return _fallback_system_prompt(state)
 
 
@@ -821,6 +858,19 @@ async def agent_node(state: AgentState, runtime,
     static_system = _build_system_prompt(state)
     # 动态上下文全量加载（位于 history 之后，不破坏前缀缓存）
     dynamic_context = await _build_dynamic_context(state)
+
+    # 📌 走了硬编码回退 ⇒ 当着作者的面说一句。
+    # 回退那一发没有能力目录、没有收尾协议细节，模型的行为会明显退化——作者的体感
+    # 是"它今天怎么这么笨"，而 `logger.error` 只有翻日志的人才看得见。
+    # 拦的不是"出错"，是"静默"（与 §6.5 T5 那道理解闸门同一条律）。
+    # 声道用现成的 notice：写进事件流，投影钩子负责出流，不在这里再推一帧
+    # ——同一句话两种上线形态就是第二份折叠。
+    if (current_prompt_stamp() or {}).get("origin") == "fallback":
+        await push_notice(
+            "⚠️ 这一轮没载入完整的创作准则（提示词模板渲染失败，我用了基础准则继续）。"
+            "如果结果不对劲，再让我做一次即可。",
+            kind="failure",
+        )
 
     # 🔥 统一消息构建：conversation_history 承载多轮上下文（含 agent 上轮的
     # 文本提问），用户回复作为 🔴 当前指令注入 → 动态上下文/锚点实时刷新。

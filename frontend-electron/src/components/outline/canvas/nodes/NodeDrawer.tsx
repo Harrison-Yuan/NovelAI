@@ -113,6 +113,7 @@ export function NodeDrawer(props: NodeDrawerProps) {
             key={`${node.id}:${column.nameKey}`}
             cellKey={column.nameKey}
             label={nameCell?.label ?? ''}
+            hint={nameCell?.hint}
             text={node.cells[column.nameKey] ?? ''}
             collapsed={false}
             readOnly={readOnly}
@@ -131,6 +132,7 @@ export function NodeDrawer(props: NodeDrawerProps) {
             key={`${node.id}:${cell.key}`}
             cellKey={cell.key}
             label={cell.label}
+            hint={cell.hint}
             text={node.cells[cell.key] ?? ''}
             collapsed={false}
             readOnly={readOnly}

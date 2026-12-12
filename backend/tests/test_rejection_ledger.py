@@ -18,9 +18,14 @@
 "让模型在提交成功的这一刻知道这处被拒过"买的是"别白写"，而今天没有一次写入是白的。
 判据方向也换了：旧注解那句"被拒改动的那段原话还在正文里"在新语义下正好说反，
 现在问的是 `reverted_change_is_live`（AI 那一版已不在正文里、且原文又回来了）。
+⚠️ **那段论证漏了一件事，2026-12-01 由本文件末尾那一组补上**（`ARCHITECTURE.md` N67）：
+它只问"这次写入白不白"，没问"谁知道这是第几遍"。而读侧那三处信号（本文件的
+`rejected_review_note`、台账段、审阅总览）判的都是**退回仍然生效** ——
+重提恰恰把 AI 那一版写回正文，让那条判据当场变假 ⇒ **最该响的那一刻三处一起静音**。
+所以通路 3 以**非拦截**的形状回来了：`revert_recurrence_note` 挂在写正文回执尾部。
 
-还有一条**刻意不做**的：不硬拦重提。作者随时可以改主意，替他挡掉同一处等于剥夺他反悔的能力。
-留痕 + 告知就够。
+还有一条**刻意不做**的，今天仍然成立：不硬拦重提。作者随时可以改主意，
+替他挡掉同一处等于剥夺他反悔的能力。留痕 + 当场告知就够。
 
 测试形状说明：被拒记录与未处置账目同住一个章目录、靠文件名前缀分家，所以每个用例都要
 **同时**断言两边（只数一边看不出串台）。夹具 `land()` 必须**先写盘再记账** —— 只记账不写盘
@@ -30,6 +35,7 @@
 
 import asyncio
 import importlib
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +45,7 @@ from app.api.endpoints import project as api
 from app.langgraph_agent import notices
 from app.services.chapter import change_task
 from app.services.chapter.chapter_proposal import (
+    INVALIDATED_PREFIX,
     MAX_REJECTED_PER_CHAPTER,
     PENDING_PREFIX,
     REJECTED_PREFIX,
@@ -47,6 +54,7 @@ from app.services.chapter.chapter_proposal import (
     note_rejection,
     pending_review_note,
     rejected_review_note,
+    revert_recurrence_note,
     reverted_change_is_live,
 )
 from app.services.chapter.chapter_store import ChapterStore
@@ -84,12 +92,14 @@ def call(coro):
 
 
 def prefixes(project, chapter_no):
-    """这一章目录里各类记录的数量：{'prop': n, 'rej': m}
+    """这一章目录里各类记录的数量：{'prop': n, 'rej': m, 'inv': k}
 
     直接数前缀而不是数 store 的返回值 —— 台账与视图若各错各的，只比返回值比不出来。
+    三类都必须数：漏掉 `inv_` 之后，一个多出来的失效记录在这些断言里是**隐身**的，
+    而那正是本文件那条串台判据要去抓的东西。
     """
     d = project / ".novelai" / "proposals" / f"chapter_{chapter_no:05d}"
-    out = {"prop": 0, "rej": 0}
+    out = {"prop": 0, "rej": 0, "inv": 0}
     if not d.is_dir():
         return out
     for p in d.iterdir():
@@ -97,6 +107,8 @@ def prefixes(project, chapter_no):
             out["prop"] += 1
         elif p.name.startswith(REJECTED_PREFIX):
             out["rej"] += 1
+        elif p.name.startswith(INVALIDATED_PREFIX):
+            out["inv"] += 1
     return out
 
 
@@ -199,21 +211,27 @@ def test_reverting_leaves_a_record_clears_the_account_and_the_disk(book):
     records = store.list_rejected(1)
     assert [r.id for r in records] == [p.id]
     assert records[0].rejected_at, "没有时刻就无法比较哪一次更近"
-    assert prefixes(book, 1) == {"prop": 0, "rej": 1}
+    assert prefixes(book, 1) == {"prop": 0, "rej": 1, "inv": 0}
     assert text_of(book, 1) == BODY, "退回之后盘上必须就是作者原来那一版"
 
 
 def test_pending_and_rejected_do_not_bleed_into_each_other(book):
-    """前缀分家：未处置的读不到被退的，反之亦然。串台的后果是把退掉的当成还等人处置"""
+    """前缀分家：未处置的读不到被退的，反之亦然。串台的后果是把退掉的当成还等人处置。
+
+    2026-12-01 起这条要盖三类：`inv_` 混进 `prop_` 比前两类的串台更阴 —— 那处改动
+    早就退不回去了，却还占着作者界面一个点了没反应的角标。
+    """
     a = land(book, AI_NEW)
     revert_whole(book, a.id)
     b = land(book, f"{P1}\n\n风很大，他把外套脱了。\n\n{P3}\n\n{P4}")
+    c = land(book, f"{P1}\n\n{A3}\n\n{P3}\n\n{P4}")      # 把 b 那段整段盖掉 ⇒ b 那处失效
 
     store = ChapterProposalStore(book)
-    assert [p.id for p in store.list_pending(1)] == [b.id]
+    assert [p.id for p in store.list_pending(1)] == [c.id]
     assert [p.id for p in store.list_rejected(1)] == [a.id]
+    assert [r.proposal_id for r in store.list_invalidated(1)] == [b.id]
     assert store.count_pending_by_chapter() == {CID: 1}
-    assert prefixes(book, 1) == {"prop": 1, "rej": 1}
+    assert prefixes(book, 1) == {"prop": 1, "rej": 1, "inv": 1}
 
 
 def test_rejection_keeps_the_account_content_and_attribution(book):
@@ -282,7 +300,7 @@ def test_reverting_an_unknown_account_records_nothing(book):
 
     assert rejected == 0 and remaining == 0
     assert ChapterProposalStore(book).list_rejected(1) == []
-    assert prefixes(book, 1) == {"prop": 0, "rej": 0}
+    assert prefixes(book, 1) == {"prop": 0, "rej": 0, "inv": 0}
 
 
 def test_a_corrupt_rejection_file_never_hides_the_rest(book):
@@ -531,7 +549,7 @@ def test_accepting_a_hunk_records_no_rejection_and_sends_no_notice(book):
     assert res["remaining"] == 1
     assert text_of(book, 1) == before, "收下 = 认可现文，正文一个字都不该动"
     assert ChapterProposalStore(book).list_rejected(1) == [], "台账一个字都不许写"
-    assert prefixes(book, 1) == {"prop": 1, "rej": 0}
+    assert prefixes(book, 1) == {"prop": 1, "rej": 0, "inv": 0}
     assert notices.read_unconsumed_notices(book) == []
     assert rejected_review_note(book, 1, render("开局", before)) == ""
     left = ChapterProposalStore(book).get(1, p.id)
@@ -590,7 +608,7 @@ def test_deleting_a_created_chapter_records_no_rejection_but_still_counts(book):
     assert result.deleted == [f"chapter_{created.chapter_no:05d}"]
     assert result.dropped_proposals == [pid]
     assert ChapterProposalStore(book).list_all_pending() == []
-    assert prefixes(book, created.chapter_no) == {"prop": 0, "rej": 0}, \
+    assert prefixes(book, created.chapter_no) == {"prop": 0, "rej": 0, "inv": 0}, \
         "删掉的章不留被拒记录，也不留任何未处置文件"
     # 章没了 ⇒ 那条「该轮还留有 N 处尚未处置已被拒」的从句不该出现：它讲的是台账里
     # 的记录，而台账已经被 purge 清干净了，留着就是在断言一件撑不住的事实。
@@ -625,7 +643,7 @@ def test_deleting_a_chapter_clears_its_whole_dir(book):
     land(book, AI_HEAD)
     p2 = land(book, AI_TWO)
     revert_whole(book, p2.id)
-    assert prefixes(book, 1) == {"prop": 1, "rej": 1}
+    assert prefixes(book, 1) == {"prop": 1, "rej": 1, "inv": 0}
 
     ChapterStore(book).delete(1)
 
@@ -761,3 +779,138 @@ def test_no_interception_gate_exists_anywhere():
     assert not hasattr(cp, "MAX_PENDING_PER_CHAPTER"), "记账不许因超限丢弃"
     assert not hasattr(cp, "unmerged_review_note"), \
         "「待审提案尚未写入正文、检索覆盖不到」在新语义下是谎话"
+
+
+# ==================== 通路 3 的非拦截版：重提那一刻，写回执必须响 ====================
+#
+# 本文件开头删掉的那条"闸门当场打断"买的是一件事（别白写），那条确实随着闸门作废了。
+# 这一组补的是**另一件**它没覆盖的事：重提的那一刻，读侧那三处信号恰好全部静音 ——
+# 因为它们的判据是"退回仍然生效"，而"把 AI 那一版又写回去"正好让它不再生效。
+# 仍然**不拦**（作者随时可以改主意），只是不许在那个时刻装安静。
+
+
+def test_a_resubmitted_hunk_is_named_on_the_write_receipt(book):
+    """落盘 → 作者退回 → 再落同一处 ⇒ 第二次的账必须被认成"正是作者退过的那一处"。"""
+    p = land(book, AI_NEW)
+    revert_whole(book, p.id)
+    assert text_of(book, 1) == BODY
+
+    again = land(book, AI_NEW)
+    note = revert_recurrence_note(book, 1, again)
+    assert "逐字相同" in note and "1 处" in note, note
+    assert "还没谈定" in note, note
+    assert A2 not in note, "不寄被退回的文字 —— 那正是作者说不要的，再递一次就是再犯一次"
+
+
+def test_the_recurrence_note_does_not_use_the_liveness_ruler(book):
+    """本口的核心判据：这一刻 `rejected_review_note` 恰好是空的，而这一句必须响。
+
+    两把尺子回答的不是一个问题 —— live 问"退回还成立吗"（重提后不成立），
+    recurrence 问"你刚写的是不是作者退过的那一处"（重提后恰恰成立）。
+    把它们并成一把，这个函数就退化回它要补的那个洞，而那正是 R3 的原样复发。
+    """
+    p = land(book, AI_NEW)
+    revert_whole(book, p.id)
+    again = land(book, AI_NEW)
+
+    assert rejected_review_note(book, 1, render("开局", text_of(book, 1))) == "", (
+        "前置条件不成立：读侧注解在重提这一刻并不静音，那本口补的就不是那个洞"
+    )
+    assert revert_recurrence_note(book, 1, again), "读侧静音而写侧也静音 = 没人知道这是第几遍"
+
+
+def test_a_different_wording_of_the_same_paragraph_says_nothing(book):
+    """改了两个字的重犯**不许**报。判据是内容哈希 ⇒ 这个数是**下界**，宁可漏报不误报。
+
+    误报一次的代价不是啰嗦，是这句以后没人信 —— 包括作者。
+    """
+    p = land(book, AI_NEW)
+    revert_whole(book, p.id)
+
+    near_miss = land(book, f"{P1}\n\n风很大，他攥住了伞柄。\n\n{P3}\n\n{P4}")
+    assert revert_recurrence_note(book, 1, near_miss) == ""
+
+
+def test_the_repeat_says_how_many_times_it_has_been_back(book, clock):
+    """同一处退过两遍 ⇒ 那句要说出遍数。这正是台账段刻意去重掉的那个信息。"""
+    a = land(book, AI_NEW)
+    revert_whole(book, a.id)
+    b = land(book, AI_NEW)
+    revert_whole(book, b.id)
+    c = land(book, AI_NEW)
+
+    assert len(ChapterProposalStore(book).list_rejected(1)) == 2, "前置条件：退了两次"
+    note = revert_recurrence_note(book, 1, c)
+    assert "退回过 **2** 次" in note and "第 3 遍" in note, note
+
+
+def test_first_time_through_says_nothing_about_rejections(book):
+    """没退过 ⇒ 空串（这句话常驻写正文的每一次，稳态必须一分钱不占）。"""
+    p = land(book, AI_NEW)
+    assert revert_recurrence_note(book, 1, p) == ""
+    assert revert_recurrence_note(book, None, p) == ""
+    assert revert_recurrence_note(book, 1, None) == ""
+    assert revert_recurrence_note(book, 1, replace(p, hunks=())) == ""
+
+
+def test_both_write_exits_carry_the_note_before_the_loading_reminder(book, monkeypatch):
+    """走真工具而不是只调函数：四条出口里那两条写正文的都得带上这句，
+    且排在装载提醒**之前**（那条回执的尾巴属于装载提醒，是 §E6 的契约）。"""
+    monkeypatch.setattr(file_tools, "_craft_loading_reminder", lambda *a, **k: "«装载»")
+    p = land(book, AI_NEW)
+    revert_whole(book, p.id)
+
+    edited = call(file_tools._edit_file_fn(CHAPTER_REL, P2, A2))
+    assert edited.success and "逐字相同" in edited.message, edited.message
+    assert "«装载»" in edited.message and edited.message.index("逐字相同") < edited.message.index("«装载»")
+
+    # 再退一次才轮到另一条出口：同一份内容连着写两遍**不算一次改动**（`old_body == new_body`
+    # 直接返回空），所以拿第一次的结果去验 `write_file` 会验出一条假阴性。
+    second = ChapterProposalStore(book).list_pending(1)[0]
+    revert_whole(book, second.id)
+    assert text_of(book, 1) == BODY
+
+    overwritten = call(file_tools._write_file_fn(CHAPTER_REL, render("开局", AI_NEW)))
+    assert overwritten.success and "逐字相同" in overwritten.message, overwritten.message
+    assert overwritten.message.index("逐字相同") < overwritten.message.index("«装载»")
+
+
+def test_a_repeat_with_a_changed_neighbour_is_not_reported(book):
+    """**申报性判据**（钉住当前这把尺子的漏报形状，不是夸它）：
+    同一处重犯，但**邻段也改了** ⇒ 认不出来。
+
+    现跑：`Hunk.id = sha256([old, new, after])`，而 `after` 装的是**前一段**的文字
+    （`compute_hunks(AI_TWO, BODY)` 里第 2 段那条的 `after` 是改过的第 1 段）⇒ 邻段一动，
+    同一处的号就换了。方向是**宁可漏报不误报**，但要知道漏在哪：谁将来把判据换成
+    相似度，这条测试与 `revert_recurrence_note` 那句"下界"必须一起改。
+    """
+    p = land(book, AI_NEW)
+    revert_whole(book, p.id)
+
+    both = land(book, AI_TWO)                      # 第 1 段也改了 ⇒ 第 2 段换了号
+    rejected_ids = {h.id for r in ChapterProposalStore(book).list_rejected(1) for h in r.hunks}
+    assert not ({h.id for h in both.hunks} & rejected_ids), (
+        "前提变了：邻段一改仍能对上号，那这条申报就该改掉（连同函数里那句「下界」）"
+    )
+    assert revert_recurrence_note(book, 1, both) == ""
+
+
+def test_a_broken_accounting_still_writes_and_stays_silent(book, monkeypatch):
+    """记账本身炸了：正文照旧落盘（既成事实不许被一次附言推翻），那句附言安静地没有。
+
+    这条钉的是新返回值的形状 —— `_note_chapter_change` 从 `None` 变成 `str` 之后，
+    顺手把异常抛出去是最容易犯的改法，而它的代价是模型去重试一次根本没必要的整章覆盖。
+    """
+    p = land(book, AI_NEW)
+    revert_whole(book, p.id)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("账本写不进去")
+
+    monkeypatch.setattr(ChapterProposalStore, "record_landed_change", boom)
+    res = call(file_tools._edit_file_fn(CHAPTER_REL, P2, A2))
+
+    assert res.success, "记账失败把一次正常的写入翻成了失败"
+    assert text_of(book, 1) == f"{P1}\n\n{A2}\n\n{P3}\n\n{P4}", "改动必须真的落盘"
+    assert "逐字相同" not in res.message, "算不出来时装懂，比不说更坏"
+

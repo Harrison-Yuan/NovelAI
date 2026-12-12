@@ -3,7 +3,7 @@
  *
  * 为什么单独立一只文件而不是就地写中文字面量：
  * · 开源出去之后，第二语言的用户只需要传一份 `messages`，不需要 fork 组件；
- * · 本项目要说的那些带本体味的话（「新的事件」「新建一条线」「已写进大纲」）
+ * · 本项目要说的那些带本体味的话（「新建一场」「已写进大纲」）
  *   本来就不该长在组件里 —— 它们是**措辞**，措辞归调用方。
  * · 更要紧的一条：数据层（`store/`）里那些"撤不回来"的句子也走这张表。
  *   句子有第二个产地，加一档说法时迟早有一处漏（本仓批过好几轮的那类错）。
@@ -221,7 +221,7 @@ export const zhCN: Record<CanvasMessageKey, string> = {
 
   'selection.delete': '删掉这一条',
   'selection.deleteSequenceTitle': '删掉这场戏（连着它的 {edges} 条因果边一起删；撤销会把边一起建回来，编号会变）',
-  'selection.deleteLaneTitle': '删掉这一条（分组或线）会把别处事件身上的这个标签一起摘掉；撤销会重建一条（新号）并把这些标签补回去',
+  'selection.deleteLaneTitle': '删掉这一条（分组或线）会把别处卡片身上的这个标签一起摘掉；撤销会重建一条（新号）并把这些标签补回去',
   'selection.moveBack': '往前挪一拍（改列表位置 = 改顺序；那边没有 order 这一格可写）',
   'selection.moveForward': '往后挪一拍',
   'selection.many': '已选 {n} 条',

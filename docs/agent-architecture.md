@@ -125,7 +125,7 @@ flowchart TB
 |---|---|---|
 | Prompt 资产（**6 份**：`agent.system` v3 + 5 只 capability） | `prompt_registry/registry.py:39/110`（扫 `prompts/**/*.json`，不是硬编码注册表） | frontmatter + 空行 + Jinja2 正文；**缺那个空行整份资产作废**（`registry.py:142-155`） |
 | `agent.system` 渲染变量 | `agent_node.py:265-269` → `registry.py:356-364` | 实际只喂 `delegated` 旗标 + 能力目录/正文，**刻意不声明 `context_policy`**（`prompts/agent/agent_system.json:5-7`）：system 必须逐字静态才能命中 DeepSeek 前缀缓存 |
-| 上下文段（**11 段**，见 §3 表） | `prompt_registry/providers/__init__.py:24-40`；挂载清单是**算出来的**：`registry.mounted_context_sections(active)`（`registry.py:200-222`，注释点名它就是为了堵"注册了没人挂"） | 谁挂哪几段由 capability frontmatter 的 `context_sections` 声明（`chapter-dialogue.json:19-23`） |
+| 上下文段（**12 段**，见 §3 表） | `prompt_registry/providers/__init__.py:25-44`；挂载清单是**算出来的**：`registry.mounted_context_sections(active)`（`registry.py:200-222`，注释点名它就是为了堵"注册了没人挂"） | 谁挂哪几段由 capability frontmatter 的 `context_sections` 声明（`chapter-dialogue.json:19-23`） |
 | 能力目录预算 | `capabilities.py:74-77`（`CATALOG_WINDOW_RATIO = 0.01` = 窗口的 1%）、`:69-72`（单条 trigger 帽 250 字） | 超预算**直接抛**，不是裁掉 |
 | 工具说明 | `Tool.description` 一处，经 `tool_schemas.py:14-45` 随 `tools` 数组递达，签名含 Skill 启用集以保证前缀字节稳定 | 纪律原文在 `capabilities.py:24-26`：system 里只留"什么时候走哪条能力"，**不再抄一份工具清单** |
 | 压缩四阶 | `message_compactor.py:410`（三阶）/`:601-645`（溢出后强制压缩） | L2 状态与交接文本**只活在 contextvar，不落盘**（`:358-403`）；唯一落盘的压缩副产物是工具全文溢出文件 |
@@ -177,7 +177,7 @@ flowchart TB
 ```mermaid
 flowchart LR
   S["system<br/>逐字静态：agent.system v3<br/>+ 能力目录 L1"] --> H["history 标签"] --> HH["跨轮历史<br/>事件流重放 + 摘要前插"]
-  HH --> DC["## 当前上下文<br/>11 段动态"]
+  HH --> DC["## 当前上下文<br/>12 段动态"]
   DC --> A["你最近一次回复锚点<br/>截 1200 字"]
   A --> U["🔴 当前指令"]
 ```

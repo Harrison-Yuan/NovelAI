@@ -89,17 +89,12 @@ class AgentRuntime:
 
             # ── 1. 状态初始化（每轮新建）──
             # 跨轮上下文不在状态里持久化——conversation_history 统一从事件流恢复。
+            # 只搬 `current_chapter` 那一格：其余旧字段（写作风格 / 大纲 / 世界观 / 角色 /
+            # 选中文字 / 模型 …）既没有读者也没有产地，2026-11-30 整批摘掉，
+            # 理由与各事实现在的家写在 `state.NovelContext` 上。
             novel_context = NovelContext(
                 user_id=user_id,
                 current_chapter=context_data.get('current_chapter'),
-                current_position=context_data.get('current_position'),
-                selected_text=context_data.get('selected_text'),
-                characters=context_data.get('characters', []),
-                outline=context_data.get('outline'),
-                worldbuilding=context_data.get('worldbuilding'),
-                writing_style=context_data.get('writing_style'),
-                novel_genre=context_data.get('novel_genre'),
-                model=context_data.get('model'),
             )
             state = create_initial_state(
                 user_input=user_input,

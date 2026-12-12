@@ -29,6 +29,12 @@ export type CanvasPatchAction = 'create' | 'update' | 'delete'
 export interface CanvasCellSpec {
   key: string
   label: string
+  /**
+   * 这一格在填什么（一句人话）。由**调用方**随 schema 交进来 —— 组件不许自己知道
+   * 「押」「出钩」这些词在本项目里是什么意思，那正是本目录零本体知识的那条线。
+   * 不传就什么都不加（这一格只挂名字，不编一句解释）。
+   */
+  hint?: string
 }
 
 /** 一列的形状：它叫什么、收起时画哪一格、有哪些格。 */
