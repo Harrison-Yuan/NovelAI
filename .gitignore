@@ -413,3 +413,9 @@ deepseek-harness/
 # 所以 `git status` 看不到它。但那是工具的实现细节，不是本仓的规则；本文件已经为
 # 「规则与库各说一套」付过三次账（`lib/`、`public`、`build_backend.spec`）。
 .ruff_cache/
+
+# Trae IDE 的本地配置（含个人设置/附件），属于开发机本地状态，不入库。
+.trae/
+
+# 截图临时目录，属于本地调试产物，不入库。
+.screenshots/
