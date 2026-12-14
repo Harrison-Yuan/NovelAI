@@ -35,10 +35,36 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend-electron"
-#: 官网源码树的根。2026-12-14 起本仓**不再跟踪** `frontend-web/`（`/frontend-web/` 已忽略），
-#: 官网住在自己的仓里；要把下面那两格官网判据跑起来，用 `NOVELAI_WEB_ROOT` 指到那份 checkout。
-#: 不设时仍先找仓内那份 —— 作者本机两份都在，行为与以前完全一致（判据没有第二条产地）。
-FRONTEND_WEB = Path(os.environ.get("NOVELAI_WEB_ROOT") or (ROOT / "frontend-web"))
+
+
+def web_root_for(repo_root: Path) -> Path:
+    """官网源码树的根。2026-12-14 起本仓**不再跟踪** `frontend-web/`（`/frontend-web/` 已忽略），
+    官网住在自己的仓里；要把下面那两格官网判据跑起来，用 `NOVELAI_WEB_ROOT` 指到那份 checkout。
+    不设时仍先找仓内那份 —— 判据没有第二条产地。
+
+    ⚠️ 必须每次从 `repo_root` 现算，不许在模块级缓存一个常量：夹具把 `gate.ROOT` 指到临时树时，
+    那个常量还指着真仓——官网扫描就会拿真仓的文件去对临时树的结论
+    （2026-12-14 实测：`test_main_refuses_a_tracked_credential_file` 红在这里）。
+    """
+    return Path(os.environ.get("NOVELAI_WEB_ROOT") or (repo_root / "frontend-web"))
+
+
+def web_tree_is_authoritative(repo_root: Optional[Path] = None) -> bool:
+    """官网源码树是否**由本仓或多仓 checkout 明确提供**。
+
+    只看目录在不在不够：2026-12-14 官网摘出索引之后，盘上还留着一小撮"别再引用它"的残留
+    文件（实测 9 个）——半棵树跑扫描只会得到「扫描面不对」的红，而那句话会把一次有意的搬迁
+    报成一次坏掉的门禁。判据：`NOVELAI_WEB_ROOT` 指了就算（那是官网仓自己的树）；
+    否则要求这棵树**在这一次要判的那个仓的索引里**（`git ls-files` 非空）。
+    """
+    root = ROOT if repo_root is None else repo_root
+    web = web_root_for(root)
+    if not (web / "src").is_dir():
+        return False
+    if os.environ.get("NOVELAI_WEB_ROOT"):
+        return True
+    tracked = _capture(["git", "ls-files", "--", "frontend-web/src"], cwd=root)
+    return tracked.returncode == 0 and bool(tracked.stdout.strip())
 BASELINE_PATH = Path(__file__).resolve().parent / "lint_baseline.json"
 
 #: 台账里的键形状：`"<文件相对路径>|<规则码>" -> 条数`。
@@ -2905,16 +2931,17 @@ def main(argv: List[str] | None = None) -> int:
     # （`/frontend-web/` 已忽略）。这两格判的是**官网那棵树**，所以按树在不在分两种说法——
     # 不在就明说"判不了"，不许安静地绿：那会与"扫过了、没问题"长成同一句话。
     # 要把它们跑起来：`NOVELAI_WEB_ROOT=<官网 checkout> python scripts/release_gate.py`。
-    if not (FRONTEND_WEB / "src").is_dir():
+    if not web_tree_is_authoritative(ROOT):
         print(
             "⚠️ 官网源码不在本仓（2026-12-14 起 `/frontend-web/` 已忽略）⇒ "
             "下载链接与站内路由这两格**判不了**，不是通过。\n"
             f"   它们要对着官网那棵树跑：`NOVELAI_WEB_ROOT=<官网 checkout> python scripts/release_gate.py`"
-            f"（现在找的是 {FRONTEND_WEB}）。"
+            f"（现在找的是 {web_root_for(ROOT)}）。"
         )
     else:
+        web = web_root_for(ROOT)
         gaps, page_count, link_count = web_artifact_link_scan(
-            FRONTEND_WEB / "src", FRONTEND_WEB / "public")
+            web / "src", web / "public")
         if gaps:
             print("❌ 官网写给作者的下载链接或静态资产没有产地（点下去是 404、看起来是破图）：")
             for gap in gaps:
@@ -2928,7 +2955,7 @@ def main(argv: List[str] | None = None) -> int:
             print(note)
 
         broken_links = web_route_link_gaps(
-            FRONTEND_WEB / "src", FRONTEND_WEB / "src" / "router" / "index.tsx"
+            web / "src", web / "src" / "router" / "index.tsx"
         )
         if broken_links:
             print("❌ 官网写出去的站内地址在路由表里没有对应路由（点下去是空白页）：")

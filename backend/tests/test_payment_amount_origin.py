@@ -30,6 +30,7 @@ import ast
 import importlib.util
 import os
 import re
+import subprocess
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List
@@ -51,10 +52,21 @@ FRONTEND_WEB = Path(os.environ.get("NOVELAI_WEB_ROOT") or (BACKEND_APP.parents[1
 
 
 def _web_src_or_skip() -> Path:
-    """官网源码不在本仓 ⇒ 「页面有没有自己的价」这条判不了（skip 带原因，不是通过）。"""
-    if not FRONTEND_WEB.is_dir():
+    """官网源码不由本仓提供 ⇒「页面有没有自己的价」这条判不了（skip 带原因，不是通过）。
+
+    判"提不提供"不只看目录在不在：摘出索引后盘上还留着几枚残留文件，半棵树只会报假红。
+    """
+    ok = FRONTEND_WEB.is_dir()
+    if ok and not os.environ.get("NOVELAI_WEB_ROOT"):
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", "frontend-web/src"],
+            cwd=BACKEND_APP.parents[1], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        ok = tracked.returncode == 0 and bool(tracked.stdout.strip())
+    if not ok:
         pytest.skip(
-            f"官网源码不在本仓（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {FRONTEND_WEB}）"
+            f"官网源码不由本仓提供（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {FRONTEND_WEB}）"
             " ⇒ 这条判据对着官网那棵树，在这里判不了，**不是通过**；"
             "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
         )

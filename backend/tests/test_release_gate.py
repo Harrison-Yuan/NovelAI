@@ -772,16 +772,25 @@ WEB_DOCKERFILE = WEB_ROOT / "Dockerfile"
 
 
 def _web_root() -> Path:
-    """官网源码树的根；不在这棵树里 ⇒ 这条判据**判不了**（skip 带原因，不是通过）。
+    """官网源码树的根；这棵树不由本仓/官网仓明确提供 ⇒ 这条判据**判不了**（skip 带原因）。
 
     为什么是 skip 而不是删：官网那批判据（下载链接、站内路由、对外文案、定价卖点）今天仍
     全部有效，只是**主体搬到了另一个仓**。删掉它们等于把 AGENTS.md 点名的那条
     「下载页与安装包同源」一起销掉；留着并明说判不了，既没有假绿，也留下一条把它跑起来的入口。
-    作者本机两份都在 ⇒ 行为与以前完全一致。
+    ⚠️ 判"提不提供"不只看目录在不在：摘出索引后盘上还留着一小撮残留文件（实测 9 个），
+       半棵树跑出来的红会把一次有意的搬迁报成一次坏掉的判据。
     """
-    if not (WEB_ROOT / "src").is_dir():
+    ok = (WEB_ROOT / "src").is_dir()
+    if ok and not os.environ.get("NOVELAI_WEB_ROOT"):
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", "frontend-web/src"],
+            cwd=ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        ok = tracked.returncode == 0 and bool(tracked.stdout.strip())
+    if not ok:
         pytest.skip(
-            f"官网源码不在本仓（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
+            f"官网源码不由本仓提供（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
             " ⇒ 这条判据对着官网那棵树，在这里判不了，**不是通过**。"
             "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
         )
@@ -3597,6 +3606,12 @@ def _git_repo_with_source_roots(tmp_path: Path, gitignore: str, files: dict) -> 
         "frontend-electron/src/i.ts": "export const x = 1\n",
         "frontend-electron/electron/m.js": "module.exports = 1\n",
     }
+    # 官网那两格（下载链接 / 站内路由）会**自证扫描面**：少于 20 个源文件就红在"扫描面不对"。
+    # 这棵夹具树代表一个"有官网"的仓 ⇒ 给它够数的源文件，否则红会红在夹具上而不是判据上。
+    for i in range(20):
+        full[f"frontend-web/src/filler_{i}.tsx"] = "export const x = 1;\n"
+    # 站内路由那一格要读 `src/router/index.tsx` 并解析出路由表；夹具树补一份最小路由表。
+    full["frontend-web/src/router/index.tsx"] = MINIMAL_ROUTES
     full.update(files)
     return _git_source_repo(tmp_path, gitignore, full)
 

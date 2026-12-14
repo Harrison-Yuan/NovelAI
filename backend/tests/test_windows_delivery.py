@@ -75,6 +75,20 @@ WEB_ROOT = Path(os.environ.get("NOVELAI_WEB_ROOT") or (ROOT / "frontend-web"))
 WEB_DOWNLOAD_PAGE = WEB_ROOT / "src" / "pages" / "DownloadPage.tsx"
 WEB_LEGAL = WEB_ROOT / "src" / "legal" / "siteLegal.ts"
 WEB_RELEASE_LIB = WEB_ROOT / "src" / "lib" / "desktopRelease.ts"
+
+
+def _web_tree_is_authoritative() -> bool:
+    """官网这棵树是否由本仓/官网仓明确提供（只看目录在不在会被残留文件骗过去）。"""
+    if not (WEB_ROOT / "src").is_dir():
+        return False
+    if os.environ.get("NOVELAI_WEB_ROOT"):
+        return True
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", "frontend-web/src"],
+        cwd=ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
+    )
+    return tracked.returncode == 0 and bool(tracked.stdout.strip())
 UPDATER_JS = ROOT / "frontend-electron" / "electron" / "updater.js"
 BACKEND_MANAGER_JS = ROOT / "frontend-electron" / "electron" / "backend-manager.js"
 PACKAGE_JSON = ROOT / "frontend-electron" / "package.json"
@@ -902,9 +916,9 @@ def test_the_download_page_and_the_installer_point_at_the_same_feed() -> None:
     feed = str((cfg["build"].get("publish") or {}).get("url") or "").rstrip("/")
     assert feed, "产地那一格读不到 url"
 
-    if not WEB_LEGAL.is_file():
+    if not _web_tree_is_authoritative():
         pytest.skip(
-            f"官网源码不在本仓（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
+            f"官网源码不由本仓提供（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
             " ⇒ 下载页与安装包同源这条**判不了**，不是通过；"
             "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
         )
