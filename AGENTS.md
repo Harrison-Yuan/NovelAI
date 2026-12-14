@@ -17,7 +17,8 @@ NovelAI：单核 Agent + 原子工具的网文创作引擎（FastAPI + React + E
 
 - **一次产出只有一个产地。** 价格只由 `plan_prices()` 回答、更新地址只由 `build.publish.url` 回答、
   架构期望值只由 `SIGNING.json` 回答；任何"第二个家"都要先删掉旧的那个。
-  判据：`test_the_download_page_and_the_installer_point_at_the_same_feed`。
+  判据：`test_the_download_page_and_the_installer_point_at_the_same_feed`（2026-12-14 起官网源码
+  不在本仓，这条要 `NOVELAI_WEB_ROOT=<官网 checkout>` 才跑得起来，否则 skip 并写明"判不了"）。
 
 - **派生层只可由正文重算，工具不许直写。** `indexes/**`、`chapters.json` 是投影；手改一格，
   `read_story_state` 立刻当真，模型会照着一条作者没写过的剧情往下写。

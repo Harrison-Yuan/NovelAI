@@ -35,7 +35,10 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend-electron"
-FRONTEND_WEB = ROOT / "frontend-web"
+#: 官网源码树的根。2026-12-14 起本仓**不再跟踪** `frontend-web/`（`/frontend-web/` 已忽略），
+#: 官网住在自己的仓里；要把下面那两格官网判据跑起来，用 `NOVELAI_WEB_ROOT` 指到那份 checkout。
+#: 不设时仍先找仓内那份 —— 作者本机两份都在，行为与以前完全一致（判据没有第二条产地）。
+FRONTEND_WEB = Path(os.environ.get("NOVELAI_WEB_ROOT") or (ROOT / "frontend-web"))
 BASELINE_PATH = Path(__file__).resolve().parent / "lint_baseline.json"
 
 #: 台账里的键形状：`"<文件相对路径>|<规则码>" -> 条数`。
@@ -1038,11 +1041,12 @@ _ARTIFACT_LINK_RE = re.compile(
 
 #: 这些目录里的每一个文件都**必须是可提交的**：源码、样式、静态资产都算。
 #: 少一条根 = 那条根里的"被忽略的源码"永远查不到（v3.8 第二条守卫同形：扫描面要钉死）。
+#: ⚠️ `frontend-web/src` 已于 2026-12-14 摘掉：官网搬出本仓后，那一根不再是"本仓的源码根"，
+#: 留着它只会每天报 71 条"被 .gitignore 吃掉"——而真正被吃掉的正是**我们刚忽略的整棵官网**。
 SOURCE_ROOTS = (
     "backend/app",
     "backend/scripts",
     "scripts",
-    "frontend-web/src",
     "frontend-electron/src",
     "frontend-electron/electron",
 )
@@ -2897,30 +2901,42 @@ def main(argv: List[str] | None = None) -> int:
             "还是把这条声明从交付面撤掉。"
         )
 
-    gaps, page_count, link_count = web_artifact_link_scan(
-        FRONTEND_WEB / "src", FRONTEND_WEB / "public")
-    if gaps:
-        print("❌ 官网写给作者的下载链接或静态资产没有产地（点下去是 404、看起来是破图）：")
-        for gap in gaps:
-            print("   " + gap)
-        print("   要么把文件真放到 frontend-web/public/ 对应路径下，要么别放这个引用。")
-        return 1
-    print("✅ 官网链接与静态资产对账（安装包链接与页面引用的图片都真有产地）")
-    # 零靶子要自己说出来：这一格绿过与判过是两件事（不红，理由见函数文档）
-    note = web_artifact_link_note(page_count, link_count)
-    if note:
-        print(note)
+    # 官网两格（下载链接有没有产地 / 站内地址有没有路由）：2026-12-14 起官网源码搬出了本仓
+    # （`/frontend-web/` 已忽略）。这两格判的是**官网那棵树**，所以按树在不在分两种说法——
+    # 不在就明说"判不了"，不许安静地绿：那会与"扫过了、没问题"长成同一句话。
+    # 要把它们跑起来：`NOVELAI_WEB_ROOT=<官网 checkout> python scripts/release_gate.py`。
+    if not (FRONTEND_WEB / "src").is_dir():
+        print(
+            "⚠️ 官网源码不在本仓（2026-12-14 起 `/frontend-web/` 已忽略）⇒ "
+            "下载链接与站内路由这两格**判不了**，不是通过。\n"
+            f"   它们要对着官网那棵树跑：`NOVELAI_WEB_ROOT=<官网 checkout> python scripts/release_gate.py`"
+            f"（现在找的是 {FRONTEND_WEB}）。"
+        )
+    else:
+        gaps, page_count, link_count = web_artifact_link_scan(
+            FRONTEND_WEB / "src", FRONTEND_WEB / "public")
+        if gaps:
+            print("❌ 官网写给作者的下载链接或静态资产没有产地（点下去是 404、看起来是破图）：")
+            for gap in gaps:
+                print("   " + gap)
+            print("   要么把文件真放到 frontend-web/public/ 对应路径下，要么别放这个引用。")
+            return 1
+        print("✅ 官网链接与静态资产对账（安装包链接与页面引用的图片都真有产地）")
+        # 零靶子要自己说出来：这一格绿过与判过是两件事（不红，理由见函数文档）
+        note = web_artifact_link_note(page_count, link_count)
+        if note:
+            print(note)
 
-    broken_links = web_route_link_gaps(
-        FRONTEND_WEB / "src", FRONTEND_WEB / "src" / "router" / "index.tsx"
-    )
-    if broken_links:
-        print("❌ 官网写出去的站内地址在路由表里没有对应路由（点下去是空白页）：")
-        for line in broken_links:
-            print("   " + line)
-        print("   要么补上那条路由与页面，要么把这个入口撤掉——不许留一个点了没反应的入口。")
-        return 1
-    print("✅ 站内链接对账（页面上每个站内地址都有一条真路由）")
+        broken_links = web_route_link_gaps(
+            FRONTEND_WEB / "src", FRONTEND_WEB / "src" / "router" / "index.tsx"
+        )
+        if broken_links:
+            print("❌ 官网写出去的站内地址在路由表里没有对应路由（点下去是空白页）：")
+            for line in broken_links:
+                print("   " + line)
+            print("   要么补上那条路由与页面，要么把这个入口撤掉——不许留一个点了没反应的入口。")
+            return 1
+        print("✅ 站内链接对账（页面上每个站内地址都有一条真路由）")
 
     eaten = ignored_source_gaps(ROOT)
     if eaten:

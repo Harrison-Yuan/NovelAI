@@ -80,6 +80,9 @@ backend/docker/.env.auth
 # 含明文阿里云凭据，不入库
 backend/build-push.sh
 
+# 官网目录整体不入库（2026-12-14 作者定）：它与桌面端/后端是两套发布节奏
+/frontend-web/
+
 # Frontend environment files
 frontend/.env
 frontend/.env.local

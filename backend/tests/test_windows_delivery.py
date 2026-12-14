@@ -69,9 +69,12 @@ MERGE_MAC_SCRIPT = ROOT / "scripts" / "ci-merge-mac-update-yml.mjs"
 # 随介质一起去掉了 —— 下载源上既没有"挂 Release 的 ref"，也没有"一条 Release 的正文"。
 PUBLISH_SCRIPT = ROOT / "scripts" / "ci-r2-publish.mjs"
 UPDATE_INDEX_MODULE = ROOT / "scripts" / "ci-update-index.mjs"
-WEB_DOWNLOAD_PAGE = ROOT / "frontend-web" / "src" / "pages" / "DownloadPage.tsx"
-WEB_LEGAL = ROOT / "frontend-web" / "src" / "legal" / "siteLegal.ts"
-WEB_RELEASE_LIB = ROOT / "frontend-web" / "src" / "lib" / "desktopRelease.ts"
+#: 官网源码树的根。2026-12-14 起本仓不再跟踪 `frontend-web/`（`/frontend-web/` 已忽略），
+#: 官网住在自己的仓里；`NOVELAI_WEB_ROOT` 指过去，下面那条同源对账就照旧跑。
+WEB_ROOT = Path(os.environ.get("NOVELAI_WEB_ROOT") or (ROOT / "frontend-web"))
+WEB_DOWNLOAD_PAGE = WEB_ROOT / "src" / "pages" / "DownloadPage.tsx"
+WEB_LEGAL = WEB_ROOT / "src" / "legal" / "siteLegal.ts"
+WEB_RELEASE_LIB = WEB_ROOT / "src" / "lib" / "desktopRelease.ts"
 UPDATER_JS = ROOT / "frontend-electron" / "electron" / "updater.js"
 BACKEND_MANAGER_JS = ROOT / "frontend-electron" / "electron" / "backend-manager.js"
 PACKAGE_JSON = ROOT / "frontend-electron" / "package.json"
@@ -898,6 +901,13 @@ def test_the_download_page_and_the_installer_point_at_the_same_feed() -> None:
     cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
     feed = str((cfg["build"].get("publish") or {}).get("url") or "").rstrip("/")
     assert feed, "产地那一格读不到 url"
+
+    if not WEB_LEGAL.is_file():
+        pytest.skip(
+            f"官网源码不在本仓（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
+            " ⇒ 下载页与安装包同源这条**判不了**，不是通过；"
+            "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
+        )
 
     legal = WEB_LEGAL.read_text(encoding="utf-8")
     at = legal.find("const DESKTOP_FEED")

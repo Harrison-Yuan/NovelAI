@@ -23,6 +23,7 @@
 
 import ast
 import asyncio
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,7 +45,7 @@ from app.services import unified_payment
 from app.services.unified_payment import IDEMPOTENCY_KEY_RE, UnifiedPaymentService
 
 ROOT = Path(__file__).resolve().parents[2]
-FRONTEND_WEB = ROOT / "frontend-web" / "src"
+FRONTEND_WEB = Path(os.environ.get("NOVELAI_WEB_ROOT") or (ROOT / "frontend-web")) / "src"
 
 USER = 42
 KEY = "abcd1234"
@@ -343,6 +344,13 @@ def test_the_api_accepts_a_key_and_rejects_a_replay(session, provider) -> None:
 
 
 def _frontend_code(rel: str) -> str:
+    # 官网源码 2026-12-14 起不在本仓（`/frontend-web/` 已忽略）：这条判不了，不是通过。
+    if not FRONTEND_WEB.is_dir():
+        pytest.skip(
+            f"官网源码不在本仓（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {FRONTEND_WEB}）"
+            " ⇒ 前端这一头判不了，**不是通过**；"
+            "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
+        )
     text = (FRONTEND_WEB / rel).read_text(encoding="utf-8")
     return "\n".join(
         ln for ln in text.splitlines() if not ln.strip().startswith(_COMMENT_PREFIXES)

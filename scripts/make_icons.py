@@ -361,10 +361,14 @@ def main() -> int:
     write_ico(OUT_DIR / "icon.png", OUT_DIR / "icon.ico")
     print(f"✅ 交付物写入 {OUT_DIR}（png / icns / ico；预览在 {PREVIEW_DIR}，不进版本库）")
 
-    # 官网用同一枚标记（512 足够导航栏与 favicon 的 2x 显示）
-    WEB_ASSET.parent.mkdir(parents=True, exist_ok=True)
-    tile.resize((512, 512), Image.LANCZOS).save(WEB_ASSET)
-    print(f"✅ 官网标记写入 {WEB_ASSET}")
+    # 官网用同一枚标记（512 足够导航栏与 favicon 的 2x 显示）。
+    # ⚠️ 2026-12-14 起官网源码不在本仓（`/frontend-web/` 已忽略）：这里**只有**那棵树在盘上时才写，
+    # 免得在一份干净 clone 里凭空造出一个被忽略的目录；官网仓要换这一枚，把图标产物拷过去即可。
+    if WEB_ASSET.parent.is_dir():
+        tile.resize((512, 512), Image.LANCZOS).save(WEB_ASSET)
+        print(f"✅ 官网标记写入 {WEB_ASSET}")
+    else:
+        print(f"ℹ️ 官网源码不在本仓（{WEB_ASSET.parent} 不存在）⇒ 跳过官网标记，{WEB_ASSET.name} 属于官网仓")
     return 0
 
 
