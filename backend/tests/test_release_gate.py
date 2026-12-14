@@ -2010,6 +2010,17 @@ def test_the_policy_date_moves_with_the_policy_text() -> None:
     assert match, "siteLegal.ts 里找不到 lastUpdated（那句日期承诺的产地漂了）"
     declared = match.group(1)
 
+    # 这条判据要的是**这四个文件在本仓的历史**；2026-12-14 起官网源码搬出本仓，
+    # 本仓里它们只剩"被删掉"那一发（改动日 = 删除日），拿它对页首日期是拿错了口径。
+    # ⇒ 不在索引里就明说判不了；对着官网仓跑时把 NOVELAI_WEB_ROOT 指过去、并在那个仓里核历史。
+    rc, tracked = _git(["ls-files", "--", "frontend-web/src"])
+    assert rc == 0, f"git ls-files 失败：这条判据现在什么都不知道（{tracked}）"
+    if not tracked.strip():
+        pytest.skip(
+            "官网源码不在本仓的索引里（2026-12-14 起 `/frontend-web/` 已忽略）"
+            " ⇒ 「改了正文要改日期」这条只能对着官网仓的历史判，在这里判不了，不是通过"
+        )
+
     touched: List[str] = []
     for rel in (
         "frontend-web/src/pages/PrivacyPage.tsx",
