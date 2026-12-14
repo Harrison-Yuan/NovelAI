@@ -28,7 +28,9 @@ settings.PLAN_PRICES              : 39.99 / 399.99 / 99.99 / 999.99
 
 import ast
 import importlib.util
+import os
 import re
+import subprocess
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List
@@ -44,7 +46,31 @@ from app.services import unified_payment
 from app.services.unified_payment import UnifiedPaymentService
 
 BACKEND_APP = Path(unified_payment.__file__).resolve().parent.parent  # backend/app
-FRONTEND_WEB = BACKEND_APP.parents[1] / "frontend-web" / "src"
+#: 官网源码树的根。2026-12-14 起本仓不再跟踪 `frontend-web/`（`/frontend-web/` 已忽略）；
+#: 官网住在自己的仓里，`NOVELAI_WEB_ROOT` 指过去就照旧对着它判。
+FRONTEND_WEB = Path(os.environ.get("NOVELAI_WEB_ROOT") or (BACKEND_APP.parents[1] / "frontend-web")) / "src"
+
+
+def _web_src_or_skip() -> Path:
+    """官网源码不由本仓提供 ⇒「页面有没有自己的价」这条判不了（skip 带原因，不是通过）。
+
+    判"提不提供"不只看目录在不在：摘出索引后盘上还留着几枚残留文件，半棵树只会报假红。
+    """
+    ok = FRONTEND_WEB.is_dir()
+    if ok and not os.environ.get("NOVELAI_WEB_ROOT"):
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", "frontend-web/src"],
+            cwd=BACKEND_APP.parents[1], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        ok = tracked.returncode == 0 and bool(tracked.stdout.strip())
+    if not ok:
+        pytest.skip(
+            f"官网源码不由本仓提供（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {FRONTEND_WEB}）"
+            " ⇒ 这条判据对着官网那棵树，在这里判不了，**不是通过**；"
+            "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
+        )
+    return FRONTEND_WEB
 
 #: 被盯住的档位数字。**只在** `core/settings.py` 的默认值里合法存在。
 WATCHED_PRICES = (39.99, 399.99, 99.99, 999.99)
@@ -303,9 +329,10 @@ def test_the_website_has_no_price_of_its_own() -> None:
         "pages/PricingPage.tsx",
         "components/ui/pricing-card.tsx",
     )
+    web_src = _web_src_or_skip()
     offenders: List[str] = []
-    for ts in sorted(list(FRONTEND_WEB.rglob("*.ts")) + list(FRONTEND_WEB.rglob("*.tsx"))):
-        rel = ts.relative_to(FRONTEND_WEB).as_posix()
+    for ts in sorted(list(web_src.rglob("*.ts")) + list(web_src.rglob("*.tsx"))):
+        rel = ts.relative_to(web_src).as_posix()
         for line in _code_lines(ts.read_text(encoding="utf-8", errors="ignore")):
             if "planPrices" in line:
                 offenders.append(f"{rel}: planPrices")
@@ -318,11 +345,12 @@ def test_the_website_has_no_price_of_its_own() -> None:
 
 def test_the_money_pages_read_the_single_price_origin() -> None:
     """付款页与定价页都必须**真的调用** `getPlanPrices()` 取价（留着 import 不调用不算读了）。"""
+    web_src = _web_src_or_skip()
     for rel in ("pages/PaymentPage.tsx", "pages/PricingPage.tsx"):
-        text = (FRONTEND_WEB / rel).read_text(encoding="utf-8")
+        text = (web_src / rel).read_text(encoding="utf-8")
         code = _code_lines_text(text)
         assert "getPlanPrices()" in code, (
             f"{rel} 不再调用服务端定价 ⇒ 它要么自带了一份，要么在显示猜的数"
         )
-    page = (FRONTEND_WEB / "pages/PaymentPage.tsx").read_text(encoding="utf-8")
+    page = (web_src / "pages/PaymentPage.tsx").read_text(encoding="utf-8")
     assert 'searchParams.get("amount")' not in _code_lines_text(page), "URL 里的金额又成了成交价"

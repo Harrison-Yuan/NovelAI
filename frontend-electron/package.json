@@ -18,6 +18,7 @@
     "dev:electron:nosandbox": "wait-on http://localhost:5888 && node scripts/launch-electron.js --no-sandbox",
     "build": "tsc && vite build",
     "pack": "electron-builder",
+    "snapshot": "electron . --snapshot",
     "build:electron": "npm run build && npm run pack",
     "preview": "vite preview",
     "test:lib": "node --experimental-strip-types --test src/lib/*.test.ts",

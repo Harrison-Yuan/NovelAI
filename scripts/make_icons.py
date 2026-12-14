@@ -9,6 +9,7 @@
   超采样后再降采样，边缘不会出现阶梯；
 - 渐变是 indigo-600 → violet-600 → purple-500 的对角线性渐变（与官网 logo 同族），
   左上方压一层很淡的径向白光，让它看起来像一块玻璃而不是一张色卡；
+- 底板外再衬一圈很淡的紫色外发光（参考 Cuttlebook 的 mark-glow），深浅背景上都像自身在发光；
 - 字母贴在底板正中（按**字面墨迹**而不是行高居中），带一层极轻的投影；
 - 圆角之外全部透明 —— 深色 Dock / 任务栏上不会多出一块方底。
 
@@ -76,6 +77,13 @@ ARTWORK_FILL = 0.56
 SHADOW_ALPHA = 46
 SHADOW_OFFSET = 10
 SHADOW_BLUR = 26
+
+#: 外发光（参考 Cuttlebook mark-glow 的风格）：颜色 / 模糊半径比例 / 峰值透明度。
+#: 让图标在深浅背景上都像自身在发光，而不是贴着一块色卡。模糊半径压在底板留白之内，
+#: 光晕到画布边缘时已接近全透明，不会被方形画布裁出一道硬边。
+GLOW_RGB = (139, 92, 246)
+GLOW_BLUR_RATIO = 0.04
+GLOW_ALPHA = 150
 
 #: 动效里那道高光带的半宽（占画布对角的比例）。`_sheen` 与 `write_animation` 的行程
 #: 都读它——两处各写一个 0.16 就是第二产地，改一处另一处会不声不响地跑偏。
@@ -220,12 +228,18 @@ def compose(size: int = CANVAS) -> Image.Image:
     shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     shadow.putalpha(plate)
 
-    # 2. 渐变 + 左上柔光，再按圆角掩膜切出底板
+    # 2. 外发光：把圆角掩膜高斯模糊后染成品牌紫，铺在底板之下
+    glow_blur = max(1, round(size * GLOW_BLUR_RATIO))
+    glow_mask = mask.filter(ImageFilter.GaussianBlur(glow_blur))
+    glow = Image.new("RGBA", (size, size), (*GLOW_RGB, 0))
+    glow.putalpha(glow_mask.point(lambda p: min(255, int(p * GLOW_ALPHA / 255))))
+
+    # 3. 渐变 + 左上柔光，再按圆角掩膜切出底板
     tile = _gradient(size).convert("RGBA")
     tile.paste((255, 255, 255, 255), (0, 0), _highlight(size))
     tile.putalpha(mask)
 
-    # 3. 一圈极淡的内描边：让底板边缘在深浅背景上都有轮廓
+    # 4. 一圈极淡的内描边：让底板边缘在深浅背景上都有轮廓
     inset = round(size * TILE_INSET)
     radius = round((size - 2 * inset) * CORNER_RATIO)
     stroke = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -244,7 +258,7 @@ def compose(size: int = CANVAS) -> Image.Image:
     else:
         _draw_letter(tile, size, mask)
 
-    return Image.alpha_composite(shadow, tile)
+    return Image.alpha_composite(Image.alpha_composite(shadow, glow), tile)
 
 
 def _sheen(size: int, center: float) -> Image.Image:
@@ -361,10 +375,14 @@ def main() -> int:
     write_ico(OUT_DIR / "icon.png", OUT_DIR / "icon.ico")
     print(f"✅ 交付物写入 {OUT_DIR}（png / icns / ico；预览在 {PREVIEW_DIR}，不进版本库）")
 
-    # 官网用同一枚标记（512 足够导航栏与 favicon 的 2x 显示）
-    WEB_ASSET.parent.mkdir(parents=True, exist_ok=True)
-    tile.resize((512, 512), Image.LANCZOS).save(WEB_ASSET)
-    print(f"✅ 官网标记写入 {WEB_ASSET}")
+    # 官网用同一枚标记（512 足够导航栏与 favicon 的 2x 显示）。
+    # ⚠️ 2026-12-14 起官网源码不在本仓（`/frontend-web/` 已忽略）：这里**只有**那棵树在盘上时才写，
+    # 免得在一份干净 clone 里凭空造出一个被忽略的目录；官网仓要换这一枚，把图标产物拷过去即可。
+    if WEB_ASSET.parent.is_dir():
+        tile.resize((512, 512), Image.LANCZOS).save(WEB_ASSET)
+        print(f"✅ 官网标记写入 {WEB_ASSET}")
+    else:
+        print(f"ℹ️ 官网源码不在本仓（{WEB_ASSET.parent} 不存在）⇒ 跳过官网标记，{WEB_ASSET.name} 属于官网仓")
     return 0
 
 

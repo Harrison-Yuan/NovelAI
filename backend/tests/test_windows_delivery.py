@@ -69,9 +69,26 @@ MERGE_MAC_SCRIPT = ROOT / "scripts" / "ci-merge-mac-update-yml.mjs"
 # 随介质一起去掉了 —— 下载源上既没有"挂 Release 的 ref"，也没有"一条 Release 的正文"。
 PUBLISH_SCRIPT = ROOT / "scripts" / "ci-r2-publish.mjs"
 UPDATE_INDEX_MODULE = ROOT / "scripts" / "ci-update-index.mjs"
-WEB_DOWNLOAD_PAGE = ROOT / "frontend-web" / "src" / "pages" / "DownloadPage.tsx"
-WEB_LEGAL = ROOT / "frontend-web" / "src" / "legal" / "siteLegal.ts"
-WEB_RELEASE_LIB = ROOT / "frontend-web" / "src" / "lib" / "desktopRelease.ts"
+#: 官网源码树的根。2026-12-14 起本仓不再跟踪 `frontend-web/`（`/frontend-web/` 已忽略），
+#: 官网住在自己的仓里；`NOVELAI_WEB_ROOT` 指过去，下面那条同源对账就照旧跑。
+WEB_ROOT = Path(os.environ.get("NOVELAI_WEB_ROOT") or (ROOT / "frontend-web"))
+WEB_DOWNLOAD_PAGE = WEB_ROOT / "src" / "pages" / "DownloadPage.tsx"
+WEB_LEGAL = WEB_ROOT / "src" / "legal" / "siteLegal.ts"
+WEB_RELEASE_LIB = WEB_ROOT / "src" / "lib" / "desktopRelease.ts"
+
+
+def _web_tree_is_authoritative() -> bool:
+    """官网这棵树是否由本仓/官网仓明确提供（只看目录在不在会被残留文件骗过去）。"""
+    if not (WEB_ROOT / "src").is_dir():
+        return False
+    if os.environ.get("NOVELAI_WEB_ROOT"):
+        return True
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", "frontend-web/src"],
+        cwd=ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
+    )
+    return tracked.returncode == 0 and bool(tracked.stdout.strip())
 UPDATER_JS = ROOT / "frontend-electron" / "electron" / "updater.js"
 BACKEND_MANAGER_JS = ROOT / "frontend-electron" / "electron" / "backend-manager.js"
 PACKAGE_JSON = ROOT / "frontend-electron" / "package.json"
@@ -898,6 +915,13 @@ def test_the_download_page_and_the_installer_point_at_the_same_feed() -> None:
     cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
     feed = str((cfg["build"].get("publish") or {}).get("url") or "").rstrip("/")
     assert feed, "产地那一格读不到 url"
+
+    if not _web_tree_is_authoritative():
+        pytest.skip(
+            f"官网源码不由本仓提供（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
+            " ⇒ 下载页与安装包同源这条**判不了**，不是通过；"
+            "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
+        )
 
     legal = WEB_LEGAL.read_text(encoding="utf-8")
     at = legal.find("const DESKTOP_FEED")
@@ -1943,6 +1967,13 @@ def test_a_real_failure_gets_named_by_the_gate_reading(tmp_path: Path) -> None:
       ——`-r` 的字符集是**覆盖**不是叠加，两面旗写法会让 SKIPPED 那一栏永远消失；
     · 撤掉 `suite_tail` 的段标题兜底 ⇒ 最后那一断言红；
     · 第一版把总量写成"必须带 `=+` 装饰"⇒ 本格红在 `没数到总量那一行`（`-q` 不给装饰）。
+
+    ⚠️ 2026-12-04 第二次红**不在本机**：作者那台跑门禁时它红了一次（`1 failed, 2709 passed`），
+    而同一棵树在本机裸跑两次全绿（`2710 passed`）、走真门禁也绿 —— 总量对得上（2711 收集数一致），
+    说明不是版本漂移，是**那台机器的环境**。而 `suite_tail` 只回传了尾巴，断言正文被截掉，
+    于是"红在哪一道"这件事当时没人答得上来。所以本格补一条：**红话自带证据**。
+    它不是放宽判据（四道断言一条没动），而是让下一次红自己说明解释器、参数、返回码、
+    影响 pytest 的环境变量与原文末尾——省掉一轮来回，也不再靠猜。
     """
     rows = [r for r in _gate_checks_table() if "pytest" in " ".join(r[1])]
     assert rows, f"门禁检查表里没有后端套件那一行：{[r[0] for r in _gate_checks_table()]}"
@@ -1960,20 +1991,37 @@ def test_a_real_failure_gets_named_by_the_gate_reading(tmp_path: Path) -> None:
                           cwd=str(tmp_path), capture_output=True, text=True,
                           encoding="utf-8", errors="replace", env=env)
     out = proc.stdout + proc.stderr
+
+    # 红话自带证据：任何一个断言红，都把这次真跑的环境与原文一起印出来。
+    # 只印"没点到名"是不够的——2026-12-04 作者那台红了一次，而本机同一棵树全绿，
+    # 那一轮就卡在"到底哪一道红、那台机器有什么不一样"，两轮都没问出来。
+    def diag() -> str:
+        watched = ("PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONWARNINGS",
+                   "PYTHONOPTIMIZE", "PYTHONIOENCODING", "LC_ALL", "LANG", "TZ",
+                   "CI", "TERM", "COLUMNS", "HOME", "TMPDIR")
+        seen = {k: env[k] for k in watched if env.get(k)}
+        return ("\n   ── 这一次真跑的读数 ──"
+                f"\n   解释器：{sys.executable}（{sys.version.split()[0]}）"
+                f"\n   参数：{flags}"
+                f"\n   返回码：{proc.returncode}｜stdout {len(proc.stdout)} 字符｜stderr {len(proc.stderr)} 字符"
+                f"\n   环境（只列影响 pytest 读数的）：{seen or '（一个都没设）'}"
+                f"\n   原文末尾：\n{out[-1500:]}")
+
     # 自证零：探针**真的**红了（否则"点名到了"是拿一段什么都没发生的安静造出来的绿）
     assert proc.returncode != 0 and "1 failed" in out, (
-        f"夹具失效：探针没红。rc={proc.returncode}，尾部：{out[-300:]!r}")
+        f"夹具失效：探针没红。rc={proc.returncode}，尾部：{out[-300:]!r}{diag()}")
 
     failed_lines = [ln for ln in out.splitlines() if ln.strip().startswith("FAILED ")]
     assert failed_lines, (
         f"门禁的 pytest 参数 {flags} 跑出来的 stdout 里**没有一行 FAILED** ⇒ "
-        "`suite_tail` 无米下锅，一轮真红只会退回『最后十二行』（v1.0.4 那一发的病）")
+        "`suite_tail` 无米下锅，一轮真红只会退回『最后十二行』（v1.0.4 那一发的病）"
+        f"{diag()}")
 
     tail = gate.suite_tail(out, "", proc.returncode)
-    assert "test_the_one_that_is_red" in tail, f"一次真红没被点到名：{tail}"
+    assert "test_the_one_that_is_red" in tail, f"一次真红没被点到名：{tail}{diag()}"
     assert tail.startswith("总量：") and "1 failed" in tail.split(";;")[0], (
-        f"总量那一维没排在最前：{tail}")
-    assert "这条必须红" in tail, f"点到了名却没说性质（断言正文丢了）：{tail}"
+        f"总量那一维没排在最前：{tail}{diag()}")
+    assert "这条必须红" in tail, f"点到了名却没说性质（断言正文丢了）：{tail}{diag()}"
 
     stripped = "\n".join(ln for ln in out.splitlines()
                          if not ln.strip().startswith("FAILED "))

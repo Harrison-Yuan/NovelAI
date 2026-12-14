@@ -5,8 +5,14 @@ const path = require('path')
 const fileSystem = require('fs')
 const BackendManager = require('./backend-manager')
 const updater = require('./updater')
+const snapshot = require('./snapshot')
 const { isDev } = require('./runtime')
 const locale = require('./locale')
+
+// `--snapshot <目录> --demo`：离屏把每面窗口渲染成 PNG 后退出（入口与四条约束见 snapshot.js）。
+// ⚠️ 必须在 `app ready` 之前改路径：晚一步 Chromium 就把 cache / localStorage 写进真实
+// userData 了，而快照的第一条约束是"一个字节都不碰作者的数据"。
+const snapshotOptions = snapshot.prepare(process.argv)
 
 // Chromium 的 HTTP 缓存默认落在 userData（Windows 上是 Roaming），会涨到几百 MB，
 // 而它**可再生成**——所以单独指到 LocalAppData 并设上限。
@@ -329,6 +335,17 @@ function showAboutDialog() {
 
 // 应用准备就绪
 app.whenReady().then(async () => {
+  // 快照模式：不装菜单、不开正常窗口、不挂自动更新 —— 整场只有"起临时后端 → 拍图 → 退"。
+  if (snapshotOptions) {
+    if (snapshotOptions.error) {
+      app.exit(2)
+      return
+    }
+    const code = await snapshot.run(snapshotOptions, { backendManager })
+    app.exit(code)
+    return
+  }
+
   // 开发态：把 Electron 的默认 Dock 图标换成产品图标（macOS）。
   // 打包态的 Dock 图标来自 .app 包里的 icns，与"运行时 Dock 显示什么"是两件事
   // ——不在这里设，dev 跑起来永远是 Electron 默认图标。

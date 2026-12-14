@@ -3,11 +3,13 @@
 使用统一支付模块提供支付服务
 """
 import calendar
+import hashlib
 import re
 from datetime import datetime
+from enum import Enum
 from typing import Dict, Any, Optional, Union
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
@@ -72,6 +74,85 @@ def plan_prices() -> Dict[str, Dict[str, float]]:
     from app.core.settings import PLAN_PRICES
 
     return PLAN_PRICES
+
+class OrderSaveFailure(str, Enum):
+    """保存订单这一步**已知**的失败种类 —— 每种都有名字。
+
+    这一格是照着 huiyi 那条形态补的（`MacCaptureFailure.DeviceStuck` ⇒ 直接告诉用户
+    "重启一下"，而不是让他看到一个码）。本仓的对照是旧账 N63：那枚日期地雷抛出的
+    `ValueError` 被下面那个 `except Exception` 兜成一句"保存订单失败"，
+    作者什么也做不了，工程也 grep 不到 —— 真异常只活在 traceback 里。
+
+    ⚠️ 名字住在这里、**不在日志的自由文本里**：日志要能按 `reason` 聚合，
+    而"保存订单失败"这种一句话永远只有一个桶。
+    """
+
+    ALREADY_SUBSCRIBED = "already_subscribed"   # 撞唯一约束：这单的订阅已经开通过
+    DATABASE_BUSY = "database_busy"             # 库暂时不可用（锁、连接、磁盘）
+    BAD_SUBSCRIPTION = "bad_subscription"       # 枚举/日期算不出来 ⇒ 服务端数据不自洽
+    UNEXPECTED = "unexpected"                   # 说不出名字的那一类：仍然 500，但要给号
+
+
+#: 每一类失败 → (HTTP 状态, 给作者的一句话)。**没有一类叫"保存订单失败"**：
+#: 那句话信息量为零，而它曾经盖住了三族完全不同的病（见 N63）。
+#: 两句 500/503 写着「这一单没有扣款」是有凭据的：抛出点在支付链接交给作者**之前**，
+#: 没人拿得到那个链接，就没人付得出去。
+#: ⚠️ 而 409 那一句**不许**这么写：订阅行已经存在，反而说明上一单可能已经付过款了 ——
+#: 在那里断言"没有扣款"就是一句没有凭据的安慰（AGENTS.md 第六条），所以它只让人去查状态。
+_FAILURE_COPY = {
+    OrderSaveFailure.ALREADY_SUBSCRIBED: (
+        status.HTTP_409_CONFLICT,
+        "这笔订阅已经开通过，先刷新看看状态；别重复付款。",
+    ),
+    OrderSaveFailure.DATABASE_BUSY: (
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "服务暂时忙，这一单没有扣款，稍后重试就可以。",
+    ),
+    OrderSaveFailure.BAD_SUBSCRIPTION: (
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        "订阅信息对不上，这一单没有扣款。错误号 {ref}，把它告诉开发就能定位。",
+    ),
+    OrderSaveFailure.UNEXPECTED: (
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        "保存订单时出了点问题，这一单没有扣款。错误号 {ref}，把它告诉开发就能定位。",
+    ),
+}
+
+
+def order_save_failure_ref(order_id: str, exc: BaseException) -> str:
+    """给一次"说不出名字"的失败一个**可检索**的号：作者念得出，日志 grep 得到。
+
+    为什么不用随机 id：随机号只对"这一次"有用，而人复述时往往只记得前几位，也拼不回原文。
+    用 `(订单号, 异常类型)` 派生 ⇒ 同一个 bug 在两次下单上给出**同一个号**，
+    "这个号又出现了"才是一句能成立的话；而订单号本身是 (用户, 幂等键) 的确定性函数
+    （`_order_id_for`），所以同一个人重试同一单，号也稳定。
+    """
+    raw = f"{order_id}:{type(exc).__name__}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:8]
+
+
+def describe_order_save_failure(order_id: str, exc: BaseException):
+    """把保存订单这一步的失败**命名**，返回 `(reason, HTTP 状态, 给作者的一句话)`。
+
+    判据全部按异常类型走（不解析文案）：`IntegrityError` 是撞约束、`OperationalError` 是库
+    不可用、`ValueError` 是枚举或日期算不出来，其余归 `UNEXPECTED`。新增一类就该在这里
+    加一行，而不是在下面的调用点再写一个 `except` 分支——两处各说各话正是旧账的形状。
+
+    ⚠️ 射程边界：这里只说得出"属于哪一族"，说不出"哪个字段错了"。想把话说得更细，
+    得让那个抛点自己带结构化信息（例如日期那一段传回它算到哪一年哪一月），
+    那是另一口；本口只做"不再一律念同一句话"。
+    """
+    if isinstance(exc, IntegrityError):
+        reason = OrderSaveFailure.ALREADY_SUBSCRIBED
+    elif isinstance(exc, OperationalError):
+        reason = OrderSaveFailure.DATABASE_BUSY
+    elif isinstance(exc, ValueError):
+        reason = OrderSaveFailure.BAD_SUBSCRIPTION
+    else:
+        reason = OrderSaveFailure.UNEXPECTED
+    code, copy = _FAILURE_COPY[reason]
+    return reason, code, copy.format(ref=order_save_failure_ref(order_id, exc))
+
 
 class UnifiedPaymentService:
     """统一支付服务"""
@@ -258,12 +339,12 @@ class UnifiedPaymentService:
             logger.info(f"支付订单创建成功: order_id={order_id}, payment_url={payment_response.payment_url}")
             
         except Exception as e:
+            # ⚠️ 这一层**必须**接住全部（它是唯一的事务边界），但它不许一律念同一句话：
+            # 命名交给 `describe_order_save_failure`，日志按 `reason` 可聚合，作者拿得到错误号。
             self.db.rollback()
-            logger.exception(f"保存订单失败: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="保存订单失败"
-            )
+            reason, http_status, detail = describe_order_save_failure(order_id, e)
+            logger.exception(f"保存订单失败: reason={reason.value} order_id={order_id}")
+            raise HTTPException(status_code=http_status, detail=detail)
         
         # 返回支付响应
         return {

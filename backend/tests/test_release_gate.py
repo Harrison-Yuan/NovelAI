@@ -765,8 +765,36 @@ def test_the_image_build_actually_uses_the_lock() -> None:
 
 # ==================== 第 ⑧ 组：官网——能不能构建、能不能把包交出去 ====================
 
-WEB_ROOT = ROOT / "frontend-web"
+#: 官网源码树的根。2026-12-14 起本仓不再跟踪 `frontend-web/`（`/frontend-web/` 已忽略），
+#: 官网住在自己的仓里；`NOVELAI_WEB_ROOT` 指过去就把这组判据原样跑起来。
+WEB_ROOT = Path(os.environ.get("NOVELAI_WEB_ROOT") or (ROOT / "frontend-web"))
 WEB_DOCKERFILE = WEB_ROOT / "Dockerfile"
+
+
+def _web_root() -> Path:
+    """官网源码树的根；这棵树不由本仓/官网仓明确提供 ⇒ 这条判据**判不了**（skip 带原因）。
+
+    为什么是 skip 而不是删：官网那批判据（下载链接、站内路由、对外文案、定价卖点）今天仍
+    全部有效，只是**主体搬到了另一个仓**。删掉它们等于把 AGENTS.md 点名的那条
+    「下载页与安装包同源」一起销掉；留着并明说判不了，既没有假绿，也留下一条把它跑起来的入口。
+    ⚠️ 判"提不提供"不只看目录在不在：摘出索引后盘上还留着一小撮残留文件（实测 9 个），
+       半棵树跑出来的红会把一次有意的搬迁报成一次坏掉的判据。
+    """
+    ok = (WEB_ROOT / "src").is_dir()
+    if ok and not os.environ.get("NOVELAI_WEB_ROOT"):
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", "frontend-web/src"],
+            cwd=ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        ok = tracked.returncode == 0 and bool(tracked.stdout.strip())
+    if not ok:
+        pytest.skip(
+            f"官网源码不由本仓提供（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
+            " ⇒ 这条判据对着官网那棵树，在这里判不了，**不是通过**。"
+            "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
+        )
+    return WEB_ROOT
 
 
 def _web_tree(tmp_path: Path, page_body: str, artifacts=()) -> Tuple[Path, Path]:
@@ -807,13 +835,13 @@ def test_the_website_build_is_owned_by_its_dockerfile_not_by_the_desktop_gate() 
       两条红话指向的病灶不同——那条管"不许把官网的故障域并回安装包"，
       这一条管"翻了面之后 Dockerfile 那一半不许跟着被删，要加回来就得两半一起加"。
     """
-    docker_lines = [ln.strip() for ln in WEB_DOCKERFILE.read_text(encoding="utf-8").splitlines()]
+    docker_lines = [ln.strip() for ln in (_web_root() / "Dockerfile").read_text(encoding="utf-8").splitlines()]
     assert "RUN pnpm run build" in docker_lines, (
         f"官网镜像里那条构建不见了或换形了（{docker_lines}）：桌面交付已经不再构建官网，"
         "这里再没有，`tsc -b` 那类病灶就连一个读者都没有了"
     )
 
-    scripts = json.loads((WEB_ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
+    scripts = json.loads((_web_root() / "package.json").read_text(encoding="utf-8"))["scripts"]
     build_cmd = scripts.get("build", "")
     assert "tsc" in build_cmd and "vite build" in build_cmd, (
         f"官网的 `build` 脚本不含类型检查（今天是 {build_cmd!r}）："
@@ -950,7 +978,8 @@ def test_the_shipped_site_has_no_unbacked_download_links() -> None:
     它同时钉住两件事：`DownloadPage` 已不再指向不存在的包、`AboutPage` 已不再指向不存在的头像，
     以及将来谁再写一个站点路径（安装包或图片），就得先把文件放到 `frontend-web/public/` 对应路径下。
     """
-    assert gate.web_artifact_link_gaps(WEB_ROOT / "src", WEB_ROOT / "public") == [], (
+    root = _web_root()
+    assert gate.web_artifact_link_gaps(root / "src", root / "public") == [], (
         "官网页面上有安装包链接或静态资产没有产地：作者点下去是 404、看起来是破图"
     )
 
@@ -996,8 +1025,9 @@ def test_a_green_scan_says_whether_it_saw_anything(tmp_path: Path) -> None:
     assert gate.web_artifact_link_note(seen, hits) == ""
 
     # ④ 真仓今天的状态：这条判据要么有靶子、要么必须把那句 ⚠️ 念出来（二者不许同时为空）
+    root = _web_root()
     real_gaps, real_pages, real_hits = gate.web_artifact_link_scan(
-        WEB_ROOT / "src", WEB_ROOT / "public")
+        root / "src", root / "public")
     assert real_gaps == [], real_gaps
     assert real_pages >= 20, f"扫描面都不对了：{real_pages}"
     assert bool(real_hits) != bool(gate.web_artifact_link_note(real_pages, real_hits)), (
@@ -1131,7 +1161,6 @@ def test_the_source_roots_and_exceptions_are_named_not_emptied() -> None:
         "backend/app",
         "backend/scripts",
         "scripts",
-        "frontend-web/src",
         "frontend-electron/src",
         "frontend-electron/electron",
     }, "源码根少一项 = 那一处的「被吃掉的源码」永远查不到"
@@ -1164,13 +1193,12 @@ def test_the_paths_that_were_eaten_have_no_ignoring_rule_left() -> None:
     所以这里对每个曾经的受害者（以及 Gatsby 那条 `public` 的假想受害者——它今天还没有真文件，
     所以只有这种"探一个不存在的路径"的写法能钉住它）单独跑一次 `check-ignore --no-index`。
     """
+    # ⚠️ 官网那四个探针（`frontend-web/src/lib/*`、`frontend-web/public/*`）于 2026-12-14 摘掉：
+    # 整棵官网已被 `/frontend-web/` 正面忽略，再探它们只会红在"我们刚下的那个决定"上。
+    # 那几条**裸目录规则**（`lib/`、`public`、`downloads/`）本身仍被下面这些本仓路径钉着。
     for probe in (
-        "frontend-web/src/lib/utils.ts",
-        "frontend-web/src/lib/motion.ts",
         "frontend-electron/src/lib/childFetch.ts",
         "backend/app/lib/probe.py",
-        "frontend-web/public/downloads/probe.dmg",
-        "frontend-web/public/images/team/probe.jpg",
         # 图标这一对是**同族的下一次**：v3.6 实测 `build/` 被两层规则吃掉，当时的处置是
         # 把源资产搬到 `resources/` 躲开规则（不是改规则）。既然搬到哪儿都不安全，就把它们点名钉住。
         "frontend-electron/resources/icon.icns",
@@ -1245,7 +1273,7 @@ def test_every_aliased_import_resolves_to_a_tracked_file() -> None:
     """
     import re
 
-    src = WEB_ROOT / "src"
+    src = _web_root() / "src"
     tracked = subprocess.run(
         ["git", "ls-files", "--", "frontend-web/src"],
         cwd=ROOT,
@@ -1255,6 +1283,11 @@ def test_every_aliased_import_resolves_to_a_tracked_file() -> None:
         encoding="utf-8", errors="replace",
     ).stdout.splitlines()
     tracked_paths = {line.strip() for line in tracked if line.strip()}
+    if not tracked_paths:
+        pytest.skip(
+            "官网源码不在本仓的索引里（2026-12-14 起 `/frontend-web/` 已忽略）"
+            " ⇒ 「clone 出来构建会不会挂」这条只能对着官网自己的仓判，在这里判不了，不是通过"
+        )
     assert len(tracked_paths) > 30, f"扫描面不对：库里只找到 {len(tracked_paths)} 个官网源文件"
 
     spec_re = re.compile(r"""from\s+['"](@/[^'"]+)['"]""")
@@ -1716,10 +1749,11 @@ def test_the_shipped_site_has_no_unrouted_internal_links() -> None:
     ⚠️ v4.5 撤掉三条假通路（找回密码两页 + 第三方回调页）之后真仓是 15 条；下限按 12 留余量——
     它的职责只是"解析器别空转"，不是"路由数别变少"。
     """
+    root = _web_root()
     routes = set(gate.declared_routes(ROUTER))
     assert len(routes) >= 12, f"路由表比实测的还少，解析器大概空转了：{sorted(routes)}"
     assert {"/privacy", "/terms", "/payment/callback", "/auth/login"} <= routes, routes
-    assert gate.web_route_link_gaps(WEB_ROOT / "src", ROUTER) == [], (
+    assert gate.web_route_link_gaps(root / "src", ROUTER) == [], (
         "官网写着作者点得出去、却哪也不去的地址"
     )
 
@@ -1745,13 +1779,14 @@ def test_the_legal_promise_now_points_at_pages_that_exist() -> None:
     哪天有人改了 `LEGAL_ROUTES` 或删了路由，上一条可能因为"那行是表达式不是字面量"而看不见，
     而这句话本身还在页面上。
     """
-    text = (WEB_ROOT / "src" / "legal" / "siteLegal.ts").read_text(encoding="utf-8")
+    root = _web_root()
+    text = (root / "src" / "legal" / "siteLegal.ts").read_text(encoding="utf-8")
     promised = set(re.findall(r"""["'](/[^"']+)["']""", text))
     routes = set(gate.declared_routes(ROUTER))
     assert {"/privacy", "/terms"} <= promised, f"对外文本的地址不见了：{promised}"
     assert promised <= routes | {"/"}, f"承诺了路由表里没有的页面：{promised - routes}"
     for page in ("PrivacyPage.tsx", "TermsPage.tsx"):
-        assert (WEB_ROOT / "src" / "pages" / page).exists(), f"{page} 缺失——地址有了，页面没有"
+        assert (root / "src" / "pages" / page).exists(), f"{page} 缺失——地址有了，页面没有"
 
 
 def test_the_filing_number_has_one_origin() -> None:
@@ -1763,8 +1798,9 @@ def test_the_filing_number_has_one_origin() -> None:
     """
     needles = ("蜀ICP备", "星图无疆", "beian.miit.gov.cn")
     hits: List[str] = []
-    for ts in sorted(list((WEB_ROOT / "src").rglob("*.ts")) + list((WEB_ROOT / "src").rglob("*.tsx"))):
-        rel = ts.relative_to(WEB_ROOT / "src").as_posix()
+    web_src = _web_root() / "src"
+    for ts in sorted(list(web_src.rglob("*.ts")) + list(web_src.rglob("*.tsx"))):
+        rel = ts.relative_to(web_src).as_posix()
         for line in _ts_code_lines(ts.read_text(encoding="utf-8", errors="ignore")):
             if any(needle in line for needle in needles):
                 hits.append(rel)
@@ -1793,7 +1829,7 @@ RENDER_FORBIDDEN = (
 
 
 def _rendered_paragraphs(rel: str) -> List[str]:
-    text = (WEB_ROOT / "src" / rel).read_text(encoding="utf-8")
+    text = (_web_root() / "src" / rel).read_text(encoding="utf-8")
     #: 找不到 `paragraphs` 就报可读的红，不许抛 ValueError：这条判据最坏的失效方式是
     #: "正文换了个形状，于是它扫不到东西，于是它报没问题"。
     assert "paragraphs" in text, f"{rel} 里已经没有 `paragraphs` 这个形状，渲染面判据无从下手"
@@ -1837,10 +1873,11 @@ def test_the_withdrawn_fake_paths_are_not_coming_back() -> None:
     · 后端不存在的两个前缀 `/users/`、`/auth/oauth/` 不许再出现在任何**代码行**里
       （整行注释里原样记着这次撤掉的那几条地址，那些不是通路——与站内链接判据同一约定）。
     """
+    root = _web_root()
     for page in (
         "ForgotPasswordPage.tsx", "ResetPasswordPage.tsx", "ThirdPartyCallbackPage.tsx"
     ):
-        assert not (WEB_ROOT / "src" / "pages" / "auth" / page).exists(), f"{page} 又回来了"
+        assert not (root / "src" / "pages" / "auth" / page).exists(), f"{page} 又回来了"
     routes = set(gate.declared_routes(ROUTER))
     for gone in ("/auth/forgot-password", "/auth/reset-password"):
         assert gone not in routes, f"路由表里又有 {gone}：那条通路后面什么都没有"
@@ -1848,9 +1885,10 @@ def test_the_withdrawn_fake_paths_are_not_coming_back() -> None:
         "第三方回调路由又回来了——它打的是不存在的 /auth/oauth/login"
     )
     offenders: List[str] = []
+    web_src = root / "src"
     for dead_prefix in ("/users/", "/auth/oauth/"):
-        for ts in sorted(list((WEB_ROOT / "src").rglob("*.ts")) + list((WEB_ROOT / "src").rglob("*.tsx"))):
-            rel = ts.relative_to(WEB_ROOT / "src").as_posix()
+        for ts in sorted(list(web_src.rglob("*.ts")) + list(web_src.rglob("*.tsx"))):
+            rel = ts.relative_to(web_src).as_posix()
             for lineno, line in enumerate(ts.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
                 if gate.is_comment_line(line):
                     continue
@@ -1976,10 +2014,21 @@ def test_the_policy_date_moves_with_the_policy_text() -> None:
     否则它就只是排版。判据方向取"日期 ≥ 最近一次改动"：提前 bump 不算违规，
     落后才是（落后＝读者看到的是一个已过期的版本却以为是最新的）。
     """
-    text = (WEB_ROOT / "src" / "legal" / "siteLegal.ts").read_text(encoding="utf-8")
+    text = (_web_root() / "src" / "legal" / "siteLegal.ts").read_text(encoding="utf-8")
     match = re.search(r'lastUpdated:\s*"(\d{4}-\d{2}-\d{2})"', text)
     assert match, "siteLegal.ts 里找不到 lastUpdated（那句日期承诺的产地漂了）"
     declared = match.group(1)
+
+    # 这条判据要的是**这四个文件在本仓的历史**；2026-12-14 起官网源码搬出本仓，
+    # 本仓里它们只剩"被删掉"那一发（改动日 = 删除日），拿它对页首日期是拿错了口径。
+    # ⇒ 不在索引里就明说判不了；对着官网仓跑时把 NOVELAI_WEB_ROOT 指过去、并在那个仓里核历史。
+    rc, tracked = _git(["ls-files", "--", "frontend-web/src"])
+    assert rc == 0, f"git ls-files 失败：这条判据现在什么都不知道（{tracked}）"
+    if not tracked.strip():
+        pytest.skip(
+            "官网源码不在本仓的索引里（2026-12-14 起 `/frontend-web/` 已忽略）"
+            " ⇒ 「改了正文要改日期」这条只能对着官网仓的历史判，在这里判不了，不是通过"
+        )
 
     touched: List[str] = []
     for rel in (
@@ -2075,7 +2124,7 @@ _CAPABILITY_ARRAY_RE = re.compile(
 
 def _pricing_capability_list() -> List[str]:
     """取出定价页那份能力清单（按字符串字面量逐条）。"""
-    text = (WEB_ROOT / "src" / "pages" / "PricingPage.tsx").read_text(encoding="utf-8")
+    text = (_web_root() / "src" / "pages" / "PricingPage.tsx").read_text(encoding="utf-8")
     match = _CAPABILITY_ARRAY_RE.search(text)
     assert match, (
         "定价页里找不到 `IMPLEMENTED_CAPABILITIES` 这份清单——"
@@ -2091,7 +2140,7 @@ def _web_code_lines() -> List[tuple]:
 
     N02 与 N03 扫的是同一个面、同一套注释约定；各写一份循环，漂开的那一份照样在判。
     """
-    scan = WEB_ROOT / "src"
+    scan = _web_root() / "src"
     rows: List[tuple] = []
     for ts in sorted(list(scan.rglob("*.ts")) + list(scan.rglob("*.tsx"))):
         rel = ts.relative_to(scan).as_posix()
@@ -2238,7 +2287,11 @@ _OWN_ASSISTANT_NAME = "案头"
 
 def test_no_borrowed_feature_name_survives_in_the_ui_or_the_website() -> None:
     """界面与官网里不许留着别人的功能名，而新名字必须真在界面上（两个方向都钉）。"""
-    trees = (WEB_ROOT / "src", ROOT / "frontend-electron" / "src")
+    # 官网那半棵树搬出了本仓：在就一起扫，不在就只扫界面那半 —— 但扫描面不许因此变成空的。
+    trees = tuple(
+        t for t in (WEB_ROOT / "src", ROOT / "frontend-electron" / "src") if t.is_dir()
+    )
+    assert trees, "两棵 src 树一棵都没找到：这条判据在空转"
     offenders = [
         f"{ts.relative_to(base)}:{lineno} {line.strip()[:60]}"
         for base in trees
@@ -3553,6 +3606,12 @@ def _git_repo_with_source_roots(tmp_path: Path, gitignore: str, files: dict) -> 
         "frontend-electron/src/i.ts": "export const x = 1\n",
         "frontend-electron/electron/m.js": "module.exports = 1\n",
     }
+    # 官网那两格（下载链接 / 站内路由）会**自证扫描面**：少于 20 个源文件就红在"扫描面不对"。
+    # 这棵夹具树代表一个"有官网"的仓 ⇒ 给它够数的源文件，否则红会红在夹具上而不是判据上。
+    for i in range(20):
+        full[f"frontend-web/src/filler_{i}.tsx"] = "export const x = 1;\n"
+    # 站内路由那一格要读 `src/router/index.tsx` 并解析出路由表；夹具树补一份最小路由表。
+    full["frontend-web/src/router/index.tsx"] = MINIMAL_ROUTES
     full.update(files)
     return _git_source_repo(tmp_path, gitignore, full)
 

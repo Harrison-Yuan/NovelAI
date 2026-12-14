@@ -281,6 +281,50 @@ reconcile_artifacts() {
 #    CI 的 release 正文由这份文件决定措辞，而不是由某个人记得去改一句话。
 # ─────────────────────────────────────────────────────────────
 SIGNING_VERDICT=""
+#: 固定自签名那两个读数（`scripts/mac-selfsign-cert.sh` 建的本机身份）。
+#: 它们写进 SIGNING.json：判"还是不是同一个身份"只能看指纹，不能看"签没签"那个词。
+SIGNING_IDENTITY=""
+SIGNING_FINGERPRINT=""
+
+# 本机固定自签名：有就自动用上（产地 scripts/mac-selfsign-cert.sh）。
+#
+# 为什么要有这一格：不签名（ad-hoc）时 macOS 把「用户授权过的权限」记在**每次都变**的身份上
+# ⇒ 每更新一次，用户就得把麦克风 / 屏幕录制 / 辅助功能重点一遍。固定自签名让
+# designated requirement 跨版本不变（`certificate root = H"…"`），更新后不用再授权。
+# ⚠️ 它**不等于**免 Gatekeeper：证书不是 Apple 签的，第一次打开仍要右键「打开」——
+#    这句必须出现在对外文案里，别让"已签名"变成一句安慰。
+# ⚠️ 外面配了真证书（CSC_LINK）就以外面为准：这一格只是**缺省值**，不是第二套口径。
+use_local_selfsign_if_present() {
+    [ "$HOST_OS" = "macos" ] || return 0
+    [ -z "${CSC_LINK:-}" ] || return 0
+    [ -z "${CSC_NAME:-}" ] || return 0
+    local dir="${HOME}/.novelai/signing"
+    local p12="${dir}/novelai-release.p12"
+    [ -f "$p12" ] && [ -f "${dir}/keychain-password" ] || return 0
+    # ⚠️ 只给身份名，**不给 CSC_LINK**。两个原因，各有一条现跑读数：
+    #   ① 那一发试过了：CSC_LINK 会让 electron-builder 自己建一个临时钥匙串再导入，
+    #      而它那一步 `security set-key-partition-list` 在本机退出 1（整发红在签名前）；
+    #   ② 没必要：`scripts/mac-selfsign-cert.sh` 已经把证书放进**一个搜索列表里的钥匙串**，
+    #      electron-builder 的 `find-identity` 直接找得到 —— 一份证书只该有一个家。
+    #   现跑（2026-12-11）：只给 CSC_NAME 时它念 `signing … identity=D56AD6F6…`，签成了。
+    export CSC_NAME="NovelAI Release"
+    SIGNING_IDENTITY="$CSC_NAME"
+    SIGNING_FINGERPRINT="$(security find-certificate -c "$CSC_NAME" -Z \
+        "${dir}/novelai-signing.keychain-db" 2>/dev/null | awk '/SHA-1 hash:/{print $3; exit}')"
+    [ -n "$SIGNING_FINGERPRINT" ] || {
+        print_error "本机自签名证书在，但读不到指纹 ⇒ 身份没有读数，不许当成签好了"
+        exit 1
+    }
+    print_info "签名：本机固定自签名「${SIGNING_IDENTITY}」（指纹 ${SIGNING_FINGERPRINT}）"
+    print_info "  更新后系统权限不用重新授权；但证书不是 Apple 签的 ⇒ 第一次打开仍要右键「打开」"
+    # ⚠️ 调用方要给 electron-builder 加 `-c.mac.timestamp=none`（在 `build_electron` 里按
+    # `SIGNING_IDENTITY` 判）。默认那面旗是 `codesign --timestamp`，它要找 **Apple 的时间戳
+    # 服务**给每个文件签一次 —— 自签名没有 Apple 承认的链路，而它会把整包签名变成几百次
+    # 网络往返（本机实测 10 分钟还没签完，只能停掉）。关掉它**不影响** DR（指纹）：
+    # 权限延续看的是 designated requirement 里的证书根，不看时间戳。
+    # ⚠️ 取值是 `none` 不是 `false`：osx-sign 把值原样拼成 `codesign --timestamp=<值>`，
+    # `--timestamp=false` 是非法 codesign 语法（本机实测红：`Command failed: codesign … --timestamp=false`）。
+}
 
 sign_backend_binary() {
     local bin="$BACKEND_DIST/$BACKEND_BINARY_NAME"
@@ -324,6 +368,12 @@ sign_backend_binary() {
             ;;
         macos)
             cert="${CSC_LINK:-}"
+            # 本机固定自签名不走 CSC_LINK：证书已经在搜索列表里的钥匙串里（见
+            # `use_local_selfsign_if_present` 那两条现跑理由）。所以"有没有证书"在 mac 上
+            # 要认**两个**产地，否则它会把已签的那一发念成"没证书"。
+            if [ -z "$cert" ] && [ -n "$SIGNING_IDENTITY" ]; then
+                cert="keychain:${SIGNING_IDENTITY}"
+            fi
             if [ -z "$cert" ]; then
                 SIGNING_VERDICT="unsigned"
                 print_warning "没有配置 Developer ID 证书 ⇒ 包内二进制未签名，而**Apple 公证会整包拒**"
@@ -334,9 +384,16 @@ sign_backend_binary() {
                     print_error "  少了 CSC_NAME 就只能签出 adhoc 那种'看起来签了'的包——不许。"
                     exit 1
                 fi
-                codesign --force --options runtime --timestamp --sign "$CSC_NAME" "$bin" >/dev/null
+                # 自签名没有 Apple 承认的链路：`--timestamp` 会去逐个文件找 Apple 时间戳服务，
+                # 整包能挂十分钟（本机实测）。它不影响 DR 指纹，所以自签名时关掉。
+                local ts_flag="--timestamp"
+                [ -z "$SIGNING_IDENTITY" ] || ts_flag=""
+                codesign --force --options runtime $ts_flag --sign "$CSC_NAME" "$bin" >/dev/null
                 codesign --verify --strict "$bin" >/dev/null
                 SIGNING_VERDICT="signed"
+                # 自签名与 Developer ID 在**对外措辞**上不是一回事（前者过不了 Gatekeeper），
+                # 所以 note 里必须写明是哪一个 —— 只留一句「signed」等于让读者自己猜。
+                [ -z "$SIGNING_IDENTITY" ] || notes="self-signed (not Apple Developer ID): ${SIGNING_IDENTITY}"
                 print_success "后端可执行文件已签名并通过 codesign --verify"
             fi
             ;;
@@ -356,6 +413,12 @@ sign_backend_binary() {
         printf '  "arch": "%s",\n' "$HOST_ARCH"
         printf '  "backend_binary": "%s",\n' "$BACKEND_BINARY_NAME"
         printf '  "backend_signing": "%s",\n' "$SIGNING_VERDICT"
+        # 签名身份与指纹只在真签了的时候才有：判"还是不是同一个身份"看指纹，
+        # 因为「签没签」那个词在两个不同的自签名之间是同一句话（跨版本会悄悄变身份）。
+        if [ -n "$SIGNING_IDENTITY" ]; then
+            printf '  "codesign_identity": "%s",\n' "$SIGNING_IDENTITY"
+            printf '  "codesign_fingerprint": "%s",\n' "$SIGNING_FINGERPRINT"
+        fi
         printf '  "note": "%s"\n' "${notes:-}"
         printf '}\n'
     } > "$out_dir/SIGNING.json"
@@ -583,7 +646,21 @@ build_electron() {
     local publish_mode="${ELECTRON_BUILDER_PUBLISH:-never}"
     print_info "publish: ${publish_mode}（产地 ELECTRON_BUILDER_PUBLISH，默认 never；换介质后没有别的取值合法）"
     # ⚠️ 必须在**调用 electron-builder 之前**做，晚一步就没有意义（v1.0.6 的 mac 就是红在这之前）
+    use_local_selfsign_if_present
     normalize_signing_env
+    # 更新索引**按架构分**（2026-12-11）：`latest-<arch>-mac.yml`，不再要两台机器合并一份。
+    # 公式是实测对齐过的，不是猜的：
+    #   · electron-builder：`app-builder-lib/out/publish/updateInfoBuilder.js` 的
+    #     `getUpdateInfoFileName` = `${channel}-${platform}${archPrefix}.yml`，而 archPrefix
+    #     **只对 linux 生效** ⇒ mac 得到 `${channel}-mac.yml`；
+    #   · electron-updater：`providers/Provider.js` 的 `getCustomChannelName` = `${channel}-mac`。
+    # ⇒ 两边同一个公式。本机 x64 现跑产出 `latest-x64-mac.yml`、`app-update.yml` 里
+    # `channel: latest-x64`，装出来的客户端就会去取同名文件 —— 两个架构各发各的，谁也不覆盖谁。
+    # ⚠️ 换名字会让**老安装包**（channel 是默认的 `latest`）从此找不到索引 ⇒ 收不到更新。
+    #    今天成立的前提是：下载源上一次都没发成功过（四个对象全 404），没有在野的老客户端。
+    #    将来若已经有在野版本，改这一格要同时留一份 `latest-mac.yml` 做过渡。
+    local update_channel="${ELECTRON_UPDATE_CHANNEL:-latest-${HOST_ARCH}}"
+    print_info "更新索引：${update_channel}-<平台>.yml（按架构分；updater 取 ${update_channel}-mac.yml）"
     # ⚠️ 中间**不许加 `--`**：实测 `pnpm run x -- --publish never` 会把那个 `--` 原样
     # 传给子进程（`GOT: ["--","--publish","never"]`），electron-builder 收到的是带分隔符的参数；
     # pnpm 本身就会把脚本名之后的参数转过去（`GOT: ["--publish","never"]`）。
@@ -591,7 +668,8 @@ build_electron() {
     # `dist/index.html`，而 `build:electron` = `npm run build && electron-builder` 会把同一次
     # tsc + vite 再跑一遍（实测 40–47 秒纯重复）。`pack` 是 electron-builder 的唯一入口，
     # 人手动跑 `build:electron` 时仍是"构建 + 打包"的完整形状。
-    pnpm run pack --publish "${publish_mode}"
+    pnpm run pack --publish "${publish_mode}" "-c.publish.channel=${update_channel}" \
+        ${SIGNING_IDENTITY:+-c.mac.timestamp=none}
     
     cd "$PROJECT_ROOT"
     
