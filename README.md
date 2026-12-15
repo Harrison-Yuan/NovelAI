@@ -1,74 +1,103 @@
-# NovelAI
+# 神作 (NovelAI)
 
-> AI-powered novel writing engine. One LLM agent + 8 atomic tools solve context memory, token cost, writing quality, and model unreliability for Chinese web novel (网文) creation.
+> **Write 50 chapters in, and the AI still remembers the foreshadowing from chapter one.**
+> A local-first desktop writing studio for AI-assisted web fiction — your manuscript never leaves your machine, your model key stays yours, and every edit waits for your approval.
 
-**How it differs from most web-novel editors**: they keep the manuscript on their servers and stop at "select a passage, continue it once" — here the manuscript and your own model key never leave your machine (nothing goes through our servers), and the AI is a local agent that first reads your book chapter by chapter into structure (events, entities, conflicts, foreshadowing) before it writes, so every change it makes to a draft is a proposal waiting for you to accept it.
+English | [简体中文](README_CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-Ready-important)](https://github.com/langchain-ai/langgraph)
-[![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek%20V4-green)](https://deepseek.com)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue.svg)](#desktop-app)
+[![Backend](https://img.shields.io/badge/backend-Python%203.12%20%2B%20FastAPI-3776AB.svg)](backend)
+[![Frontend](https://img.shields.io/badge/frontend-Electron%20%2B%20React%20%2B%20TypeScript-61DAFB.svg)](frontend-electron)
+[![Local-first](https://img.shields.io/badge/local--first-BYOK%20%C2%B7%20no%20cloud%20manuscripts-brightgreen.svg)](#why-novelai)
+
+---
+
+## Why NovelAI
+
+Most writing tools keep your manuscript on their servers and stop at "select a passage, continue once". NovelAI flips it:
+
+- **Local-first**: chapters, story bible and version history stay on your machine (plain files + local SQLite under `~/.novelai`). Nothing is uploaded to our servers.
+- **Bring your own key (BYOK)**: DeepSeek, OpenAI or any OpenAI-compatible endpoint. Your key lives only in a machine-level file (`model_config.json`, mode `0600`); the app talks to the vendor directly.
+- **Reads the book before it writes**: the agent turns the whole manuscript into structured memory — characters, lore, conflicts, foreshadowing, outline, chapter index — before drafting or editing.
+- **Every edit is reviewable**: AI changes to prose appear as diffs and a change ledger; accept or reject each change, with a version snapshot on every save.
 
 ---
 
 ## Features
 
-- **Single Agent + Tool Loop** — One LLM autonomously calls 8 atomic tools, no hardcoded intent routing, no multi-agent overhead
-- **Context Budget Management** — L1 sliding window → L2 Flash LLM distillation → Handoff protocol. Never lose track of a 50-chapter story arc
-- **Task Anchoring** — Periodic re-anchoring prevents LLM attention drift across long tool chains
-- **Writing Rules, Read On Demand** — `read_file("rules/*.json")` via the refs/rules whitelist; the model pulls the rule set for the chapter it is writing, and the tool loop says so when a prose write happens with none read this turn (auto-injection by phase/genre/tension was retired — see ARCHITECTURE.md §5.3 and docs/harness-alignment.md §E6)
-- **L1 Structured Extraction** — One LLM call per chapter extracts events, entities, conflicts, and foreshadowing into structured data
-- **Human-in-the-Loop** — `ask_user` via LangGraph `interrupt()` pauses execution for user approval at planning, drafting, or review stages
-- **Token Economics** — Prompt caching optimized, System Prompt compressed 69%, `edit_file` saves 97% output tokens over full rewrites, tool result smart truncation
-- **Model Unreliability Compensation** — Fake tool call XML recovery, response sanitization, round budget awareness with graceful degradation
+### Agent Desk: ask while you write
 
----
+- Single-agent tool loop with WebSocket / SSE streaming, task lists, sub-tasks and background jobs
+- Reads and writes prose, searches chapters, queries and edits the story bible, explores character relationships, runs structural analysis, and pulls writing references
+- Session history, event-sourced transcript, token usage stats
+- Instant model verification: paste a key and the app sends one real request, translating vendor rejections into plain-language reasons
 
-## Architecture Overview
+### Story Bible: long-form memory that holds
 
-```
-LangGraph Graph (2 nodes):
+- **Characters, lore, conflicts and foreshadowing** in one place; relationships and factions are queryable by the agent
+- Book indexing proposes candidate entries from chapters for you to **adopt or ignore**; your adoption marks decide what the agent may cite
+- **Outline canvas**: scene cards, act/chapter lanes, causal edges, chapter tags, undo/redo, search, minimap, shortcuts and a template library
+- **Book-wide index**: per-chapter L1 / LN structured summaries, coverage progress and gap list; projections are always recomputable from prose
+- Chapter full-text keyword search — no stale index to drift from the text
 
-  START → agent_node (LLM + 8 atomic tools, ≤20 rounds) → END
+### Editor: built for real writing
 
-Tools: read_file | write_file | edit_file | glob | grep | search | extract_chapter_l1 | ask_user
-```
+- TipTap / ProseMirror editor with tabs, multiple windows and a virtual chapter list
+- **Change ledger**: see exactly what the AI changed, line by line, and accept or reject each item
+- **Version history**: source-tagged snapshots, diffs and rollback
+- External-edit detection; baseline-checked saves (409) so a stale tab never overwrites new prose
+- Punctuation pairing repair, command palette, search & replace, word count, themes
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the complete deep dive — context memory pipeline, token cost engineering, rule engine design, data flywheel, and all technical trade-offs.
+### Import and continue
+
+- Start a new work, or import an existing novel: preview the split chapters, then rebuild character state, timeline and foreshadowing context — and keep writing
+
+### Desktop app
+
+- Cross-platform: Windows, macOS (Intel and Apple Silicon), Linux
+- Bundles the local backend (PyInstaller) and supports in-app auto-update
+- Optional sign-in via WeChat QR or browser device authorization (for the community and licensing)
+
+### Community (optional)
+
+- An in-app creator community for discussion, feedback and suggestions
 
 ---
 
 ## Quick Start
 
-### Prerequisites
+### Download
 
-- Python 3.12+
-- Node.js 18+
-- [uv](https://github.com/astral-sh/uv) (Python package manager)
-- DeepSeek API key (or compatible OpenAI API key)
+Get the installer from [https://www.cosvast.com](https://www.cosvast.com).
 
-### Backend (one process)
+### Run from source
 
-Model calls use **BYOK**: your own DeepSeek key, the desktop backend talks to the vendor directly,
-**not through any server of ours**. So a local run is a single process — no second process to start
-and no key to put in `backend/.env`.
+Requirements: Python 3.12+, Node.js 18+, pnpm 10+, [uv](https://github.com/astral-sh/uv)
 
 ```bash
-cd backend
-uv sync
-cp .env.example .env      # there is no model-key entry in here any more
-.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
+pnpm setup    # first time: install desktop deps + sync backend venv
+pnpm dev      # start Vite + Electron + local backend
 ```
 
-The model key lives in a **machine-level** config file (deliberately a different thing from the
-work library: exporting, backing up or sharing a novel never carries the key with it).
-You fill it in **from the app** — click "配置模型 key" (the button on the first screen, or the entry
-in the user menu at the top right); pasting a key triggers a real verification request right there.
-No restart, no file to edit:
+If the process exits immediately with `3221225477` and no window appears, Chromium sandbox cannot start in this restricted environment (VM / remote desktop / container). Use:
 
 ```bash
-# it lands in ~/.novelai/model_config.json (0600), but you do not have to write it by hand
+pnpm dev:nosandbox
+```
+
+Run one side only:
+
+```bash
+pnpm dev:frontend   # Vite + Electron only
+pnpm dev:backend    # backend only (uvicorn --reload)
+```
+
+### Configure a model key
+
+Click **Configure model key** on the first screen or in the user menu. Pasting a key triggers a real verification request right away — no restart needed. You can also edit `~/.novelai/model_config.json` (mode `0600`):
+
+```json
 {
   "version": 1,
   "providers": {
@@ -77,109 +106,88 @@ No restart, no file to edit:
 }
 ```
 
-> Hand-editing still works (no restart needed), but prefer the UI: that input box sends one real
-> request and turns the vendor's rejection into a plain sentence per bucket (key rejected / out of
-> balance / rate limited / unknown model / network). Rationale and the build order live in
-> [docs/launch-checklist.md](docs/launch-checklist.md) (v3.0–v3.2, L0-2).
+### Where your data lives
 
-One request is enough to check the chain:
+| Platform | Default directory |
+|---|---|
+| macOS / Linux | `~/.novelai` |
+| Windows | `%LOCALAPPDATA%\.novelai` |
 
-```bash
-curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
-# expect "availability": "ready" plus the aliases under a provider that has a key.
-# "unconfigured" + reason "no_model_key" = that file does not exist yet;
-# reason "config_unreadable" = it exists but could not be parsed. These are kept apart on purpose.
-```
-
-Get `<access_token>` from the local register endpoint (under `ENV=development` the desktop backend
-trusts any Bearer — see checklist L0-3):
-
-```bash
-curl -s -X POST http://127.0.0.1:18888/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"dev@local.test","password":"dev-pass-123"}'   # use /api/auth/login if it exists
-```
-
-> Everything this section used to teach — "start an `AINOVEL_ROLE=gateway` process, point
-> `VITE_AUTH_API_BASE_URL` back at localhost, run the device flow" — went away with decision ①
-> being reversed on 2026-10-14 (platform key → BYOK); the desktop-side gateway leg has been deleted
-> from the code too. A README that has to explain *why there are two processes* is a symptom of the
-> wrong route; that lesson is recorded in checklist v3.0.
-
-🪞 One boundary that still holds (measured): the **desktop backend** runs with `ENV: 'dev'`
-hard-coded by Electron, where auth is "a Bearer header is enough", so every token resolves to the
-same **mirror user** (`local@local.dev`) — in front of that backend two people are one person.
-Under BYOK this no longer blocks model calls (the egress needs the locally configured model key,
-not "who is running"), but it stays on the L0-3 bill: a shipped desktop build must not keep
-that shortcut.
-
-### Frontend (Desktop App)
-
-```bash
-cd frontend-electron
-npm install
-cp env.example .env
-npm run dev   # starts Electron with HMR; it spawns the backend itself, no gateway URL to configure
-```
+Override with `AINOVEL_USER_DATA_DIR`. Model keys are stored in a separate machine-level file and are never exported or backed up with a work.
 
 ---
 
-## Project Structure
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Electron desktop<br/>React + TypeScript + TipTap"] -->|HTTP / WebSocket / SSE<br/>127.0.0.1:18888| API["Local FastAPI backend<br/>Python 3.12"]
+    API --> AGENT["Single-agent tool loop<br/>tasks · sub-tasks · jobs"]
+    API --> DATA["Story bible · Outline canvas<br/>chapter index projections"]
+    API --> LLM["LLM client<br/>BYOK, direct to vendor"]
+    API --> STORE[("~/.novelai<br/>manuscript files + SQLite")]
+```
+
+The cloud only handles optional accounts, community and licensing endpoints — **no manuscripts, no model keys**.
+
+### Project layout
 
 ```
 novelai/
-├── backend/
-│   └── app/
-│       ├── langgraph_agent/       # Agent loop, context compaction, rule engine
-│       │   ├── nodes/agent_node.py
-│       │   ├── message_compactor.py
-│       │   ├── context_assembler.py
-│       │   └── writing_rule_engine.py
-│       ├── tools/atomic/          # 8 atomic tool implementations
-│       ├── services/             # Business services (summary, search, world bible, knowledge graph)
-│       ├── llm/                  # LLM provider, prompt cache, response cleaner, token tracker
-│       └── api/endpoints/        # 30+ REST + WebSocket + SSE endpoints
-├── frontend-electron/            # Electron + React + TypeScript + TipTap editor
-├── docs/                         # Documentation
-└── ARCHITECTURE.md               # Deep technical architecture analysis
+├── backend/                 # FastAPI + agent runtime + toolset
+│   ├── app/langgraph_agent/ # agent loop, context compaction, event log
+│   ├── app/tools/           # atomic / knowledge / web tools
+│   ├── app/services/        # chapters, story bible, indexing, quality checks
+│   └── app/api/endpoints/   # REST + WebSocket + SSE
+├── frontend-electron/       # Electron + React + TypeScript + TipTap
+├── docs/                    # behavior contracts, scenarios, architecture ledger
+├── scripts/                 # build, release, gates
+└── ARCHITECTURE.md          # architecture and engineering decisions
 ```
 
----
-
-## Tech Stack
+### Tech stack
 
 | Component | Choice |
-|-----------|--------|
-| Agent Framework | LangGraph (2-node graph) |
-| LLM | DeepSeek V4 (Pro / Flash), OpenAI GPT-4o |
-| Backend | Python 3.12+, FastAPI, uv |
-| Retrieval | Chapter full-text keyword search (no index to go stale) |
-| Graph DB | Kuzu (embedded) |
-| Frontend | Electron 33, React 18, TypeScript, TipTap |
-| Auth | Casdoor OAuth2 + JWT |
-| Payments | Alipay, WeChat Pay, Stripe |
-| Storage | SQLite (desktop) / PostgreSQL (server) + MinIO |
+|---|---|
+| Desktop | Electron 33, React 18, TypeScript, Vite, TipTap 2, Tailwind CSS, Zustand |
+| Backend | Python 3.12, FastAPI, SQLAlchemy, SQLite (local) / PostgreSQL (server accounts) |
+| Agent | Custom single-agent tool loop, WebSocket + SSE streaming |
+| Models | BYOK: DeepSeek, OpenAI, custom OpenAI-compatible endpoints |
+| Search & index | Chapter full-text keyword search + recomputable L1 / LN structured projections |
+| Packaging | electron-builder + PyInstaller, native GitHub Actions builds per platform |
+| Auth | Self-hosted JWT; WeChat Open Platform QR login, RFC 8628 device authorization |
+| License | MIT |
 
 ---
 
-## Key Principles
+## Documentation
 
-- **UX before visuals** — Every UI/feature change must reduce cognitive load, difficulty, and button count ("did the user have to think/click less?"). Design tokens are secondary. See `DESIGN_STANDARD.md` §1 「极致用户体验」.
-- **Minimize round count, not tool calls** — Each round = one LLM API call = cost. Every tool call is a judgment call for the LLM, not a pre-scripted instruction.
-- **Atomic tools, not agents** — 8 tools are enough. Adding more increases LLM selection cost with diminishing returns.
-- **Data before inference** — L1 structured extraction means the LLM reads a 300-token summary instead of a 3000-token chapter.
-- **Fail gracefully** — Round limit reached? Output what's done + ask if user wants to continue. Never leave the user with "processing timeout".
+- [Creation scenarios and invariants](docs/creation-scenarios.md)
+- [Agent behavior rules](docs/agent-rules.md)
+- [Outline canvas guide](docs/outline-canvas-guide.md)
+- [Where data lives](docs/data-sources.md)
+- [Backend guardrails](docs/backend-guardrails.md)
+- [Architecture and engineering decisions](ARCHITECTURE.md)
+- [Launch checklist](docs/launch-checklist.md)
 
 ---
 
 ## Contributing
 
-Contributions are welcome. Please open an issue first to align on scope, then submit a PR.
+Issues and PRs are welcome. Please open an issue to align on scope first.
 
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `type: summary`, where `type` is one of `feat` / `fix` / `refactor` / `docs` / `chore` / `perf`.
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `type: summary`, where `type` is `feat` / `fix` / `refactor` / `docs` / `chore` / `perf`.
+
+Run the backend test suite before submitting:
+
+```bash
+cd backend && .venv/bin/python -m pytest -q -rsf -p no:randomly
+```
+
+If this project helps you, consider giving it a star.
 
 ---
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+[MIT License](LICENSE)

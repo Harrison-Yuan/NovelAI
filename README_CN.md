@@ -1,238 +1,193 @@
-# NovelAI
+# 神作（NovelAI）
 
-> AI 网文创作引擎。一个 LLM Agent + 8 个原子工具，解决中文网文写作场景中的上下文记忆、Token 成本、写作质量和模型不可靠四大工程难题。
+> **写到 50 章，AI 还记得第一章的伏笔。**
+> 本地优先的 AI 网文创作桌面应用 —— 文稿不外传，模型 Key 自备，每一处改动都由你审过才留下。
 
-**与多数网文编辑器的区别**：它们把稿子存在平台云端、AI 停在"选中一段、续写一次"；这里反过来——文稿与你自己的模型 key 只待在你机器上（不经过任何我们的服务器），而 AI 是一个先把你这本书逐章读成结构（事件、实体、冲突、伏笔）再动笔的本地 Agent，它对稿子的每一次改动都只是等你采纳的提案。
+[English](README.md) | 简体中文
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-Ready-important)](https://github.com/langchain-ai/langgraph)
-[![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek%20V4-green)](https://deepseek.com)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#参与贡献)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue.svg)](#桌面端)
+[![Backend](https://img.shields.io/badge/backend-Python%203.12%20%2B%20FastAPI-3776AB.svg)](backend)
+[![Frontend](https://img.shields.io/badge/frontend-Electron%20%2B%20React%20%2B%20TypeScript-61DAFB.svg)](frontend-electron)
+[![Local-first](https://img.shields.io/badge/local--first-BYOK%20%C2%B7%20no%20cloud%20manuscripts-brightgreen.svg)](#为什么是神作)
 
 ---
 
-## 特性
+## 为什么是神作
 
-- **单 Agent + 工具循环** — 一个 LLM 自主调用 8 个原子工具，无需硬编码意图路由，无多 Agent 架构的开销
-- **上下文预算管理** — L1 滑动窗口 → L2 Flash LLM 蒸馏 → 交接协议。50 章的长篇剧情线也不会丢失
-- **任务锚点** — 周期性重新锚定，防止 LLM 在长工具链中注意力漂移
-- **写作规则引擎** — JSON 驱动，按创作阶段/章节/体裁/张力自动激活，新增规则无需改代码
-- **L1 结构化提取** — 每章一次 LLM 调用，提取事件/实体/冲突/伏笔为结构化数据
-- **人机协作** — `ask_user` 通过 LangGraph `interrupt()` 在规划/起草/审阅阶段暂停等待用户确认
-- **Token 经济** — 前缀缓存优化、System Prompt 压缩 69%、`edit_file` 比全量重写节省 97% 输出 tokens、工具结果智能截断
-- **模型不可靠补偿** — 虚构 tool_call XML 恢复、响应净化、轮次预算感知与优雅降级
+大多数写作工具把稿子放在云端，AI 停在“选中一段、续写一次”。神作反过来：
+
+- **本地优先**：正文、设定、版本历史都留在你自己的电脑里（`~/.novelai` 下的普通文件 + 本地 SQLite），不经过任何我们的服务器。
+- **自带模型 Key（BYOK）**：支持 DeepSeek、OpenAI 与任意 OpenAI 兼容端点。Key 只存在本机（`model_config.json`，权限 `0600`），应用直接连厂商，不经过中间服务器。
+- **先读懂，再动笔**：Agent 先把整本书读成结构化记忆——人物、设定、矛盾、伏笔、大纲、章节索引——再开始起草和改稿。
+- **每处改动都可审**：AI 对正文的修改以 diff / 变更记录呈现，逐处收下或退回；每次落盘都有版本快照，不怕改坏回不去。
 
 ---
 
-## 架构总览
+## 功能
 
-```
-LangGraph 图（2 个节点）:
+### Agent 案头：边写边问
 
-  START → agent_node (LLM + 8 原子工具, ≤20 轮) → END
+- 单 Agent + 工具循环，WebSocket / SSE 流式输出，支持任务清单、子任务与后台作业
+- 读写正文、检索章节、查询与编辑世界圣经、查询人物关系、结构分析、写作参考与检索工具
+- 会话历史、事件溯源、Token 用量统计
+- 模型接入即配即用：粘贴 Key 当场发一次真实验证，拒绝原因按档说人话
 
-工具: read_file | write_file | edit_file | glob | grep | search | extract_chapter_l1 | ask_user
-```
+### 世界圣经：长篇不迷路
 
-详细技术深度分析见 [ARCHITECTURE.md](ARCHITECTURE.md)（英文）。
+- **人物、设定、矛盾、伏笔** 集中管理；角色的关系与势力也可由 Agent 查询
+- 书籍索引从正文提取候选条目，由你**采纳或忽略**；你对条目的采纳标记决定 Agent 能不能引用它
+- **大纲画布**：场（卡片）、卷与段（泳道）、因果连线、标章、撤销重做、搜索、缩略图、快捷键与模板库
+- **全书索引**：章节 L1 / LN 结构化摘要、覆盖率进度与缺口清单；派生层只可由正文重算，绝不反向污染正文
+- 章节正文关键词检索，没有会与正文不同步的索引
+
+### 正文编辑：像专业写作软件
+
+- TipTap / ProseMirror 编辑器，多标签、多窗口、虚拟章节列表
+- **变更账本**：AI 改过哪里、改了什么一目了然，支持逐处收下或退回
+- **版本历史**：按来源标记的快照、版本对比与回退
+- 外部编辑器改动检测与提示；保存基线校验（409）防止覆盖新稿
+- 标点配对修复、命令面板、搜索替换、字数统计、主题切换
+
+### 导入与续写
+
+- 新建作品，或导入已有小说：分章预览确认后，自动重建人物状态、时间线、伏笔追踪等上下文，直接接着写
+
+### 桌面端
+
+- 跨平台桌面应用：Windows、macOS（Intel 与 Apple Silicon）、Linux
+- 安装包内置本地后端（PyInstaller），应用内自动更新
+- 可选账号登录：微信扫码或浏览器设备授权（用于圈子与许可）
+
+### 圈子（可选）
+
+- 应用内创作者社区：交流、反馈与建议
 
 ---
 
 ## 快速开始
 
-### 环境要求
+### 下载安装
 
-- Python 3.12+
-- Node.js 18+
-- [uv](https://github.com/astral-sh/uv) (Python 包管理器)
-- DeepSeek API key
+前往官网下载安装包：[https://www.cosvast.com](https://www.cosvast.com)
 
-### 一键启动（推荐）
+### 从源码运行
+
+环境要求：Python 3.12+、Node.js 18+、pnpm 10+、[uv](https://github.com/astral-sh/uv)
 
 ```bash
-pnpm setup   # 首次：装桌面端依赖 + 同步后端虚拟环境
-pnpm dev     # 后端 + Vite + Electron，Ctrl+C 一起停
+pnpm setup    # 首次：安装桌面端依赖 + 同步后端虚拟环境
+pnpm dev      # 启动 Vite + Electron + 本地后端
 ```
 
-如果命令跑起来但**没有弹出窗口**，且 Electron 进程立刻以 `3221225477` 退出：这是受限环境
-（虚拟机 / 远程桌面 / 容器）里 Chromium sandbox 起不来，改用 `pnpm dev:nosandbox`。
-普通桌面优先用 `pnpm dev`。
-
-后端由 Electron 主进程拉起，与打包态走同一条启动路径；开发态已开 `--reload`，
-改后端代码不用重启 Electron。需要单独调试时：
+如果进程启动后没有弹出窗口，且立即以 `3221225477` 退出：这是受限环境（虚拟机 / 远程桌面 / 容器）里 Chromium sandbox 起不来，改用：
 
 ```bash
-pnpm dev:frontend   # 只起前端，后端自己管
+pnpm dev:nosandbox
+```
+
+也可以单独启动某一端：
+
+```bash
+pnpm dev:frontend   # 只起 Vite + Electron
 pnpm dev:backend    # 只起后端（uvicorn --reload）
 ```
 
-### 后端（一个进程）
+### 配置模型 Key
 
-模型调用走 **BYOK**：你自己的 DeepSeek key，桌面后端直连厂商，**不经过任何我们的服务器**。
-所以本地跑起来只有一个进程，也不需要第二个进程、不需要往 `backend/.env` 填任何 key。
+在应用首屏或右上角用户菜单点击「配置模型 key」，粘贴 Key 后会立即验证，无需重启。也可以手动编辑 `~/.novelai/model_config.json`（权限 `0600`）：
 
-```bash
-cd backend
-uv sync
-cp .env.example .env      # 里面没有模型 key 这一项了——模型 key 不在这个文件里
-.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18888
-```
-
-模型 key 住在**机器级**的一份配置里（与作品库刻意不同命：导出、备份、分享作品都不会带上它）。
-**填它的那一个输入框在界面上**——应用里点「配置模型 key」（第一屏那颗按钮，或右上角用户菜单里的设置），
-粘进 key 就当场验一次真，不用重启、也不用碰任何文件：
-
-```bash
-# 它落在 ~/.novelai/model_config.json（权限 0600），但**不需要手写**。
-# 只想用命令行看的话，它的形状是：
+```json
 {
   "version": 1,
   "providers": {
-    "deepseek": { "api_key": "sk-你的key" }
+    "deepseek": { "api_key": "sk-your-key" }
   }
 }
 ```
 
-> 手写也能生效（改完不用重启进程），但**优先走界面**：那个输入框会立刻发一次真请求，
-> 把厂商的拒绝按档说成人话（key 被拒 / 余额不足 / 被限流 / 模型不认识 / 连不上 /
-> 厂商没回话 / 本机还没存上——八档各说一句，合成一句"配置有误"会让人去查错的地方）。
-> 判据与施工次序见 [docs/launch-checklist.md](docs/launch-checklist.md) 的 v3.0–v3.2 与 L0-2。
+### 数据住在哪里
 
-> **数据目录**（作品、数据库、日志）只认一个配置项：`AINOVEL_USER_DATA_DIR`
-> （旧名 `USER_DATA_DIR` 仍然认）。不设时：macOS/Linux 是 `~/.novelai`，
-> Windows 是 `%LOCALAPPDATA%\.novelai` —— **不用 `%APPDATA%`**：Roaming 在域策略、
-> 漫游配置或安全软件下常被设成只读，建作品目录会直接报 `[WinError 5] 拒绝访问`。
-> Windows 上首次启动会把旧目录 `%APPDATA%\.novelai` 原子改名到新位置；改不动
-> （被占用/无权限）就继续用旧目录并打一行提示，不会留下半份数据。
+| 平台 | 默认目录 |
+|---|---|
+| macOS / Linux | `~/.novelai` |
+| Windows | `%LOCALAPPDATA%\.novelai` |
 
-验链路是否接通，看这一条就够了：
-
-```bash
-curl -s http://127.0.0.1:18888/api/models -H "Authorization: Bearer <access_token>"
-# 期望 "availability": "ready" + 有 key 的 provider 下那几个别名。
-# "unconfigured" + reason "no_model_key" = 上面那份文件还没写；
-# reason "config_unreadable" = 写了但读不出来（JSON 坏了），这两句是刻意分开的。
-```
-
-`<access_token>` 从本机注册口拿（`ENV=development` 下桌面后端的鉴权是"存在即信任"，见 L0-3）：
-
-```bash
-curl -s -X POST http://127.0.0.1:18888/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"dev@local.test","password":"dev-pass-123"}'   # 已注册过就改 /api/auth/login
-```
-
-> 旧版本这里教的"起一个 `AINOVEL_ROLE=gateway` 的进程 + 把 `VITE_AUTH_API_BASE_URL` 指回本机"
-> 那一整套，随 2026-10-14 的决策①改判（平台出 key → BYOK）**作废**，代码里那条桌面走网关的腿也已删除。
-> 一份 README 需要解释"为什么有两个进程"，本身就是路线错了的症状——这条记在清单 v3.0。
-
-🪞 一条仍然成立的边界（实测）：**桌面后端**因为 Electron 写死了 `ENV: 'dev'`，鉴权是"存在即信任"，
-任何 token 都落回同一个**镜像用户**（`local@local.dev`）——在这台后端面前，两个人就是一个人。
-BYOK 之后这件事不再挡模型调用（出网要的是本机那份模型 key，与"这次运行是谁"无关），
-但它仍挂在 L0-3 的账上：桌面发布态不该带着这句短路。
-
-### 前端（桌面端）
-
-```bash
-# 在仓库根目录
-pnpm setup                                   # 首次：pnpm install + uv sync
-cp frontend-electron/env.example frontend-electron/.env
-pnpm dev                                     # 启动 Electron + HMR（后端由 Electron 自己拉起）
-```
-
-只改前端、后端已在别处跑着时，用 `pnpm dev:frontend`。
+可用环境变量 `AINOVEL_USER_DATA_DIR` 更改。模型 Key 单独保存在机器级配置中，不随作品目录导出或备份。
 
 ---
 
-## 打包与发布
+## 架构
 
-产物只能在**目标平台本机**构建：后端是 PyInstaller 现场产出的，不能交叉编译。
-所以多平台交付由 GitHub Actions 的**四台**原生 runner 完成（Windows、macOS 两个芯片、Linux），
-本机只负责打当前平台的包或扣交付扳机。
-
-```bash
-# 本机打包当前平台（含发布门禁、后端可执行文件、前端构建、electron-builder）
-pnpm package
-pnpm package:clean        # 先清旧构建
-
-# 触发多平台交付（产物传到 build.publish.url 指的那个下载源，不再发 GitHub Release）
-# 1) 先改 frontend-electron/package.json 的 version 并提交（tag 名 = v<version>）
-# 2) dry-run：只打印这次要交出去的内容
-pnpm release -- --remote <github-mirror-url>
-# 3) 真发：推单 commit 镜像 + 打 tag ⇒ 触发 .github/workflows/release.yml
-pnpm release -- --remote <github-mirror-url> --push --release
+```mermaid
+flowchart LR
+    UI["Electron 桌面端<br/>React + TypeScript + TipTap"] -->|HTTP / WebSocket / SSE<br/>127.0.0.1:18888| API["本地 FastAPI 后端<br/>Python 3.12"]
+    API --> AGENT["单 Agent 工具循环<br/>任务清单 · 子任务 · 后台作业"]
+    API --> DATA["世界圣经 · 大纲画布<br/>章节索引投影"]
+    API --> LLM["LLM 客户端<br/>BYOK 直连厂商"]
+    API --> STORE[("~/.novelai<br/>文稿文件 + SQLite")]
 ```
 
-说明：
+云端只承担可选账号、圈子与许可相关接口；**不保存正文，也不接触你的模型 Key**。
 
-- `pnpm package` / `pnpm release` 复用仓库里同一份 bash 脚本（CI 也跑它），Windows 上由
-  `scripts/run-bash.mjs` 自动找 Git Bash。
-- 发布脚本需要 `rsync`。Windows 上先装 MSYS2 与 rsync（`scripts/run-bash.mjs` 会自动识别）：
-  `winget install --id MSYS2.MSYS2 -e`，然后 `C:\msys64\usr\bin\pacman.exe -S --needed rsync`。
-  没装时脚本会在第一步直接说明，不会留下"推到一半"的状态。
-- **2026-11-25 换了介质**：产物不再挂 GitHub 仓的 Release（私有仓那格存储到了上限），
-  改传到匿名可读的对象存储（Cloudflare R2 + 自定义域）。地址的产地只有一个：
-  `frontend-electron/package.json` 的 `build.publish`（它同时是应用内自动更新读的那个地址）。
-  签名、公证与下载源的 secrets 见 [release.yml](.github/workflows/release.yml) 顶部说明。
-
----
-
-## 项目结构
+### 项目结构
 
 ```
 novelai/
-├── backend/
-│   └── app/
-│       ├── langgraph_agent/       # Agent 循环、上下文压缩、规则引擎
-│       │   ├── nodes/agent_node.py
-│       │   ├── message_compactor.py
-│       │   ├── context_assembler.py
-│       │   └── writing_rule_engine.py
-│       ├── tools/atomic/          # 8 个原子工具实现
-│       ├── services/             # 业务服务（摘要、搜索、世界圣经、知识图谱）
-│       ├── llm/                  # LLM 适配层、前缀缓存、响应净化、Token 追踪
-│       └── api/endpoints/        # 30+ REST + WebSocket + SSE 端点
-├── frontend-electron/            # Electron + React + TypeScript + TipTap 编辑器
-├── docs/                         # 文档
-└── ARCHITECTURE.md               # 深度技术架构分析（英文）
+├── backend/                 # FastAPI + Agent 运行时 + 工具集
+│   ├── app/langgraph_agent/ # 单 Agent 循环、上下文压缩、事件流
+│   ├── app/tools/           # atomic / knowledge / web 工具
+│   ├── app/services/        # 章节、世界圣经、索引、质量检查
+│   └── app/api/endpoints/   # REST + WebSocket + SSE
+├── frontend-electron/       # Electron + React + TypeScript + TipTap
+├── docs/                    # 行为约定、创作场景、架构台账
+├── scripts/                 # 构建、发布、门禁
+└── ARCHITECTURE.md          # 架构与工程决策
 ```
 
----
-
-## 技术栈
+### 技术栈
 
 | 组件 | 选型 |
-|-----------|--------|
-| Agent 框架 | LangGraph（2 节点图） |
-| LLM | DeepSeek V4 (Pro / Flash), OpenAI GPT-4o |
-| 后端 | Python 3.12+, FastAPI, uv |
-| 检索 | 章节正文关键词全文匹配（无索引，不会与正文不同步） |
-| 图数据库 | Kuzu（嵌入式） |
-| 前端 | Electron 33, React 18, TypeScript, TipTap |
-| 认证 | Casdoor OAuth2 + JWT |
-| 支付 | 支付宝、微信支付、Stripe |
-| 存储 | SQLite（桌面端）/ PostgreSQL（服务端）+ MinIO |
+|---|---|
+| 桌面端 | Electron 33、React 18、TypeScript、Vite、TipTap 2、Tailwind CSS、Zustand |
+| 后端 | Python 3.12、FastAPI、SQLAlchemy、SQLite（本地）/ PostgreSQL（服务端账号） |
+| Agent | 自研单 Agent 工具调用循环，WebSocket + SSE 流式输出 |
+| 模型 | BYOK：DeepSeek、OpenAI、自定义 OpenAI 兼容端点 |
+| 检索与索引 | 章节正文关键词检索 + 可重算的 L1 / LN 结构化投影 |
+| 打包发布 | electron-builder + PyInstaller，GitHub Actions 多平台原生构建 |
+| 认证 | 自建 JWT；微信开放平台扫码登录、RFC 8628 设备授权 |
+| 许可 | MIT |
 
 ---
 
-## 核心原则
+## 文档
 
-- **最小化轮次数，而非工具调用数** — 每轮 = 一次 LLM API 调用 = 成本。每个工具调用是 LLM 的判断决策，不是预设指令
-- **原子工具，而非 Agent** — 8 个工具足够。增加工具数量会提升 LLM 的选择成本，边际收益递减
-- **数据优于推理** — L1 结构化提取让 LLM 读 300 tokens 的摘要，而非 3000 tokens 的原文
-- **优雅失败** — 达到轮次上限？输出已完成的部分 + 询问用户是否继续。永远不给用户"处理超时"
+- [创作场景与不变量](docs/creation-scenarios.md)
+- [Agent 行为规则](docs/agent-rules.md)
+- [大纲画布使用指南](docs/outline-canvas-guide.md)
+- [数据住在哪里](docs/data-sources.md)
+- [后端开发护栏](docs/backend-guardrails.md)
+- [架构与工程决策](ARCHITECTURE.md)
+- [上线清单](docs/launch-checklist.md)
 
 ---
 
 ## 参与贡献
 
-欢迎贡献。请先开 issue 对齐范围，再提交 PR。
+欢迎提交 Issue 和 PR。请先开 Issue 对齐范围，再提交 PR。
 
-提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/) 规范：`type: 简述`，其中 `type` 取 `feat` / `fix` / `refactor` / `docs` / `chore` / `perf`。
+提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)：`type: 简述`，`type` 取 `feat` / `fix` / `refactor` / `docs` / `chore` / `perf`。
+
+提交前建议运行后端测试：
+
+```bash
+cd backend && .venv/bin/python -m pytest -q -rsf -p no:randomly
+```
+
+如果这个项目对你有帮助，欢迎给一个 Star。
 
 ---
 
 ## License
 
-MIT License。详见 [LICENSE](LICENSE)。
+[MIT License](LICENSE)
