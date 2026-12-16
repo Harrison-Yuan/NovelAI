@@ -903,44 +903,55 @@ def test_the_build_jobs_never_upload_themselves() -> None:
 
 
 def test_the_download_page_and_the_installer_point_at_the_same_feed() -> None:
-    """同一个下载源有**两个消费者**，而它们隔着一个包边界没法共用常量 ⇒ 由这条判据对账。
+    """官网读安装包的位置必须是**当前仓库**自己的 GitHub Releases（2026-12-14 起）。
 
-    一边是 `frontend-electron/package.json` 的 `build.publish.url`（electron-builder 把它烤进
-    每个安装包的 `app-update.yml`，应用内自动更新读的就是它），
-    另一边是 `frontend-web/src/legal/siteLegal.ts` 里那个 `DESKTOP_FEED`（官网按平台挑直链、
-    读对外清单都从它起）。旧形状里这两处各写了一遍 GitHub 仓名，而**没有任何判据把它们对账**
-    （launch-checklist 里认过这笔债）——换介质时正好补上：
-    漂开的下场是"网页上装的那份，与应用提示有新版的，不是同一批文件"。
+    发布面从旧的独立仓 `NovelAI-public` 收回到当前仓（本仓 `origin` 的 `owner/repo`）：
+    官网侧只有一个产地 `RELEASE_REPO`，它必须与本仓 origin 的 slug 逐字相同；
+    接口地址与 Release 页面地址都由这一格派生，库与页面里不另写域名。
+    漂开的下场是"网页上给的包，不是当前仓库发的那些"。
     """
-    cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
-    feed = str((cfg["build"].get("publish") or {}).get("url") or "").rstrip("/")
-    assert feed, "产地那一格读不到 url"
-
     if not _web_tree_is_authoritative():
         pytest.skip(
             f"官网源码不由本仓提供（2026-12-14 起 `/frontend-web/` 已忽略，现在找的是 {WEB_ROOT}）"
-            " ⇒ 下载页与安装包同源这条**判不了**，不是通过；"
+            " ⇒ 下载页与当前仓库 Releases 同源这条**判不了**，不是通过；"
             "要跑它：`NOVELAI_WEB_ROOT=<官网 checkout> pytest …`"
         )
 
     legal = WEB_LEGAL.read_text(encoding="utf-8")
-    at = legal.find("const DESKTOP_FEED")
-    assert at != -1, "官网侧那个下载源的格子被改名或删了：这条对账的靶子没了"
-    m = re.search(r'const DESKTOP_FEED\s*=\s*"([^"]+)"', legal[at:])
-    assert m, f"官网那一格读不出字面量：{legal[at:at + 120]!r}"
-    site = m.group(1).rstrip("/")
-    assert site == feed, (
-        f"官网指的是 {site}，而安装包里的更新源是 {feed}：用户从网页装完之后，"
-        "应用会去另一个地址检查更新 —— 两个家，而它不红任何东西")
+    m = re.search(r'const RELEASE_REPO\s*=\s*"([^"]+)"', legal)
+    assert m, "官网侧的分发仓格子（RELEASE_REPO）被改名或删了：这条对账的靶子没了"
+    site_repo = m.group(1).strip()
 
-    # 清单地址必须是从那一格派生的，而不是又在页面里拼一遍域名
+    remote = subprocess.run(
+        ["git", "remote", "get-url", "origin"], cwd=str(ROOT),
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    slug = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?\s*$", remote.stdout.strip())
+    assert slug, f"读不出本仓 origin 的 GitHub slug：{remote.stdout!r}"
+    own_repo = slug.group(1)
+    assert site_repo == own_repo, (
+        f"官网读的是 {site_repo} 的 Releases，而当前仓库是 {own_repo}："
+        "官网给出的安装包不是当前仓库发布的那些")
+
+    assert "releasePageUrl: `https://github.com/${RELEASE_REPO}/releases/latest`" in legal, \
+        "Release 页面地址不是从 RELEASE_REPO 派生的"
+    assert "releaseApiUrl: `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`" in legal, \
+        "Release API 地址不是从 RELEASE_REPO 派生的"
+
+    # 地址必须从那一格派生，而不是又在库/页面里拼一遍域名
     lib = WEB_RELEASE_LIB.read_text(encoding="utf-8")
-    assert "RELEASE_STATUS.manifestUrl" in lib, \
-        "官网读清单的地址不是从产地来的（在这里再拼一遍域名 = 第三个家）"
-    assert "api.github.com" not in lib, "下载页还在问 GitHub API：那条通路已经撤了，问回来的是空清单"
-    for page in (WEB_DOWNLOAD_PAGE, WEB_LEGAL):
-        assert "github.com" not in page.read_text(encoding="utf-8"), \
-            f"{page.name} 里还留着 GitHub 的地址：那对外说的下载出口已经不存在了"
+    assert "RELEASE_STATUS.releaseApiUrl" in lib, \
+        "官网读 Release 的地址不是从产地来的（在这里再拼一遍域名 = 第二个家）"
+    assert "github.com" not in lib, \
+        "desktopRelease.ts 里硬写了 GitHub 地址：地址只许从 RELEASE_STATUS 派生"
+    page = WEB_DOWNLOAD_PAGE.read_text(encoding="utf-8")
+    assert "RELEASE_STATUS.releasePageUrl" in page, \
+        "下载页没有从 RELEASE_STATUS 取 Release 页面地址"
+    assert "github.com" not in page, \
+        "DownloadPage.tsx 里硬写了 GitHub 地址：地址只许从 RELEASE_STATUS 派生"
+    for text, name in ((legal, WEB_LEGAL.name), (lib, "desktopRelease.ts"), (page, "DownloadPage.tsx")):
+        assert "dl.cosvast.cn" not in text and "manifest.json" not in text, \
+            f"{name} 里还留着旧的下载源/清单地址：官网读的还是那份 404 的 manifest"
 
 
 def _fake_delivery_tree(tmp_path: Path, *, version: str = "1.0.0",
