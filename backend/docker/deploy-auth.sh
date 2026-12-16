@@ -144,12 +144,16 @@ docker_login_aliyun() {
   local aliyun_user aliyun_password
   aliyun_user="$(get_kv ALIYUN_USERNAME)"
   aliyun_password="$(get_kv ALIYUN_PASSWORD)"
+  if [[ -z "$aliyun_user" || "$aliyun_user" == *"请填写"* ]]; then
+    print_warn "未配置 ALIYUN_USERNAME，跳过镜像仓库登录（拉取私有镜像会失败）"
+    return 0
+  fi
   if [[ -z "$aliyun_password" || "$aliyun_password" == *"请填写"* ]]; then
     print_warn "未配置 ALIYUN_PASSWORD，跳过镜像仓库登录（拉取私有镜像会失败）"
     return 0
   fi
   echo "$aliyun_password" | sudo docker login \
-    --username "${aliyun_user:-y769062159@qq.com}" \
+    --username "$aliyun_user" \
     --password-stdin registry.cn-hangzhou.aliyuncs.com >/dev/null 2>&1 \
     && print_ok "阿里云镜像仓库登录成功" \
     || print_warn "镜像仓库登录失败（sudo 需要密码时请先配置免密，或手动 docker login）"
