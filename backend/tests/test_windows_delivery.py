@@ -3945,7 +3945,7 @@ def _fake_mac_zip(path: Path, main_arch: str, backend_arch: str | None) -> None:
 
 
 def _run_check_zip_arch(tmp_path: Path, zip_path: Path, want: str, backend: str) -> subprocess.CompletedProcess:
-    """从 `publish-local.sh` 里**切出那两个函数**真跑一遍（照 `_shell_function` 那条律：
+    """从 `publish-local.sh` 里**切出那一组函数**真跑一遍（照 `_shell_function` 那条律：
     照抄一份进判据 = 判据从此只替旧版本作证）。"""
     text = LOCAL_SCRIPT.read_text(encoding="utf-8")
     lines = text.splitlines()
@@ -3960,12 +3960,13 @@ def _run_check_zip_arch(tmp_path: Path, zip_path: Path, want: str, backend: str)
                 return "\n".join(body)
         raise AssertionError(f"{name}() 没有收口的花括号")
 
-    for fn in ("arch_from_macho", "check_zip_arch"):
+    helpers = ("arch_from_macho", "_pick_zip_python", "_zip_list_entries", "_zip_entry_head", "check_zip_arch")
+    for fn in helpers:
         assert fn in text, f"publish-local.sh 里没有 {fn}()：判据的口径要跟着改"
 
     harness = tmp_path / "harness.sh"
-    harness.write_text("set -u\n" + cut("arch_from_macho") + "\n" + cut("check_zip_arch") + "\n"
-                       'check_zip_arch "$1" "$2" "$3"\n', encoding="utf-8")
+    _write_lf(harness, "set -u\n" + "\n".join(cut(fn) for fn in helpers) + "\n"
+                       'check_zip_arch "$1" "$2" "$3"\n')
     return subprocess.run([_bash_or_skip(), str(harness), str(zip_path), want, backend],
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
 

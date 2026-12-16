@@ -114,25 +114,90 @@ arch_from_macho() {  # 前 8 字节 → arm64 | x64 | fat | unknown
     esac
 }
 
+# ⚠️ zip 的读取不走 `unzip`：Git for Windows 2.56（2026-11-30）起不再自带它，
+#    Windows runner 上 `unzip` 直接 command not found（2026-12-15 打包门禁那一条红，
+#    而它当时把"工具不在"念成了"包里没有后端"）。改用 Python 标准库 zipfile：
+#    同一套写法 mac / Linux / Git Bash 都成立，不再把机器上有没有某个工具塞进架构判据。
+_pick_zip_python() {  # 优先后端 venv（本仓唯一该拿来跑 Python 的解释器），隔离跑时退到 PATH 上的 python3 / python
+    local py="" cand
+    if [ -n "${PROJECT_ROOT:-}" ]; then
+        case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) cand="$PROJECT_ROOT/backend/.venv/Scripts/python.exe" ;;
+            *)                    cand="$PROJECT_ROOT/backend/.venv/bin/python" ;;
+        esac
+        if [ -x "$cand" ]; then
+            py="$cand"
+        fi
+    fi
+    if [ -z "$py" ]; then
+        for cand in python3 python; do
+            # 真跑一次 `import zipfile`：Windows 上 `python3` 可能是应用商店的假 stub，存在不等于能用
+            if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import zipfile' >/dev/null 2>&1; then
+                py="$cand"
+                break
+            fi
+        done
+    fi
+    [ -n "$py" ] || return 1
+    printf '%s' "$py"
+}
+
+_zip_list_entries() {  # _zip_list_entries <python> <zip>（用 buffer 写，钉死 LF，不走 Windows 文本换行）
+    "$1" -c '
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    sys.stdout.buffer.write(b"\n".join(n.encode("utf-8") for n in zf.namelist()))
+' "$2"
+}
+
+_zip_entry_head() {  # _zip_entry_head <python> <zip> <entry> → 该条目解压后的前 8 字节
+    "$1" -c '
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    name = sys.stdin.buffer.readline().rstrip(b"\r\n").decode("utf-8")
+    sys.stdout.buffer.write(zf.open(name).read(8))
+' "$2" <<< "$3"
+}
+
 # 判一个 mac 包：顶层主程序 + 后端可执行文件的 Mach-O 架构。
 # 红话写成一行一条（判据读的就是这些行），期望值由调用方给——**不从 uname 猜**，
 # 那样判据与本机各认一次架构，正是本仓那条"两个家"的形状。
 check_zip_arch() {  # check_zip_arch <zip> <期望架构> <后端可执行文件名>
-    local zip="$1" want="$2" backend="$3" entry got
+    local zip="$1" want="$2" backend="$3" entry candidate got entries py
+    if ! py="$(_pick_zip_python)"; then
+        printf '   %s :: 没有可用的 Python（zipfile）⇒ 读不了包内 Mach-O（判不了，不是通过）\n' "$(basename "$zip")"
+        return 0
+    fi
+    if ! entries="$(_zip_list_entries "$py" "$zip")"; then
+        printf '   %s :: 读不了这个 zip ⇒ 判不了包内架构（不是通过）\n' "$(basename "$zip")"
+        return 0
+    fi
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
-        got="$(unzip -p "$zip" "$entry" 2>/dev/null | arch_from_macho)"
+        case "$entry" in
+            */Contents/MacOS/*) ;;
+            *) continue ;;
+        esac
+        case "$entry" in
+            */Frameworks/*) continue ;;
+        esac
+        got="$(_zip_entry_head "$py" "$zip" "$entry" | arch_from_macho)"
         if [ "$got" != "fat" ] && [ "$got" != "$want" ]; then
             printf '   %s :: %s → %s（读数说这台是 %s）\n' "$(basename "$zip")" "$entry" "$got" "$want"
         fi
-    done < <(unzip -Z1 "$zip" 2>/dev/null | awk '/\/Contents\/MacOS\// && !/\/Frameworks\//')
+    done <<< "$entries"
     [ -n "$backend" ] || return 0
-    entry="$(unzip -Z1 "$zip" 2>/dev/null | awk -v n="$backend" '$0 ~ ("/" n "$")' | head -1)"
+    entry=""
+    while IFS= read -r candidate; do
+        case "$candidate" in
+            *"/${backend}") entry="$candidate"; break ;;
+        esac
+    done <<< "$entries"
     if [ -z "$entry" ]; then
         printf '   %s :: 包里没有 %s（后端根本没进去，装得上也起不动）\n' "$(basename "$zip")" "$backend"
         return 0
     fi
-    got="$(unzip -p "$zip" "$entry" 2>/dev/null | arch_from_macho)"
+    got="$(_zip_entry_head "$py" "$zip" "$entry" | arch_from_macho)"
     if [ "$got" != "fat" ] && [ "$got" != "$want" ]; then
         printf '   %s :: %s → %s（读数说这台是 %s）\n' "$(basename "$zip")" "$entry" "$got" "$want"
     fi
