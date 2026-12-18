@@ -4057,9 +4057,15 @@ def test_a_value_needs_an_equals_sign_or_the_merged_index_is_silently_dropped(tm
     pkg.mkdir()
     (pkg / "package.json").write_text(json.dumps(
         {"version": "1.2.1", "build": {"publish": FEED}}), encoding="utf-8")
+    # 脚本按 import.meta.url 找 PROJECT_ROOT：必须把它连同索引模块搬进假树，
+    # 否则它读的是本仓的 package.json 版本，夹具会跟着版本号升一次红一次。
+    scripts = tree / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for script in (PUBLISH_SCRIPT, UPDATE_INDEX_MODULE):
+        _write_lf(scripts / script.name, script.read_text(encoding="utf-8"))
 
     def run(*extra: str) -> str:
-        r = subprocess.run(["node", str(PUBLISH_SCRIPT), *extra],
+        r = subprocess.run(["node", str(scripts / PUBLISH_SCRIPT.name), *extra],
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            cwd=str(tree), timeout=120)
         return r.stdout + r.stderr
