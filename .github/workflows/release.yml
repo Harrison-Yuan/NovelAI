@@ -58,9 +58,10 @@ name: 桌面端交付（Windows + macOS×2 + Linux，一次跑出可下载的产
 #     （`WIN_CSC_LINK` / `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` / `MAC_APPLE_*` …）；
 #   · vars：`R2_BUCKET`（桶名——它必须与 `build.publish.url` 指的是同一个桶，
 #     而这条对账只有 runner 上那次匿名回读兜得住，所以别把它当注释看）；
-#     `CI_R2_WRITER`（2026-12-04 起默认**不设** ⇒ `交付` 那一格不跑，见那一格的注释与 N74：
-#     那天定形「甲」——本机通路是下载源那个前缀唯一的写者）；
-#   旧的 `RELEASE_PAT` 不再需要：这条通路一个字节都不往 GitHub 上写。
+#   2026-12-18 起：tag 触发的 `交付` 同时写 R2 与当前仓库的 GitHub Releases
+#   （用 softprops/action-gh-release + 默认 GITHUB_TOKEN，权限只需 `contents: write`；
+#   旧的 `RELEASE_PAT` 仍不需要）。`CI_R2_WRITER` 那道「默认关」的门已撤——
+#   它让 action 全绿而 `交付` 被 skipped，用户看不到任何新 Release。
 #
 # 本机那一条（甲）：`bash scripts/publish-local.sh` —— 本机什么架构就交什么架构，
 #   默认只核对不外发，加 `--push` 才真传；它复用的仍是下面这几支脚本（同一份清单产地、
@@ -336,8 +337,9 @@ jobs:
           retention-days: 1      # 理由同 windows-run 那一格：只需活到本发交付
 
   # ══════════════════════ 交付（整条链里唯一对外写东西的一格）══════════════════════
-  # 这一格做三件事：合并 mac 两个架构的更新索引 → 核对"该交出去哪些文件"并生成
-  # 对外清单 `manifest.json` → 传给下载源，然后**匿名回读**确认它真的在那儿。
+  # 这一格做四件事：合并 mac 两个架构的更新索引 → 核对"该交出去哪些文件"并生成
+  # 对外清单 `manifest.json` → 传给 R2 下载源并**匿名回读**确认它真的在那儿 →
+  # 把同一批交付物贴到当前仓库的 GitHub Release（softprops/action-gh-release）。
   #
   # 为什么 `needs` 要等齐四个平台（而不是像旧形状那样 mac 的索引只等 mac）：
   # 旧形状里每个平台各自 publish，一条没有数据依赖的 `needs` 边会让 Linux 的失败
@@ -351,18 +353,14 @@ jobs:
   # 那不是"把一个目录倒上去"能表达的，而倒上去多出来的残留也没人核对过。
   # `aws` CLI 是 ubuntu runner 自带的；用它意味着凭据只在 argv 之外（env），不落盘不进日志。
   delivery:
-    name: 交付（合并索引、生成清单、传到下载源）
+    name: 交付（合并索引、生成清单、传 R2、发 GitHub Release）
     needs: [windows, macos, linux]
-    # ⚠️ 2026-12-04 定形「甲」：**默认关**。`build.publish.url` 那个前缀今天唯一的写者是
-    # 本机通路（`scripts/publish-local.sh`）。两个写者各写一份 `latest-mac.yml` 到同一个地址
-    # = 后落的覆盖前落的，而用户看见的是"有更新、点下去 404"——比不发坏得多（本文件头第 ③ 条
-    # 立的就是这条律）。要切回「乙」（CI 当写者）只要设这个 var，不用改代码：
-    #   gh variable set CI_R2_WRITER --body on
-    # 切之前先把上面那格等号形式的修合上，否则它必红（见那一格的注释与 N74）。
-    if: vars.CI_R2_WRITER == 'on'
+    # 2026-12-18：tag 触发的这一格默认执行（旧 `CI_R2_WRITER` 门让 action 绿而交付被跳过）。
+    # 同一批交付物同时写 R2 与当前仓库 GitHub Releases；`workflow_dispatch` 只核对不对外发。
+    # 本机手动兜底通路仍是 `scripts/publish-local.sh`（默认 dry-run，不改这一格的产物）。
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -433,6 +431,18 @@ jobs:
             echo "▶️ 非 tag 触发：只核对与生成清单，不往外发"
           fi
           node scripts/ci-r2-publish.mjs "${args[@]}"
+
+      - name: 发布 GitHub Release（与 R2 同一批交付物）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: NovelAI ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: out/assets/*
 
       - name: 把这一发的对外清单留成 workflow 产物（对着它核下载页）
         uses: actions/upload-artifact@v7

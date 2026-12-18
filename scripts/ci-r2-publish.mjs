@@ -30,7 +30,7 @@
 
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { createReadStream } from 'node:fs'
+import { createReadStream, copyFileSync, rmSync } from 'node:fs'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -272,6 +272,17 @@ writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
 process.stdout.write(`📦 这一发要交出去 ${plan.length} 个文件（版本 ${pkgVersion} → ${BASE}）\n`)
 for (const item of plan) process.stdout.write(`   ${item.name}  ← ${item.why}\n`)
 process.stdout.write(`🧾 清单写到 ${manifestPath}（签名读数 ${readings.size} 条）\n`)
+
+// ── 6b. 给 GitHub Release 的资产目录（与 R2 同一批文件）───────
+// R2 与 GitHub Releases 是同一发的两个出口，必须交同一份东西：这里按 plan + manifest
+// 整理出一份给 softprops/action-gh-release 上传的资产目录，workflow 不再另行 glob
+// （否则「该交哪些文件」就有了第二个产地）。
+const assetsDir = join(OUT_DIR, 'assets')
+rmSync(assetsDir, { recursive: true, force: true })
+mkdirSync(assetsDir, { recursive: true })
+for (const item of plan) copyFileSync(item.local, join(assetsDir, item.name))
+copyFileSync(manifestPath, join(assetsDir, 'manifest.json'))
+process.stdout.write(`📁 GitHub Release 资产已整理到 ${assetsDir}（${plan.length + 1} 个文件）\n`)
 
 if (!PUSH) {
   process.stdout.write('ℹ️ 只核对、没有往外发（要真传加 --push）。\n')

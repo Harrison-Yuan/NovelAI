@@ -832,8 +832,9 @@ def test_nothing_reaches_the_outside_except_the_one_delivery_job() -> None:
     所以下载源上该有什么，只能从**那份索引**读（`ci-r2-publish.mjs` 就是这么做的）。
 
     于是这一格判五件事：
-    · 被执行的部分里不许再出现 `gh release` / `RELEASE_PAT` / `GH_TOKEN`（出现了就是把
-      GitHub 又请回对外那条链，而它现在一个字节都不该写）；
+    · 被执行的部分里不许出现 `gh release` / `RELEASE_PAT` / `GH_TOKEN`（2026-12-18 起
+      GitHub Release 恢复为交付目标，但只许走 `softprops/action-gh-release` + 默认
+      `GITHUB_TOKEN` 的 `contents: write` 权限，不再手传、不借 PAT）；
     · `build.publish` 是 generic + https + 带 path，而**地址只在 package.json 里**：
       yml 的可执行部分不许出现那个域名，桶名也只许以 `vars.R2_BUCKET` 的形式进来；
     · build job 不许自己传：只有交付那一格对外写，而它排在三个平台**之后**——
@@ -851,8 +852,8 @@ def test_nothing_reaches_the_outside_except_the_one_delivery_job() -> None:
 
     for gone in ("gh release", "RELEASE_PAT", "GH_TOKEN"):
         assert gone not in code, (
-            f"CI 的可执行部分里又出现了「{gone}」：GitHub Release 通路已撤，"
-            "留着它等于给对外动作留第二个出口")
+            f"CI 的可执行部分里又出现了「{gone}」：GitHub Release 只许走 "
+            "softprops/action-gh-release + 默认 GITHUB_TOKEN 权限，不许手传或借 PAT")
 
     cfg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
     publish = (cfg["build"].get("publish") or {})
@@ -1337,6 +1338,7 @@ def test_today_ci_actions_are_all_off_the_node20_generation() -> None:
         ("actions/upload-artifact", "v7"),
         ("astral-sh/setup-uv", "v7"),
         ("pnpm/action-setup", "v6"),
+        ("softprops/action-gh-release", "v2"),
     })
     assert refs == expected, f"CI 引用的 action 读数漂了：{refs}"
 
@@ -3798,6 +3800,13 @@ def test_the_delivery_asks_the_index_what_must_ship(tmp_path: Path) -> None:
     # 地址只有一个产地：清单里每条 url 都从 package.json 那个 url 起
     assert all(item["url"].startswith("https://dl.example.test/novel/")
                for item in manifest["files"]), "清单上的地址不是从产地推的"
+    # GitHub Release 与 R2 同一批交付物：资产目录按清单整理好，workflow 不再 glob
+    assets_dir = tmp_path / "out" / "assets"
+    assert (assets_dir / "manifest.json").is_file(), \
+        "GitHub Release 资产目录缺 manifest.json：两个出口交的不是同一批东西"
+    for name in listed:
+        assert (assets_dir / name).is_file(), \
+            f"{name} 没有整理进 GitHub Release 资产目录：Release 会少资产"
 
     bare_map = _fake_delivery_tree(tmp_path / "nomap", publish=FEED)
     dl_missing_map = _fake_dl(tmp_path / "nomap", with_blockmap=False)
@@ -4083,13 +4092,31 @@ def test_every_value_handed_to_the_publisher_uses_the_equals_form() -> None:
                 assert needle not in ln, f"{label} 里用空格给 mjs 传值（{needle}…）：那一格会被读成没给\n{ln}"
 
 
-def test_the_ci_delivery_is_gated_off_while_local_is_the_only_writer() -> None:
-    """「甲」的落地：下载源那个前缀今天只有一个写者，CI 那一格默认不跑。"""
+def test_the_ci_delivery_publishes_both_r2_and_github_release() -> None:
+    """2026-12-18：tag 触发的交付同时写 R2 与当前仓库 GitHub Release（对齐 Voxril）。
+
+    旧门 `vars.CI_R2_WRITER == 'on'` 让 action 全绿而 `交付` 整格 skipped ——
+    构建结果上了 artifact 就没人接，既没有新 R2 产物也没有新 GitHub Release。
+    现在 tag 触发默认执行交付，R2 与 GitHub Release 交同一份 `out/assets/*`，
+    并用 `contents: write` + 默认 GITHUB_TOKEN（不需要 PAT）。
+    """
     text = DESKTOP_WORKFLOW.read_text(encoding="utf-8")
-    assert "if: vars.CI_R2_WRITER == 'on'" in text, \
-        "CI 的 交付 那一格没有门 ⇒ 它一跑就把本机那份 latest-mac.yml 覆盖掉（同一个地址两个写者）"
-    assert "publish-local.sh" in text, "yml 里没指路本机那条通路 ⇒ 下一个人不知道今天的写者是谁"
-    assert "gh variable set CI_R2_WRITER" in text, "没写下一个人怎么切回乙（这不该靠记忆）"
+    delivery = "\n".join(_workflow_job_block("delivery"))
+    assert "if: vars.CI_R2_WRITER == 'on'" not in text, \
+        "旧的 CI_R2_WRITER 门又回来了：action 会全绿而交付被 skipped"
+    assert "contents: write" in delivery, \
+        "交付 job 没有 contents: write：softprops/action-gh-release 建 Release 会 403"
+    assert "softprops/action-gh-release@v2" in delivery, \
+        "交付那一格没有发布 GitHub Release 的步骤"
+    assert "files: out/assets/*" in delivery, \
+        "GitHub Release 上传的不是 ci-r2-publish.mjs 整理好的同一批资产"
+    assert "generate_release_notes: true" in delivery, "GitHub Release 没有生成更新说明"
+    assert "fail_on_unmatched_files: true" in delivery, \
+        "GitHub Release 空资产也会静默成功：那一发看起来发了、实际没有安装包"
+    assert "if: startsWith(github.ref, 'refs/tags/v')" in delivery, \
+        "GitHub Release 步骤没有绑在 tag 上：workflow_dispatch 也会对外建 Release"
+    assert "ci-r2-publish.mjs" in delivery, "R2 那一路被 GitHub Release 顶掉了"
+    assert "publish-local.sh" in text, "yml 里没指路本机兜底通路"
 
 
 def test_the_anonymous_readback_probes_the_indexes_this_run_actually_shipped() -> None:

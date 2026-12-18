@@ -8,10 +8,9 @@
 #     2026-12-04 匿名读 dl.cosvast.cn/novel 的 manifest.json / latest.yml / latest-mac.yml /
 #     latest-linux.yml **四个全 404**）。
 #
-# ⚠️ 甲：本机是 `build.publish.url` 那个前缀**今天唯一的写者**。CI 的 `delivery` 那一格已经
-#   挂到 `vars.CI_R2_WRITER == 'on'` 上（默认关）——否则两条通路各写一份 `latest-mac.yml`
-#   到同一个地址，后落的那份覆盖前一份，而用户看见的是"有更新，下载 404"。
-#   切回乙（CI 当写者）只需要设那个 var，不需要改代码。
+# ⚠️ 2026-12-18 起：CI 的 `delivery` 在 tag 触发时同时写 R2 与当前仓库 GitHub Releases。
+#   本机这一支仍是手动 / 兜底通路（默认 dry-run）；同一版本避免与 CI 同时往同一个 R2 前缀发，
+#   以 CI tag 那一发为准，本机只用来核对或应急。
 #
 # 为什么默认**不往外发**（与 scripts/mirror_to_github.sh 同一条律）：把一个包交给对外地址是
 #   不可逆动作，必须显式批准；而"只核对不真发"这一半是判据的家（test_windows_delivery.py S 组
